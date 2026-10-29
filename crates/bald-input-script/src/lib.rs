@@ -26,6 +26,7 @@ pub struct ImplicitScript {
     pub load_position: usize,
     pub opening_phase: ProvidePhase,
     pub group_end: Option<usize>,
+    pub scan_group: Option<std::ops::Range<usize>>,
     pub provide_positions: Vec<(bald_script_expr::AssignId, usize)>,
     pub input_command_ends: Vec<usize>,
     /// A lexical command slice around recursively opened INPUT entries.
@@ -162,6 +163,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         load_position: 0,
         opening_phase: ProvidePhase::BeforeDefault,
         group_end: None,
+        scan_group: None,
         provide_positions: Vec::new(),
         input_command_ends: std::mem::take(&mut script.input_command_ends),
         command_fragment: None,
@@ -192,15 +194,12 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
 
 #[derive(Clone, Default)]
 pub struct CliScriptOrder {
+    pub opening: Option<Box<opening::Extraction>>,
     pub events: Vec<(usize, CliScriptEvent)>,
     pub memory: Vec<(usize, bald_script_types::memory::Memory)>,
     pub original_sections: Option<Sections>,
     pub gnu_provides: Vec<PositionalProvide>,
     pub gnu_defaults: Vec<PositionalDefault>,
-    /// Implicit directives use expanded raw-input boundaries, unlike CLI events.
-    pub implicit_definitions: Vec<(Vec<u8>, usize, bool)>,
-    pub implicit_externs: Vec<(bald_script_name::Name, usize)>,
-    pub implicit_entry: Option<(bald_script_name::Name, bool)>,
 }
 
 #[derive(Clone)]

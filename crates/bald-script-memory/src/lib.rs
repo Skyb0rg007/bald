@@ -187,9 +187,7 @@ impl BaseEnv for MemoryEnv<'_> {
     }
     fn defined(&self, name: &[u8]) -> bool {
         // Definition tests must not force a location-dependent symbol value.
-        if (self.sections.lld && self.sections.command_line_definitions.contains(name))
-            || (self.definitions)(name)
-        {
+        if (self.definitions)(name) || self.sections.cli_defined.contains(self.sections.lld, name) {
             return true;
         }
         let at = if self.sections.lld {

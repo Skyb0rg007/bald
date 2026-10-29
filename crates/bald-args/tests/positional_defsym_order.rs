@@ -356,3 +356,57 @@ fn cli_provide_wrappers_keep_unique_ids_and_conditional_flags() {
         ]
     );
 }
+
+#[test]
+fn explicit_layout_replays_late_cli_aliases_without_an_implicit_script() {
+    let path = std::env::temp_dir().join(format!("bald-f1239-{}.ld", std::process::id()));
+    std::fs::write(
+        &path,
+        "SECTIONS { chosen = DEFINED(option) ? 3 : 1; .text : { *(.text) } }",
+    )
+    .unwrap();
+    for program in ["ld", "ld.lld"] {
+        for before in [false, true] {
+            let options = if before {
+                vec![
+                    "--defsym=option=target",
+                    "-T",
+                    path.to_str().unwrap(),
+                    "entry.o",
+                ]
+            } else {
+                vec![
+                    "-T",
+                    path.to_str().unwrap(),
+                    "--defsym=option=target",
+                    "entry.o",
+                ]
+            };
+            let mut args = parsed(program, &options);
+            let (_, replayed) = bald_args_script::implicit_script_args_mut(
+                &args.common,
+                &mut args.elf,
+                &mut vec![],
+            )
+            .unwrap()
+            .expect("explicit CLI aliases require ordered replay");
+            args.elf = replayed;
+            assert!(args.elf.dynamic.defsym_aliases.is_empty());
+            let assignments = assignments(&args);
+            assert_eq!(assignments.len(), 2);
+            assert_eq!(assignments[usize::from(!before)].0, b"option");
+            assert_eq!(
+                assignments[usize::from(!before)].1,
+                Expr::Sym("target".into())
+            );
+            let sections = args.elf.script.script_sections.as_ref().unwrap();
+            assert_eq!(
+                sections
+                    .cli_defined
+                    .contains(program == "ld.lld", b"option"),
+                program == "ld.lld"
+            );
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}

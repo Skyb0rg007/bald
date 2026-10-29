@@ -298,6 +298,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && !args.common.entry_explicit
         && !args.common.entry_from_script
         && args.elf.dynamic.undefined.is_empty()
+        && args
+            .elf
+            .script
+            .cli_script_order
+            .as_ref()
+            .and_then(|o| o.opening.as_ref())
+            .is_none_or(|o| o.externs.is_empty())
         && args.common.init.is_none()
         && args.elf.linking.fini.is_none()
         && !args.elf.linking.gc_keep_exported
@@ -310,7 +317,20 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // refuses it anyway).
         let relax = args.elf.linking.z_flags.no_warn_mismatch && !args.elf.linking.ld_lld;
         let ld_lld = args.elf.linking.ld_lld;
-        let mut flags = object_flags.chain(dso_flags.filter(|_| !ld_lld)).peekable();
+        // GNU's only_data_sections exemption applies to regular objects, not
+        // DSOs. Even an empty executable section still selects the object's ABI.
+        let code_flags = files
+            .iter()
+            .filter(|file| file.e_machine == arch.e_machine())
+            .filter(|file| {
+                ld_lld
+                    || file
+                        .sections
+                        .iter()
+                        .any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
+            })
+            .map(|file| file.e_flags);
+        let mut flags = code_flags.chain(dso_flags.filter(|_| !ld_lld)).peekable();
         let first = flags.peek().copied().unwrap_or(0);
         let flags = flags.filter(|&next| !relax || (first ^ next) & RISCV_ABI_SELECTORS == 0);
         bald_input_types::merge_riscv_eflags(arch, flags)?

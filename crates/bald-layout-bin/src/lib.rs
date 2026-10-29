@@ -1,3 +1,4 @@
+use bald_gc_edges::merge::MergeRoot;
 use bald_layout_bin_ordering as ordering;
 pub mod hosted;
 pub mod rebin;
@@ -17,7 +18,7 @@ use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 use bald_layout_bin_names::discarded_note;
 use bald_layout_bin_types::{Bin, BinCore};
-use bald_layout_merge_types::{FragMap, MergeRoot};
+use bald_layout_merge_types::FragMap;
 use bald_layout_placement::Deletions;
 use bald_layout_script_merge as script_merge;
 use bald_layout_script_types::ScriptItem;

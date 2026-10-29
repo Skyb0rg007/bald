@@ -22,21 +22,32 @@ pub fn phdr_members_with_anchors(
     order: &[OutputSectionId],
     anchors: &[i64],
 ) -> Result<Vec<Vec<usize>>> {
-    collect(sc, outsecs, order, anchors, None)
+    collect(sc, outsecs, order, anchors, |_, _| {})
 }
 
-pub type MembersAndLoads = (Vec<Vec<usize>>, Vec<Option<usize>>);
+/// Complete header membership and the separate LLD placement owner.
+pub struct LoadMembership {
+    pub members: Vec<Vec<usize>>,
+    pub owners: Vec<Option<usize>>,
+}
 
-/// Full declared membership and each section's final LLD LOAD tag.
-pub fn members_and_loads(
+/// Complete memberships and the last named LOAD controlling each LLD section.
+pub fn load_members_with_anchors(
     sc: &Sections,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     anchors: &[i64],
-) -> Result<MembersAndLoads> {
-    let mut loads = vec![None; outsecs.len()];
-    let members = collect(sc, outsecs, order, anchors, Some(&mut loads))?;
-    Ok((members, loads))
+) -> Result<LoadMembership> {
+    let mut owners = vec![None; outsecs.len()];
+    let members = collect(sc, outsecs, order, anchors, |section, assigned| {
+        owners[section] = assigned
+            .iter()
+            .rev()
+            .copied()
+            .find(|&index| sc.phdrs()[index].p_type == PT_LOAD)
+            .filter(|_| outsecs[section].flags & SHF_ALLOC != 0);
+    })?;
+    Ok(LoadMembership { members, owners })
 }
 
 fn collect(
@@ -44,7 +55,7 @@ fn collect(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     anchors: &[i64],
-    mut loads: Option<&mut [Option<usize>]>,
+    mut selected: impl FnMut(usize, &[usize]),
 ) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
@@ -58,7 +69,12 @@ fn collect(
             for (index, declaration) in decls.iter().enumerate() {
                 if declaration.name == *name {
                     found = true;
-                    if !assigned.contains(&index) {
+                    if sc.lld {
+                        // Repeating a tag still makes it the final placement
+                        // owner; header membership itself remains unique.
+                        assigned.retain(|&previous| previous != index);
+                        assigned.push(index);
+                    } else if !assigned.contains(&index) {
                         assigned.push(index);
                     }
                     if sc.lld {
@@ -163,14 +179,7 @@ fn collect(
         if output.size == 0 || unassigned_noload {
             continue;
         }
-        if let Some(loads) = loads.as_mut() {
-            loads[si] = current
-                .iter()
-                .rev()
-                .copied()
-                .find(|&d| decls[d].p_type == PT_LOAD)
-                .filter(|_| output.flags & SHF_ALLOC != 0);
-        }
+        selected(si, &current);
         for &d in &current {
             if output.flags & SHF_ALLOC == 0 && sc.phdrs()[d].p_type == PT_LOAD {
                 continue;

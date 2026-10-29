@@ -2,6 +2,7 @@
 """Regressions for correctness round 7, F1354--F1363."""
 from pathlib import Path
 import sys
+import os
 import subprocess
 import unittest
 from correctness_completion_support import Audit
@@ -10,17 +11,26 @@ from correctness_elf_support import Elf
 
 class Round7(Audit):
     def test_f1354_double_dash_ends_gnu_arguments(self):
+        (self.root / 'ld').symlink_to(self.binary)
         f = self.obj('f', '.globl f\nf: ret\n')
         g = self.obj('g', '.globl g\ng: ret\n')
         for tail in [[g], ['-s', g], ['--start-group', g]]:
             for reference in [True, False]:
-                result = self.tool(['ld' if reference else self.root / 'bald', '-shared', '-o', 'out', f, '--', *tail])
+                result = self.tool(['ld' if reference else self.root / 'ld', '-shared', '-o', 'out', f, '--', *tail])
                 self.assertEqual(result.returncode, 0, result.stderr)
                 names = Elf(self.root / 'out').symbols()
                 self.assertIn('f', names)
                 self.assertNotIn('g', names)
-        result = self.tool([self.root / 'bald', '-shared', '-o', 'out', '--', f, g])
+        result = self.tool([self.root / 'ld', '-shared', '-o', 'out', '--', f, g])
         self.assertNotEqual(result.returncode, 0)
+        if os.name == 'posix':
+            for reference in [True, False]:
+                binary = 'ld' if reference else self.root / 'ld'
+                result = subprocess.run([os.fsencode(binary), b'-shared', b'-o', b'out',
+                                         os.fsencode(f), b'--', b'ignored-\xff.o'], cwd=self.root,
+                                        capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('f', Elf(self.root / 'out').symbols())
         result, _ = self.link('ld.lld', [f], ['--'])
         self.assertNotEqual(result.returncode, 0)
 

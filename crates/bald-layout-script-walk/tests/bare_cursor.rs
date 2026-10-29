@@ -68,6 +68,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
             &mut outputs.secs,
             &mut [],
             &PassInputs {
+                reserved_loads: 0,
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {

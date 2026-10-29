@@ -23,6 +23,7 @@ pub struct SizeHints {
     pub wide_eh_frame_hdr: bool,
     pub auth_relr: bald_aarch64_auth_relr::Hints,
     pub eh_count: Option<usize>,
+    pub plt_unwind: bald_plt_unwind_types::Hints,
 }
 
 impl SizeHints {
@@ -36,6 +37,7 @@ impl SizeHints {
             fallback: false,
         },
         eh_count: None,
+        plt_unwind: bald_plt_unwind_types::Hints::NONE,
     };
 }
 
@@ -94,7 +96,22 @@ pub fn settle<'link>(
             None
         };
         let eh_fits = count.is_none_or(|n| n == layout.synthetic.eh.fde_count);
-        if relr_fits && auth_fits && eh_fits && wide == hints.wide_eh_frame_hdr {
+        let plt_unwind = if let (Some(plan), Some(section)) =
+            (&layout.synthetic.eh.generated, layout.synthetic.eh_sec)
+        {
+            plan.hints(
+                layout.sections.outsecs[section].addr + layout.synthetic.eh.base,
+                layout.sections.outsecs[plan.section].addr,
+            )
+        } else {
+            hints.plt_unwind
+        };
+        if relr_fits
+            && auth_fits
+            && eh_fits
+            && wide == hints.wide_eh_frame_hdr
+            && plt_unwind == hints.plt_unwind
+        {
             // Only the settled image's ASSERTs count.
             if let Some(message) = &layout.script.assertion_failure {
                 return Err(bald_error::message_bytes(
@@ -119,6 +136,7 @@ pub fn settle<'link>(
             }
             return Ok(layout);
         }
+        hints.plt_unwind = plt_unwind;
         hints.wide_eh_frame_hdr = wide;
         hints.eh_count = count;
         layout = relayout(resolution, hints)?;

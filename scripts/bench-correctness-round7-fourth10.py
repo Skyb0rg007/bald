@@ -166,13 +166,13 @@ def main(extra_cases=None):
                     run(['valgrind', '--tool=callgrind', '--collect-jumps=no',
                          '--callgrind-out-file=' + str(counter), binary,
                          *(options[:2] if options[:1] == ['-flavor'] else []),
-                         '--no-fork', '--threads=1', *(['--incremental'] if warm else []),
+                         * ([] if case.startswith('wasm-') else ['--no-fork']), '--threads=1', *(['--incremental'] if warm else []),
                          *(['/out:' + str(output)] if case.startswith('pe-') else ['-o', output]),
                          *(options[2:] if options[:1] == ['-flavor'] else options)])
                     count = int(re.search(r'^summary: (\d+)', counter.read_text(), re.M)[1])
                     counts[index].append(count)
                     image = output.read_bytes()
-                    if case == 'pe-debug':
+                    if case.startswith('pe-debug'):
                         at = image.index(b'RSDS') + 4
                         guid = uuid.UUID(bytes_le=image[at:at + 16])
                         summary = run(['llvm-pdbutil', 'dump', '-summary', root / 'out.pdb']).stdout.decode()
@@ -186,7 +186,7 @@ def main(extra_cases=None):
                                      'change_percent': 100 * (after / before - 1)}
             print(case, f'{100 * (after / before - 1):+.3f}%', flush=True)
             report['cases'][case]['passed'] = after <= before * 1.01
-            if case == 'pe-debug':
+            if case.startswith('pe-debug'):
                 report['cases'][case]['normalization'] = 'CodeView policy GUID only; independently checked against the generated PDB'
             report['cases'][case]['cache'] = 'on, isolated per binary' if warm else 'off'
             args.output.parent.mkdir(parents=True, exist_ok=True)

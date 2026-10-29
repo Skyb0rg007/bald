@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-eh-dynamic = { path = "../bald-eh-dynamic" }
+bald-gc-edges = { path = "../bald-gc-edges" }
 bald-layout-script-merge = { path = "../bald-layout-script-merge" }
 bald-plt-unwind = { path = "../bald-plt-unwind" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }

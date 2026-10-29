@@ -401,6 +401,20 @@ pub fn resolve_finish<'link>(
     if symbols.ld_lld {
         bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
     }
+    let real_roots = symbols
+        .ld_lld
+        .then(|| {
+            bald_resolve_wrappers::roots::real(
+                &shards,
+                name_hash_keys,
+                &mut globals,
+                files,
+                undefined_names,
+                wrap,
+            )
+        })
+        .flatten();
+    let undefined_names = real_roots.as_deref().unwrap_or(undefined_names);
     // Explicit definitions and versioned input names need version folding.
     let may_version = !defsyms.is_empty()
         || !just_symbols.0.is_empty()

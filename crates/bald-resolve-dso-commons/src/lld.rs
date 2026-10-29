@@ -41,7 +41,7 @@ pub fn grow(
             for (index, dso) in dsos.iter().enumerate() {
                 if let Some(symbol) = dso.defs.get(global.name) {
                     events.push((
-                        bald_resolve_dso_exports::position(
+                        super::replay::position(
                             dso_positions.get(index).copied().unwrap_or(index),
                             arrivals,
                         ),
@@ -62,7 +62,7 @@ pub fn grow(
         return;
     }
     for (file_index, file) in files.iter().enumerate() {
-        let at = bald_resolve_dso_exports::position(
+        let at = super::replay::position(
             file_positions
                 .get(file_index)
                 .copied()

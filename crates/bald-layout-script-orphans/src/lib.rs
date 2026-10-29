@@ -380,6 +380,12 @@ fn find_by_flags(
             .map(|(entry, _)| entry)
             .last()
     };
+    if !typed && flags & READONLY != 0 && matches!(sh_type, SHT_REL | SHT_RELA) {
+        // Relocation orphans follow all read-only contents, including code.
+        // Preferring an earlier non-code match inserts empty relocations too
+        // early and changes the inherited AT history of later code outputs.
+        return last(CONTENTS | ALLOC | LOAD | READONLY | TLS);
+    }
     if let Some(found) = last(CONTENTS | ALLOC | LOAD | READONLY | CODE | TLS) {
         return Some(found);
     }
@@ -492,4 +498,34 @@ pub fn empty_overwrite_positions(
     }
     if !sc.commands().iter().enumerate().any(|(ci, command)| matches!(command, Command::Output(output) if output.overwrite_orphan && by_command[ci].is_none())) { return Vec::new(); }
     overwrite::empty_positions(sc, outsecs, fed, &by_command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ALLOC, CODE, CONTENTS, Entry, LOAD, READONLY, Statement, find_by_flags};
+    #[test]
+    fn relocation_orphan_follows_later_code_after_an_earlier_readonly_output() {
+        let list = [Entry::Command(0), Entry::Command(1)];
+        let flags = ALLOC | LOAD | CONTENTS | READONLY;
+        let statement = |entry| {
+            Some(Statement {
+                flags: flags | if entry == Entry::Command(1) { CODE } else { 0 },
+                sh_type: Some(bald_elf_types::SHT_PROGBITS),
+                inputs: true,
+            })
+        };
+        assert!(
+            find_by_flags(&list, &statement, flags, bald_elf_types::SHT_RELA, false)
+                == Some(Entry::Command(1))
+        );
+        assert!(
+            find_by_flags(
+                &list,
+                &statement,
+                flags,
+                bald_elf_types::SHT_PROGBITS,
+                false
+            ) == Some(Entry::Command(0))
+        );
+    }
 }

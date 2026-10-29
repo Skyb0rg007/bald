@@ -2,10 +2,60 @@
 use crate::{ExtractionInput, ExtractionView};
 use bald_input_types::LazySym;
 
-pub fn original_binding<'link, T: ExtractionInput<'link>>(
+/// Option roots are literal except real aliases; wrapper binding is captured
+/// from the original before forcing the real-name alias itself.
+pub fn roots<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    undefined: &[bald_script_name::Name],
+    wrap: &[String],
+    lazy: impl Fn(&[u8]) -> bool,
+) -> Vec<bald_script_name::Name> {
+    let mut roots = Vec::new();
+    for root in undefined {
+        if let Some(original) = root.strip_prefix(b"__real_")
+            && wrap.iter().any(|name| name.as_bytes() == original)
+        {
+            if real_root(files, original) {
+                roots.push(original.into());
+            }
+        } else {
+            roots.push(root.clone());
+        }
+    }
+    for name in wrap {
+        if forces_wrapper(
+            files,
+            name.as_bytes(),
+            lazy(name.as_bytes()),
+            undefined
+                .iter()
+                .any(|root| root.as_bytes() == name.as_bytes()),
+        ) {
+            roots.push(format!("__wrap_{name}").into());
+        }
+    }
+    roots
+}
+
+pub fn forces_wrapper<'link, T: ExtractionInput<'link>>(
     files: &[T],
     name: &[u8],
-) -> Option<bool> {
+    lazy: bool,
+    forced: bool,
+) -> bool {
+    let (definition, strong, weak) = binding(files, name);
+    definition.unwrap_or(strong || forced || lazy && !weak)
+}
+
+/// A forced real-name alias does not strengthen an unextracted weak Lazy.
+pub fn real_root<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> bool {
+    let (definition, strong, weak) = binding(files, name);
+    definition.is_some() || strong || !weak
+}
+fn binding<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    name: &[u8],
+) -> (Option<bool>, bool, bool) {
     let (mut definition, mut strong_reference, mut weak_reference, mut dso) =
         (None, false, false, None);
     for file in files {
@@ -65,25 +115,5 @@ pub fn original_binding<'link, T: ExtractionInput<'link>>(
             ExtractionView::Summary { lazy: true, .. } => {}
         }
     }
-    definition
-        .or(dso)
-        .or_else(|| (strong_reference || weak_reference).then_some(strong_reference))
-}
-
-/// LLD preserves literal forced names, with the __real_ escape still applied.
-pub fn real_roots(
-    roots: &[bald_script_name::Name],
-    wrap: &[String],
-) -> Option<Vec<bald_script_name::Name>> {
-    let target = |root: &bald_script_name::Name| {
-        root.strip_prefix(b"__real_")
-            .filter(|name| wrap.iter().any(|wrapped| wrapped.as_bytes() == *name))
-            .map(|name| name.to_vec())
-    };
-    roots.iter().any(|root| target(root).is_some()).then(|| {
-        roots
-            .iter()
-            .map(|root| target(root).map_or_else(|| root.clone(), Into::into))
-            .collect()
-    })
+    (definition.or(dso), strong_reference, weak_reference)
 }

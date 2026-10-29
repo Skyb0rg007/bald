@@ -1,5 +1,5 @@
 //! Local symbols in a losing COMDAT address the selected contribution.
-use crate::{DiscardedLocal, RelocTargetContext};
+use crate::RelocTargetContext;
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_types::Symbol;
@@ -11,7 +11,6 @@ pub(super) fn resolve(
     object: &CoffObject<'_>,
     symbol: &Symbol,
     context: &RelocTargetContext<'_, '_>,
-    policy: DiscardedLocal,
 ) -> Result<Option<RelocTarget>> {
     let si = symbol.section_number as usize - 1;
     let Some(placement) = context.placements.get(si) else {
@@ -21,14 +20,6 @@ pub(super) fn resolve(
         return Ok(None);
     }
     let roles = comdat_info(object)?;
-    if policy == DiscardedLocal::Zero && roles.get(si).is_some_and(Option::is_some) {
-        return Ok(Some(RelocTarget {
-            unresolved: false,
-            absolute: true,
-            rva: 0,
-            out: None,
-        }));
-    }
     let Some(Some(Comdat::Leader { key, .. })) = roles.get(si) else {
         return Ok(None);
     };

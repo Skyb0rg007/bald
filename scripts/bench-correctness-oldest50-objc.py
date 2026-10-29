@@ -29,14 +29,16 @@ def main():
     parser.add_argument('--samples',type=int,default=15)
     parser.add_argument('--warmups',type=int,default=3)
     parser.add_argument('--cpu',type=int,default=86)
+    parser.add_argument('--baseline-has-objc',action='store_true',help='compare -ObjC in both arms when the baseline already supports it')
     args=parser.parse_args();os.sched_setaffinity(0,{args.cpu})
     root=args.work.resolve();root.mkdir(parents=True,exist_ok=True);corpus=root/'corpus';corpus.mkdir(exist_ok=True)
     args.report=args.report.resolve();args.report.parent.mkdir(parents=True,exist_ok=True)
     env=dict(controlled_environment(),BALD_CACHE='off',DEBUGINFOD_URLS='')
     report=dict(status='running',started_utc=datetime.now(timezone.utc).isoformat(),harness_sha256=digest(Path(__file__)),
                 cpu=args.cpu,pairs=args.pairs,samples=args.samples,warmups=args.warmups,metric='instructions:u',
-                policies={'baseline':'-all_load','candidate':'-ObjC','reference':'-ObjC'},artifacts={},inputs={},cells=[],commands=[],schedule=[],
-                limits=['Distinct documented policies have exactly equivalent member selection for this fixed ObjC-only corpus.',
+                comparison_mode='matched-existing-objc' if args.baseline_has_objc else 'legacy-equivalent-policies',
+                policies={'baseline':'-ObjC' if args.baseline_has_objc else '-all_load','candidate':'-ObjC','reference':'-ObjC'},artifacts={},inputs={},cells=[],commands=[],schedule=[],
+                limits=['Identical -ObjC policies compare existing baseline support.' if args.baseline_has_objc else 'Distinct documented policies have exactly equivalent member selection for this fixed ObjC-only corpus.',
                         'Complete final bytes must match. Signing stays enabled; install_name /out pins both old and new signature identifiers to out.',
                         'Linux cannot load Mach-O or run its ObjC runtime. Extracted constant method machine code executes in bare ELF wrappers, natively on x86_64 and under QEMU on AArch64.',
                         'Pinned LLVM23 independently validates the class/category sections and those executable method results.',
@@ -112,7 +114,7 @@ def main():
                         rows[arm].append(dict(sample=sample,instructions=int(values[0]),output_sha256=digest(output),perf_stat=text,stderr=linked.stderr.decode(errors='replace')))
                 assert len({r['output_sha256'] for values in rows.values() for r in values})==1,'full final image bytes differ'
                 output_facts={arm:facts(Path(command[-1]),arch,methods,case+'-'+arm) for arm,command in commands.items()};medians={arm:statistics.median(r['instructions'] for r in values) for arm,values in rows.items()};ratio=medians['candidate']/medians['baseline']
-                report['cells'].append(dict(case=case,route='cold-enabled-equivalent-policy',commands=commands,samples=rows,median_instructions=medians,candidate_over_baseline=dict(instructions=ratio),output_facts=output_facts,reference_facts=oracle_facts,reference_sha256=digest(oracle/'out')));print(case,f'{ratio:.8f}',flush=True);save()
+                report['cells'].append(dict(case=case,route='cold-enabled-matched-policy' if args.baseline_has_objc else 'cold-enabled-equivalent-policy',commands=commands,samples=rows,median_instructions=medians,candidate_over_baseline=dict(instructions=ratio),output_facts=output_facts,reference_facts=oracle_facts,reference_sha256=digest(oracle/'out')));print(case,f'{ratio:.8f}',flush=True);save()
         report['input_sha256_after']={name:digest(corpus/name) for name in report['inputs']};assert report['input_sha256_after']==report['inputs']
         report['binary_sha256_after']={arm:digest(Path(info['path'])) for arm,info in report['artifacts'].items()};assert all(report['binary_sha256_after'][arm]==info['sha256'] for arm,info in report['artifacts'].items())
         report['median_instruction_limit']=1.01;report['failed_instruction_cells']=[dict(case=c['case'],ratio=c['candidate_over_baseline']['instructions']) for c in report['cells'] if c['candidate_over_baseline']['instructions']>1.01];report['all_instruction_cells_pass']=not report['failed_instruction_cells'];report['status']='passed' if report['all_instruction_cells_pass'] else 'failed';report['completed_utc']=datetime.now(timezone.utc).isoformat();save()

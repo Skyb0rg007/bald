@@ -94,6 +94,33 @@ fn current_region_uses_initialized_fields_and_frontend_visibility() {
 }
 
 #[test]
+fn cli_defined_does_not_force_a_value_or_change_forward_script_visibility() {
+    for cli in [false, true] {
+        let mut sections = sections(
+            true,
+            0,
+            Expr::Cond(
+                Box::new(Expr::Defined("foo".into())),
+                Box::new(Expr::Num(0x400000)),
+                Box::new(Expr::Num(0x800000)),
+            ),
+            vec![assignment(false)],
+        );
+        if cli {
+            sections.cli_defined.insert(b"foo");
+        }
+        let result = bald_script_memory::evaluate_defined(
+            &sections,
+            4096,
+            &|_| panic!("DEFINED must not evaluate a location-dependent symbol"),
+            &|_| false,
+        )
+        .unwrap();
+        assert_eq!(result, vec![(if cli { 0x400000 } else { 0x800000 }, 4096)]);
+    }
+}
+
+#[test]
 fn lld_cli_definitions_are_declared_before_memory_without_forcing_values() {
     for lld in [false, true] {
         for at in [0, 1] {
@@ -103,16 +130,14 @@ fn lld_cli_definitions_are_declared_before_memory_without_forcing_values() {
                 Expr::Defined("foo".into()),
                 vec![assignment(false)],
             );
-            script.command_line_definitions.record([b"foo".to_vec()]);
+            script.cli_defined.insert(b"foo");
             let expected = 1;
             assert_eq!(
                 bald_script_memory::evaluate(&script, 4096, &|_| None).unwrap(),
                 vec![(expected, 4096)]
             );
             let mut no_assignment = sections(lld, 0, Expr::Defined("foo".into()), vec![]);
-            no_assignment
-                .command_line_definitions
-                .record([b"foo".to_vec()]);
+            no_assignment.cli_defined.insert(b"foo");
             assert_eq!(
                 bald_script_memory::evaluate(&no_assignment, 4096, &|_| None).unwrap(),
                 vec![(u64::from(lld), 4096)]

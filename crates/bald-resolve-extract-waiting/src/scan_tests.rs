@@ -85,3 +85,42 @@ fn backward_priorities_keep_current_and_future_entries() {
     }
     assert_eq!(actual.pop(), None);
 }
+
+#[test]
+fn singleton_promotion_and_backward_priority_churn_match_full_heap() {
+    let mut actual = Waiting::default();
+    let mut original = Reference::default();
+    let mut position = 0;
+    let mut random = 0x9e3779b97f4a7c15u64;
+    for round in 0..20_000 {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        // Narrow and repeated priorities force singleton/heap transitions;
+        // full-width cases also exercise backward transfers to later buckets.
+        let key = match round % 11 {
+            0 => u128::MAX,
+            1 => 0,
+            _ => u128::from(random % 7),
+        };
+        for target in [random as u32, (!random) as u32] {
+            let pair = original.push(key, target, position);
+            actual.push(pair, target as usize, position);
+            position += 1;
+        }
+        assert_eq!(actual.pop(), original.pop());
+        if round % 3 != 0 {
+            assert_eq!(actual.pop(), original.pop());
+        }
+        if round % 5 == 0 {
+            while !original.heap.is_empty() {
+                assert_eq!(actual.pop(), original.pop());
+            }
+            assert!(actual.pop().is_none());
+        }
+    }
+    while !original.heap.is_empty() {
+        assert_eq!(actual.pop(), original.pop());
+    }
+    assert!(actual.pop().is_none());
+}

@@ -8,6 +8,8 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-script-name = { path = "../bald-script-name" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-resolve-types = { path = "../bald-resolve-types" }
@@ -15,5 +17,4 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 [lints]
 workspace = true
 
-[dev-dependencies]
-bald-input-types = { path = "../bald-input-types" }
+

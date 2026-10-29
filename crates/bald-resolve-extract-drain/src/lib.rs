@@ -1,38 +1,19 @@
 //! The archive-extraction worklist drain.
 //!
-//! The drain pops queued undefined references in FIFO order. A reference is
-//! queued only while its symbol has no definition, and it extracts the member
-//! `LazyTable::pick` chose for it (the provider GNU ld's scan reaches first
-//! from the reference) unless that member is already live, even when
-//! a member extracted after the reference was queued defines the symbol
-//! since. GNU ld and lld behave this way: an earlier archive's strong
-//! definition beats a weak one, or collides with a strong one, that another
-//! reference pulled in from a later archive. An input read after the
-//! provider's archive is the exception: GNU ld has passed the archive and
-//! scanned it to completion before reading the input, so its reference
-//! extracts nothing once the symbol is defined. Such late references are
-//! held back until everything queued before them has settled, member chains
-//! included, and each one's own extractions settle before the next is
-//! decided. The result is defined by that serial order.
-//! References to a name more than one archive provides can pick different
-//! providers; the first one to extract its pick takes the name, and every
-//! other such name the member defines, and the rest extract nothing: GNU
-//! ld's serial scan extracts one provider, after which the names it
-//! defines are defined. Which reference comes first is GNU ld's scan order,
-//! not the queue's: where a reference meets another provider than the one
-//! chosen and the scan may have met it first, `Chosen` records the contest,
-//! and the caller drains again `in_scan_order`. So it does where GNU ld's
-//! walk of an archive's map may take another of the members providing a
-//! name than the drain, and for a reference an input makes back into its
-//! group, which GNU ld takes up on the group's next pass.
-//! Large queues are drained speculatively instead: whether a reference
-//! extracts depends only on which members are live, so a segment's
-//! first reference to each member that is not live claims it, exactly as
-//! serially. The claimed members' references are found against the state
-//! at the segment start, and those that a member claimed no later in the
-//! segment defines are dropped, as the serial drain never queues them. The
-//! live set, `--why-extract` records and extraction order are those of the
-//! serial drain.
+//! Queued undefined references extract the member chosen by GNU's scan order
+//! unless it is already live. A member can still be extracted after another
+//! reference defines its symbol: earlier archive strong definitions beat weak
+//! definitions, or collide with strong ones pulled from later archives.
+//! References read after a provider's archive wait for prior member chains to
+//! settle; they extract nothing once the symbol is defined.
+//!
+//! Multiple providers compete in GNU scan order. `Chosen` records contests
+//! that require another drain `in_scan_order`, including archive-map order and
+//! backward references handled on the next group pass.
+//!
+//! Large queues drain speculatively: the first reference to a candidate not
+//! yet live claims it; references defined by earlier claims are dropped.
+//! This preserves the serial live set, extraction order and `--why-extract`.
 
 use anyhow::Result;
 use bald_resolve_extract_waiting::scan::Waiting;
@@ -345,10 +326,13 @@ where
     let order = lazy.order();
     let mut pending = Waiting::default();
     for (position, entry) in queue.iter().enumerate().skip(*head) {
-        let from = match (causes.get(position), &chosen.visits) {
-            (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
-            _ => Visit::default(),
-        };
+        let from = causes
+            .get(position)
+            .and_then(|cause| chosen.map_walk.script_source(lazy, cause.0))
+            .unwrap_or_else(|| match (causes.get(position), &chosen.visits) {
+                (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
+                _ => Visit::default(),
+            });
         let target = entry.target();
         pending.push((order.next_visit(target, from), 0), target, position);
     }
@@ -361,7 +345,8 @@ where
         DefinitionSet::new(lazy.name_key_bound(), lazy.is_partitioned()),
     );
     while let Some((visit, sweep, position)) = pending.pop() {
-        if !chosen.group_passes.allows(visit) {
+        let script_growth = chosen.map_walk.script_visit(lazy, visit);
+        if !chosen.group_passes.allows(visit) && !script_growth {
             continue;
         }
         if live[queue[position].target()] {
@@ -373,6 +358,13 @@ where
             (visit, sweep, queue[position].target()),
             read_definitions,
         );
+        if !chosen.map_walk.script_allows(
+            lazy,
+            &queue[position],
+            causes.get(position).map(|cause| cause.0),
+        ) {
+            continue;
+        }
         if defined.0 != visit {
             defined.0 = visit;
             defined.1.clear();

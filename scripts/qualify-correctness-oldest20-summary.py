@@ -2,6 +2,7 @@
 """Independently recompute every oldest20 gate from retained paired counts."""
 import argparse
 from collections import Counter, defaultdict
+from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--require-unmultiplexed', action='store_true')
     args = parser.parse_args()
     assert not args.output.exists(), 'preserve earlier qualification attempts'
     plan = json.loads(args.plan.read_text())
@@ -68,7 +70,14 @@ def main():
             assert arm is not None, name
             count = int(re.search(rb'^(\d+)[;,][^\n]*instructions:u', payload, re.M)[1])
             assert count > 0, name
+            if args.require_unmultiplexed:
+                line = next(line for line in payload.decode().splitlines()
+                            if 'instructions:u' in line and not line.startswith('#'))
+                fields = re.split('[;,]', line)
+                assert fields[2].strip() == 'instructions:u', name
+                assert Decimal(fields[4].strip().rstrip('%')) == 100, (name, fields)
             observed[arm][count] += 1
+            assert name not in raw_hashes, ('duplicate raw counter name', name)
             raw_hashes[name] = hashlib.sha256(payload).hexdigest()
         if 'raw_archive' in entry:
             archive_path = Path(entry['raw_archive'])
@@ -88,6 +97,7 @@ def main():
     assert len(cells) == plan['expected_cells'] and len(cells) > 0, len(cells)
     result = {'source_commit': plan['source_commit'], 'pairs_per_cell': 15,
               'counter': 'instructions:u', 'strict_limit_percent': 1,
+              'unmultiplexed_required': args.require_unmultiplexed,
               'plan_sha256': digest(args.plan), 'reports': reports,
               'cells': len(cells), 'passing_cells': sum(row['pass'] for row in cells),
               'maximum_change_percent': max(row['percent_change'] for row in cells),

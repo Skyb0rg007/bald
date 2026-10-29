@@ -209,7 +209,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             name: bytes,
             addr: ordinal.raw() as u64,
             weak,
-            thread_local: reexport_tlv.contains(context.link.names[target].as_slice()),
+            thread_local: reexport_tlv.contains(&context.link.names[target]),
             absolute: false,
             reexport: Some(if name == target {
                 b""

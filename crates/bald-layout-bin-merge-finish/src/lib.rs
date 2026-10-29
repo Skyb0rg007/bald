@@ -1,4 +1,5 @@
 //! Final SHF_MERGE liveness filtering, rebasing, and write planning.
+use bald_gc_edges::merge::MergeRoot;
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;
@@ -17,8 +18,8 @@ use bald_layout_bin_merge_dedup::{
     MergeNameId, PreDedup, PreDedupN, expand_ordered, expand_results, first_result,
 };
 use bald_layout_merge_types::{
-    FragMap, LazyFrags, MergeFrag, MergeMapId, MergeRoot, MergeWrite, MergeWritePlan,
-    MergeWritePlanBuilder, OutputSectionId,
+    FragMap, LazyFrags, MergeFrag, MergeMapId, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
+    OutputSectionId,
 };
 use bald_layout_placement::{DROPPED, Placement};
 use bald_layout_script_types::OutSecs;
@@ -240,7 +241,30 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             .par_iter()
             .map(|root| {
                 let source_obj = files[root.file.index()];
-                let source = root.source_section.index();
+                if root.needs_global_scan() {
+                    return Ok(());
+                }
+                let source = root.source().index();
+                if let Some(global) = root.global_symbol() {
+                    if dropped(root.file.index(), source) {
+                        return Ok(());
+                    }
+                    let Some(global) = resolution.globals.get(global.index()) else {
+                        return Ok(());
+                    };
+                    let Definition::Section(origin) = global.def else {
+                        return Ok(());
+                    };
+                    let owner = files[origin.file.index()];
+                    let Some(section) = owner.sym_real_section(origin.sym.index()) else {
+                        return Ok(());
+                    };
+                    return mark_root(
+                        source_obj,
+                        InputSectionId::new(origin.file, section),
+                        owner.symbols[origin.sym.index()].st_value as i128,
+                    );
+                }
                 // Section GC records merge roots from allocated sources only.
                 debug_assert!(
                     source >= source_obj.sections.len()
@@ -331,13 +355,22 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
         Ok(())
     };
-    // The precomputed roots cover locals. Only files with a named merge symbol
-    // can need the extra global-reference scan, so ordinary string pools skip it.
-    if (merge_roots.is_none() || files.iter().any(|file| file.has_merge_symbol))
+    // Compact roots cover named globals too. Only global STT_SECTION or
+    // malformed unwind tables require the per-file raw-addend fallback.
+    let global_fallback: FxHashSet<_> = merge_roots
+        .into_iter()
+        .flatten()
+        .filter(|root| root.needs_global_scan())
+        .map(|root| root.file.index())
+        .collect();
+    if (merge_roots.is_none() || !global_fallback.is_empty())
         && let Some(error) = files
             .par_iter()
             .enumerate()
             .map(|(fi, obj)| {
+                if merge_roots.is_some() && !global_fallback.contains(&fi) {
+                    return Ok(());
+                }
                 for source in 0..obj.sections.len() {
                     if dropped(fi, source) || obj.sections[source].sh_flags & SHF_ALLOC == 0 {
                         continue;

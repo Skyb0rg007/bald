@@ -201,7 +201,10 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             argv.prepend(Box::leak(expanded.into_boxed_str()));
             continue;
         }
+        let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
+        let arg = long.as_deref().unwrap_or(arg);
         if !lld
+            && !state.common.cross_driver_options
             && !state.macho.ld64_syntax
             && let Some(flags) = short::expand(arg)?
         {
@@ -215,8 +218,6 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             short_options.extend(flags.into_iter().rev());
             continue;
         }
-        let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
-        let arg = long.as_deref().unwrap_or(arg);
         pe_flags.gnu_option(arg);
         if pe_gnu && bald_args_pe_defaults::gnu::option(&mut state, arg, || argv.next())? {
             continue;

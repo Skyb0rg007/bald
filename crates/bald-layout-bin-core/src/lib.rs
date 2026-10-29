@@ -51,7 +51,7 @@ pub enum MergePreparation<'a, 'link> {
 #[derive(Clone, Copy)]
 pub struct MergeGc<'a, 'link> {
     pub resolution: &'a bald_resolve_types::Resolution<'link>,
-    pub merge_roots: Option<&'a [bald_layout_merge_types::MergeRoot]>,
+    pub merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
 }
 #[expect(
     clippy::too_many_arguments,

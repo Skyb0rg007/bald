@@ -4,14 +4,13 @@ use bald_error::implementation::integer_context as int_context;
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, ObjectFile};
-
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_drain::DrainState;
 use bald_resolve_extract_members::metadata::collect_lazy_metadata;
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
-use bald_resolve_extract_queue::{Cause, QueueEntry};
+use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_seeds::shadows::dso_shadows;
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
 use bald_resolve_extract_shadows::DsoShadows;
@@ -19,19 +18,15 @@ use bald_resolve_extract_types::{
     ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs,
 };
 use bald_resolve_extract_worklist::{
-    HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds,
+    CodegenSeeds, HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds,
     hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
     seed_command_line,
 };
-use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for};
+use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
 use bald_resolve_types::{name_confirm, name_hash};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[derive(Default)]
-struct CodegenSeeds<'link, 'table> {
-    queue: Vec<QueueEntry<'table>>,
-    causes: Vec<Cause<'link>>,
-}
+
 struct Pipeline<'a, 'link> {
     pre: Option<&'a PreParsed<'link>>,
     parsed_scheduled: &'a [AtomicBool],
@@ -63,42 +58,18 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         expressions: expanded.as_ref().or(roots.expressions),
         ..roots
     };
-    let active_definitions = bald_resolve_extract_expressions::definitions::prepare(
-        files,
-        roots.definitions,
-        (roots.undefined, roots.forced),
-        roots.expressions,
-        (roots.ld_lld, roots.wrap.is_empty() && roots.lto.count == 0),
-        |prefix, definitions| {
-            select_live_inputs(
-                storage,
-                prefix,
-                Roots {
-                    definitions,
-                    skip_backward: true,
-                    ..roots
-                },
-                pre,
-                None,
-                None,
-            )
-            .map(|selection| selection.live)
-        },
-    )?;
-    let roots = Roots {
-        definitions: active_definitions.as_deref().unwrap_or(roots.definitions),
-        ..roots
-    };
     u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
 
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
-    if live.iter().all(|is_live| *is_live) {
+    if live.iter().all(|is_live| *is_live) && roots.expressions.is_none_or(|p| p.externs.is_empty())
+    {
         return Ok(Selection {
             live,
             order: Vec::new(),
             load_order: None,
             load_at: Vec::new(),
+            script_undefined: None,
         });
     }
     let Roots {
@@ -114,14 +85,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward_from_dsos,
         excluded_libraries,
     } = roots;
-    let real_undefined = ld_lld
-        .then(|| bald_resolve_extract_types::wrap::real_roots(undefined, wrap))
-        .flatten();
-    let undefined = real_undefined.as_deref().unwrap_or(undefined);
-    let real_forced = ld_lld
-        .then(|| bald_resolve_extract_types::wrap::real_roots(forced, wrap))
-        .flatten();
-    let forced = real_forced.as_deref().unwrap_or(forced);
     let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     if ld_lld {
         for name in wrap {
@@ -142,7 +105,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         if wrap_queries.is_empty() {
             wrap_queries.extend_from_slice(undefined);
         }
-        wrap_queries.extend(plan.reads.iter().map(|read| read.name.clone()));
+        wrap_queries.extend(
+            plan.reads
+                .iter()
+                .chain(&plan.externs)
+                .map(|read| read.name.clone()),
+        );
     }
     let query_undefined = if wrap_queries.is_empty() {
         undefined
@@ -151,47 +119,35 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let filter_queries = ld_lld || (definitions.is_empty() && forced.is_empty() && lto.count == 0);
-    let mut lazy = build_lazy_table_query_for(
+    let mut lazy = build_lazy_table_query_for_driver(
         name_hash_keys,
         files,
         &lazy_metadata,
-        (
-            ld_lld,
-            filter_queries.then_some({
-                || {
-                    bald_resolve_queries::NameQueries::collect_if_worthwhile(
-                        name_hash_keys,
-                        files,
-                        query_undefined,
-                        &rename,
-                        lazy_metadata.iter().map(|(_, count)| count).sum(),
-                    )
-                }
-            }),
-        ),
-    );
-    let mut wrapped_roots = Vec::new();
-    if ld_lld && !wrap.is_empty() {
-        wrapped_roots.extend_from_slice(undefined);
-        for name in wrap {
-            let lazy_original = lazy
-                .entry(
-                    name_hash(name.as_bytes()),
-                    name_confirm(name_hash_keys, name.as_bytes()),
-                    name.len(),
+        filter_queries.then_some({
+            || {
+                bald_resolve_queries::NameQueries::collect_if_worthwhile(
+                    name_hash_keys,
+                    files,
+                    query_undefined,
+                    &rename,
+                    lazy_metadata.iter().map(|(_, count)| count).sum(),
                 )
-                .is_some();
-            if forced
-                .iter()
-                .chain(undefined)
-                .any(|root| root.as_bytes() == name.as_bytes())
-                || bald_resolve_extract_types::wrap::original_binding(files, name.as_bytes())
-                    .unwrap_or(lazy_original)
-            {
-                wrapped_roots.push(format!("__wrap_{name}").into());
             }
-        }
-    }
+        }),
+        ld_lld,
+    );
+    let wrapped_roots = if ld_lld && !wrap.is_empty() {
+        bald_resolve_extract_types::wrap::roots(files, undefined, wrap, |name| {
+            lazy.entry(
+                name_hash(name),
+                name_confirm(name_hash_keys, name),
+                name.len(),
+            )
+            .is_some()
+        })
+    } else {
+        Vec::new()
+    };
     let undefined = if wrapped_roots.is_empty() {
         undefined
     } else {
@@ -221,15 +177,19 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         why.is_some(),
         (scan.as_ref(), &common_names),
     );
-    if let Some(plan) = expressions {
+    let reads = bald_resolve_script_opening::Reads::new(
+        files,
+        expressions.map_or(&[], |p| p.reads.as_slice()),
+        ld_lld,
+    );
+    if expressions.is_some() {
         bald_resolve_extract_expressions::seed(
             storage,
             name_hash_keys,
             &lazy,
             &mut file_seeds,
-            &plan.reads,
+            &reads.ordinary,
             why.is_some(),
-            files,
         );
     }
     if lto.count != 0 {
@@ -260,11 +220,16 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         (lto.start..lto.start + lto.count, lto.references),
         &rename,
     );
+    let mut conditional_providers = false;
     if !ld_lld {
-        for (name, position, _) in definitions {
+        for (name, position, provide) in definitions {
             let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_slice()) else {
                 continue;
             };
+            conditional_providers |= *provide || *position != 0;
+            if *provide {
+                continue;
+            }
             if *position <= target.as_match(&lazy).member.index() {
                 if let Some(seed) = file_seeds.get_mut(*position) {
                     seed.definitions
@@ -347,6 +312,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         excluded_libraries,
         rename: &rename,
         file_seeds: &file_seeds,
+        script: bald_resolve_script_opening::Commands {
+            definitions,
+            externs: expressions.map_or(&[], |p| p.externs.as_slice()),
+            reads: &reads.tracked,
+            positions: expressions.map_or(&[], |p| p.openings.as_slice()),
+        },
         codegen: &codegen,
         shadows: &shadows,
         resolved: &resolved,
@@ -376,6 +347,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     let direct_gnu = !ld_lld
         && (load_order
+            || !reads.tracked.is_empty()
+            || !expressions.is_none_or(|p| p.externs.is_empty())
+            || conditional_providers
             || !forced.is_empty()
             || lazy.is_partitioned()
                 && EXTRACTION.ordered_gnu(
@@ -489,6 +463,7 @@ struct Link<'a, 'link, 'table, T, R> {
     excluded_libraries: &'a [String],
     rename: &'a R,
     file_seeds: &'a [FileSeed<'link, 'table>],
+    script: bald_resolve_script_opening::Commands<'a>,
     codegen: &'a CodegenSeeds<'link, 'table>,
     shadows: &'a DsoShadows,
     resolved: &'a ResolvedMembers<'a, 'link, 'table>,
@@ -520,6 +495,7 @@ where
         excluded_libraries,
         rename,
         file_seeds,
+        script,
         codegen,
         shadows,
         resolved,
@@ -549,6 +525,14 @@ where
     );
     let command_line_seeds = worklist.queue.len();
     chosen.map_walk.strong_roots(&worklist.queue);
+    chosen.map_walk.script_providers(
+        name_hash_keys,
+        files,
+        lazy,
+        rename,
+        script,
+        undefined.iter().chain(forced),
+    );
     let mut scan = (*scan).clone();
     bald_resolve_extract_worklist::seed_definitions(chosen, file_seeds, shadows);
     chosen
@@ -606,6 +590,19 @@ where
             command_line_seeds,
             want_why,
         );
+    }
+    for seed in chosen.map_walk.script_seeds(name_hash_keys, lazy) {
+        worklist.queue.push(seed.entry);
+        if want_why {
+            let name = storage.retain(seed.name.into_bytes());
+            chosen.map_walk.script_cause(seed.command, name);
+            let referrer = if seed.external {
+                WhyReferrer::CommandLine
+            } else {
+                WhyReferrer::File(FileId::from_usize_unchecked(seed.position))
+            };
+            worklist.causes.push((name, referrer));
+        }
     }
     // The references read before these commons extract their own pick.
     if !chosen.in_order() {
@@ -682,6 +679,7 @@ where
                 None
             };
             return Ok(Selection {
+                script_undefined: chosen.map_walk.finish_script(lazy),
                 live: worklist.live,
                 load_order,
                 order: worklist.order,

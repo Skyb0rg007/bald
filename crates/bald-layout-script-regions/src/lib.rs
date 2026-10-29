@@ -375,6 +375,36 @@ pub fn placement_region(
     }
 }
 
+/// Capture assignment provenance after the frontend's stripped-output policy.
+#[inline]
+pub fn bind_value(
+    dots: &mut bald_script_symbol_types::offsets::DotSections,
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[bald_layout_merge_types::OutputSection],
+    placed: &[bool],
+    name: &[u8],
+    section: bald_script_expr::eval::SymbolSection,
+    context: Option<&bald_script_env::SectionRef>,
+) -> bald_script_expr::eval::SymbolSection {
+    use bald_script_expr::eval::SymbolSection;
+    match (inputs.stripped_reference(&section, outputs), section) {
+        (Some(index), _) => bind_dot(
+            dots,
+            inputs,
+            outputs,
+            name,
+            Some(&bald_script_env::SectionRef::Output(index as u32)),
+        ),
+        (None, SymbolSection::Dot) => bind_dot(dots, inputs, outputs, name, context),
+        (None, section) => bald_script_symbol_types::offsets::capture(
+            section,
+            outputs,
+            placed,
+            inputs.relocatable && inputs.lld,
+        ),
+    }
+}
+
 /// Enter GNU's default alignment statements before an INSERT's leading commands.
 pub fn insert_entry(
     inputs: &bald_layout_script_state::PassInputs<'_>,

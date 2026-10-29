@@ -241,6 +241,10 @@ fn shift_plans(scripts: &mut [ImplicitScript], offset: usize) {
         if let Some(end) = &mut script.group_end {
             *end += offset;
         }
+        if let Some(group) = &mut script.scan_group {
+            group.start += offset;
+            group.end += offset;
+        }
         if let Some(plan) = &mut script.registration {
             for input in &mut plan.inputs {
                 input.units.start += offset;
@@ -272,6 +276,10 @@ pub fn deduplicate(
         if let Some(end) = script.group_end {
             positions.push(u32::try_from(end).expect("group end fits input count"));
         }
+        if let Some(group) = &script.scan_group {
+            positions.push(u32::try_from(group.start).expect("group start fits input count"));
+            positions.push(u32::try_from(group.end).expect("group end fits input count"));
+        }
         positions.extend(script.provide_positions.iter().map(|&(_, at)| {
             u32::try_from(script.load_position + at).expect("provider position fits input count")
         }));
@@ -283,6 +291,10 @@ pub fn deduplicate(
         script.load_position = mapped.next().unwrap() as usize;
         if let Some(end) = &mut script.group_end {
             *end = mapped.next().unwrap() as usize;
+        }
+        if let Some(group) = &mut script.scan_group {
+            group.start = mapped.next().unwrap() as usize;
+            group.end = mapped.next().unwrap() as usize;
         }
         for (_, at) in &mut script.provide_positions {
             *at = (mapped.next().unwrap() as usize) - script.load_position;

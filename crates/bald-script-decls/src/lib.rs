@@ -358,6 +358,19 @@ pub fn default_script_section(name: &[u8]) -> bool {
         )
 }
 
+/// The first MEMORY attribute filter accepting this output's properties.
+pub fn implicit_region(
+    regions: &[MemoryRegion],
+    (writable, allocatable, executable, initialized): (bool, bool, bool, bool),
+) -> Option<&[u8]> {
+    regions.iter().find_map(|region| {
+        region
+            .attributes
+            .filter(|attributes| attributes.matches(writable, allocatable, executable, initialized))
+            .map(|_| region.name.as_bytes())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{LazyWarnings, MemoryAttributes, undeclared_region};
@@ -405,37 +418,5 @@ mod tests {
         assert!(matches(parse("rx"), text) && !matches(parse("r"), bss));
         // A second `!` leaves the rest rejected, as in GNU ld.
         assert!(!matches(parse("r!w!x"), text) && matches(parse("r!w!x"), read_only_nobits));
-    }
-}
-
-/// The first MEMORY region whose attribute filter accepts an orphan output.
-pub fn implicit_region(
-    regions: &[MemoryRegion],
-    (writable, allocatable, executable, initialized): (bool, bool, bool, bool),
-) -> Option<&[u8]> {
-    regions.iter().find_map(|region| {
-        region
-            .attributes
-            .filter(|attributes| attributes.matches(writable, allocatable, executable, initialized))
-            .map(|_| region.name.as_bytes())
-    })
-}
-
-/// CLI names declared before LLD evaluates any script, without changing values.
-#[derive(Clone, Debug, Default)]
-pub struct CliDefinitions(Vec<bald_script_name::Name>);
-impl CliDefinitions {
-    pub fn record(&mut self, names: impl IntoIterator<Item = Vec<u8>>) {
-        self.0.extend(names.into_iter().map(Into::into));
-        self.0.sort_unstable();
-        self.0.dedup();
-    }
-    pub fn append(&mut self, other: Self) {
-        self.0.extend(other.0);
-        self.0.sort_unstable();
-        self.0.dedup();
-    }
-    pub fn contains(&self, name: &[u8]) -> bool {
-        self.0.binary_search_by(|n| n.as_bytes().cmp(name)).is_ok()
     }
 }

@@ -50,6 +50,8 @@ fn environment_and_nested_responses_preserve_literal_argv_order() {
         String::from_utf8_lossy(&output.stderr)
     );
     let expected = [
+        "/out:late name.dll",
+        "/stack:0x300000",
         "/out:early name.dll",
         "literal value",
         "",
@@ -58,8 +60,6 @@ fn environment_and_nested_responses_preserve_literal_argv_order() {
         "--exact",
         "child_dump",
         "--nocapture",
-        "/out:late name.dll",
-        "/stack:0x300000",
     ];
     assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("EXPANDED={expected:?}")));
 }

@@ -181,9 +181,6 @@ impl<'link> PreParsed<'link> {
             Err(e) => Err(anyhow!("{e:#}")),
         })
     }
-    fn globals(&self, idx: usize) -> Option<&'link [GsymMeta]> {
-        self.0[idx].globals.get().copied()
-    }
 }
 
 /// Parsed inputs split by kind while retaining their positions in the
@@ -243,37 +240,35 @@ pub fn materialize_pre_indexed<'link>(
     // common object-only link) skips the parallel pass and its barrier.
     // The dense table holds borrows of the arena-resident objects — nothing
     // is moved or copied out of the arena.
-    let indexed: Vec<(usize, FileRef<'link>)> =
-        if objs.iter().any(|(_, f)| matches!(f, LoadedFile::Lazy(_))) {
-            par_collect_ok(objs.into_par_iter().map(|(i, f)| {
-                let obj = match f {
-                    LoadedFile::Eager(obj) => Ok(obj),
-                    // Served from the drain's pipeline when it got there first; the
-                    // fallback keeps this correct if the pipeline is off or a slot
-                    // was never filled.
-                    LoadedFile::Lazy(member) => match pre.and_then(|p| p.take(i)) {
-                        Some(r) => r,
-                        None => match pre.and_then(|p| p.globals(i)) {
-                            Some(globals) => {
-                                parse_object_prehashed(storage, member.name, member.data, globals)
-                            }
-                            // Small archive links keep the original materialize path.
-                            None => parse_object(storage, member.name, member.data),
-                        }
+    let indexed: Vec<(usize, FileRef<'link>)> = if objs
+        .iter()
+        .any(|(_, f)| matches!(f, LoadedFile::Lazy(_)))
+    {
+        par_collect_ok(objs.into_par_iter().map(|(i, f)| {
+            let obj = match f {
+                LoadedFile::Eager(obj) => Ok(obj),
+                // Served from the drain's pipeline when it got there first; the
+                // fallback keeps this correct if the pipeline is off or a slot
+                // was never filled.
+                LoadedFile::Lazy(member) => match pre.and_then(|p| p.take(i)) {
+                    Some(r) => r,
+                    // The scan already produced parser-native metadata, even
+                    // when this small archive did not start a parse pipeline.
+                    None => parse_object_prehashed(storage, member.name, member.data, member.meta)
                         .map(|o| with_archive_origin(o, (member.archive_name_len, member.rank))),
-                    },
-                    LoadedFile::Dso(_) => unreachable!(),
-                }?;
-                Ok((i, obj))
-            }))?
-        } else {
-            objs.into_iter()
-                .map(|(i, f)| match f {
-                    LoadedFile::Eager(obj) => (i, obj),
-                    LoadedFile::Lazy(_) | LoadedFile::Dso(_) => unreachable!(),
-                })
-                .collect()
-        };
+                },
+                LoadedFile::Dso(_) => unreachable!(),
+            }?;
+            Ok((i, obj))
+        }))?
+    } else {
+        objs.into_iter()
+            .map(|(i, f)| match f {
+                LoadedFile::Eager(obj) => (i, obj),
+                LoadedFile::Lazy(_) | LoadedFile::Dso(_) => unreachable!(),
+            })
+            .collect()
+    };
     Ok(MaterializedInputs::new(indexed, dsos, dso_indices))
 }
 
@@ -332,3 +327,6 @@ pub fn materialize_selected_raw<'link>(
         }))?;
     Ok(MaterializedInputs::new(indexed, dsos, dso_indices))
 }
+
+#[cfg(test)]
+mod tests;

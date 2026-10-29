@@ -3,6 +3,7 @@ use bald_got_types::GotTable;
 use bald_input_types::{FileId, FileRef, GlobalId, SectionFold, SectionRelocationId};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre, scan_pre};
 use bald_layout_dyn_select::{ImportFlags, RefFlags};
+use bald_layout_import_flags::{bit, dense_imports};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GlobalSet, ImportKind, IpltTable};
@@ -89,6 +90,7 @@ pub fn collect(
     if largest_got.len() >= 64 {
         got.reserve(largest_got, resolution.globals.len());
     }
+    // Gather flags and first-reference order in parallel for repeated large import sets.
     let (import_flags, mut import_order) = dense_imports(&per_file_got, resolution.globals.len())
         .unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
@@ -113,6 +115,10 @@ pub fn collect(
         folds,
         files.iter().map(|object| object.sections.len()),
     );
+    let excluded = files.iter().any(|file| {
+        file.section_features
+            .has_excluded(scan_options.prepare.lld_exports)
+    });
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
         crate::eligibility::retain_local_targets(
             files[file],
@@ -121,6 +127,16 @@ pub fn collect(
             &folded,
             &mut scan.absolute_sites,
         )?;
+        if excluded && !scan.absolute_sites.is_empty() {
+            bald_reloc_recovery::excluded::retain(
+                files,
+                placements,
+                FileId::from_usize_unchecked(file),
+                resolution,
+                scan_options.prepare.lld_exports,
+                &mut scan.absolute_sites,
+            )?;
+        }
         if scan.has_auth_data {
             let mut authenticated = Vec::new();
             let obj = &files[file];
@@ -217,13 +233,12 @@ pub fn collect(
             }
         }
     }
-    // Strong undefined symbol-table entries can retain as-needed providers
-    // even when no relocation names them. Keep them separate from imports
-    // carrying concrete reference flags. Under --gc-sections only a live
-    // section's relocation makes an import: a name only collected code
-    // used leaves .dynsym, and needs no library, as in lld (GNU ld drops
-    // the symbol too, but keeps an --as-needed library). A live call a TLS
-    // relaxation dropped still counts, as in lld and GNU ld.
+
+    // Symbol-table-only strong references retain as-needed providers separately
+    // from relocation imports. Under GC only live relocations import a symbol:
+    // LLD drops both symbol and provider used solely by collected code, whereas
+    // GNU drops the symbol but keeps the provider. Live calls removed by TLS
+    // relaxation still count in both.
     let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {
             let mut seen = rustc_hash::FxHashSet::default();
@@ -287,76 +302,4 @@ pub fn collect(
 
 fn set_kind(flags: &mut RefFlags, kind: ImportKind) {
     flags.set(bit(kind));
-}
-
-fn bit(kind: ImportKind) -> u8 {
-    match kind {
-        ImportKind::Direct => RefFlags::DIRECT,
-        ImportKind::Got => RefFlags::GOT,
-        ImportKind::Tls => RefFlags::TLS,
-        ImportKind::PltCall => RefFlags::PLT_CALL,
-        ImportKind::AbsRef => RefFlags::ABS_REF,
-        ImportKind::Size => RefFlags::SIZE,
-        ImportKind::TextWord => RefFlags::TEXT_WORD,
-        ImportKind::NotextDirect => RefFlags::NOTEXT_DIRECT,
-    }
-}
-
-/// Import flags by global and the order of each import's first reference,
-/// for links with many import references; `None` for the rest.
-fn dense_imports(
-    per_file: &[bald_reloc_scan::ScanResult],
-    globals: usize,
-) -> Option<(ImportFlags, Vec<GlobalId>)> {
-    use rayon::prelude::*;
-    use std::sync::atomic::{AtomicU8, Ordering};
-    const DENSE: usize = 1 << 17;
-    let references: usize = per_file.iter().map(|scan| scan.imports.len()).sum();
-    if references < DENSE || rayon::current_num_threads() == 1 {
-        return None;
-    }
-    let kinds: Vec<AtomicU8> = (0..globals)
-        .into_par_iter()
-        .map(|_| AtomicU8::new(0))
-        .collect();
-    // Chunks of files, in order, list the globals they reference first,
-    // while setting each global's kind bits once; a serial pass over those
-    // short lists then keeps each global's first chunk.
-    let chunk = per_file
-        .len()
-        .div_ceil(rayon::current_num_threads())
-        .max(16);
-    let chunk_firsts: Vec<Vec<GlobalId>> = per_file
-        .par_chunks(chunk)
-        .map(|scans| {
-            let mut seen = vec![0u64; globals.div_ceil(64)];
-            let mut firsts = Vec::new();
-            for scan in scans {
-                for &(gidx, kind) in &scan.imports {
-                    let index = gidx.index();
-                    let bit = bit(kind);
-                    if kinds[index].load(Ordering::Relaxed) & bit == 0 {
-                        kinds[index].fetch_or(bit, Ordering::Relaxed);
-                    }
-                    let word = &mut seen[index / 64];
-                    if *word & (1 << (index % 64)) == 0 {
-                        *word |= 1 << (index % 64);
-                        firsts.push(gidx);
-                    }
-                }
-            }
-            firsts
-        })
-        .collect();
-    let mut seen = vec![0u64; globals.div_ceil(64)];
-    let mut order = Vec::new();
-    for gidx in chunk_firsts.into_iter().flatten() {
-        let word = &mut seen[gidx.index() / 64];
-        if *word & (1 << (gidx.index() % 64)) == 0 {
-            *word |= 1 << (gidx.index() % 64);
-            order.push(gidx);
-        }
-    }
-    let flags = RefFlags::from_atomic(kinds);
-    Some((ImportFlags::Dense(flags), order))
 }

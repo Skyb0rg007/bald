@@ -31,7 +31,8 @@ def main():
     audit_path = root / label / 'counter-audit.json'
     audit = json.loads(audit_path.read_text())
     assert audit['pass'] and audit['source_commit'] == source
-    assert audit['cells'] == audit['passing_cells'] == 398
+    assert audit['unmultiplexed_required'] is True
+    assert audit['cells'] == audit['passing_cells'] == 408
     artifacts = {}
     for arm, name in [('baseline', 'baseline-artifacts.json'), ('candidate', label + '-artifacts.json')]:
         path = root / name
@@ -45,27 +46,38 @@ def main():
         artifacts[arm] = {'manifest': name, 'manifest_sha256': digest(path),
                           'binaries_after_qualification': verified}
     proof_paths = {'root': f'root/{label}/summary.json', 'elf': f'elf/{label}/qualification.json',
-                   'formats': f'formats/{label}-qualification.json', 'pe': f'pe/{label}-qualification.json',
-                   'prior_scripts': f'prior-scripts/{label}/summary.json'}
+                   'formats': f'formats/{label}/summary.json', 'pe': f'pe/{label}-qualification.json',
+                   'prior_scripts': f'prior-scripts/{label}/summary.json',
+                   'incoming_named_merge': f'incoming-named-merge/{label}/summary.json',
+                   'pe_icf': f'pe-icf/{label}/summary.json'}
     proofs = {}
+    executed_harnesses = {}
     for partition, name in proof_paths.items():
         path = root / name
         data = json.loads(path.read_text())
         assert data['status'] == 'passed', name
-        if partition in ['root', 'prior_scripts']:
+        if partition in ['root', 'prior_scripts', 'formats']:
             bound_source = data['manifests']['candidate']['data']['source_commit']
-        elif partition == 'formats':
-            bound_source = data['producer_commit']
         elif partition == 'pe':
             bound_source = data['manifests']['candidate']['source_commit']
         else:
             bound_source = data['source_commit']
         assert bound_source == source, (name, bound_source, source)
         proofs[partition] = {'path': name, 'sha256': digest(path)}
+        if partition in ['root', 'formats']:
+            executed_harnesses[partition] = data['harnesses']
+        elif partition == 'elf':
+            executed_harnesses[partition] = json.loads((path.parent / 'correctness.json').read_text())['harnesses']
+        elif partition == 'pe':
+            route_audit = json.loads((path.parent / (label + '-functional-route-audit.json')).read_text())
+            expected_sha = digest(scripts / 'test-correctness-oldest10-pe.py')
+            assert all(row['harness_sha256'] == [expected_sha] for row in route_audit.values())
+            executed_harnesses[partition] = {'test-correctness-oldest10-pe.py': expected_sha}
     findings = {issue: {'status': 'passed', 'methods': [], 'frontends': ['native', 'universal']}
                 for issue in scope['ids']}
     for partition in ['root', 'elf', 'formats', 'pe']:
         path = scripts / ('test-correctness-oldest10-' + partition + '.py')
+        assert executed_harnesses[partition][path.name] == digest(path), path
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'):
                 match = re.search(r'[fF](130[1-9]|1310)(?:_|$)', node.name)
@@ -80,17 +92,25 @@ def main():
     (root / 'coverage.json').write_text(json.dumps(coverage, indent=2) + '\n')
     command = ['git', 'diff', '--exit-code', source, 'HEAD', '--', 'crates', 'Cargo.toml', 'Cargo.lock', 'fuzz', '.cargo']
     subprocess.run(command, check=True)
+    working_tree_command = ['git', 'diff', '--exit-code', source, '--', 'crates', 'Cargo.toml', 'Cargo.lock', 'fuzz', '.cargo']
+    subprocess.run(working_tree_command, check=True)
+    status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all', '--',
+                                      'crates', 'Cargo.toml', 'Cargo.lock', 'fuzz', '.cargo'], text=True)
+    assert not status, status
     result = {'status': 'passed', 'source_commit': source, 'scope': scope['ids'], 'agents': 4,
               'artifacts': artifacts, 'partition_proofs': proofs,
               'coverage': {'path': 'coverage.json', 'sha256': digest(root / 'coverage.json')},
-              'performance': {'cells': 398, 'pairs_per_cell': 15, 'positive_observations': 11940,
+              'performance': {'cells': 408, 'pairs_per_cell': 15, 'positive_observations': 12240,
                               'strict_limit_percent': 1, 'maximum_change_percent': audit['maximum_change_percent'],
                               'counter_audit': {'path': str(audit_path.relative_to(root)), 'sha256': digest(audit_path)}},
               'checks': {'path': checks.name, 'sha256': digest(checks)},
+              'new_inherited_findings': [{'id': 'F1406', 'status': 'open; outside frozen ten',
+                  'proof': 'elf/inherited-global-section-root-gap.json'}],
               'ci_dispatched_or_rerun': False,
-              'source_equivalence': {'qualified_production_source': source, 'command': command, 'exit_status': 0}}
+              'source_equivalence': {'qualified_production_source': source, 'command': command,
+                  'working_tree_command': working_tree_command, 'untracked_production_files': [], 'exit_status': 0}}
     (root / 'qualification.json').write_text(json.dumps(result, indent=2) + '\n')
-    print('Qualified all ten findings and 398 instruction gates at', source)
+    print('Qualified all ten findings and 408 instruction gates at', source)
 
 
 if __name__ == '__main__':

@@ -965,13 +965,17 @@ pub fn has_relro(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     now: bool,
-    lld: bool,
+    (lld, script): (bool, Option<&bald_script_sections::Sections>),
 ) -> bool {
+    let insert = script.filter(|script| !lld && script.insert().is_some());
     order.iter().any(|&id| {
         let section = &outsecs[id];
         section.flags & bald_elf_types::SHF_ALLOC != 0
             && section.size > 0
-            && in_relro_for(section, now, lld)
+            && insert.map_or_else(
+                || in_relro_for(section, now, lld),
+                |script| insert_relro(script, section, now, outsecs),
+            )
     })
 }
 

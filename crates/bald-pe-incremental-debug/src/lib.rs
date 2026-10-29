@@ -12,13 +12,13 @@ use bald_coff_types::{
 use bald_pdb_incremental::incremental;
 use bald_pe_comdat::Comdat;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
-use bald_pe_resolve_target::{DiscardedLocal, RelocTargetContext, resolve_target};
+use bald_pe_relocation_routing::relocation_window;
+use bald_pe_resolve_target::{RelocTargetContext, resolve_target};
 use bald_pe_write_plan::{self as plan, Def, OutSec, Placement};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocInput, apply_reloc};
 use bald_pe_write_types::OutputSectionId;
 use rustc_hash::FxHashSet;
-
 struct Reloc {
     call: bool,
     symbol: usize,
@@ -114,8 +114,7 @@ pub fn prove_header(out: &mut Vec<u8>, o: &CoffObject<'_>) {
         put(out, n);
     }
 }
-/// Appends a section header's proved fields, with `size` standing in for the
-/// raw size (a patchable slot proves its capacity instead).
+/// Appends proved header fields; `size` is raw size or patchable capacity.
 pub fn prove_section(out: &mut Vec<u8>, s: &SectionHeader, size: usize) {
     for n in [
         size,
@@ -127,10 +126,8 @@ pub fn prove_section(out: &mut Vec<u8>, s: &SectionHeader, size: usize) {
         put(out, n);
     }
 }
-/// Appends every symbol record and its aux bytes to a snapshot proof.
-/// `section_aux` receives each section definition's zero-based section index
-/// and aux record, and blanks the length and checksum fields that a patched
-/// slot or C13 range may legitimately change.
+/// Proves symbols and aux records. `section_aux` receives section indices and aux
+/// records, blanking length/checksum fields editable by a patch or C13 range.
 pub fn prove_symbols(
     out: &mut Vec<u8>,
     o: &CoffObject<'_>,
@@ -170,8 +167,7 @@ pub fn prove_symbols(
     }
     Some(())
 }
-/// The object's identity apart from editable bytes, or why it cannot patch.
-/// Returns the header-and-symbol proof and one proof per section.
+/// Returns header/symbol and section proofs, or why the object cannot patch.
 fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &'static str> {
     const RANGE: &str = "a relocation or symbol is out of range";
     if o.sections.len() != c.sections.len() {
@@ -237,12 +233,8 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
                 put(&mut out, r.virtual_address as usize);
                 if cached.editable {
                     let at = r.virtual_address as usize;
-                    let (start, end) = bald_pe_write_reloc::relocation_window(
-                        o.header.machine,
-                        r.rtype,
-                        at,
-                        bytes.len(),
-                    );
+                    let (start, end) =
+                        relocation_window(o.header.machine, r.rtype, at, bytes.len());
                     blob(&mut out, bytes.get(start..end).ok_or(RANGE)?);
                 }
             }
@@ -433,8 +425,24 @@ pub fn record(
         if editable {
             for r in o.relocs(si) {
                 let symbol = o.symbols.get(r.symbol.index())?;
-                let target =
-                    resolve_target(o, symbol, r.symbol, &targets, DiscardedLocal::Winner).ok()?;
+                // Ignored MinGW locals need GNU/LLD-specific field and loader
+                // fixups; the ordinary target-only patch format cannot encode
+                // that policy. Replan these rare edits instead of recording a
+                // COMDAT twin which the full writer deliberately does not use.
+                if opts.mingw_driver
+                    && opts.machine == IMAGE_FILE_MACHINE_I386
+                    && bald_pe_resolve_target::ignored_local(symbol, &p.placements[oi])
+                {
+                    return None;
+                }
+                let target = resolve_target(
+                    o,
+                    symbol,
+                    r.symbol,
+                    &targets,
+                    bald_pe_resolve_target::DiscardedLocal::Winner,
+                )
+                .ok()?;
                 let (offset, number) = if let Some(id) = target.out {
                     (
                         Some(target.rva.checked_sub(p.outsecs[id.index()].rva)?),

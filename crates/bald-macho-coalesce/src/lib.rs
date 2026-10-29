@@ -414,15 +414,16 @@ pub fn weak_folds(
 /// member would be left without an address.
 pub fn rehome_folds(
     folds: &mut Folds,
-    live: &bald_macho_live_state::LiveSections,
+    live: Option<&bald_macho_live_state::LiveSections>,
     weak_folds: &[(AtomId, AtomId)],
 ) {
-    let is_live = |atom: AtomId| {
-        live.get(atom).unwrap_or(true)
-            && weak_folds
-                .binary_search_by_key(&atom, |&(from, _)| from)
-                .is_err()
+    let selected = |atom: AtomId| {
+        weak_folds
+            .binary_search_by_key(&atom, |&(from, _)| from)
+            .is_err()
     };
+    let is_live =
+        |atom: AtomId| live.is_none_or(|live| live.get(atom).unwrap_or(true)) && selected(atom);
     let mut classes: rustc_hash::FxHashMap<AtomId, Vec<AtomId>> = Default::default();
     for (&atom, &representative) in folds.iter() {
         if !is_live(representative) {
@@ -431,7 +432,14 @@ pub fn rehome_folds(
     }
     for (representative, mut members) in classes {
         members.sort_unstable();
-        let Some(&stand_in) = members.iter().find(|&&atom| is_live(atom)) else {
+        // Even an entirely stripped class must not fold a selected weak
+        // definition back to its loser before weak coalescing redirects it.
+        let stand_in = members.iter().find(|&&atom| is_live(atom)).or_else(|| {
+            (!selected(representative))
+                .then(|| members.iter().find(|&&atom| selected(atom)))
+                .flatten()
+        });
+        let Some(&stand_in) = stand_in else {
             continue;
         };
         folds.remove(&stand_in);
@@ -443,3 +451,6 @@ pub fn rehome_folds(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -111,3 +111,36 @@ fn excluded_definitions_keep_frontend_and_partial_policy() {
         }
     }
 }
+
+#[test]
+fn excluded_only_definition_retains_strong_discarded_demand() {
+    let bytes =
+        object(".data\n.quad foo\n.section .excluded,\"ae\",@progbits\n.globl foo\nfoo:.quad 7\n");
+    for lld in [false, true] {
+        let storage = LinkStorage::new();
+        let files = [parse_object(&storage, "excluded.o", &bytes).unwrap() as FileRef<'_>];
+        let phase = resolve_phase1(&storage, &files, &[]).unwrap();
+        let mid = resolve_mid(
+            &storage,
+            &files,
+            &[None],
+            phase,
+            ResolvePolicy {
+                duplicate_warnings: None,
+                relocatable: false,
+                allow_multiple_def: false,
+                lld_duplicates: lld,
+                demangle: false,
+            },
+        );
+        let global = mid
+            .shard_out
+            .iter()
+            .flat_map(|shard| &shard.globals)
+            .find(|global| global.name == b"foo")
+            .unwrap();
+        assert!(global.lost_copy == bald_resolve_types::LostCopy::Strong);
+        assert!(global.strong_reference().is_some());
+        assert!(matches!(global.def, Definition::WeakUndef));
+    }
+}

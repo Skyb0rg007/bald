@@ -1,0 +1,127 @@
+use super::*;
+use bald_input_name::{NameHashContext, name_bytes_hash, name_confirm};
+use bald_input_types::{GsymMeta, LoadedFile, MemberUnit};
+use bald_resolve_lazy_table::build_lazy_table;
+
+fn tracker(key: Key, at: Visit, external: bool) -> State {
+    let mut facts = FactTable::default();
+    facts.ensure(key);
+    State {
+        providers: vec![Provider {
+            key,
+            at,
+            position: 1,
+            scan_position: 1,
+            external: external.then(|| "x".into()),
+            expression: false,
+            provide: !external,
+            group: false,
+            order: 0,
+            cause: None,
+        }],
+        facts,
+        active: FxHashMap::default(),
+        names: FxHashMap::default(),
+        suppressed: FxHashSet::default(),
+        changed: FxHashSet::default(),
+        sources: FxHashMap::default(),
+        undefined: Vec::new(),
+        next: 0,
+    }
+}
+
+#[test]
+fn deferred_opening_keeps_actual_reads_and_late_extern_cause_suppression() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let symbols = [LazySym::StrongDef(b"x")];
+    let metadata = [GsymMeta {
+        h: name_bytes_hash(b"x"),
+        c: name_confirm(keys, b"x"),
+        len: 1,
+        flags: 0,
+    }];
+    let member = MemberUnit {
+        has_deplibs: false,
+        grouped: Default::default(),
+        name: "lib.a(x)",
+        archive_name_len: 5,
+        rank: 2,
+        read_until: Default::default(),
+        data: &[],
+        syms: &symbols,
+        meta: &metadata,
+    };
+    let files = [LoadedFile::Lazy(&member)];
+    let lazy = build_lazy_table(keys, &files, &[(metadata.as_slice(), 1)]);
+    let entry = lazy.entry_by_name(keys, b"x").unwrap();
+    let key = Key::Table(entry.key());
+    let at = lazy.order().boundary(files.len(), None);
+    let before = lazy.order().read(0);
+    for promoted in [false, true] {
+        let missing = Key::Missing(entry.key());
+        let mut state = tracker(missing, at, false);
+        state.names.insert(b"x".to_vec(), missing);
+        if promoted {
+            state.facts.ensure(key);
+        }
+        state.extracted(before, &[LazySym::StrongUndef(b"x")], &[Some(entry)]);
+        assert!(
+            state
+                .facts
+                .get(&missing)
+                .unwrap()
+                .member_reference
+                .is_none()
+        );
+        state.extracted(before, &[LazySym::WeakUndef(b"x")], &[None]);
+        state.extracted(before, &[LazySym::StrongUndef(b"x")], &[None]);
+        state.extracted(before, &[LazySym::Common(b"x")], &[None]);
+        let observed = state.facts.get(&missing).unwrap();
+        assert_eq!(observed.member_reference, Some(before));
+        assert_eq!(observed.member_weak_reference, Some(before));
+        assert_eq!(observed.member_definition, Some(before));
+    }
+    for external in [false, true] {
+        let mut state = tracker(key, at, external);
+        state.advance(lazy.order(), before);
+        assert_eq!(state.next, 0);
+        assert!(state.active.is_empty());
+        // An actual selected member introduces demand before the opening.
+        state.extracted(before, &[LazySym::StrongUndef(b"x")], &[Some(entry)]);
+        let cause: &[u8] = b"script cause";
+        state.note_cause(0, cause.as_ptr() as usize);
+        let mut queued = QueueEntry::new(&lazy, entry, false);
+        assert!(state.allows(lazy.order(), &queued, Some(cause)));
+        assert_eq!(state.next, 0);
+        queued.after_provider = true;
+        // The empty-set shortcut must follow forced processing of late roots.
+        assert!(!state.allows(lazy.order(), &queued, Some(cause)));
+        assert_eq!(state.next, 1);
+        state.advance(lazy.order(), at);
+        assert_eq!(state.next, 1);
+        if external {
+            assert_eq!(state.finish(lazy.order()).unwrap(), [Name::from("x")]);
+            assert!(state.suppressed.contains(&(cause.as_ptr() as usize)));
+        } else {
+            assert!(state.finish(lazy.order()).is_none());
+            assert_eq!(state.active.get(&key), Some(&1));
+        }
+    }
+}
+
+#[test]
+fn boundary_advancement_processes_ready_providers_once() {
+    let order = ScanOrder::new::<LoadedFile<'_>>(&[]);
+    let at = order.boundary(0, None);
+    let key = Key::Missing(0);
+    let mut state = tracker(key, at, false);
+    state.facts.ensure(key).reference = Some(0);
+    state.advance(&order, Visit::default());
+    assert_eq!(state.next, 0);
+    state.advance(&order, at);
+    assert_eq!(state.next, 1);
+    assert_eq!(state.active.get(&key), Some(&1));
+    state.advance(&order, at);
+    assert_eq!(state.next, 1);
+}

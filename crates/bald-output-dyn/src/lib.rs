@@ -26,6 +26,7 @@ pub struct DynamicLayout<'a, 'link> {
     pub got: &'a GotTable,
     pub got_addr: u64,
     pub got_sec: Option<OutputSectionId>,
+    pub interp_sec: Option<OutputSectionId>,
     pub ifuncs: (&'a IpltTable, &'a [u64]),
     pub ifunc_sections: Option<IfuncSections>,
     pub abs64_sites: &'a [Vec<SectionRelocationId>],
@@ -53,6 +54,13 @@ pub fn write_dynamic<'link>(
 ) -> Result<bald_output_plt::RelAddends> {
     let addends = bald_output_plt::RelAddends::default();
     let Some(dynamic) = layout.dynamic else {
+        if let Some(section) = layout
+            .interp_sec
+            .map(|id| &layout.outsecs[id])
+            .filter(|section| section.backend_metadata.produced())
+        {
+            bald_output_dyn_symbols::write_static_interpreter(out, section, interp_path)?;
+        }
         return Ok(addends);
     };
     let metadata = &dynamic.metadata;

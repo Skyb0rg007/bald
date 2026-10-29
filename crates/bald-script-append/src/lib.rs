@@ -130,10 +130,11 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
         }
         (before, after) => before.or(after),
     };
-    combined.command_line_definitions = std::mem::take(&mut before.command_line_definitions);
+
+    combined.cli_defined = std::mem::take(&mut before.cli_defined);
     combined
-        .command_line_definitions
-        .append(std::mem::take(&mut after.command_line_definitions));
+        .cli_defined
+        .append(std::mem::take(&mut after.cli_defined));
     combined.seed_assignments(selection);
     combined.default_precedes = before.default_precedes;
     combined.common_before_default = before.common_before_default;

@@ -1,6 +1,12 @@
 //! PE section-relative and ARM64 call destination routing.
 #![forbid(clippy::pub_use)]
+pub mod discarded;
+
 use anyhow::{Context, Result};
+use bald_coff_types::{
+    IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_REL32,
+    IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION,
+};
 use bald_parallel_write::SharedMut;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::arm64_branch_bits;
@@ -16,7 +22,7 @@ pub fn target_section(
     let synthetic = || {
         (!target.absolute && bald_pe_write_reloc::section_relative(machine, rtype))
             .then(|| {
-                bald_pe_write_reloc::section_at_rva(&prepared.outsecs, section_numbers, target.rva)
+                bald_pe_write_plan::section_at_rva(&prepared.outsecs, section_numbers, target.rva)
             })
             .flatten()
     };
@@ -83,4 +89,26 @@ pub fn maybe_write_range_thunk(
         .map(|rva| (rva, false)),
         None => unrouted,
     }
+}
+
+/// The bytes a relocation can rewrite. i386 never relaxes instructions;
+/// its fields can be protected exactly without freezing nearby constants.
+pub fn relocation_window(machine: u16, kind: u16, at: usize, len: usize) -> (usize, usize) {
+    if machine == IMAGE_FILE_MACHINE_I386 {
+        let width = match kind {
+            IMAGE_REL_I386_DIR32
+            | IMAGE_REL_I386_DIR32NB
+            | IMAGE_REL_I386_REL32
+            | IMAGE_REL_I386_SECREL => Some(4),
+            IMAGE_REL_I386_SECTION => Some(2),
+            _ => None,
+        };
+        if let Some(width) = width {
+            return (at.min(len), at.saturating_add(width).min(len));
+        }
+    }
+    (
+        at.saturating_sub(8).min(len),
+        at.saturating_add(16).min(len),
+    )
 }

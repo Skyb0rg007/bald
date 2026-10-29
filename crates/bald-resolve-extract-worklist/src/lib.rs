@@ -13,6 +13,12 @@ use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
 
+#[derive(Default)]
+pub struct CodegenSeeds<'link, 'table> {
+    pub queue: Vec<QueueEntry<'table>>,
+    pub causes: Vec<Cause<'link>>,
+}
+
 pub struct Worklist<'link, 'table> {
     pub lazy: &'table LazyTable,
     /// Draining in lld's order, the definitions inputs make after their

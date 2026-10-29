@@ -6,20 +6,38 @@ use bald_script_sections::{Command, SecCommand};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        openings: opening_positions(args, positions, end),
+        ..Default::default()
+    };
+    if !args.elf.linking.ld_lld
+        && let Some(opening) = args
+            .elf
+            .script
+            .cli_script_order
+            .as_ref()
+            .and_then(|o| o.opening.as_ref())
+    {
+        plan.externs.extend(
+            opening
+                .externs
+                .iter()
+                .enumerate()
+                .map(|(index, (name, position))| Read {
+                    name: name.clone(),
+                    position: *position,
+                    scan_position: opening
+                        .extern_positions
+                        .get(index)
+                        .map_or(*position, |p| p.start),
+                }),
+        );
+    }
     if args.elf.output_kind.is_relocatable() {
         return plan;
     }
     let lld = args.elf.linking.ld_lld;
     plan.lld = lld;
-    if let Some(order) = &args.elf.script.cli_script_order {
-        plan.reads
-            .extend(order.implicit_externs.iter().map(|(name, position)| Read {
-                name: name.clone(),
-                position: *position,
-                scan_position: *position,
-            }));
-    }
     let script = args.elf.script.script_sections.as_deref();
     if script.is_none() && args.elf.dynamic.defsym_aliases.is_empty() {
         return plan;
@@ -52,7 +70,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
             .map(|p| positions.get(p).map_or(end, |&p| p as usize))
             .unwrap_or(0)
     };
-    let mut definitions: FxHashMap<&[u8], Vec<(usize, usize)>> = FxHashMap::default();
+    let mut definitions: FxHashMap<&[u8], Vec<(usize, usize, u64)>> = FxHashMap::default();
     let anchor = |position: usize, group: u32| {
         if lld {
             return 0;
@@ -66,15 +84,29 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
     for (name, position, _, group) in &args.elf.dynamic.extraction_definitions {
         definitions.entry(name).or_default().push({
             let boundary = positions.get(*position).map_or(end, |&p| p as usize);
-            (boundary, anchor(boundary, *group))
+            (
+                boundary,
+                anchor(boundary, *group),
+                (*position as u64).saturating_mul(2),
+            )
         });
     }
-    if let Some(order) = &args.elf.script.cli_script_order {
-        for (name, position, _) in &order.implicit_definitions {
+    if let Some(opening) = args
+        .elf
+        .script
+        .cli_script_order
+        .as_ref()
+        .and_then(|o| o.opening.as_ref())
+    {
+        for (index, (name, position, _)) in opening.definitions.iter().enumerate() {
+            let order = &opening.positions[index];
             definitions
                 .entry(name)
                 .or_default()
-                .push((*position, *position));
+                .push((*position, order.start, order.order));
+        }
+        for entries in definitions.values_mut() {
+            entries.sort_by_key(|entry| entry.2);
         }
     }
     let mut cursors = FxHashMap::<&[u8], usize>::default();
@@ -99,7 +131,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
                 let cursor = cursors.entry(name).or_default();
                 let position = positions
                     .get(*cursor)
-                    .copied()
+                    .map(|&(position, scan, _)| (position, scan))
                     .unwrap_or((default_position, default_anchor));
                 *cursor += 1;
                 position
@@ -164,7 +196,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         let (position, scan_position) = definitions
             .get(name.as_bytes())
             .and_then(|ps| ps.first())
-            .copied()
+            .map(|&(position, scan, _)| (position, scan))
             .unwrap_or((0, 0));
         plan.reads.push(Read {
             name: target.as_str().into(),
@@ -178,4 +210,68 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
     plan.reads
         .retain(|read| !assigned.contains(read.name.as_bytes()) || provided.contains(&read.name));
     plan
+}
+
+fn opening_positions(
+    args: &LinkArgs<'_, '_>,
+    positions: &[u32],
+    end: usize,
+) -> Vec<bald_input_script::opening::Position> {
+    let definitions = &args.elf.dynamic.extraction_definitions;
+    let implicit = args
+        .elf
+        .script
+        .cli_script_order
+        .as_ref()
+        .and_then(|o| o.opening.as_ref());
+    if args.elf.linking.ld_lld || implicit.is_none() && !definitions.iter().any(|d| d.3 != 0) {
+        return Vec::new();
+    }
+    let mut starts = FxHashMap::default();
+    if definitions.iter().any(|d| d.3 != 0) {
+        for (index, input) in args
+            .common
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| i.group != 0)
+        {
+            starts.entry(input.group).or_insert(index);
+        }
+    }
+    let mut output: Vec<_> = definitions
+        .iter()
+        .enumerate()
+        .map(|(index, (_, position, _, group))| {
+            let boundary = positions.get(*position).map_or(end, |&p| p as usize);
+            let start = starts
+                .get(group)
+                .and_then(|&p| positions.get(p))
+                .map_or(boundary, |&p| p as usize);
+            bald_input_script::opening::Position {
+                index,
+                start,
+                order: (*position as u64).saturating_mul(2),
+                group: *group != 0,
+            }
+        })
+        .collect();
+    if let Some(implicit) = implicit {
+        output.extend(
+            implicit
+                .positions
+                .iter()
+                .map(|p| bald_input_script::opening::Position {
+                    index: definitions.len() + p.index,
+                    ..*p
+                }),
+        );
+        output.extend(implicit.extern_positions.iter().map(|p| {
+            bald_input_script::opening::Position {
+                index: definitions.len() + implicit.definitions.len() + p.index,
+                ..*p
+            }
+        }));
+    }
+    output
 }

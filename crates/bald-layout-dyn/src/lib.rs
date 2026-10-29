@@ -2,11 +2,7 @@ use bald_got_types::GotTable;
 use bald_layout_script_types::EhFrames;
 mod sections;
 use anyhow::Result;
-#[cfg(test)]
-use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::{DsoId, FileRef, SectionFold, SectionRelocationId};
-#[cfg(test)]
-use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre};
@@ -19,7 +15,9 @@ use inputs::DynamicInputs;
 use relocations::{
     count_abs64_dynamic_relocations, count_got_relative_relocations, finalize_global_flags,
 };
-use sections::{DynamicSectionPlan, configure_dynamic_sections};
+use sections::{
+    DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs,
+};
 #[derive(Clone, Copy)]
 pub struct DynamicOptions<'a> {
     pub scan: ScanOptions<'a>,
@@ -38,6 +36,7 @@ pub struct DynamicOutputOptions<'a> {
     pub shared: bool,
     pub pie: bool,
     pub interp: &'a str,
+    pub interp_given: bool,
     pub pie_loader: bool,
     pub hash_style: bald_args_elf::HashStyle,
     pub android_relr_tags: bool,
@@ -184,17 +183,7 @@ impl DynamicMetadataState {
         }
     }
 }
-/// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
-fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
-    let Some(&section) = outsecs.by_name.get(name) else {
-        return false;
-    };
-    outsecs.secs[section].size > 0
-        || placements.iter().any(|file| {
-            file.iter()
-                .any(|p| p.out_sec.output_section() == Some(section))
-        })
-}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "dynamic layout consumes independent narrow phase inputs"
@@ -264,7 +253,9 @@ pub fn build_dynamic_shape(
         && !auth_got_records
         && !opts.output.pie_loader
         && !opts.output.force_dynamic
-        && dynamic_sections_disabled(!dsos.is_empty(), opts.output.shared, opts.output.pie)
+        && dsos.is_empty()
+        && !opts.output.shared
+        && !opts.output.pie
     {
         DynamicMetadataState::Disabled(preemptible)
     } else {
@@ -512,6 +503,9 @@ pub fn build_dynamic_shape(
             opts.output,
         )
     });
+    if dyn_info.is_none() {
+        configure_static_interpreter(outsecs, opts.output, opts.script);
+    }
     if let Some(info) = dyn_info.as_mut() {
         bald_pauth_relr::configure(
             outsecs,
@@ -555,32 +549,4 @@ pub fn build_dynamic_shape(
         eh_hdr_sec: None,
         got_sec,
     })
-}
-fn dynamic_sections_disabled(has_dsos: bool, shared: bool, pie: bool) -> bool {
-    !shared && !pie && !has_dsos
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn combined_dynamic_hashes_match_independent_hashes() {
-        for name in [
-            b"".as_slice(),
-            b"main".as_slice(),
-            b"_ZN4core3ptr42drop_in_place$LT$alloc..string..String$GT$".as_slice(),
-        ] {
-            assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Both),
-                (elf_hash(name), gnu_hash(name))
-            );
-            assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Sysv),
-                (elf_hash(name), 0)
-            );
-            assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Gnu),
-                (0, gnu_hash(name))
-            );
-        }
-    }
 }

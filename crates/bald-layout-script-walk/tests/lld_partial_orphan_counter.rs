@@ -64,6 +64,7 @@ fn lld_partial_orphans_do_not_replace_the_script_location_counter() {
             &mut outputs,
             &mut [],
             &PassInputs {
+                reserved_loads: 0,
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {

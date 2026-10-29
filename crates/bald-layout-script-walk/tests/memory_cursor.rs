@@ -94,6 +94,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                 &mut outputs,
                 &mut [],
                 &PassInputs {
+                    reserved_loads: 0,
                     empty_retention: Default::default(),
                     reuse: None,
                     layout: ScriptLayoutInputs {

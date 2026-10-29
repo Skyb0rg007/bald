@@ -31,7 +31,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline',required=True,type=Path);parser.add_argument('--candidate',required=True,type=Path)
     parser.add_argument('--out',required=True,type=Path);parser.add_argument('--runs',type=int,default=15);parser.add_argument('--cpu',type=int,default=91)
-    parser.add_argument('--case',action='append',default=[]);parser.add_argument('--warmups',type=int,default=3)
+    parser.add_argument('--baseline-has-plt-unwind',action='store_true');parser.add_argument('--baseline-has-typed-aliases',action='store_true');parser.add_argument('--case',action='append',default=[]);parser.add_argument('--warmups',type=int,default=3)
     args=parser.parse_args();os.sched_setaffinity(0,{args.cpu})
     binaries={'baseline':args.baseline.resolve(),'candidate':args.candidate.resolve()}
     saved=sys.argv;sys.argv=['plt-helpers',str(args.baseline)]
@@ -40,7 +40,7 @@ def main():
     work=args.out.with_suffix('.work');work.mkdir(parents=True,exist_ok=False)
     rows=[];checks={};summary={};rng=random.Random(1072523)
     report={'cpu':args.cpu,'counter':'instructions:u','pairs':args.runs,'warmups':args.warmups,'validation_only':args.runs==0,'gate_percent':1.0,
-            'binary_sha256':{arm:digest(binary)for arm,binary in binaries.items()},'work':str(work),'cases':checks,'rows':rows,'summary':summary,'manual_alias_policy':'Cost reported only: baseline uses a simpler, distinct expression tree',
+            'binary_sha256':{arm:digest(binary)for arm,binary in binaries.items()},'work':str(work),'cases':checks,'rows':rows,'summary':summary,'baseline_capabilities':{'plt_unwind':args.baseline_has_plt_unwind,'typed_aliases':args.baseline_has_typed_aliases},'manual_alias_policy':'Matched conditional expression trees' if args.baseline_has_typed_aliases else 'Cost reported only: baseline uses a simpler, distinct expression tree',
             'environment':{key:value for key,value in env.items()if key.startswith(('BALD_','MIMALLOC_','DEBUGINFOD_'))}}
     cases=[(kind,count)for kind in ['conditional','segment-start','manual-typed-alias']for count in [128,1024]]+[('gnu-plt-unwind',count)for count in [256,1024]]
     for kind,count in cases:
@@ -54,15 +54,15 @@ def main():
             (root/'provider.s').write_text(provider);run(['clang','-c','provider.s','-o','provider.o'],root,env)
             run(['ld','-shared','-soname','libprovider.so','provider.o','-o','libprovider.so'],root,env)
             flags=['--eh-frame-hdr','-dynamic-linker','/lib64/ld-linux-x86-64.so.2','-rpath','$ORIGIN','input.o','libprovider.so']
-            comparison='newly-enabled-feature: baseline lacks GNU PLT CFIs; outputs intentionally differ'
+            comparison=('identical-input-and-output' if args.baseline_has_plt_unwind else 'newly-enabled-feature: baseline lacks GNU PLT CFIs; outputs intentionally differ')
         else:
             source='.text\n.globl _start,fn,other\n_start: mov $60,%eax\nmov $42,%edi\nsyscall\nfn: ret\nother: ret\n'
             if kind=='manual-typed-alias':source += '.type fn,@function\n.type other,@object\n'
             header='ENTRY(_start) SECTIONS { .text 0x400000 : { *(.text) } .data 0x500000 : { *(.data) } }\n'
             for arm in binaries:
-                expression='fn'if kind=='manual-typed-alias'and arm=='baseline'else'SEGMENT_START("text-segment",fn)'if kind=='segment-start'else'_start > 0 ? fn : other'
+                expression='fn'if kind=='manual-typed-alias'and arm=='baseline'and not args.baseline_has_typed_aliases else'SEGMENT_START("text-segment",fn)'if kind=='segment-start'else'_start > 0 ? fn : other'
                 scripts[arm]=header+''.join(f'selected{i} = {expression};\n'for i in range(count))
-            flags=['input.o','-T','layout.ld'];comparison='manual-equivalent-alias: distinct scripts, equal behavior and output'if kind=='manual-typed-alias'else'identical-input-and-output'
+            flags=['input.o','-T','layout.ld'];comparison='manual-equivalent-alias: distinct scripts, equal behavior and output'if kind=='manual-typed-alias'and not args.baseline_has_typed_aliases else'identical-input-and-output'
         (root/'input.s').write_text(source);run(['clang','-c','input.s','-o','input.o'],root,env)
         state={};reference_checks={}
         for arm,binary in binaries.items():
@@ -79,8 +79,8 @@ def main():
             if kind=='gnu-plt-unwind':
                 actual=helpers['PltUnwind'].plt_frames(None,image);expected=helpers['PltUnwind'].plt_frames(None,oracle)
                 assert expected and all(covered for _,_,covered in expected)
-                assert all(bool(covered)==(arm=='candidate')for _,_,covered in actual)
-                if arm=='candidate':
+                assert all(bool(covered)==(arm=='candidate' or args.baseline_has_plt_unwind)for _,_,covered in actual)
+                if arm=='candidate' or args.baseline_has_plt_unwind:
                     for name,row,covered in actual:
                         frame=covered[0]
                         for delta in [0,5,6,15,16,26,27,row[5]-1]:assert helpers['cfa'](frame,row[3]+delta,64)==8*helpers['actual_stack_words'](image,name,row,delta)
@@ -93,7 +93,7 @@ def main():
             warm=command+['--incremental','--stats'];run(warm,directory,cache_env);null=run(warm,directory,cache_env)
             assert b'null-link:'in null.stderr,null.stderr
             state[arm]={'directory':directory,'command':command,'warm':warm,'cache_env':cache_env,'cold_sha256':cold,'null_sha256':digest(directory/'out')}
-        if kind!='gnu-plt-unwind':
+        if kind!='gnu-plt-unwind' or args.baseline_has_plt_unwind:
             assert state['baseline']['cold_sha256']==state['candidate']['cold_sha256'],(label,'cold outputs differ')
             assert state['baseline']['null_sha256']==state['candidate']['null_sha256'],(label,'null outputs differ')
         checks[label]={'kind':comparison,'input_sha256':digest(root/'input.o'),'scripts':scripts,'script_sha256':{arm:hashlib.sha256(text.encode()).hexdigest()for arm,text in scripts.items()},'reference':reference_checks,
@@ -122,7 +122,7 @@ def main():
                     rows.append({'case':label,'phase':phase,'pair':pair,'arm':arm,'instructions':instructions,'perf_raw':counter,'route':result.stderr.decode(errors='replace')if phase=='null'else None})
             if args.runs:
                 medians={arm:statistics.median(row['instructions']for row in rows if row['case']==label and row['phase']==phase and row['arm']==arm)for arm in binaries}
-                ratio=medians['candidate']/medians['baseline'];gate_applies=kind!='manual-typed-alias';summary[label+'/'+phase]={**medians,'ratio':ratio,'change_percent':100*(ratio-1),'gate_applies':gate_applies,'gate_pass':ratio<=1.01 if gate_applies else None,'kind':comparison}
+                ratio=medians['candidate']/medians['baseline'];gate_applies=kind!='manual-typed-alias' or args.baseline_has_typed_aliases;summary[label+'/'+phase]={**medians,'ratio':ratio,'change_percent':100*(ratio-1),'gate_applies':gate_applies,'gate_pass':ratio<=1.01 if gate_applies else None,'kind':comparison}
                 print(label,phase,f'{100*(ratio-1):+.4f}%',flush=True)
             args.out.write_text(json.dumps(report,indent=2)+'\n')
     assert all(cell['gate_pass']is not False for cell in summary.values()),summary

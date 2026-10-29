@@ -1,19 +1,29 @@
 //! Cold provenance for excluded definitions that resolution left unresolved.
 use anyhow::Result;
-use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHF_LINK_ORDER, STB_WEAK};
+use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHF_LINK_ORDER, SHT_NOBITS, STB_WEAK};
 use bald_input_types::{FileRef, InputSymbolId};
 use bald_layout_bin_names::is_eh_frame_section;
-use bald_resolve_types::{Definition, DynamicSource, Resolution};
+use bald_resolve_types::{Definition, DynamicSource, RANK_STRONG, Resolution, merge_visibility};
 use bald_script_sections::Sections;
 
 #[derive(Default)]
 pub(super) struct Definitions {
     missing: Vec<Option<InputSymbolId>>,
-    earlier_lld: Vec<InputSymbolId>,
 }
 impl Definitions {
     pub(super) fn is_empty(&self) -> bool {
-        self.missing.is_empty() && self.earlier_lld.is_empty()
+        self.missing.is_empty()
+    }
+}
+
+// Full ranks are authoritative. Without them archive preparation already
+// materialized LLD files in load_at/extraction order, including eager files.
+fn before(files: &[FileRef<'_>], first: usize, second: usize) -> bool {
+    let (a, b) = (files[first].origin, files[second].origin);
+    if a.load_order() != 0 && b.load_order() != 0 {
+        a.loaded_before(b)
+    } else {
+        first < second
     }
 }
 
@@ -37,30 +47,28 @@ pub(super) fn unresolved_definitions(
                 continue;
             }
             let global = resolution.file_globals[file][offset].index();
-            if lld
+            let earlier = lld
                 && matches!(resolution.globals[global].def,
-                Definition::Section(winner) if file < winner.file.index())
+                Definition::Section(winner) if before(files, file, winner.file.index()));
+            if !earlier
+                && !matches!(
+                    resolution.globals[global].def,
+                    Definition::WeakUndef
+                        | Definition::Dynamic {
+                            source: DynamicSource::UNRESOLVED,
+                            ..
+                        }
+                )
             {
-                // Input order also sorts this sparse per-input provenance list.
-                candidates
-                    .earlier_lld
-                    .push(InputSymbolId::from_usize_unchecked(file, index));
-                continue;
-            }
-            if !matches!(
-                resolution.globals[global].def,
-                Definition::WeakUndef
-                    | Definition::Dynamic {
-                        source: DynamicSource::UNRESOLVED,
-                        ..
-                    }
-            ) {
                 continue;
             }
             if candidates.missing.is_empty() {
                 candidates.missing.resize(resolution.globals.len(), None);
             }
-            candidates.missing[global] = Some(InputSymbolId::from_usize_unchecked(file, index));
+            let slot = &mut candidates.missing[global];
+            if slot.is_none_or(|old| before(files, file, old.file.index())) {
+                *slot = Some(InputSymbolId::from_usize_unchecked(file, index));
+            }
         }
     }
     candidates
@@ -75,7 +83,6 @@ pub(super) fn restore_referenced(
     script: Option<&Sections>,
     resolution: &mut Resolution<'_>,
     mut candidates: Definitions,
-    (diagnostics, report_only): (&bald_args_diagnostics::Diagnostics, bool),
 ) -> Result<()> {
     if candidates.is_empty() {
         return Ok(());
@@ -84,6 +91,7 @@ pub(super) fn restore_referenced(
         for (section, header) in object.sections.iter().enumerate() {
             let name = object.section_name(header);
             if header.sh_flags & SHF_ALLOC == 0
+                || header.sh_type == SHT_NOBITS
                 || discarded[file].as_ref().is_some_and(|mask| mask[section])
                 || gone[file].get(section) == Some(&true)
                 || is_eh_frame_section(name)
@@ -109,36 +117,17 @@ pub(super) fn restore_referenced(
                 else {
                     continue;
                 };
-                let symbol = relocation.sym() as usize;
-                if candidates
-                    .earlier_lld
-                    .binary_search_by_key(&(file, symbol), |definition| {
-                        (definition.file.index(), definition.sym.index())
-                    })
-                    .is_ok()
-                {
-                    let target = object.sym_real_section(symbol).unwrap();
-                    let text = format!(
-                        "`{}' referenced in section `{}' of {}: defined in discarded section `{}'",
-                        diagnostics.symbol(object.sym_name(&object.symbols[symbol])),
-                        String::from_utf8_lossy(name),
-                        object.name,
-                        String::from_utf8_lossy(
-                            object.section_name(&object.sections[target.index()])
-                        ),
-                    );
-                    if !report_only {
-                        return Err(bald_error::invalid_invocation(text));
-                    }
-                    diagnostics.warn(format_args!("{text}"));
-                }
                 if let Some(global) = resolution.file_globals[file].get(offset)
                     && let Some(definition) = candidates
                         .missing
                         .get_mut(global.index())
                         .and_then(Option::take)
                 {
-                    resolution.globals[global.index()].def = Definition::Section(definition);
+                    let symbol = files[definition.file.index()].symbols[definition.sym.index()];
+                    let global = &mut resolution.globals[global.index()];
+                    global.def = Definition::Section(definition);
+                    global.rank = RANK_STRONG;
+                    global.visibility = merge_visibility(global.visibility, symbol.st_other & 3);
                 }
             }
         }

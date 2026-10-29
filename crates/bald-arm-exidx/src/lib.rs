@@ -32,6 +32,7 @@ mod tests;
 use anyhow::Result;
 use bald_elf_arm::{EXIDX_CANTUNWIND, SHT_ARM_EXIDX};
 use bald_elf_types::{EM_ARM, SHF_ALLOC, SHF_EXECINSTR};
+use bald_folded_sections::FoldedSections;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -94,7 +95,7 @@ fn uncovered(
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     order: &FxHashMap<InputSectionId, u64>,
-    folded: Option<&bald_folded_sections::FoldedSections>,
+    folded: Option<&FoldedSections>,
 ) -> Vec<(usize, u64)> {
     files
         .par_iter()
@@ -114,8 +115,8 @@ fn uncovered(
                 .iter()
                 .enumerate()
                 .filter_map(move |(index, placement)| {
-                    if folded.is_some_and(|set| {
-                        set.contains(&InputSectionId::from_usize_unchecked(file, index))
+                    if folded.is_some_and(|folded| {
+                        folded.contains(&InputSectionId::from_usize_unchecked(file, index))
                     }) {
                         return None;
                     }
@@ -439,12 +440,12 @@ fn prel31(word: u32, at: u64) -> u64 {
 /// armeb image.
 pub fn finish(
     out: &mut [u8],
-    files: &[FileRef],
+    (files, folded): (&[FileRef], &FoldedSections),
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     thunks: &[u64],
     (big, merge, lld): (bool, bool, bool),
-    (track, folded): (bool, &bald_folded_sections::FoldedSections),
+    track: bool,
 ) -> Result<RelocationOffsets> {
     let word = |bytes: &[u8]| {
         let bytes = bytes[..4].try_into().unwrap();
@@ -499,7 +500,7 @@ pub fn finish(
             placements,
             outsecs,
             &FxHashMap::default(),
-            Some(folded),
+            (!folded.is_empty()).then_some(folded),
         )
         .iter()
         .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))

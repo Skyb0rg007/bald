@@ -26,27 +26,6 @@ use bald_pe_write_plan::{
 };
 use std::fmt;
 
-/// The bytes a relocation can rewrite. i386 never relaxes instructions;
-/// its fields can be protected exactly without freezing nearby constants.
-pub fn relocation_window(machine: u16, kind: u16, at: usize, len: usize) -> (usize, usize) {
-    if machine == IMAGE_FILE_MACHINE_I386 {
-        let width = match kind {
-            IMAGE_REL_I386_DIR32
-            | IMAGE_REL_I386_DIR32NB
-            | IMAGE_REL_I386_REL32
-            | IMAGE_REL_I386_SECREL => Some(4),
-            IMAGE_REL_I386_SECTION => Some(2),
-            _ => None,
-        };
-        if let Some(width) = width {
-            return (at.min(len), at.saturating_add(width).min(len));
-        }
-    }
-    (
-        at.saturating_sub(8).min(len),
-        at.saturating_add(16).min(len),
-    )
-}
 /// Relocations whose value depends on an output section's coordinates.
 pub fn section_relative(machine: u16, kind: u16) -> bool {
     if machine == IMAGE_FILE_MACHINE_ARM64 {
@@ -54,22 +33,6 @@ pub fn section_relative(machine: u16, kind: u16) -> bool {
     } else {
         matches!(kind, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL)
     }
-}
-/// Find a loader-visible section for a synthetic address. Hidden merged ranges share the parent's section number; the earliest RVA is the parent.
-pub fn section_at_rva(
-    sections: &[bald_pe_write_plan::OutSec],
-    numbers: &[u16],
-    rva: u64,
-) -> Option<bald_pe_write_types::OutputSectionId> {
-    sections
-        .iter()
-        .zip(numbers)
-        .enumerate()
-        .filter(|(_, (section, number))| {
-            **number != 0 && section.rva <= rva && rva - section.rva < section.size
-        })
-        .min_by_key(|(_, (section, _))| section.rva)
-        .map(|(index, _)| bald_pe_write_types::OutputSectionId::from_usize_unchecked(index))
 }
 /// Check the actual field width so valid narrow fields at the image end fit. The relocation offset is untrusted and may point past the image.
 fn output_field<const N: usize>(file: &mut [u8], offset: usize) -> Result<Field<'_, N>> {

@@ -1,3 +1,5 @@
+pub mod cmse;
+
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::endian::Endian;

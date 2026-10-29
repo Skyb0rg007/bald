@@ -3,6 +3,7 @@
 use crate::{CliScriptOrder, ImplicitScript, PositionalDefault, PositionalProvide, ProvidePhase};
 use anyhow::{Result, ensure};
 use bald_script_expr::{Assign, AssignId, Expr};
+use bald_script_linker_made::gnu_bound as bound;
 use bald_script_sections::{Command, SecCommand, Sections};
 
 #[derive(Default)]
@@ -15,7 +16,7 @@ pub struct Capture {
     pending_command_base: usize,
 }
 
-fn assignments(sections: &Sections) -> impl Iterator<Item = &Assign> {
+pub(crate) fn assignments(sections: &Sections) -> impl Iterator<Item = &Assign> {
     sections.commands().iter().flat_map(|command| {
         let (top, body): (Option<&Assign>, &[SecCommand]) = match command {
             Command::Assign(assign) => (Some(assign), &[]),
@@ -50,20 +51,6 @@ fn position(source: &ImplicitScript, assignment: AssignId) -> usize {
         .max(source.load_position + offset)
 }
 
-/// The GNU ld symbols that name a layout boundary of the image.
-pub fn bound(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"_end"
-            | b"end"
-            | b"_edata"
-            | b"edata"
-            | b"__bss_start"
-            | b"_etext"
-            | b"etext"
-            | b"__etext"
-    )
-}
 fn opening(
     names: impl Iterator<Item = Vec<u8>>,
     command: usize,

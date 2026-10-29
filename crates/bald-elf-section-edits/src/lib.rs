@@ -215,15 +215,7 @@ pub fn check_script_discarded_references(
                 .collect()
         })
         .collect();
-    excluded::restore_referenced(
-        files,
-        discarded,
-        &gone,
-        script,
-        resolution,
-        excluded,
-        (diagnostics, report_only),
-    )?;
+    excluded::restore_referenced(files, discarded, &gone, script, resolution, excluded)?;
     if shared_imports && lld {
         // LLD shared links demote visible excluded definitions to imports.
         // Preserve a real dynamic identity, not a silently zero-valued address.

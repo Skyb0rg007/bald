@@ -270,7 +270,12 @@ fn record_object(
             .relocs(si)
             .map(|r| {
                 let at = r.virtual_address as usize;
-                bald_pe_write_reloc::relocation_window(object.header.machine, r.rtype, at, len)
+                bald_pe_relocation_routing::relocation_window(
+                    object.header.machine,
+                    r.rtype,
+                    at,
+                    len,
+                )
             })
             .collect();
         let output = (prepared.outsecs[placement.out.index()].file_off + placement.off) as usize;

@@ -70,8 +70,14 @@ pub fn prepare_link_expanded<'link>(
         })
         .collect();
 
-    if let Some(order) = &args.elf.script.cli_script_order {
-        definitions.extend(order.implicit_definitions.iter().cloned());
+    if let Some(opening) = args
+        .elf
+        .script
+        .cli_script_order
+        .as_ref()
+        .and_then(|o| o.opening.as_ref())
+    {
+        definitions.extend_from_slice(&opening.definitions);
     }
     let mut provides = args
         .elf
@@ -318,6 +324,13 @@ pub fn prepare_link_expanded<'link>(
                 .reads
                 .iter_mut()
                 .flat_map(|r| [&mut r.position, &mut r.scan_position])
+                .chain(
+                    expression_plan
+                        .externs
+                        .iter_mut()
+                        .flat_map(|r| [&mut r.position, &mut r.scan_position]),
+                )
+                .chain(expression_plan.openings.iter_mut().map(|p| &mut p.start))
                 .chain(expression_plan.provides.iter_mut().flat_map(|p| {
                     std::iter::once(&mut p.position).chain(
                         p.reads
@@ -383,7 +396,10 @@ pub fn prepare_link_expanded<'link>(
             map: args.common.map_file.is_some() || args.elf.diagnostics.print_map,
             trace: args.common.trace,
             lld: args.elf.linking.ld_lld,
-            entry: entry_root.then_some(args.common.entry_name()),
+            entry: extract_only
+                .first()
+                .filter(|_| entry_root)
+                .map(|name| name.as_bytes()),
             backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
         },
     };
@@ -625,23 +641,22 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bo
     if args.elf.output_kind.is_relocatable() {
         return (roots, false);
     }
+    if let Some(entry) = args
+        .elf
+        .script
+        .cli_script_order
+        .as_ref()
+        .and_then(|o| o.opening.as_ref())
+        .and_then(|o| o.entry.as_ref())
+    {
+        roots.extend(entry.iter().cloned());
+        return (roots, entry.is_some());
+    }
     let common = &args.common;
     let script = args.elf.script.script_sections.as_deref();
     // The default entry comes from GNU ld's built-in script.
     let default_script = script.is_none_or(|script| script.insert().is_some());
-    let (entry, script_root) = if args.elf.linking.ld_lld {
-        (common.entry_name(), common.entry_from_script)
-    } else {
-        args.elf
-            .script
-            .cli_script_order
-            .as_ref()
-            .and_then(|order| order.implicit_entry.as_ref())
-            .map_or(
-                (common.entry_name(), common.entry_from_script),
-                |(entry, from_script)| (entry.as_bytes(), *from_script),
-            )
-    };
+    let (entry, script_root) = (common.entry_name(), common.entry_from_script);
     let entry_root = args.elf.linking.ld_lld
         || common.entry_explicit
         || script_root

@@ -2,6 +2,7 @@
 //! phase receives. Binning, the dynamic scan and address assignment never
 //! see the unrelated configuration.
 
+pub mod exports;
 pub mod retry;
 
 use bald_layout_options::Options;
@@ -247,6 +248,7 @@ where
             shared: opts.image.shared,
             pie: opts.image.pie,
             interp: opts.dynamic.interp,
+            interp_given: opts.dynamic.interp_given,
             pie_loader: pie_loader(opts),
             hash_style: opts.dynamic.hash_style,
             android_relr_tags: opts.dynamic.android_relr_tags,
@@ -298,7 +300,7 @@ pub struct BuildOptions<'a> {
 /// A PIE whose interpreter `-dynamic-linker` named (see
 /// `DynamicOutputOptions::pie_loader`).
 fn pie_loader(opts: &Options<'_>) -> bool {
-    (opts.image.pie || opts.dynamic.lld_exports)
+    opts.image.pie
         && !opts.image.shared
         && opts.dynamic.interp_given
         && !opts.dynamic.interp.is_empty()

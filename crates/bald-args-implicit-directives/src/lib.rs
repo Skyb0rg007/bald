@@ -229,33 +229,26 @@ pub fn version_files(
     Ok(script)
 }
 
-/// Retain expanded opening positions without turning implicit roots into -u.
-pub fn extraction(elf: &mut bald_args_elf::ElfArgs, script: &bald_input_script::ImplicitScript) {
-    if elf.linking.ld_lld {
+/// GNU freezes extraction roots before it opens positional script inputs.
+pub fn capture_entry(common: &CommonArgs<'_>, elf: &mut ElfArgs, scripts: &[ImplicitScript]) {
+    if elf.linking.ld_lld
+        || common.entry_explicit
+        || !scripts.iter().any(|script| script.entry.is_some())
+    {
         return;
     }
-    let order = elf.script.cli_script_order.get_or_insert_default();
-    order.implicit_externs.extend(
-        script
-            .externs
-            .iter()
-            .map(|name| (name.clone(), script.load_position)),
-    );
-    order
-        .implicit_definitions
-        .extend(script.assignments.iter().map(|assign| {
-            (
-                assign.name.as_bytes().to_vec(),
-                script.load_position,
-                assign.provide,
-            )
-        }));
-    if let Some(sections) = &script.sections {
-        order.implicit_definitions.extend(
-            sections
-                .symbols()
-                .into_iter()
-                .map(|(name, provide, _)| (name.to_vec(), script.load_position, provide)),
-        );
-    }
+    let default_script = elf
+        .script
+        .script_sections
+        .as_deref()
+        .is_none_or(|s| s.insert().is_some());
+    let root = (common.entry_from_script || default_script && !elf.output_kind.is_shared())
+        .then(|| common.entry_name().into());
+    elf.script
+        .cli_script_order
+        .get_or_insert_default()
+        .opening
+        .get_or_insert_default()
+        .entry
+        .get_or_insert(root);
 }

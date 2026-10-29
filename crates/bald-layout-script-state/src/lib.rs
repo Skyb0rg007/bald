@@ -259,7 +259,7 @@ impl LayoutEnv<'_> {
                 })
             },
             &|name| {
-                (self.sc.lld && self.sc.command_line_definitions.contains(name))
+                self.sc.cli_defined.contains(self.sc.lld, name)
                     || self.body.contains_key(name)
                     || self.syms.contains_key(name)
                     || self
@@ -339,7 +339,7 @@ impl BaseEnv for LayoutEnv<'_> {
         })
     }
     fn defined(&self, name: &[u8]) -> bool {
-        (self.sc.lld && self.sc.command_line_definitions.contains(name))
+        self.sc.cli_defined.contains(self.sc.lld, name)
             || self.body.contains_key(name)
             || self.syms.contains_key(name)
             || self.objsyms.contains_key(name)
@@ -674,6 +674,8 @@ pub enum Event {
     Section(usize, Option<usize>),
 }
 pub struct PassInputs<'a> {
+    /// Converging LOAD reservation; zero for raw expression-only walks.
+    pub reserved_loads: u64,
     pub empty_retention: bald_script_empty_policy::Retention,
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub layout: ScriptLayoutInputs<'a>,
@@ -696,85 +698,6 @@ pub struct PassInputs<'a> {
     pub linker_made: &'a [LinkerMade],
 }
 /// Validate page size and section/command identities in anchors, order and plans.
-pub fn validate(
-    outsecs: &[OutputSection],
-    placements: &[&mut [Placement]],
-    inputs: &PassInputs<'_>,
-) -> Result<()> {
-    if !inputs.layout.page.is_power_of_two() {
-        return Err(bald_error::internal(format!(
-            "internal error: script layout page size {} is not a power of two",
-            inputs.layout.page
-        )));
-    }
-    if !inputs.anchors.is_empty() && inputs.anchors.len() != outsecs.len() {
-        return Err(bald_error::internal(format!(
-            "internal error: script layout has {} output sections but {} anchors",
-            outsecs.len(),
-            inputs.anchors.len()
-        )));
-    }
-    let command_count = inputs.layout.sections.commands().len();
-    for (section, &anchor) in inputs.anchors.iter().enumerate() {
-        if anchor < -1 || usize::try_from(anchor).is_ok_and(|anchor| anchor >= command_count) {
-            return Err(bald_error::internal(format!(
-                "internal error: script anchor for output section {section} names command {anchor}, but only {command_count} exist"
-            )));
-        }
-    }
-    let mut ordered = vec![false; outsecs.len()];
-    for output in inputs.layout.order {
-        let section = output.index();
-        let slot = ordered.get_mut(section).ok_or_else(|| {
-            bald_error::internal(format!(
-                "internal error: script order names missing output section {section}"
-            ))
-        })?;
-        if std::mem::replace(slot, true) {
-            return Err(bald_error::internal(format!(
-                "internal error: output section {section} occurs twice in script order"
-            )));
-        }
-    }
-    let mut planned = rustc_hash::FxHashSet::default();
-    for plan in inputs.plans {
-        let output = plan.out_sec.index();
-        if output >= outsecs.len() {
-            return Err(bald_error::internal(format!(
-                "internal error: script plan names missing output section {output}"
-            )));
-        }
-        if !planned.insert(plan.out_sec) {
-            return Err(bald_error::internal(format!(
-                "internal error: output section {output} has multiple script replay plans"
-            )));
-        }
-        for item in &plan.items {
-            let bald_layout_script_types::ScriptItem::Input { section, .. } = item else {
-                continue;
-            };
-            let file = section.file().index();
-            let section_index = section.section().index();
-            if placements
-                .get(file)
-                .is_none_or(|file| section_index >= file.len())
-            {
-                return Err(bald_error::internal(format!(
-                    "internal error: script plan names missing input section {file}:{section_index}"
-                )));
-            }
-        }
-    }
-    for dot in inputs.layout.script_dots {
-        let section = dot.section.index();
-        if section >= outsecs.len() {
-            return Err(bald_error::internal(format!(
-                "internal error: script symbol site names missing output section {section}"
-            )));
-        }
-    }
-    Ok(())
-}
 pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Result<usize> {
     let resolved = sections.region_of(name);
     regions
@@ -919,7 +842,8 @@ impl PassInputs<'_> {
         previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
     }
     pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
-        self.lld
+        output.size == 0
+            && self.lld
             && output
                 .script_index()
                 .is_some_and(|command| self.empty_retention.keeps(self.layout.sections, command))

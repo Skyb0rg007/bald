@@ -5,10 +5,8 @@ use bald_elf_types::SHF_ALLOC;
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 
-/// The replacement for S+A, after the caller has checked DISCARDED.
-/// Allocated references must not silently become null pointers. Debug
-/// references either follow a surviving debug-group twin or take the
-/// configured tombstone, independently of the original addend.
+/// Diagnose allocated dead targets after DISCARDED validation. Debug references
+/// follow a kept twin or take the configured tombstone independently of A.
 #[cold]
 #[inline(never)]
 pub fn value(
@@ -138,7 +136,9 @@ pub fn check(
             return Err(error);
         }
     }
-    Ok(crate::opd_tombstone(obj, section) || !layout.lld && (ignored || recovered))
+    // GNU undefined globals retain A; a discarded local clears the full field.
+    Ok(crate::opd_tombstone(obj, section)
+        || !layout.lld && (ignored || recovered && symbol < obj.first_global))
 }
 
 #[cfg(test)]

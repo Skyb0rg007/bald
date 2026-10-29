@@ -21,6 +21,7 @@ fn gnu_provide_hidden_runs_with_other_selected_providers() {
         &mut [],
         &mut [],
         &PassInputs {
+            reserved_loads: 0,
             empty_retention: Default::default(),
             reuse: None,
             layout: ScriptLayoutInputs {

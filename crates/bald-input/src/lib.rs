@@ -220,6 +220,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 target = None;
             }
             if let Some(binary) = target.filter(|&binary| binary != inputs[index].binary) {
+                input_context.forget_search_dirs(index);
                 *group = resolve((&inputs[index], &ranks[index]), &libraries, index).and_then(
                     |mut input| {
                         input.binary = binary;
@@ -235,6 +236,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                         )
                     },
                 );
+                script_dirs = input_context.script_search_dirs();
             }
             if let Ok(group) = &group {
                 target = group.input_target().or(target);
@@ -582,7 +584,6 @@ fn expand_input_script<'link>(
     } else {
         Vec::new()
     };
-    // directive separate from the script's already-applied layout options.
     let mut output = context.input.lld().then(|| script.output.take()).flatten();
     let output_after = script.output_after_inputs;
     let input_count = script.inputs.len();
@@ -610,7 +611,6 @@ fn expand_input_script<'link>(
     );
     let context = &ExpansionContext {
         after_default,
-        // GNU opens implicit scripts after all CLI remap directives, unlike -T.
         remap_position: if !input.script_applied && !context.input.lld() {
             usize::MAX
         } else {

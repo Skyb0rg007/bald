@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-script-opening = { path = "../bald-resolve-script-opening" }
 bald-error = { path = "../bald-error" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
@@ -37,4 +38,5 @@ bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 workspace = true
 
 [dev-dependencies]
+bald-input-script = { path = "../bald-input-script" }
 bald-resolve-map-walk = { path = "../bald-resolve-map-walk" }

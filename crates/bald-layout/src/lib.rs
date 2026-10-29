@@ -12,7 +12,7 @@ use bald_layout_build_options::retry::RetryOptions;
 use bald_layout_build_options::{BuildOptions, build_options};
 use bald_layout_errata as errata;
 use bald_layout_errata::ErrataLayout;
-use bald_layout_merge_types::{MergeRoot, OutputSectionId};
+use bald_layout_merge_types::OutputSectionId;
 use bald_layout_options::Options;
 use bald_layout_placement::Deletions;
 use bald_layout_relax as relax;
@@ -30,7 +30,7 @@ pub struct LayoutInputs<'a, 'opts, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
     pub options: &'a Options<'opts>,
-    pub merge_roots: Option<&'a [MergeRoot]>,
+    pub merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
     pub folds: &'a [SectionFold],
 }
 #[derive(Clone, Copy)]
@@ -40,7 +40,7 @@ struct BuildInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     discarded: &'a [Option<Vec<bool>>],
-    merge_roots: Option<&'a [MergeRoot]>,
+    merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
     folds: &'a [SectionFold],
 }
 struct LayoutPlan<'a, 'link> {
@@ -786,12 +786,12 @@ fn prepare<'link>(
     );
     let core = core?;
     let mut scan_prepare = scan_prepare?;
-    scan_prepare.check_collected_exports(
-        files,
+    bald_layout_build_options::exports::check(
+        &mut scan_prepare,
+        (files, dsos),
         resolution,
-        discarded,
-        inputs.folds,
-        (bin_finish.gc_sections, scan_options.prepare),
+        (discarded, inputs.folds),
+        (bin_finish.gc_sections, &dynamic_options),
     )?;
     let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
     let views: Vec<(usize, usize)> = core
@@ -907,14 +907,14 @@ fn prepare<'link>(
     }
     let mut eh = eh?;
     eh.wide_hdr = hints.wide_eh_frame_hdr;
-    if options.plt_unwind
-        && eh.input == bald_eh_frame_policy::Input::Gnu
-        && let Some(plt) = shape
-            .dyn_info
-            .as_ref()
-            .and_then(|info| info.layout.plt.entries())
-    {
-        bald_plt_unwind::attach(&mut eh, plt, &bin.outsecs.secs, options.scan.arch)?;
+    if options.plt_unwind {
+        bald_plt_unwind::prepare(
+            &mut eh,
+            shape.dyn_info.as_ref(),
+            files,
+            &bin.outsecs.secs,
+            (options.scan.arch, hints.plt_unwind),
+        )?;
     }
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) = attach_eh_frame(

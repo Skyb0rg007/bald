@@ -1,8 +1,9 @@
+pub mod global_merge;
 use bald_gc_pre::GcPre;
 use bald_resolve_types::Definition;
 pub mod report;
+use bald_gc_edges::merge::MergeRoot;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
-use bald_layout_merge_types::MergeRoot;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 /// Resolve a global definition to its input section for GC edges.
@@ -256,12 +257,20 @@ pub fn sweep_metadata(
 
 /// Reuse the compact relocation graph as fragment-GC roots. Local merge
 /// references carry their target offset directly in the edge word. A global
-/// definition necessarily has a retained name and is already rooted by the
-/// merge symbol walk; ELF section symbols (the only references whose addend
-/// selects a fragment) are local, so no global resolution is needed here.
+/// references are collected separately from the compact resolved graph.
+/// This stream contains local roots only, with offsets preserved by precompute.
 /// Binning later filters the source section against final placements, after
 /// ICF has added its own discard decisions.
 pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
+    merge_roots_from_pre_if(pre, discarded, |_, _| true)
+}
+
+/// Filter exceptional graph sources without adding work to the ordinary loop.
+pub fn merge_roots_from_pre_if(
+    pre: &GcPre,
+    discarded: &[Option<Vec<bool>>],
+    keep_source: impl Fn(usize, SectionId) -> bool + Sync,
+) -> Vec<MergeRoot> {
     // Per file in parallel (a large link has millions), flattened in file
     // order.
     let per_file: Vec<Vec<MergeRoot>> = pre
@@ -271,6 +280,7 @@ pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec
         .map(|(fi, refs)| {
             let mask = discarded[fi].as_deref();
             refs.iter()
+                .filter(|merge_ref| keep_source(fi, merge_ref.source))
                 .filter(|merge_ref| !mask.is_some_and(|mask| mask[merge_ref.source.index()]))
                 .map(|merge_ref| MergeRoot {
                     file: FileId::from_usize_unchecked(fi),

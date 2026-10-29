@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-arm-cmse = { path = "../bald-arm-cmse" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-layout-types = { path = "../bald-layout-types" }
 bald-error = { path = "../bald-error" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-output-gdb-rust = { path = "../bald-output-gdb-rust" }

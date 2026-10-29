@@ -1,4 +1,3 @@
-//! Keep the original small-table tracker and preseed larger namespaces.
 use super::{GroupPasses, dense::DensePasses};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
@@ -7,7 +6,6 @@ use bald_resolve_group_growing::GrowingPasses;
 use bald_resolve_group_queries as queries;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
-
 pub struct GroupTracking<'link>(Mode<'link>);
 enum Mode<'link> {
     Inactive,
@@ -53,9 +51,11 @@ impl<'link> GroupTracking<'link> {
             Mode::All(base)
         };
     }
+    #[inline]
     pub fn active(&self) -> bool {
         !matches!(self.0, Mode::Inactive)
     }
+    #[inline]
     pub fn allows(&mut self, visit: Visit) -> bool {
         match &mut self.0 {
             Mode::Inactive => true,
@@ -64,6 +64,7 @@ impl<'link> GroupTracking<'link> {
             Mode::Growing(growing) => growing.allows(visit),
         }
     }
+    #[inline(always)]
     pub fn extracted<R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         lazy: &LazyTable,

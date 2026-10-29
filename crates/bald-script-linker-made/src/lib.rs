@@ -86,3 +86,18 @@ pub fn starting_dot(
 pub fn unconditional_bound(name: &[u8]) -> bool {
     matches!(name, b"_end" | b"_edata" | b"__bss_start")
 }
+
+/// The GNU ld symbols that name a layout boundary of the image.
+pub fn gnu_bound(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"_end"
+            | b"end"
+            | b"_edata"
+            | b"edata"
+            | b"__bss_start"
+            | b"_etext"
+            | b"etext"
+            | b"__etext"
+    )
+}
