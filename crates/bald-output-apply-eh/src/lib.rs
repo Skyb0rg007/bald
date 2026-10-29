@@ -164,6 +164,35 @@ struct WrittenRun {
     fdes: Vec<(u64, u64)>,
     slots: Vec<(usize, FdeOutputSlot)>,
 }
+// Keep the ordinary writer's loop and live state unchanged. Only a real
+// extension transfers its completed prefix into this cold suffix dispatcher.
+#[cold]
+#[inline(never)]
+fn write_extended_suffix<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
+    context: &FragContext<'_, '_, '_>,
+    frags: &[Frag],
+    current: &Frag,
+    dst_off: usize,
+    run: &mut [u8],
+    mut written: WrittenRun,
+) -> Result<WrittenRun> {
+    // `current` is an element of `frags`; integer addresses avoid retaining
+    // an extra induction counter in the ordinary per-record loop.
+    let first =
+        (std::ptr::from_ref(current).addr() - frags.as_ptr().addr()) / std::mem::size_of::<Frag>();
+    let mut tail = write_run::<BE, CLEAR_GAPS, REPLAY, true>(
+        context,
+        &frags[first..],
+        current.out_off as usize,
+        &mut run[dst_off..],
+    )?;
+    if written.fdes.is_empty() && written.slots.is_empty() {
+        return Ok(tail);
+    }
+    written.fdes.append(&mut tail.fdes);
+    written.slots.append(&mut tail.slots);
+    Ok(written)
+}
 /// A field out of its relocation's reach: a user-facing range error naming
 /// where it is, as GNU ld's "relocation truncated to fit" does.
 #[cold]
@@ -240,8 +269,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
     let mut next_rela = 0;
     let mut previous_rela_end = None;
     let mut last_kind = (0, None);
-    let mut remaining = frags.iter();
-    while let Some(frag) = remaining.next() {
+    for frag in frags {
         if REPLAY && !matches!(frag.kind, FragKind::Fde { .. }) {
             continue;
         }
@@ -329,19 +357,9 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                     && (rtype == bald_elf_types::R_X86_64_PC16
                         || rtype == bald_elf_types::R_X86_64_GOTPCREL && !layout.lld)
                 {
-                    let first = frags.len() - remaining.len() - 1;
-                    let mut tail = write_run::<BE, CLEAR_GAPS, REPLAY, true>(
-                        context,
-                        &frags[first..],
-                        frag.out_off as usize,
-                        &mut run[dst_off..],
-                    )?;
-                    if written.fdes.is_empty() && written.slots.is_empty() {
-                        return Ok(tail);
-                    }
-                    written.fdes.append(&mut tail.fdes);
-                    written.slots.append(&mut tail.slots);
-                    return Ok(written);
+                    return write_extended_suffix::<BE, CLEAR_GAPS, REPLAY>(
+                        context, frags, frag, dst_off, run, written,
+                    );
                 }
                 return Err(bald_error::unsupported(format!(
                     "{}: unsupported relocation {} in .eh_frame",
