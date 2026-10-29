@@ -57,6 +57,30 @@ fn deferred_opening_keeps_actual_reads_and_late_extern_cause_suppression() {
     let key = Key::Table(entry.key());
     let at = lazy.order().boundary(files.len(), None);
     let before = lazy.order().read(0);
+    for promoted in [false, true] {
+        let missing = Key::Missing(entry.key());
+        let mut state = tracker(missing, at, false);
+        state.names.insert(b"x".to_vec(), missing);
+        if promoted {
+            state.facts.ensure(key);
+        }
+        state.extracted(before, &[LazySym::StrongUndef(b"x")], &[Some(entry)]);
+        assert!(
+            state
+                .facts
+                .get(&missing)
+                .unwrap()
+                .member_reference
+                .is_none()
+        );
+        state.extracted(before, &[LazySym::WeakUndef(b"x")], &[None]);
+        state.extracted(before, &[LazySym::StrongUndef(b"x")], &[None]);
+        state.extracted(before, &[LazySym::Common(b"x")], &[None]);
+        let observed = state.facts.get(&missing).unwrap();
+        assert_eq!(observed.member_reference, Some(before));
+        assert_eq!(observed.member_weak_reference, Some(before));
+        assert_eq!(observed.member_definition, Some(before));
+    }
     for external in [false, true] {
         let mut state = tracker(key, at, external);
         state.advance(lazy.order(), before);

@@ -27,6 +27,32 @@ struct Facts {
     member_reference: Option<Visit>,
     member_definition: Option<Visit>,
 }
+impl Facts {
+    #[inline]
+    fn extracted(&mut self, visit: Visit, symbol: &LazySym<'_>) {
+        earlier(
+            match symbol {
+                LazySym::StrongUndef(_) => &mut self.member_reference,
+                LazySym::WeakUndef(_) => &mut self.member_weak_reference,
+                LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_) => {
+                    &mut self.member_definition
+                }
+            },
+            visit,
+        );
+    }
+}
+#[inline]
+fn symbol_name<'a>(symbol: &LazySym<'a>) -> &'a [u8] {
+    match symbol {
+        LazySym::StrongUndef(name)
+        | LazySym::WeakUndef(name)
+        | LazySym::Def(name)
+        | LazySym::StrongDef(name)
+        | LazySym::Common(name) => name,
+    }
+}
+
 fn earlier<T: Ord + Copy>(slot: &mut Option<T>, at: T) {
     *slot = Some(slot.map_or(at, |old| old.min(at)));
 }
@@ -258,28 +284,25 @@ impl State {
         symbols: &[LazySym<'_>],
         entries: &[Option<EntryRef<'_>>],
     ) {
-        for (symbol, entry) in symbols.iter().zip(entries) {
-            let (name, reference, weak) = match symbol {
-                LazySym::StrongUndef(name) => (*name, true, false),
-                LazySym::WeakUndef(name) => (*name, true, true),
-                LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
-                    (*name, false, false)
+        if let FactTable::One(key, fact) = &mut self.facts {
+            for (index, entry) in entries.iter().take(symbols.len()).enumerate() {
+                let matched = match (entry, &*key) {
+                    (Some(entry), Key::Table(key)) => entry.key() == *key,
+                    (Some(_), Key::Missing(_)) => false,
+                    (None, key) => self.names.get(symbol_name(&symbols[index])) == Some(key),
+                };
+                if matched {
+                    fact.extracted(visit, &symbols[index]);
                 }
-            };
+            }
+            return;
+        }
+        for (index, entry) in entries.iter().take(symbols.len()).enumerate() {
             let key = entry
                 .map(|entry| Key::Table(entry.key()))
-                .or_else(|| self.names.get(name).copied());
+                .or_else(|| self.names.get(symbol_name(&symbols[index])).copied());
             if let Some(fact) = key.and_then(|key| self.facts.get_mut(&key)) {
-                earlier(
-                    if weak {
-                        &mut fact.member_weak_reference
-                    } else if reference {
-                        &mut fact.member_reference
-                    } else {
-                        &mut fact.member_definition
-                    },
-                    visit,
-                );
+                fact.extracted(visit, &symbols[index]);
             }
         }
     }

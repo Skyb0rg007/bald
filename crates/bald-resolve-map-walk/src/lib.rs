@@ -47,17 +47,20 @@ impl MapWalk {
         self.script =
             bald_resolve_script_opening::State::new(keys, files, lazy, rename, commands, roots);
     }
+    #[inline]
     pub fn script_visit(&mut self, lazy: &LazyTable, visit: Visit) -> bool {
         self.script.as_mut().is_some_and(|script| {
             script.advance(lazy.order(), visit);
             script.group_allows(visit)
         })
     }
+    #[inline]
     pub fn script_source(&self, lazy: &LazyTable, cause: &[u8]) -> Option<Visit> {
         self.script
             .as_ref()
             .and_then(|script| script.source(lazy.order(), cause))
     }
+    #[inline]
     pub fn script_allows(
         &mut self,
         lazy: &LazyTable,
@@ -98,8 +101,7 @@ impl MapWalk {
         lazy: &LazyTable,
         rename: &R,
     ) {
-        let collect = |(mut names, mut archives): (FxHashSet<usize>, FxHashSet<usize>),
-                       file: &T| {
+        let collect = |(names, archives): &mut (FxHashSet<usize>, FxHashSet<usize>), file: &T| {
             let mut add = |name| {
                 if let Some(entry) = lazy.entry_by_name(keys, name)
                     && entry.state_and_members(lazy).2.is_some()
@@ -120,7 +122,14 @@ impl MapWalk {
                         }
                     }
                 }
-                ExtractionView::Summary { syms, .. } => {
+                ExtractionView::Summary { syms, meta, .. } => {
+                    // The scanner certifies that every symbol is strong, never COMMON.
+                    if meta
+                        .first()
+                        .is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0)
+                    {
+                        return;
+                    }
                     for symbol in syms {
                         if let LazySym::Common(name) = symbol {
                             add(name);
@@ -129,16 +138,23 @@ impl MapWalk {
                 }
                 ExtractionView::Dso(_) => {}
             }
-            (names, archives)
         };
         let (commons, archives) = if files.len() < 256 || rayon::current_num_threads() == 1 {
-            files
-                .iter()
-                .fold((FxHashSet::default(), FxHashSet::default()), collect)
+            let mut sets = (FxHashSet::default(), FxHashSet::default());
+            for file in files {
+                collect(&mut sets, file);
+            }
+            sets
         } else {
             files
                 .par_iter()
-                .fold(|| (FxHashSet::default(), FxHashSet::default()), collect)
+                .fold(
+                    || (FxHashSet::default(), FxHashSet::default()),
+                    |mut sets, file| {
+                        collect(&mut sets, file);
+                        sets
+                    },
+                )
                 .reduce(
                     || (FxHashSet::default(), FxHashSet::default()),
                     |(mut names, mut archives), (other_names, other_archives)| {
