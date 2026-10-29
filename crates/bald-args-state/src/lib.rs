@@ -132,7 +132,6 @@ impl InputState<'_> {
     pub fn group(&self) -> u32 {
         if self.in_group { self.groups } else { 0 }
     }
-
     pub fn finish_default_dirlist(&mut self) {
         if let Some(list) = self.default_dirlist.take() {
             let list = list.strip_prefix("P,").unwrap_or(&list);
@@ -140,7 +139,6 @@ impl InputState<'_> {
             self.lib_dirs.extend(dirs.map(PathBuf::from));
         }
     }
-
     /// Track LLD group/lib brackets, preserving the first error.
     pub fn lld_bracket(&mut self, start: bool, lib: bool) {
         let error = match (start, lib) {
@@ -685,7 +683,8 @@ impl ParseState<'_> {
             sections.edit_commands(|commands| {
                 for command in commands {
                     if let bald_script_sections::Command::Output(output) = command {
-                        output.nonalloc |= std::mem::take(&mut output.noload);
+                        output.raw_contents = output.nonalloc && !output.noload;
+                        output.nonalloc = output.noload;
                     }
                 }
             });

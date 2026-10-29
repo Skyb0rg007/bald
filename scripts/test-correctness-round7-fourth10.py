@@ -66,6 +66,73 @@ class Round7(Audit):
                     symbols = elf.symbols()
                     self.assertEqual(symbols['after'][0] - symbols['nv'][0], 32)
 
+    def test_f1366_raw_noload_restores_pre_description_dot(self):
+        obj = self.obj('raw', '.globl _start\n.text\n_start: .byte 0xa1\n.data\n.long 0x7e675849\n'
+                       '.bss\n.zero 16\n.section .nb,"a"\n.quad 5\n')
+        for kind, address, selector in [('NOLOAD', '0x100000', '.bss'), ('NOLOAD', 'ALIGN(32)', '.bss'),
+                                        ('INFO', '', '.nb'), ('COPY', '', '.nb')]:
+            script = self.script('SECTIONS { .text 0x1000 : { *(.text) } .i ' + address +
+                                 ' (' + kind + ') : { *(' + selector + ') } .data : { *(.data) } }')
+            for raw in ['binary', 'ihex', 'srec']:
+                images = []
+                for reference in [True, False]:
+                    result, path = self.link('bald', [obj], ['-T', script, '--oformat=' + raw], reference=reference)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    data = path.read_bytes()
+                    if raw == 'srec':
+                        # S0 includes the output filename, shared by both links.
+                        data = b'\n'.join(data.splitlines()[1:])
+                    images.append(data)
+                self.assertEqual(images[0], images[1], (kind, address, raw))
+
+    def test_f1367_attribute_region_does_not_inherit_at_region(self):
+        obj = self.obj('memory', '.globl _start\n_start: ret\n.data\n.byte 1\n.section .d2,"aw"\n.byte 2\n'
+                       '.section .d3,"aw"\n.p2align 5\n.long 4\n')
+        for middle in ['', '.o2 : { *(.d2) } > RAM']:
+            script = self.script('MEMORY { ROM (rx) : ORIGIN = 0x10000, LENGTH = 64K '
+                                 'RAM (rw!x) : ORIGIN = 0x40000, LENGTH = 64K } SECTIONS { '
+                                 '.text : { *(.text) } > ROM .data : { *(.data) } > RAM AT> ROM '
+                                 + middle + ' .d3 : { *(.d3) } ld3 = LOADADDR(.d3); }')
+            for flavor in ['bald', 'ld.lld']:
+                expected = self.linked(flavor, [obj], ['-T', script], reference=True)
+                for warm in [False, True, True]:
+                    actual = self.linked(flavor, [obj], ['-T', script], warm)
+                    self.assertEqual(actual.symbols()['ld3'][0], expected.symbols()['ld3'][0])
+                    if flavor == 'bald':
+                        self.assertEqual(actual.symbols()['ld3'][0], actual.sections['.d3'][3])
+
+    def test_f1368_lld_checks_equal_start_overlaps(self):
+        obj = self.obj('overlap', '.globl _start\n_start: ret\n.data\n.quad 1,2\n.bss\n.zero 32\n')
+        script = self.script('SECTIONS { .text 0x10000 : { *(.text) } '
+                             '.data 0x50000 : { *(.data) } .bss 0x50000 : { *(.bss) } }')
+        for flags in [['-T', script], ['--section-start=.data=0x50000', '--section-start=.bss=0x50000']]:
+            for flavor in (['bald', 'ld.lld'] if '-T' in flags else ['ld.lld']):
+                for reference in [True, False]:
+                    result, _ = self.link(flavor, [obj], flags, reference=reference)
+                    self.assertEqual(result.returncode == 0, flavor == 'bald', result.stderr)
+                    if '-T' in flags:
+                        result, _ = self.link(flavor, [obj], [*flags, '--no-check-sections'], reference=reference)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+        script = self.script('SECTIONS { .text 0x10000 : { *(.text) } '
+                             'OVERLAY 0x50000 : AT(0x70000) { .data { *(.data) } .bss { *(.bss) } } }')
+        self.linked('ld.lld', [obj], ['-T', script])
+
+    def test_f1369_lld_load_region_receives_current_vma_padding(self):
+        obj = self.obj('padding', '.globl _start\n_start: ret\n.section .d1,"aw"\n.byte 1\n'
+                       '.data\n.p2align 3\n.quad 1\n')
+        for previous in ['', 'AT> OTHER', 'AT> ROM']:
+            script = self.script('MEMORY { ROM (rx) : ORIGIN = 0x1000, LENGTH = 64K '
+                                 'OTHER (rx) : ORIGIN = 0x8000, LENGTH = 64K '
+                                 'RAM (rw) : ORIGIN = 0x20000, LENGTH = 64K } SECTIONS { '
+                                 '.text : { *(.text) . = ALIGN(8); } > ROM .a : { *(.d1) } > RAM '
+                                 + previous + ' .data : { *(.data) } > RAM AT> ROM sidata = LOADADDR(.data); }')
+            for flavor in ['bald', 'ld.lld']:
+                expected = self.linked(flavor, [obj], ['-T', script], reference=True)
+                for warm in [False, True, True]:
+                    actual = self.linked(flavor, [obj], ['-T', script], warm)
+                    comparison = (self.linked(flavor, [obj], ['--incremental', '-T', script], output='fresh/out') if warm else expected)
+                    self.assertEqual(actual.symbols()['sidata'][0], comparison.symbols()['sidata'][0], (flavor, previous, warm))
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

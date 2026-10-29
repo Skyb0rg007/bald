@@ -419,11 +419,7 @@ pub fn build_patch_file(
         }
         let size_drift = sec.body.len as u32 != pb.sizes[i];
         // A zero-copy marker owns layout space but has no file bytes.
-        if pb
-            .jobs
-            .get(&section)
-            .is_some_and(|&(offset, _)| offset == u64::MAX)
-        {
+        if pb.flags[i] & 128 != 0 {
             if size_drift {
                 return None;
             }

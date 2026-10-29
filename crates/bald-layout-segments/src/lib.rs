@@ -377,6 +377,7 @@ pub fn validate_section_addresses(
     order: &[OutputSectionId],
     check_sections: bool,
     arch: Arch,
+    lld: bool,
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<()> {
     for section in outsecs.iter_mut() {
@@ -465,9 +466,10 @@ pub fn validate_section_addresses(
     // Two sections starting at one address are overlays, hand-written or
     // not, and ld then checks no addresses at all.
     let addr = |section: &OutputSectionId| outsecs[*section].addr;
-    if placed
-        .windows(2)
-        .any(|pair| addr(&pair[0]) == addr(&pair[1]))
+    if !lld
+        && placed
+            .windows(2)
+            .any(|pair| addr(&pair[0]) == addr(&pair[1]))
     {
         return Ok(());
     }
@@ -941,13 +943,15 @@ mod tests {
             section(b".reset", 0xffff_fff0, 0x10),
             section(b".text", 1 << 32, 0),
         ];
-        super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, None).unwrap();
+        super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, false, None)
+            .unwrap();
         assert_eq!((outsecs[1].addr, outsecs[1].lma.get()), (0, 0));
         // A section with contents past the end still does not fit.
         let mut outsecs = vec![section(b".reset", 0xffff_fff0, 0x11)];
         let order = [OutputSectionId::from_u32(0)];
         assert!(
-            super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, None).is_err()
+            super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, false, None)
+                .is_err()
         );
     }
 }

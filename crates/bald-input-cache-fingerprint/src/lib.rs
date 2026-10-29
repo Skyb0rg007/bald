@@ -1,16 +1,12 @@
 pub mod fields;
 pub mod geometry;
-use bald_input_cache_types::patch_header::{PATCH_BLOB_HEADER_LEN, PatchBlobHeader};
-
-use bald_elf_types::Arch;
-
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
+use bald_elf_types::Arch;
+use bald_input_cache_types::patch_header::{PATCH_BLOB_HEADER_LEN, PatchBlobHeader};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
+use bald_input_fingerprint::{Fingerprint, SectionCheck};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
 use rustc_hash::FxHashMap;
-
-use bald_input_fingerprint::{Fingerprint, SectionCheck};
-
 #[derive(Clone, Copy)]
 pub struct PatchBlobInputs<'a> {
     pub fingerprint: &'a Fingerprint,
@@ -317,6 +313,9 @@ impl<'a> PatchBlobPlan<'a> {
             }
         }
         for (i, job) in jobs.iter().enumerate() {
+            if job.output_offset == u64::MAX {
+                *buf.get_mut(self.layout.flags.checked_add(job.section.index())?)? |= 128;
+            }
             // Bit 6 retains layout deletions independently of mutable sizes.
             if job.size < fp.secs.get(job.section.index())?.body.len as u64 {
                 *buf.get_mut(self.layout.flags.checked_add(job.section.index())?)? |= 64;

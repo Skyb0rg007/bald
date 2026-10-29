@@ -32,6 +32,13 @@ impl HostedInputs {
         self.0 & Self::BOUNDARY != 0
     }
 
+    /// Raw INFO/COPY contents are emitted by binary, not HEX/S-record output.
+    pub fn set_binary_only(&mut self, value: bool) {
+        self.0 = (self.0 & !32) | (u8::from(value) << 5);
+    }
+    pub const fn binary_only(self) -> bool {
+        self.0 & 32 != 0
+    }
     /// Hosts ordinary inputs, merged fragments or both.
     #[inline]
     pub const fn any(self) -> bool {

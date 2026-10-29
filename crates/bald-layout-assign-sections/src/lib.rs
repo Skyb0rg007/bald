@@ -736,15 +736,22 @@ pub fn prepare<'link>(
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }
     if opts.script.is_some_and(|script| script.noinhibit_exec) {
-        validate_section_addresses(&mut outsecs, &order, false, arch, opts.script)?;
+        validate_section_addresses(&mut outsecs, &order, false, arch, opts.lld, opts.script)?;
         if opts.check_sections
             && let Err(error) =
-                validate_section_addresses(&mut outsecs, &order, true, arch, opts.script)
+                validate_section_addresses(&mut outsecs, &order, true, arch, opts.lld, opts.script)
         {
             diagnostics.warn(format_args!("{error}"));
         }
     } else {
-        validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
+        validate_section_addresses(
+            &mut outsecs,
+            &order,
+            opts.check_sections,
+            arch,
+            opts.lld,
+            opts.script,
+        )?;
     }
     if arch.is_32bit()
         && let Some(sections) = opts.script
