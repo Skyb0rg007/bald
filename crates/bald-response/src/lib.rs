@@ -704,12 +704,16 @@ mod tests {
         assert_eq!(flavor_program("bogus"), None);
     }
     fn response_file(contents: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = std::time::SystemTime::UNIX_EPOCH
             .elapsed()
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("bald-response-{}-{nonce}.rsp", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "bald-response-{}-{nonce}-{sequence}.rsp",
+            std::process::id()
+        ));
         std::fs::write(&path, contents).unwrap();
         path
     }
