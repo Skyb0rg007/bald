@@ -68,6 +68,7 @@ pub fn apply(
     writes: &mut Writes,
 ) -> Result<Applied, String> {
     let context = Context {
+        lld: options.lld,
         pie: options.pie,
         relax: options.relax,
         tls_end: image.tls.map(|tls| tls.end),

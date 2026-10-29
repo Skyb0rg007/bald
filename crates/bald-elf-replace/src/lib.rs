@@ -24,6 +24,7 @@ pub struct Changed<'a> {
 }
 
 pub struct Options {
+    pub lld: bool,
     pub gc: bool,
     pub relax: bool,
     /// Globals the changed objects may stop defining: nothing else uses them.
@@ -73,6 +74,7 @@ pub fn patch(
     };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     let options = bald_elf_replace_plan::Options {
+        lld: options.lld,
         gc: options.gc,
         pie: image.pie,
         relax: options.relax,

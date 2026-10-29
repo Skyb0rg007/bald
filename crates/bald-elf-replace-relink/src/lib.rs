@@ -14,6 +14,7 @@ use std::os::unix::fs::FileExt as _;
 
 /// A relink the re-placing patch may take, with its changed inputs.
 pub struct Attempt {
+    lld: bool,
     changes: ForeignChanges,
     gc: bool,
     relax: bool,
@@ -122,6 +123,7 @@ pub fn prepare(
         required.insert(name.as_bytes().to_vec());
     }
     let attempt = |changes| Attempt {
+        lld: elf.linking.ld_lld,
         changes,
         gc: elf.layout.gc_sections,
         relax: elf.optimization.relax,
@@ -237,6 +239,7 @@ pub fn run(
         );
     }
     let options = Options {
+        lld: attempt.lld,
         gc: attempt.gc,
         relax: attempt.relax,
         unused,

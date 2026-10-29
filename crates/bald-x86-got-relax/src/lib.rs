@@ -87,6 +87,19 @@ pub fn rewrite_mov_to_immediate(dst: &mut [u8], off: usize, apx: bool) {
     dst[off - 1] = 0xc0 | ((modrm >> 3) & 7);
 }
 
+/// LLD preserves legacy GOTPCREL loads; GNU may relax proven instructions.
+#[inline]
+pub fn classify_gotpcrel_for(
+    lld: bool,
+    rtype: u32,
+    sec: &[u8],
+    r_offset: u64,
+    addend: i64,
+    executable: bool,
+) -> GotUse {
+    classify_gotpcrel(rtype, sec, r_offset, addend, executable && !lld)
+}
+
 pub fn classify_gotpcrel(
     rtype: u32,
     sec: &[u8],

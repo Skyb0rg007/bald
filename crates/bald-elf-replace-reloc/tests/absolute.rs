@@ -4,6 +4,7 @@ use bald_elf_types::{R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_REX_GOTPCR
 #[test]
 fn absolute_symbols_do_not_gain_a_load_base_or_a_pc_relative_got_load() {
     let context = Context {
+        lld: false,
         tls_end: None,
         pie: true,
         relax: true,
@@ -42,6 +43,7 @@ fn absolute_symbols_do_not_gain_a_load_base_or_a_pc_relative_got_load() {
 #[test]
 fn noncanonical_import_addresses_cannot_use_a_patch_private_call_stub() {
     let context = Context {
+        lld: false,
         tls_end: None,
         pie: false,
         relax: true,

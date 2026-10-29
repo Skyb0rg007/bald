@@ -1,7 +1,7 @@
 //! Retained-relocation table construction for final ELF layouts.
 
 use anyhow::Result;
-use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach};
+use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel_for, gotpcrel_reach};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -327,7 +327,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             .checked_sub(obj.first_global)
                             .map(|index| global_flags[resolution.file_globals[fi][index].index()]);
                         if gotpcrel_relaxable(global, &obj.symbols[si], pic, true) {
-                            let kind = classify_gotpcrel(
+                            let kind = classify_gotpcrel_for(
+                                lld,
                                 rtype,
                                 obj.section_bytes(shndx)?,
                                 rela.r_offset,

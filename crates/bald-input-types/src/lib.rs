@@ -935,6 +935,10 @@ pub struct MemberUnit<'link> {
 
 /// Facts computed with symbol values, reused by relocation consumers.
 pub mod symbol_flags {
+    /// Resolved address outside the small positive x86 image envelope. The
+    /// GOT reach check scans this existing byte, avoiding another symbol walk.
+    pub const WIDE_ADDRESS: u8 = 32;
+    pub const SMALL_ADDRESS_LIMIT: u64 = (1 << 31) - (16 << 20);
     pub const MERGE: u8 = 1;
     pub const DISCARDED: u8 = 2;
     /// A diagnosed local discarded reference explicitly permitted by --noinhibit-exec.

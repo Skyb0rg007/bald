@@ -15,7 +15,7 @@
 //! target has no slot.
 #![forbid(unsafe_code)]
 use bald_got_types::{GotEntry, GotTarget};
-use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach};
+use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel_for, gotpcrel_reach};
 
 use anyhow::Result;
 use bald_elf_types::{
@@ -36,10 +36,10 @@ use rustc_hash::FxHashSet;
 const MARGIN: i64 = 16 << 20;
 
 /// Add to `far` the targets of `layout`'s relaxed GOT loads that their sites
-/// cannot reach; whether any was new. Only an image spanning nearly the
-/// relaxed form's range can have one (absolute targets keep their slots
-/// from the scan), so for every other link this is one pass over the output
-/// sections.
+/// cannot reach; whether any was new. Small positive x86 images with only
+/// small symbol values cannot overflow a signed PC displacement. A spare
+/// symbol-flag bit records large values (including tagged section aliases)
+/// during assignment, so the common case scans bytes rather than relocations.
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn extend_far_targets(
     files: &[FileRef],
@@ -53,7 +53,15 @@ pub fn extend_far_targets(
         Arch::Aarch64 | Arch::Aarch64Be => 1i64 << 32,
         _ => return Ok(false),
     };
-    if !relax || !long_image(layout, reach) {
+    if !relax
+        || !long_image(layout, reach)
+            && !(layout.target.arch == Arch::X86_64
+                && layout
+                    .symbols
+                    .symbol_flags
+                    .iter()
+                    .any(|flags| wide_addresses(flags)))
+    {
         return Ok(false);
     }
     let pic = layout.image.pie || layout.dynamic.shared;
@@ -65,6 +73,18 @@ pub fn extend_far_targets(
     let before = far.len();
     far.extend(found.into_iter().flatten());
     Ok(far.len() > before)
+}
+
+// A full relocation walk is unnecessary when all values and places are in
+// [0, 2GiB - MARGIN). Standard -4 addends then remain in signed range too.
+// Inspect eight existing metadata bytes per load, with no extra allocation.
+fn wide_addresses(flags: &[u8]) -> bool {
+    let (words, tail) = flags.as_chunks::<8>();
+    let wide = bald_input_types::symbol_flags::WIDE_ADDRESS;
+    words
+        .iter()
+        .any(|word| u64::from_ne_bytes(*word) & u64::from_ne_bytes([wide; 8]) != 0)
+        || tail.iter().any(|flag| flag & wide != 0)
 }
 
 /// Whether the allocated sections span far enough for a PC-relative
@@ -83,9 +103,7 @@ fn long_image(layout: &Layout, reach: i64) -> bool {
         });
     high.saturating_sub(low) >= (reach - MARGIN) as u64
         || layout.target.arch == Arch::X86_64
-            && [low, high]
-                .iter()
-                .any(|&address| i32::try_from(address as i64).is_err())
+            && high >= bald_input_types::symbol_flags::SMALL_ADDRESS_LIMIT
 }
 
 fn file_far_targets(
@@ -171,7 +189,8 @@ fn file_far_targets(
                 if !gotpcrel_relaxable(flags, symbol, pic, !layout.synthetic.iplt.keys.is_empty()) {
                     continue;
                 }
-                let kind = classify_gotpcrel(
+                let kind = classify_gotpcrel_for(
+                    layout.target.lld,
                     rela.rtype(),
                     bytes,
                     rela.r_offset,

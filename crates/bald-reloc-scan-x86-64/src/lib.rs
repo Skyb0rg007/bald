@@ -35,7 +35,7 @@ use bald_reloc_scan::{
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
-use bald_x86_got_relax::{GotUse, classify_gotpcrel};
+use bald_x86_got_relax::{GotUse, classify_gotpcrel_for};
 use rayon::prelude::*;
 const RC_KNOWN: u8 = 1 << 0;
 const RC_ABS64: u8 = 1 << 1;
@@ -857,7 +857,8 @@ impl X86<'_> {
                         s.cx.common.has_ifuncs,
                     );
                 let form = if relaxable {
-                    classify_gotpcrel(
+                    classify_gotpcrel_for(
+                        s.cx.common.lld,
                         relocation_type,
                         section.bytes,
                         relocation.r_offset,
