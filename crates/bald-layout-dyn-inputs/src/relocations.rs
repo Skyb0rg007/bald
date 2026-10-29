@@ -308,7 +308,7 @@ pub fn without_textrel(
     pic: bool,
     relr_word: Option<u64>,
     placed: (&[OutputSection], &[&mut [Placement]]),
-    (arch, iplt): (bald_elf_types::Arch, &bald_layout_types::IpltTable),
+    arch: bald_elf_types::Arch,
     deletions: &Deletions,
     scripted: bool,
 ) -> Result<DynamicRelocCounts> {

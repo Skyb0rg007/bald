@@ -454,7 +454,7 @@ pub fn build_dynamic_shape(
                 pic,
                 relr.enabled.then(|| opts.output.arch.word_size()),
                 (&outsecs.secs, placements),
-                (opts.output.arch, &iplt),
+                opts.output.arch,
                 deletions,
                 opts.script.is_some(),
             )?;
