@@ -117,6 +117,7 @@ impl Prepared<'_> {
 }
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub command_absolute_values: &'a [u64],
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     /// Objects receiving incremental growth slots, if enabled.
     pub slotted: Option<&'a rustc_hash::FxHashSet<String>>,
@@ -229,6 +230,7 @@ pub fn prepare_timed<'a>(
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
+            command_absolute_values: opts.command_absolute_values,
             gnu_ld: opts.gnu_ld,
             i386,
             prefer_nonzero_weak: !opts.gnu_ld && opts.duplicate_weak.is_none(),
@@ -240,6 +242,7 @@ pub fn prepare_timed<'a>(
             imports: source_imports,
         }),
         IcfOptions {
+            command_absolute_values: opts.command_absolute_values,
             reuse: opts.reuse,
             mode: opts.icf,
             exports: &export_requests,

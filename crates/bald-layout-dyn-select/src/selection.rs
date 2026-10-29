@@ -280,10 +280,14 @@ fn collect_history_events<'link>(
             &common_globals,
         )
         .into_iter()
-        .map(|(at, global)| {
+        .map(|(at, global, local)| {
             (
                 at,
-                RegularEvent::CommonDefinition(resolution.globals[global.index()].name),
+                if local {
+                    RegularEvent::Definition(resolution.globals[global.index()].name)
+                } else {
+                    RegularEvent::CommonDefinition(resolution.globals[global.index()].name)
+                },
             )
         }),
     );
@@ -478,7 +482,9 @@ fn apply_regular_event<'link>(
 ) {
     match event {
         RegularEvent::Demand(name, diagnostic) => {
-            if !defined_by(dsos, &state.used_dsos, name) {
+            if !state.available_regular_defs.contains(name)
+                && !defined_by(dsos, &state.used_dsos, name)
+            {
                 let demand = state.unresolved.entry(name).or_default();
                 demand.regular = true;
                 demand.regular_diagnostic |= diagnostic;

@@ -57,26 +57,31 @@ fn section_secrel_and_image_relative_fields_share_effective_target_coordinates()
         let image_base = 0x140000000;
         for target in [
             RelocTarget {
+                unresolved: false,
                 absolute: false,
                 rva: 0x3010,
                 out: Some(OutputSectionId::from_u32(0)),
             },
             RelocTarget {
+                unresolved: false,
                 absolute: false,
                 rva: 0x3020,
                 out: None,
             }, // IAT
             RelocTarget {
+                unresolved: false,
                 absolute: false,
                 rva: 0x3030,
                 out: None,
             }, // thunk
             RelocTarget {
+                unresolved: false,
                 absolute: true,
                 rva: 42,
                 out: None,
             },
             RelocTarget {
+                unresolved: false,
                 absolute: false,
                 rva: 0,
                 out: None,

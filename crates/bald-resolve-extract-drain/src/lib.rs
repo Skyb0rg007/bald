@@ -349,6 +349,9 @@ where
         if !chosen.group_passes.allows(visit) && !script_growth {
             continue;
         }
+        if live[queue[position].target()] {
+            continue;
+        }
         chosen.map_walk.advance(
             lazy,
             members,
@@ -368,10 +371,16 @@ where
         }
         let entry = queue[position];
         let (key, archive) = (entry.entry.key(), order.archive_start(entry.target()));
-        if entry.upgrade_common
-            && (chosen.map_walk.skipped(key, entry.target())
-                || chosen.strong_before(order, entry.entry, visit))
-        {
+        if entry.upgrade_common && chosen.map_walk.skipped(key, entry.target()) {
+            if order.grouped(entry.target())
+                && chosen.group_passes.active()
+                && entry.entry.definition_state(lazy) == COMMON_DEF
+            {
+                pending.push((visit.next_group_pass(), 0), entry.target(), position);
+            }
+            continue;
+        }
+        if entry.upgrade_common && chosen.strong_before(order, entry.entry, visit) {
             continue;
         }
         if !entry.upgrade_common
@@ -535,7 +544,7 @@ where
         if !LLD {
             chosen
                 .shared_commons
-                .selected(member, symbols.0, symbols.1, symbols.2);
+                .selected((member, chosen.visit), symbols.0, symbols.1, symbols.2);
         }
         append_references::<LLD, _>(
             lazy, chosen, symbols, rename, want_why, member, live, queue, causes,
@@ -602,7 +611,7 @@ where
         if let Some(symbols) = members(member) {
             chosen
                 .shared_commons
-                .selected(member, symbols.0, symbols.1, symbols.2);
+                .selected((member, chosen.visit), symbols.0, symbols.1, symbols.2);
         }
         let cause = chosen.extraction_cause(lazy, member, members, (queue, causes), head + offset);
         on_extract(member, cause);

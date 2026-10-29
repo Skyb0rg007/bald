@@ -13,6 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy, Debug)]
 pub struct GcOptions<'a> {
+    pub command_absolute_values: &'a [u64],
     pub entry: &'a str,
     pub gnu_ld: bool,
     pub i386: bool,
@@ -29,7 +30,7 @@ pub struct GcOptions<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Definition {
     Section(InputSectionRef, u32),
-    Absolute(u32),
+    Absolute(u64),
     Common,
     Alternatives(usize),
 }
@@ -194,7 +195,15 @@ pub fn retain_reachable_reusing<'a>(
                         definitions.push((
                             name,
                             if symbol.section_number == -1 {
-                                Definition::Absolute(symbol.value)
+                                Definition::Absolute(if oi == 0 && object.name == "<defsym>" {
+                                    options
+                                        .command_absolute_values
+                                        .get(index)
+                                        .copied()
+                                        .unwrap_or(u64::from(symbol.value))
+                                } else {
+                                    u64::from(symbol.value)
+                                })
                             } else {
                                 Definition::Common
                             },
@@ -690,6 +699,7 @@ mod tests {
             let roles = vec![vec![None]; objects.len()];
             let mut kept = vec![vec![true]; objects.len()];
             let options = GcOptions {
+                command_absolute_values: &[],
                 gnu_ld: false,
                 prefer_nonzero_weak: false,
                 retain_mingw_personalities: false,
@@ -725,7 +735,7 @@ mod tests {
                     })
                     .or_else(|| {
                         cases.iter().find_map(|&(section, value)| {
-                            (section == -1).then_some(Definition::Absolute(value))
+                            (section == -1).then_some(Definition::Absolute(u64::from(value)))
                         })
                     });
                 assert_eq!(definitions.icf(b"target", &kept), expected, "{cases:?}");

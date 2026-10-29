@@ -66,6 +66,7 @@ fn common_history_keeps_all_provider_members_and_skips_unrelated_archives() {
                 .iter()
                 .enumerate()
                 .map(|(index, name)| MemberUnit {
+                    grouped: false.into(),
                     has_deplibs: false,
                     name,
                     archive_name_len: 3,

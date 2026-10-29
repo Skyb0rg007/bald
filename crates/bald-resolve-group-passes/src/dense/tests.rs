@@ -2,7 +2,7 @@ use super::*;
 use crate::GroupPasses;
 use bald_input_name::NameHashContext;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_group_growing::{EagerName, GrowingPasses};
+use bald_resolve_group_growing::{DEFINED, EagerName, GrowingPasses};
 use bald_resolve_scan_order::ScanOrder;
 
 struct Input(&'static str);
@@ -61,11 +61,12 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
             eager: eager.clone(),
             ..Default::default()
         };
-        original.seen.extend(
-            roots
-                .iter()
-                .map(|root| Cow::Owned(root.as_bytes().to_vec())),
-        );
+        original.flags.extend(roots.iter().map(|root| {
+            (
+                Cow::Owned(root.as_bytes().to_vec()),
+                bald_resolve_group_growing::SEEN,
+            )
+        }));
         let histories: Vec<_> = (0..80)
             .map(|index| {
                 let name = names[index % names.len()];
@@ -104,8 +105,20 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
                 let flags = dense.states[id].flags;
                 let prepared_id = prepared.find(name_confirm(keys, name), name).unwrap();
                 assert_eq!(flags, prepared.states[prepared_id].flags);
-                assert_eq!(flags & SEEN != 0, original.seen.contains(name));
-                assert_eq!(flags & DEFINED != 0, original.defined.contains(name));
+                assert_eq!(
+                    flags & SEEN != 0,
+                    original
+                        .flags
+                        .get(name)
+                        .is_some_and(|state| state & SEEN != 0)
+                );
+                assert_eq!(
+                    flags & DEFINED != 0,
+                    original
+                        .flags
+                        .get(name)
+                        .is_some_and(|state| state & DEFINED != 0)
+                );
             }
         }
     }

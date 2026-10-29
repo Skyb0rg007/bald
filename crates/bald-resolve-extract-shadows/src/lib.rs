@@ -201,6 +201,18 @@ impl DsoShadows {
         self.needed.contains_key(&key)
     }
 
+    /// A command-line root cannot activate a conditional shared definition.
+    /// Active shared providers and regular definitions retain ordinary order.
+    pub fn hides_root(&self, entry: &QueueEntry<'_>, order: &ScanOrder) -> bool {
+        self.first
+            .get(&entry.entry.key())
+            .is_some_and(|&input| read_first(order, input, entry, 0))
+            || self
+                .after_group
+                .get(&entry.entry.key())
+                .is_some_and(|&boundary| entry.target() > boundary)
+    }
+
     /// Whether object `file`'s plain reference makes an --as-needed library
     /// defining its name needed before GNU ld's scan reaches the member it
     /// would extract: a command-line root for the name then finds it

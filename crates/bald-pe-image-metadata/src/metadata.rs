@@ -36,6 +36,7 @@ pub fn write_exports(
     let context = RelocTargetContext {
         objects: &[],
         absolutes: &symbols.absolutes,
+        unresolved: &symbols.unresolved,
         definitions: &symbols.definitions,
         alternate_names: &prepared.alternate_by_source,
         coff_weak: &prepared.coff_weak_by_source,
@@ -291,6 +292,7 @@ pub fn pdb(
             &RelocTargetContext {
                 objects,
                 absolutes: &symbols.absolutes,
+                unresolved: &symbols.unresolved,
                 definitions: &symbols.definitions,
                 alternate_names: &prepared.alternate_by_source,
                 coff_weak: &prepared.coff_weak_by_source,
@@ -648,6 +650,7 @@ fn import_publics(
     let context = RelocTargetContext {
         objects: &[],
         absolutes: &symbols.absolutes,
+        unresolved: &symbols.unresolved,
         definitions: &symbols.definitions,
         alternate_names: &prepared.alternate_by_source,
         coff_weak: &prepared.coff_weak_by_source,
@@ -833,6 +836,7 @@ pub fn write_delay_imports(
         &bald_pe_resolve_target::RelocTargetContext {
             objects: &[],
             absolutes: &symbols.absolutes,
+            unresolved: &symbols.unresolved,
             definitions: &symbols.definitions,
             alternate_names: &prepared.alternate_by_source,
             coff_weak: &prepared.coff_weak_by_source,

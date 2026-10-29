@@ -1,4 +1,5 @@
 //! Exact group-rescan flags, materialized only when a literal name is used.
+pub mod eager;
 use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
@@ -11,6 +12,19 @@ use std::borrow::Cow;
 pub const SEEN: u8 = 1;
 pub const DEFINED: u8 = 2;
 pub const WEAK_ONLY: u8 = 4;
+pub const COMMON: u8 = 8;
+pub const WEAK_DEFINED: u8 = 16;
+
+#[inline]
+pub fn note_definition(flags: &mut u8, weak: bool) {
+    if weak {
+        if *flags & (DEFINED | COMMON) == 0 {
+            *flags |= WEAK_DEFINED;
+        }
+    } else {
+        *flags = (*flags | DEFINED) & !WEAK_DEFINED;
+    }
+}
 
 /// Eager-event kinds: 0 is strong undefined, 1 COMMON, 3 weak undefined.
 /// A COMMON after a weak reference does not grow GNU's undefined list;
@@ -18,8 +32,16 @@ pub const WEAK_ONLY: u8 = 4;
 #[inline]
 pub fn note_reference(flags: &mut u8, kind: u8) -> bool {
     debug_assert!(matches!(kind, 0 | 1 | 3));
-    if *flags & DEFINED != 0 {
+    if *flags & DEFINED != 0 || kind != 1 && *flags & WEAK_DEFINED != 0 {
         return false;
+    }
+    if kind == 1 {
+        let promoted = *flags & WEAK_DEFINED != 0;
+        *flags = (*flags | COMMON) & !WEAK_DEFINED;
+        if promoted {
+            *flags = (*flags | SEEN) & !WEAK_ONLY;
+            return true;
+        }
     }
     if kind == 3 {
         if *flags & SEEN == 0 {
@@ -139,8 +161,8 @@ impl<'link> GrowingPasses<'link> {
             }
             let (at, name, kind) = (*at, std::mem::take(name), *kind);
             let flags = self.state(name.confirm, Cow::Borrowed(name.bytes));
-            if kind == 2 {
-                *flags |= DEFINED;
+            if kind == 2 || kind == 4 {
+                note_definition(flags, kind == 4);
             } else if note_reference(flags, kind) {
                 self.changed.insert(at.group_pass());
             }
@@ -225,7 +247,10 @@ impl<'link> GrowingPasses<'link> {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
                 let hash = hash(index, name, false);
                 if lazy.may_query(hash) && lazy.may_query_common(hash) {
-                    *self.state(hash, Cow::Borrowed(name)) |= DEFINED;
+                    note_definition(
+                        self.state(hash, Cow::Borrowed(name)),
+                        matches!(symbol, LazySym::Def(_)),
+                    );
                 }
             }
         }

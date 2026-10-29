@@ -68,7 +68,10 @@ pub fn report<'a>(
             bail!("{message}");
         }
         warnings.push(message);
-        // COFF absolute values are u32, leaving this marker unambiguous.
+        // Keep missing names separate: every u64, including MAX, is a valid absolute.
+        if gnu {
+            symbols.unresolved.insert(name);
+        }
         // GNU BFD binds a missing relocation to the source output section.
         symbols
             .absolutes
@@ -80,6 +83,7 @@ pub fn report<'a>(
         let context = RelocTargetContext {
             objects: &[],
             absolutes: &symbols.absolutes,
+            unresolved: &symbols.unresolved,
             definitions: &symbols.definitions,
             alternate_names: &prepared.alternate_by_source,
             coff_weak: &prepared.coff_weak_by_source,
@@ -170,6 +174,7 @@ fn unresolved<'a>(
             let context = RelocTargetContext {
                 objects,
                 absolutes: &symbols.absolutes,
+                unresolved: &symbols.unresolved,
                 definitions: &symbols.definitions,
                 alternate_names: &prepared.alternate_by_source,
                 coff_weak: &prepared.coff_weak_by_source,
@@ -217,6 +222,7 @@ fn unresolved<'a>(
         let context = RelocTargetContext {
             objects: &[],
             absolutes: &symbols.absolutes,
+            unresolved: &symbols.unresolved,
             definitions: &symbols.definitions,
             alternate_names: &prepared.alternate_by_source,
             coff_weak: &prepared.coff_weak_by_source,

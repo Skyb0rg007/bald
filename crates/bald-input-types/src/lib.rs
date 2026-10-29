@@ -908,6 +908,7 @@ pub struct ExpandedInputs<'link> {
 /// these units travel through per-path collects and a flatten, and a fat
 /// variant makes every move copy the largest variant's size.
 pub struct LtoUnit<'link> {
+    pub grouped: std::sync::atomic::AtomicBool,
     pub name: &'link str,
     pub archive_name_len: u32,
     /// Physical member-header position, separate from its diagnostic path.
@@ -928,6 +929,7 @@ pub struct LtoUnit<'link> {
 
 /// Payload of `RawInput::Member`, arena-boxed for the same reason.
 pub struct MemberUnit<'link> {
+    pub grouped: std::sync::atomic::AtomicBool,
     /// The archive scan saw SHT_LLVM_DEPENDENT_LIBRARIES.
     pub has_deplibs: bool,
     pub name: &'link str,
@@ -957,3 +959,8 @@ pub mod symbol_flags {
     /// takes such a symbol's value in the TLS segment, not its address.
     pub const TLS: u8 = 4;
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: [(); 80] = [(); std::mem::size_of::<MemberUnit<'static>>()];
+#[cfg(target_pointer_width = "64")]
+const _: [(); 88] = [(); std::mem::size_of::<LtoUnit<'static>>()];

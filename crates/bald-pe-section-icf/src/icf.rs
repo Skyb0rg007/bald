@@ -1,3 +1,4 @@
+use crate::IcfOptions;
 use bald_coff::CoffObject;
 use bald_pe_comdat::Comdat;
 use bald_pe_section_gc::gc;
@@ -10,10 +11,10 @@ pub fn fold_reusing<'a>(
     shared_definitions: Option<gc::Definitions<'a>>,
     unique: Option<&[Vec<bool>]>,
     phase: &mut dyn FnMut(&str),
-    reuse: Option<&bald_relink_reuse::Session>,
+    options: IcfOptions<'_>,
 ) -> FxHashMap<InputSectionRef, InputSectionRef> {
     let Some(mut candidates) =
-        bald_pe_icf_candidates::build_reusing(objects, roles, kept, unique, phase, reuse)
+        bald_pe_icf_candidates::build_reusing(objects, roles, kept, unique, phase, options.reuse)
     else {
         return FxHashMap::default();
     };
@@ -24,6 +25,7 @@ pub fn fold_reusing<'a>(
         shared_definitions,
         &mut candidates,
         phase,
+        options.command_absolute_values,
     );
     bald_pe_icf_refine::fold_reusing(
         &candidates.nodes,
@@ -36,6 +38,6 @@ pub fn fold_reusing<'a>(
             )
         },
         phase,
-        reuse,
+        options.reuse,
     )
 }

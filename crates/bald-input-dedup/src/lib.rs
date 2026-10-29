@@ -156,6 +156,9 @@ fn dedup_members(units: &mut Vec<RawInput<'_>>, positions: &mut [u32]) -> u64 {
                 true
             }
             Entry::Occupied(entry) if entry.get().name == member.name => {
+                if member.grouped.load(Ordering::Relaxed) {
+                    entry.get().grouped.store(true, Ordering::Relaxed);
+                }
                 let read_until = member.read_until.load(Ordering::Relaxed);
                 entry
                     .get()
@@ -182,6 +185,7 @@ mod tests {
         let first_bytes = Box::new([1u8, 2, 3]);
         let other_bytes = Box::new([1u8, 2, 3]);
         let first = MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "a(member)",
             archive_name_len: 0,
@@ -193,6 +197,7 @@ mod tests {
         };
         let repeated_name = String::from("a(member)");
         let repeated = MemberUnit {
+            grouped: true.into(),
             has_deplibs: false,
             name: &repeated_name,
             archive_name_len: 0,
@@ -203,6 +208,7 @@ mod tests {
             meta: &[],
         };
         let alias = MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "alias(member)",
             archive_name_len: 0,
@@ -213,6 +219,7 @@ mod tests {
             meta: &[],
         };
         let different = MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "a(member)",
             archive_name_len: 0,
@@ -223,6 +230,7 @@ mod tests {
             meta: &[],
         };
         let lto = LtoUnit {
+            grouped: false.into(),
             archive_offset: None,
             name: "a(member)",
             archive_name_len: 0,
@@ -251,6 +259,7 @@ mod tests {
         assert!(matches!(&units[0], RawInput::Member(m) if std::ptr::eq(*m, &first)));
         // The kept copy is read again where its repeat was.
         assert_eq!(first.read_until.load(Ordering::Relaxed), 7);
+        assert!(first.grouped.load(Ordering::Relaxed));
         assert!(matches!(&units[1], RawInput::Member(m) if std::ptr::eq(*m, &alias)));
         assert!(matches!(&units[2], RawInput::Member(m) if std::ptr::eq(*m, &different)));
         assert!(matches!(&units[3], RawInput::Lto(m) if std::ptr::eq(*m, &lto)));
@@ -261,6 +270,7 @@ mod tests {
     fn leaves_small_or_unpriced_links_alone() {
         let data = [1u8, 2];
         let member = MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "a(member)",
             archive_name_len: 0,

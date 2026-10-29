@@ -3,18 +3,16 @@ mod prepared;
 pub mod tracking;
 use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
-use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_group_growing::EagerName;
+use bald_resolve_extract_types::ExtractionInput;
+use bald_resolve_group_growing::{EagerName, SEEN, WEAK_ONLY, note_definition, note_reference};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 #[derive(Default)]
 pub struct GroupPasses<'link> {
-    seen: FxHashSet<Cow<'link, [u8]>>,
-    weak_only: FxHashSet<Cow<'link, [u8]>>,
+    flags: FxHashMap<Cow<'link, [u8]>, u8>,
     eager: Vec<(Visit, EagerName<'link>, u8)>,
-    defined: FxHashSet<Cow<'link, [u8]>>,
     read: usize,
     changed: FxHashSet<(u32, u32)>,
 }
@@ -28,81 +26,12 @@ impl<'link> GroupPasses<'link> {
         keys: Option<&NameHashKeys>,
         rename: &R,
     ) {
-        self.seen.extend(
+        self.flags.extend(
             roots
                 .iter()
-                .map(|root| Cow::Owned(root.as_bytes().to_vec())),
+                .map(|root| (Cow::Owned(root.as_bytes().to_vec()), SEEN)),
         );
-        for (index, file) in files.iter().enumerate() {
-            let mut add = |name: &'link [u8], kind, cached: Option<u64>| {
-                let renamed = if kind == 0 || kind == 3 {
-                    rename(name)
-                } else {
-                    None
-                };
-                let name = EagerName::new(keys, name, cached, renamed);
-                self.eager.push((order.read(index), name, kind))
-            };
-            match file.extraction_view() {
-                ExtractionView::Object(object) => {
-                    for (index, symbol) in
-                        object.symbols.iter().enumerate().skip(object.first_global)
-                    {
-                        let (name, cached) = match keys {
-                            Some(keys) => {
-                                let (name, _, confirm) = object.sym_name_hashed2_at(keys, index);
-                                (name, Some(confirm))
-                            }
-                            None => (object.sym_name(symbol), None),
-                        };
-                        let kind = if symbol.is_undef() {
-                            if symbol.binding() == bald_elf_types::STB_WEAK {
-                                3
-                            } else {
-                                0
-                            }
-                        } else {
-                            if symbol.is_common() { 1 } else { 2 }
-                        };
-                        add(name, kind, cached);
-                    }
-                }
-                ExtractionView::Summary {
-                    syms,
-                    meta,
-                    lazy: false,
-                    ..
-                } => {
-                    for (index, symbol) in syms.iter().enumerate() {
-                        let cached = meta.get(index).map(|meta| meta.c);
-                        match symbol {
-                            LazySym::StrongUndef(name) => add(name, 0, cached),
-                            LazySym::WeakUndef(name) => add(name, 3, cached),
-                            LazySym::Common(name) => add(name, 1, cached),
-                            LazySym::Def(name) | LazySym::StrongDef(name) => add(name, 2, cached),
-                        }
-                    }
-                }
-                ExtractionView::Dso(dso) => {
-                    for reference in &dso.refs {
-                        add(
-                            reference.name,
-                            if reference.kind == bald_dynamic::DsoRefKind::Strong {
-                                0
-                            } else {
-                                3
-                            },
-                            None,
-                        );
-                    }
-                    for &name in dso.defs.keys() {
-                        add(name, 2, None);
-                    }
-                }
-                ExtractionView::Summary { lazy: true, .. } => {}
-            }
-        }
-        self.eager.sort_unstable_by_key(|(visit, _, _)| *visit);
+        self.eager = bald_resolve_group_growing::eager::collect(files, order, keys, rename);
     }
 
     pub fn allows(&mut self, visit: Visit) -> bool {
@@ -110,24 +39,23 @@ impl<'link> GroupPasses<'link> {
             if *at > visit {
                 break;
             }
-            if *kind == 2 {
-                self.defined
-                    .insert(Cow::Borrowed(std::mem::take(name).bytes));
-            } else if !self.defined.contains(name.bytes) {
-                let name = std::mem::take(name).bytes;
-                let new = self.seen.insert(Cow::Borrowed(name));
-                if *kind == 3 {
-                    if new {
-                        self.weak_only.insert(Cow::Borrowed(name));
-                    }
-                } else if new || *kind == 0 && self.weak_only.remove(name) {
-                    self.changed.insert(at.group_pass());
-                }
+            let (at, name, kind) = (*at, std::mem::take(name).bytes, *kind);
+            if kind == 2 || kind == 4 {
+                self.definition(name, kind == 4);
+            } else if self.reference(name, kind) {
+                self.changed.insert(at.group_pass());
             }
             self.read += 1;
         }
         let (rank, pass) = visit.group_pass();
         pass == 0 || self.changed.contains(&(rank, pass - 1))
+    }
+
+    fn definition(&mut self, name: &'link [u8], weak: bool) {
+        note_definition(self.flags.entry(Cow::Borrowed(name)).or_default(), weak);
+    }
+    fn reference(&mut self, name: &'link [u8], kind: u8) -> bool {
+        note_reference(self.flags.entry(Cow::Borrowed(name)).or_default(), kind)
     }
 
     pub fn extracted<R: Fn(&[u8]) -> Option<&'link [u8]>>(
@@ -141,9 +69,7 @@ impl<'link> GroupPasses<'link> {
         for symbol in symbols {
             if let LazySym::WeakUndef(name) = symbol {
                 let name = rename(name).unwrap_or(name);
-                if !self.defined.contains(name) && self.seen.insert(Cow::Borrowed(name)) {
-                    self.weak_only.insert(Cow::Borrowed(name));
-                }
+                self.reference(name, 3);
             }
         }
         for (symbol, entry) in symbols.iter().zip(entries) {
@@ -152,19 +78,20 @@ impl<'link> GroupPasses<'link> {
                 LazySym::Common(name) => name,
                 LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => continue,
             };
-            if !self.defined.contains(name)
-                && (matches!(symbol, LazySym::Common(_))
-                    || self.weak_only.contains(name)
-                    || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
-                && (self.seen.insert(Cow::Borrowed(name))
-                    || matches!(symbol, LazySym::StrongUndef(_)) && self.weak_only.remove(name))
+            if (matches!(symbol, LazySym::Common(_))
+                || self
+                    .flags
+                    .get(name)
+                    .is_some_and(|flags| flags & WEAK_ONLY != 0)
+                || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                && self.reference(name, u8::from(matches!(symbol, LazySym::Common(_))))
             {
                 self.changed.insert(visit.group_pass());
             }
         }
         for symbol in symbols {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
-                self.defined.insert(Cow::Borrowed(name));
+                self.definition(name, matches!(symbol, LazySym::Def(_)));
             }
         }
     }
@@ -195,20 +122,25 @@ mod tests {
         assert!(passes.allows(Visit::default()));
         assert_eq!(
             passes
-                .defined
-                .get(b"definition".as_slice())
+                .flags
+                .get_key_value(b"definition".as_slice())
                 .unwrap()
+                .0
                 .as_ptr(),
             pointers[0]
         );
         assert_eq!(
-            passes.seen.get(b"reference".as_slice()).unwrap().as_ptr(),
+            passes
+                .flags
+                .get_key_value(b"reference".as_slice())
+                .unwrap()
+                .0
+                .as_ptr(),
             pointers[1]
         );
         assert_eq!(passes.read, 2);
         assert!(passes.allows(Visit::default()));
-        assert_eq!(passes.defined.len(), 1);
-        assert_eq!(passes.seen.len(), 1);
+        assert_eq!(passes.flags.len(), 2);
         assert!(
             passes
                 .eager
@@ -233,17 +165,15 @@ mod tests {
         for _ in 0..4 {
             passes.extracted(&lazy, Visit::default(), &symbols, &[None, None], &|_| None);
         }
-        assert_eq!(passes.seen.len(), 1);
-        assert_eq!(passes.defined.len(), 1);
+        assert_eq!(passes.flags.len(), 2);
         assert_eq!(passes.changed.len(), 1);
         assert!(
             passes
-                .defined
-                .iter()
-                .chain(&passes.seen)
+                .flags
+                .keys()
                 .all(|name| matches!(name, Cow::Borrowed(_)))
         );
-        assert!(!passes.seen.insert(Cow::Borrowed(b"need")));
-        assert!(passes.seen.insert(Cow::Borrowed(b"different")));
+        assert!(!passes.reference(b"need", 0));
+        assert!(passes.reference(b"different", 0));
     }
 }

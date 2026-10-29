@@ -121,6 +121,7 @@ fn run_referrers(
         .iter()
         .zip(&metas)
         .map(|(syms, meta)| MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "member",
             archive_name_len: 0,

@@ -249,7 +249,7 @@ impl<'tracking> Chosen<'tracking> {
             })
             || self
                 .shared_commons
-                .blocks(order, entry.key(), member, upgrade)
+                .blocks(order, entry.key(), member, upgrade, self.visit)
     }
 
     /// The archive map finds a regular strong definition already read.

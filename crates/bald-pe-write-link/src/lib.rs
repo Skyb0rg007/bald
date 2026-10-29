@@ -1,4 +1,5 @@
 mod image;
+pub mod parallel;
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
@@ -12,6 +13,7 @@ use bald_pe_write_exports::ExportOptions;
 use bald_pe_write_headers::{HeaderInputs, write_headers};
 use bald_pe_write_plan::{ImageWriter, LinkOutput, PeOptions};
 use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
+use parallel::alongside_image;
 /// Link without a PDB writer; optionally write bounded images while recording the next patch.
 pub fn link_with_pdb_timed<'a>(
     objects: &'a [CoffObject<'a>],
@@ -52,21 +54,6 @@ pub fn link_with_outputs_timed<'a>(
         Some((image_writer, max_image_bytes)),
     )
 }
-// Keep PDB callbacks on this thread; image tasks use the supplied Rayon pool.
-fn alongside_image<T>(
-    image: impl FnOnce() -> Result<()> + Send,
-    pdb: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    let mut image_result = Ok(());
-    let pdb_result = rayon::in_place_scope(|scope| {
-        scope.spawn(|_| image_result = image());
-        pdb()
-    });
-    // Match the serial path's error precedence even if writing fails first.
-    let pdb = pdb_result?;
-    image_result?;
-    Ok(pdb)
-}
 fn link_output<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
@@ -86,6 +73,7 @@ fn link_output<'a>(
         "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
     );
     let prepare_options = PrepareOptions {
+        command_absolute_values: &opts.command_absolute_values,
         reuse: opts.replan.as_deref(),
         one_hop_alternates: !opts.gnu_ld,
         gnu_ld: opts.gnu_ld,
@@ -446,6 +434,7 @@ fn link_output<'a>(
             local_rvas: &symbols.local_rvas,
             definitions: &symbols.definitions,
             absolutes: &symbols.absolutes,
+            unresolved: &symbols.unresolved,
             import_slots: &import_addresses.slots,
             import_thunks: &import_addresses.thunks,
             symbols: opts.coff_symbols,
@@ -513,6 +502,7 @@ fn link_output<'a>(
                         prepared: &prepared,
                         definitions: &symbols.definitions,
                         absolutes: &symbols.absolutes,
+                        unresolved: &symbols.unresolved,
                         local_rvas: &symbols.local_rvas,
                         import_slots: &import_addresses.slots,
                         import_thunks: &import_addresses.thunks,
@@ -656,5 +646,3 @@ fn link_output<'a>(
         warnings: [warnings, pdb.warnings].concat(),
     })
 }
-#[cfg(test)]
-mod tests;

@@ -166,6 +166,7 @@ pub fn debug_target(
 ) -> Option<bald_pe_write_plan::RelocTarget> {
     let target = resolve(state, object, layout, index, true).ok()?;
     Some(bald_pe_write_plan::RelocTarget {
+        unresolved: false,
         absolute: target.absolute,
         rva: target.rva,
         out: target

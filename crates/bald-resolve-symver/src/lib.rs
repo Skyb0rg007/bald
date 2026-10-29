@@ -308,6 +308,22 @@ pub fn fold_versions<'link>(
                     && alias.len() == at
                     && let (Some(plain), Some(versioned)) = (order(global.def), order(def))
                 {
+                    if lld_duplicates
+                        && matches!(global.def, Definition::Section(_))
+                        && matches!(def, Definition::Section(_))
+                    {
+                        aliases.merge_definition(
+                            [canonical, index],
+                            globals,
+                            files,
+                            allow_multiple_definitions,
+                            (lld_duplicates, duplicate_warnings),
+                            errors,
+                        );
+                        let winner = &globals[canonical.index()];
+                        (def, value, rank) = (winner.def, winner.value, winner.rank);
+                        continue;
+                    }
                     // When the default appeared first, its lookup aliases
                     // follow a later winning plain body too. An explicit
                     // version installed before the default remains separate.

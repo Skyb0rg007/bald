@@ -54,6 +54,7 @@ pub(super) fn resolve(
         return Ok(None);
     };
     Ok(Some(RelocTarget {
+        unresolved: false,
         absolute: false,
         rva: base + u64::from(symbol.value),
         out: Some(definition.out),

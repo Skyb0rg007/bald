@@ -458,6 +458,7 @@ pub fn scan_prepare(
         bald_layout_version_checks::check(
             script,
             resolution,
+            files,
             no_undefined_version,
             &explicit_ver,
             diagnostics,

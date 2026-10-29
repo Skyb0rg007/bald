@@ -10,6 +10,7 @@ rust-version.workspace = true
 
 [dependencies]
 bald-pe-input-policy = { path = "../bald-pe-input-policy" }
+bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
 rayon.workspace = true
 bald-native-runtime = { path = "../bald-native-runtime" }
 bald-native-types = { path = "../bald-native-types" }

@@ -6280,6 +6280,7 @@ dependencies = [
  "bald-demangle",
  "bald-error",
  "bald-input-types",
+ "bald-layout-dyn-common",
  "bald-resolve-types",
  "bald-version-script",
  "bstr",
@@ -10661,6 +10662,9 @@ dependencies = [
  "bald-bumpalloc",
  "bald-coff",
  "bald-coff-types",
+ "bald-script-expr",
+ "bald-script-fold",
+ "bald-script-sections",
  "mold-mimalloc-sys",
  "rustc-hash",
 ]
@@ -11137,6 +11141,7 @@ dependencies = [
  "bald-input-format",
  "bald-native-runtime",
  "bald-native-types",
+ "bald-pe-command-symbols",
  "bald-pe-driver",
  "bald-pe-driver-relink",
  "bald-pe-driver-types",
@@ -11931,6 +11936,7 @@ version = "1.0.0"
 dependencies = [
  "bald-coff",
  "bald-coff-archive",
+ "bald-pe-incr-model",
  "bald-pe-incr-refs",
  "bald-pe-incr-synthetic",
  "bald-pe-names",
@@ -13851,6 +13857,7 @@ name = "bald-resolve-extract-shadows"
 version = "1.0.0"
 dependencies = [
  "bald-dynamic",
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-origin",
  "bald-input-storage",
@@ -13911,6 +13918,8 @@ dependencies = [
 name = "bald-resolve-group-growing"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
  "bald-rayon",
@@ -15758,6 +15767,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-import-identities"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-binary",
+ "bald-wasm-values",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
 name = "bald-wasm-import-names"
 version = "1.0.0"
 dependencies = [
@@ -15781,6 +15799,7 @@ dependencies = [
  "bald-timing",
  "bald-wasm-definitions",
  "bald-wasm-dso",
+ "bald-wasm-import-identities",
  "bald-wasm-import-names",
  "bald-wasm-metadata",
  "bald-wasm-object",

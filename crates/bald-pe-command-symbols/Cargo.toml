@@ -12,6 +12,9 @@ bald-coff = { path = "../bald-coff" }
 bald-coff-types = { path = "../bald-coff-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-fold = { path = "../bald-script-fold" }
+bald-script-sections = { path = "../bald-script-sections" }
 
 [dev-dependencies]
 bald-bumpalloc = { path = "../bald-bumpalloc" }

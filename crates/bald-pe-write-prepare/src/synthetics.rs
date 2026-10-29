@@ -1,7 +1,4 @@
 use anyhow::{Context, Result, bail};
-use bstr::BString;
-use rustc_hash::FxHashMap;
-
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
@@ -12,11 +9,12 @@ use bald_coff_types::{
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid_and_digests};
 use bald_pe_write_types::OutputSectionId;
+use bstr::BString;
+use rustc_hash::FxHashMap;
 
 use crate::{IdataSection, SyntheticOptions, imports::ImportPlan};
-use bald_pe_write_exports::ExportPlan;
-
 use bald_pe_range_thunks::RangeThunks;
+use bald_pe_write_exports::ExportPlan;
 
 pub(super) struct SyntheticPlan {
     pub delay_layout: Option<crate::DelayLayout>,

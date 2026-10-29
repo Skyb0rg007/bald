@@ -380,6 +380,7 @@ pub fn record(
     let targets = RelocTargetContext {
         objects: &[],
         absolutes: &symbols.absolutes,
+        unresolved: &symbols.unresolved,
         definitions: &symbols.definitions,
         alternate_names: &p.alternate_by_source,
         coff_weak: &p.coff_weak_by_source,

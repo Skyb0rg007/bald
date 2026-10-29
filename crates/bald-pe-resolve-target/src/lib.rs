@@ -8,7 +8,7 @@ use bald_coff_types::{IMAGE_SYM_ABSOLUTE, Symbol, SymbolId};
 use bald_error::implementation::integer_context_message as int_context_message;
 use bald_pe_write_plan::{Def, NO_RVA, Placement, RelocTarget};
 use bstr::BString;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Policy for a local symbol in a COMDAT copy that did not survive selection.
 #[repr(u8)]
@@ -35,6 +35,7 @@ pub fn ignored_local(symbol: &bald_coff_types::Symbol, placements: &[Placement])
 pub struct RelocTargetContext<'a, 'data> {
     pub objects: &'a [CoffObject<'data>],
     pub absolutes: &'a FxHashMap<&'data [u8], u64>,
+    pub unresolved: &'a FxHashSet<&'data [u8]>,
     pub definitions: &'a bald_pe_names::names::NameMap<'data, Def>,
     pub alternate_names: &'a FxHashMap<&'data [u8], &'data [u8]>,
     pub coff_weak: &'a FxHashMap<&'data [u8], &'data [u8]>,
@@ -78,6 +79,7 @@ pub fn resolve_target(
             )
         })?;
         return Ok(RelocTarget {
+            unresolved: false,
             absolute: false,
             rva,
             out: Some(placement.out),
@@ -87,6 +89,7 @@ pub fn resolve_target(
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
     {
         return Ok(RelocTarget {
+            unresolved: false,
             absolute: true,
             rva: sym.value as u64,
             out: None,
@@ -98,6 +101,7 @@ pub fn resolve_target(
     {
         if discarded_local == DiscardedLocal::Ignore && ignored_local(sym, context.placements) {
             return Ok(RelocTarget {
+                unresolved: false,
                 absolute: true,
                 rva: 0,
                 out: None,
@@ -142,6 +146,7 @@ pub fn resolve_name(
     for _ in 0..=context.alternate_names.len() + context.coff_weak.len() {
         if let Some(d) = context.definitions.get(name) {
             return Ok(RelocTarget {
+                unresolved: false,
                 absolute: false,
                 rva: d.rva,
                 out: Some(d.out),
@@ -149,6 +154,7 @@ pub fn resolve_name(
         }
         if let Some(&value) = context.absolutes.get(name) {
             return Ok(RelocTarget {
+                unresolved: value == u64::MAX && context.unresolved.contains(name),
                 absolute: true,
                 rva: value,
                 out: None,
@@ -156,6 +162,7 @@ pub fn resolve_name(
         }
         if name == b"__ImageBase" {
             return Ok(RelocTarget {
+                unresolved: false,
                 absolute: false,
                 rva: 0,
                 out: None,
@@ -166,6 +173,7 @@ pub fn resolve_name(
                 && let Some(value) = absolute_fallback()
             {
                 return Ok(RelocTarget {
+                    unresolved: false,
                     absolute: true,
                     rva: value,
                     out: None,
@@ -180,6 +188,7 @@ pub fn resolve_name(
             && let Some(&slot) = context.import_slot_rvas.get(x)
         {
             return Ok(RelocTarget {
+                unresolved: false,
                 absolute: false,
                 rva: slot,
                 out: None,
@@ -187,6 +196,7 @@ pub fn resolve_name(
         }
         if let Some(&t) = context.thunk_rvas.get(name) {
             return Ok(RelocTarget {
+                unresolved: false,
                 absolute: false,
                 rva: t,
                 out: None,

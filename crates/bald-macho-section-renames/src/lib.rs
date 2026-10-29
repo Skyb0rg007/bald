@@ -55,22 +55,13 @@ impl<'a> Routing<'a> {
         )
     }
 
-    /// Loader-owned sections first get their canonical synthetic segment.
+    /// Rename a synthetic section by its canonical name before classification.
     pub fn synthetic<'b>(&'b self, segment: &'b str, section: &'b str) -> (&'b str, &'b str) {
-        if !self.active() {
-            return (segment, section);
-        }
-        let segment = if const_data(
-            self.header.data_const,
-            self.header.data_const_default,
-            segment,
-            section,
-        ) {
-            "__DATA_CONST"
+        if self.active() {
+            self.input(segment, section)
         } else {
-            segment
-        };
-        self.input(segment, section)
+            (segment, section)
+        }
     }
 }
 

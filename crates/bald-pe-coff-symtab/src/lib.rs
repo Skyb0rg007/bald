@@ -32,6 +32,7 @@ pub struct Inputs<'a> {
     /// listed only where it won, and the linker's own are listed too.
     pub definitions: &'a NameMap<'a, Def>,
     pub absolutes: &'a FxHashMap<&'a [u8], u64>,
+    pub unresolved: &'a FxHashSet<&'a [u8]>,
     /// Import address slots (`__imp_NAME`) and jump thunks (`NAME`) by name.
     pub import_slots: &'a FxHashMap<BString, u64>,
     pub import_thunks: &'a FxHashMap<BString, u64>,
@@ -55,6 +56,7 @@ pub struct Inputs<'a> {
 
 /// Symbol records being written, with their string table.
 struct Table<'a> {
+    warnings: Vec<String>,
     records: Vec<u8>,
     strings: Vec<u8>,
     count: u32,
@@ -76,6 +78,13 @@ impl Table<'_> {
 
     // The caller has already applied the retain-symbols filter.
     fn push_kept(&mut self, name: &[u8], value: u64, section: i16, kind: u16, class: u8) {
+        if value > u64::from(u32::MAX) {
+            self.warnings.push(format!(
+                "stripping non-representable symbol '{}' (value {value:#x})",
+                String::from_utf8_lossy(name)
+            ));
+            return;
+        }
         let mut record = [0u8; 18];
         if name.len() <= 8 {
             record[..name.len()].copy_from_slice(name);
@@ -106,6 +115,7 @@ fn section_at(inputs: &Inputs<'_>, rva: u64) -> Option<(u64, i16)> {
 /// and long section names at them. Nothing when there is neither.
 pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String>) {
     let mut table = Table {
+        warnings: Vec::new(),
         records: Vec::new(),
         strings: vec![0u8; 4],
         count: 0,
@@ -114,6 +124,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     if inputs.symbols {
         symbols(inputs, &mut table);
     }
+    warnings.append(&mut table.warnings);
     let Table {
         records,
         mut strings,
@@ -292,7 +303,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
         if !inputs.definitions.contains_key(name) {
             // GNU partial links keep missing names undefined in the table;
             // their site-dependent relocation fallback is not an ABS value.
-            let (value, section) = if value == u64::MAX {
+            let (value, section) = if value == u64::MAX && inputs.unresolved.contains(name) {
                 (0, 0)
             } else {
                 (value, IMAGE_SYM_ABSOLUTE)
@@ -375,6 +386,7 @@ mod tests {
             local_rvas: &[],
             definitions: &definitions,
             absolutes: &FxHashMap::default(),
+            unresolved: &rustc_hash::FxHashSet::default(),
             import_slots: &FxHashMap::default(),
             import_thunks: &FxHashMap::default(),
             symbols: true,

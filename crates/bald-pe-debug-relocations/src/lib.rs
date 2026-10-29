@@ -111,6 +111,7 @@ pub fn relocate(
                     })?
                     .out;
                 Some(RelocTarget {
+                    unresolved: false,
                     absolute: false,
                     rva: local_rva,
                     out: Some(out),
@@ -120,6 +121,7 @@ pub fn relocate(
                     .definitions
                     .get(object.symbol_name(sym))
                     .map(|d| RelocTarget {
+                        unresolved: false,
                         absolute: false,
                         rva: d.rva,
                         out: Some(d.out),
@@ -214,6 +216,7 @@ pub const HEADER_OUT: u32 = u32::MAX - 2;
 
 pub fn retained(rva: u64, out: OutputSectionId) -> RelocTarget {
     RelocTarget {
+        unresolved: false,
         rva,
         absolute: out.get() == ABSOLUTE_OUT,
         out: (out.get() < HEADER_OUT).then_some(out),

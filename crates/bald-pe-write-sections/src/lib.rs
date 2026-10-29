@@ -95,11 +95,7 @@ pub fn plan_with_security_timed<'a>(
                 &comdat_info,
                 &comdat_kept,
                 unique.as_deref(),
-                format!(
-                    "{:?}|{:?}|{}|{:?}",
-                    icf.mode, icf.exports, icf.export_all, icf.filter
-                )
-                .as_bytes(),
+                &icf.policy(),
                 true,
             )
         });
@@ -111,7 +107,7 @@ pub fn plan_with_security_timed<'a>(
                 definitions,
                 unique.as_deref(),
                 phase,
-                icf.reuse,
+                icf,
             )
         })
     } else {

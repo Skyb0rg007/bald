@@ -1,4 +1,5 @@
 //! Defined-name checks and duplicate-assignment warnings for version scripts.
+use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
 use bstr::{BStr, ByteSlice};
 fn label(name: Option<&BStr>) -> &BStr {
@@ -47,6 +48,7 @@ fn versioned_local(
 pub fn check(
     script: &VersionScript,
     resolution: &Resolution<'_>,
+    files: &[FileRef<'_>],
     strict: bool,
     explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
@@ -66,10 +68,34 @@ pub fn check(
         resolution.lookup(name).is_some_and(|g| defined(g.def))
             || (script.lld && lazy.contains(name))
     };
+    // A plain reference can have its own global ID. Its winning versioned
+    // spelling, including hidden definitions, owns the version-script policy.
+    let explicit = |id: bald_input_types::GlobalId, name: &[u8]| {
+        if explicitly_versioned.contains_key(&id) {
+            return true;
+        }
+        if !script.lld {
+            return false;
+        }
+        let global = &resolution.globals[id.index()];
+        let canonical = if global.version_alias {
+            bald_layout_dyn_common::export_versions::exported_spelling(files, resolution, id)
+        } else {
+            id
+        };
+        if canonical != id && explicitly_versioned.contains_key(&canonical) {
+            return true;
+        }
+        let target = &resolution.globals[canonical.index()];
+        target.name != name
+            && target.name.contains(&b'@')
+            && matches!(target.def, Definition::Section(_))
+    };
     let plain = |name: &[u8]| {
-        resolution.lookup_idx(name).is_some_and(|id| {
-            defined(resolution.globals[id.index()].def) && !explicitly_versioned.contains_key(&id)
-        }) || (script.lld && lazy.contains(name))
+        resolution
+            .lookup_idx(name)
+            .is_some_and(|id| defined(resolution.globals[id.index()].def) && !explicit(id, name))
+            || (script.lld && lazy.contains(name))
     };
     if !strict && !script.lld {
         return Ok(());
@@ -80,7 +106,7 @@ pub fn check(
         if script.lld
             && resolution
                 .lookup_idx(name)
-                .is_some_and(|id| explicitly_versioned.contains_key(&id))
+                .is_some_and(|id| explicit(id, name))
         {
             continue;
         }

@@ -95,12 +95,23 @@ pub fn shifted<'link>(
             })
         }),
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-        RawInput::Lto(unit) => {
-            RawInput::Lto(unsafe { arena.boxed_borrowed(LtoUnit { rank, ..*unit }) })
-        }
+        RawInput::Lto(unit) => RawInput::Lto(unsafe {
+            arena.boxed_borrowed(LtoUnit {
+                grouped: unit
+                    .grouped
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .into(),
+                rank,
+                ..*unit
+            })
+        }),
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
         RawInput::Member(unit) => RawInput::Member(unsafe {
             arena.boxed_borrowed(MemberUnit {
+                grouped: unit
+                    .grouped
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .into(),
                 rank,
                 read_until: unit
                     .read_until

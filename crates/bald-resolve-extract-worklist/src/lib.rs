@@ -218,7 +218,7 @@ pub fn drop_defined_command_line_seeds(
         .map(|entry| {
             entry.entry.definition_state(lazy) == NO_DEF
                 && !needed.contains(&entry.entry.key())
-                && !shadows.hides(entry, 0, lazy.order())
+                && !shadows.hides_root(entry, lazy.order())
         })
         .collect();
     if keep.iter().all(|&kept| kept) {

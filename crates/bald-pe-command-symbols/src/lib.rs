@@ -4,6 +4,7 @@
 use anyhow::{Result, ensure};
 use rustc_hash::FxHashMap;
 
+pub mod absolute;
 pub mod discard;
 pub mod import_wrap;
 pub mod redirect;
@@ -117,7 +118,8 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
 }
 
 /// A COFF object for `machine` defining each `--defsym name=value` as an
-/// absolute external symbol, whose value COFF holds in 32 bits.
+/// absolute external symbol. Wide AMD64 values use a low-word placeholder;
+/// the writer retains their full values separately from the COFF records.
 pub fn absolute_object(machine: u16, symbols: &[(String, u64)]) -> Result<Vec<u8>> {
     let mut out = vec![0; 20];
     out[0..2].copy_from_slice(&machine.to_le_bytes());
@@ -125,9 +127,10 @@ pub fn absolute_object(machine: u16, symbols: &[(String, u64)]) -> Result<Vec<u8
     out[12..16].copy_from_slice(&u32::try_from(symbols.len())?.to_le_bytes());
     let mut strings = 4u32.to_le_bytes().to_vec();
     for (name, value) in symbols {
-        let value = u32::try_from(*value).ok();
         ensure!(
-            value.is_some() && !name.is_empty() && !name.contains('\0'),
+            (machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64 || *value <= u64::from(u32::MAX))
+                && !name.is_empty()
+                && !name.contains('\0'),
             "--defsym {name}: a PE absolute symbol is a nonempty name with a 32-bit value"
         );
         let mut record = [0u8; 18];
@@ -138,7 +141,7 @@ pub fn absolute_object(machine: u16, symbols: &[(String, u64)]) -> Result<Vec<u8
             strings.extend_from_slice(name.as_bytes());
             strings.push(0);
         }
-        record[8..12].copy_from_slice(&value.unwrap_or_default().to_le_bytes());
+        record[8..12].copy_from_slice(&(*value as u32).to_le_bytes());
         record[12..14].copy_from_slice(&(-1i16).to_le_bytes());
         record[16] = IMAGE_SYM_CLASS_EXTERNAL;
         out.extend_from_slice(&record);
@@ -218,7 +221,15 @@ mod tests {
     }
 
     #[test]
-    fn absolute_values_past_32_bits_are_refused() {
-        assert!(absolute_object(0x8664, &[("big".into(), 1 << 32)]).is_err());
+    fn wide_values_have_only_an_internal_low_word_record() {
+        let bytes = absolute_object(0x8664, &[("big".into(), (1 << 32) + 7)]).unwrap();
+        assert_eq!(
+            bald_coff::CoffObject::parse("<defsym>", &bytes)
+                .unwrap()
+                .symbols[0]
+                .value,
+            7
+        );
+        assert!(absolute_object(0x14c, &[("big".into(), 1 << 32)]).is_err());
     }
 }

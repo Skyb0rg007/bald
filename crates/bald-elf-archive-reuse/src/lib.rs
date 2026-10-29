@@ -111,7 +111,7 @@ impl Plan {
 
 fn unit_key<'link>(unit: &impl ExtractionInput<'link>) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.word(unit.rank() as u64);
+    key.word(u64::from(unit.rank()) | (u64::from(unit.grouped()) << 32));
     key.word(unit.read_until() as u64);
     key.word(unit.archive_name_len() as u64);
     match unit.extraction_view() {

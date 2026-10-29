@@ -47,6 +47,7 @@ fn filtered_names_keep_latent_references_versions_and_provider_order() {
     let second_meta = metadata(&later);
     let members = [
         MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "a.a(first)",
             archive_name_len: 3,
@@ -57,6 +58,7 @@ fn filtered_names_keep_latent_references_versions_and_provider_order() {
             meta: &first_meta,
         },
         MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "b.a(second)",
             archive_name_len: 3,

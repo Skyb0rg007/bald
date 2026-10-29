@@ -7,10 +7,11 @@ use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use bstr::BString;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Symbols<'a> {
     pub absolutes: FxHashMap<&'a [u8], u64>,
+    pub unresolved: FxHashSet<&'a [u8]>,
     pub definitions: NameMap<'a, Def>,
     pub local_rvas: Vec<Vec<u64>>,
     pub public_sources: Option<Vec<Vec<usize>>>,
@@ -65,7 +66,9 @@ pub fn resolve_with_synthetics<'a>(
     let pending: Vec<_> = objects
         .par_iter()
         .enumerate()
-        .map(|(index, object)| bald_pe_symbol_events::events(index, object, prepared))
+        .map(|(index, object)| {
+            bald_pe_symbol_events::events(index, object, prepared, &options.command_absolute_values)
+        })
         .collect();
     let groups: Vec<Vec<_>> = pending
         .par_iter()
@@ -124,6 +127,8 @@ pub fn resolve_with_synthetics<'a>(
         .collect();
     let mut local_rvas = Vec::with_capacity(objects.len());
     let mut absolutes = FxHashMap::default();
+    let command = objects.first().filter(|object| object.name == "<defsym>");
+    let command_names = std::sync::OnceLock::<FxHashSet<&[u8]>>::new();
     for (object_index, (mut local, events)) in pending.into_iter().enumerate() {
         for (event_index, event) in events.into_iter().enumerate() {
             match event {
@@ -144,6 +149,27 @@ pub fn resolve_with_synthetics<'a>(
                         continue;
                     }
                     if let Some(&old) = absolutes.get(name) {
+                        if old != value && object_index == 0 && command.is_some() {
+                            absolutes.insert(name, value);
+                            continue;
+                        }
+                        if old != value
+                            && let Some(command) = command
+                            && command_names
+                                .get_or_init(|| {
+                                    command
+                                        .symbols
+                                        .iter()
+                                        .filter(|s| {
+                                            s.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                                        })
+                                        .map(|s| command.symbol_name(s))
+                                        .collect()
+                                })
+                                .contains(name)
+                        {
+                            continue;
+                        }
                         ensure!(
                             allow_multiple_definition || old == value,
                             "conflicting absolute symbol {}",
@@ -207,6 +233,7 @@ pub fn resolve_with_synthetics<'a>(
         !options.stdcall.msvc || options.stdcall.mingw,
     );
     let mut symbols = Symbols {
+        unresolved: FxHashSet::default(),
         local_import_publics: Vec::new(),
         absolutes,
         definitions,
@@ -215,6 +242,41 @@ pub fn resolve_with_synthetics<'a>(
             .then(|| duplicates.into_iter().map(|(_, publics)| publics).collect()),
         warnings,
     };
+    if let Some(command) = command {
+        let names: Vec<&[u8]> = if command.symbols.len() <= symbols.definitions.len() {
+            command
+                .symbols
+                .iter()
+                .map(|symbol| command.symbol_name(symbol))
+                .collect()
+        } else {
+            symbols
+                .definitions
+                .entries()
+                .filter_map(|(name, _)| {
+                    (symbols.absolutes.contains_key(name)
+                        && command_names
+                            .get_or_init(|| {
+                                command
+                                    .symbols
+                                    .iter()
+                                    .map(|s| command.symbol_name(s))
+                                    .collect()
+                            })
+                            .contains(name))
+                    .then_some(name)
+                })
+                .collect()
+        };
+        for name in names {
+            if let Some(previous) = symbols.definitions.remove(name)
+                && let Some((object, index)) = previous.source()
+            {
+                symbols.local_rvas[object][index] = NO_RVA;
+                symbols.public_sources = None;
+            }
+        }
+    }
     before_aliases(&mut symbols)?;
     resolve_local_weak_aliases(
         objects,
@@ -391,7 +453,8 @@ fn resolve_aliases<'a>(
     }
 }
 
-fn resolve_absolute_aliases<'a>(
+/// Resolve COFF weak and alternate names while preserving strong absolute bindings.
+pub fn resolve_absolute_aliases<'a>(
     definitions: &mut NameMap<'a, Def>,
     absolutes: &mut FxHashMap<&'a [u8], u64>,
     weak: &[(&'a [u8], &'a [u8])],
@@ -462,74 +525,5 @@ pub fn import_addresses(prepared: &Prepared<'_>) -> ImportAddresses {
         idata_rva,
         slots,
         thunks,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn absolute_alias_chains_keep_definition_strength_and_coff_precedence() {
-        let out = bald_pe_write_plan::Placement::default().out;
-        let section = Def::synthetic(0x1000, out);
-        let mut definitions = NameMap::from_groups(
-            &[vec![
-                (b"section".as_slice(), section),
-                (b"strong_section", section),
-            ]],
-            |_, _| {},
-        );
-        let mut absolutes: FxHashMap<&[u8], u64> =
-            [(b"constant".as_slice(), 42), (b"strong_absolute", 7)]
-                .into_iter()
-                .collect();
-        let weak = [
-            (b"weak".as_slice(), b"constant".as_slice()),
-            (b"strong_absolute", b"section"),
-            (b"strong_section", b"constant"),
-        ];
-        let alternate = [
-            (b"chain".as_slice(), b"middle".as_slice()),
-            (b"middle", b"weak"),
-            (b"weak", b"section"),
-            (b"cycle_a", b"cycle_b"),
-            (b"cycle_b", b"cycle_a"),
-        ];
-        resolve_absolute_aliases(
-            &mut definitions,
-            &mut absolutes,
-            &weak,
-            &alternate,
-            &weak.into_iter().collect(),
-        );
-        for name in [b"weak".as_slice(), b"middle", b"chain"] {
-            assert_eq!(absolutes.get(name), Some(&42));
-            assert!(!definitions.contains_key(name));
-        }
-        assert_eq!(absolutes.get(b"strong_absolute".as_slice()), Some(&7));
-        assert_eq!(definitions.get(b"strong_section").unwrap().rva, 0x1000);
-        assert!(!absolutes.contains_key(b"cycle_a".as_slice()));
-    }
-
-    #[test]
-    fn replacing_an_input_definition_invalidates_cached_pdb_publics() {
-        let out = bald_pe_write_plan::Placement::default().out;
-        let mut symbols = Symbols {
-            local_import_publics: Vec::new(),
-            absolutes: FxHashMap::default(),
-            definitions: NameMap::from_groups(
-                &[vec![(b"input".as_slice(), Def::from_input(1, out, 0, 1))]],
-                |_, _| {},
-            ),
-            local_rvas: vec![],
-            public_sources: Some(vec![vec![1]]),
-            warnings: Vec::new(),
-        };
-        symbols.replace_definition(b"new", Def::synthetic(2, out));
-        assert_eq!(symbols.public_sources, Some(vec![vec![1]]));
-        symbols.replace_definition(b"input", Def::synthetic(3, out));
-        assert!(symbols.public_sources.is_none());
-        assert_eq!(symbols.definitions.get(b"input").unwrap().rva, 3);
     }
 }

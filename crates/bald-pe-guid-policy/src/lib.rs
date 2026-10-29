@@ -32,6 +32,7 @@ impl Hasher for PolicyHash {
 /// image/PDB contents; mutable version-script memo tables are not hashed.
 pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
     let PeOptions {
+        command_absolute_values,
         replan: _,
         auto_import,
         ignore_local_imports: _,
@@ -137,6 +138,10 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         map_demangle: _,
     } = opts;
     let mut hash = PolicyHash(GuidHash::new());
+    if !command_absolute_values.is_empty() {
+        "command-absolute-values".hash(&mut hash);
+        command_absolute_values.hash(&mut hash);
+    }
     "pe-image-pdb-policy-v1".hash(&mut hash);
     macro_rules! fields {
         ($($field:ident),* $(,)?) => { $(stringify!($field).hash(&mut hash); $field.hash(&mut hash);)* };

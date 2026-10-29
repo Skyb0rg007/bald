@@ -27,7 +27,11 @@ impl<'link> GroupTracking<'link> {
         keys: &'link NameHashKeys,
         rename: &R,
     ) {
-        if !lazy.order().needs_group_tracking() {
+        if !lazy.order().needs_group_tracking()
+            && !(lazy.has_common_queries()
+                && lazy.order().has_explicit_groups()
+                && bald_resolve_group_growing::eager::has_weak_definition(files))
+        {
             self.0 = Mode::Inactive;
             return;
         }
@@ -46,6 +50,10 @@ impl<'link> GroupTracking<'link> {
             base.seed(files, lazy.order(), roots, None, rename);
             Mode::All(base)
         };
+    }
+    #[inline]
+    pub fn active(&self) -> bool {
+        !matches!(self.0, Mode::Inactive)
     }
     #[inline]
     pub fn allows(&mut self, visit: Visit) -> bool {

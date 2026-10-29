@@ -21,6 +21,7 @@ fn reports_use_definition_order_and_index_new_references_between_pops() {
         .collect();
     let units = [
         MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "lib.a(def.o)",
             archive_name_len: 5,
@@ -31,6 +32,7 @@ fn reports_use_definition_order_and_index_new_references_between_pops() {
             meta: &metadata,
         },
         MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "lib.a(ref.o)",
             archive_name_len: 5,

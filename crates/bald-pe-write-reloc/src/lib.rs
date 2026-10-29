@@ -468,7 +468,7 @@ fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
         || (arm64 && input.rtype == IMAGE_REL_ARM64_ADDR32)
     {
         let field = output_field::<4>(file, input.field)?;
-        let value = i128::from(field.read_signed_le()) + i128::from(input.target_rva);
+        let value = i128::from(field.read_signed_le()) + i128::from(input.target_rva as i64);
         write_checked_u32(field, value, format_args!("absolute ADDR32"))?;
     } else if !arm64 && (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&input.rtype) {
         // As lld-link: the 32-bit difference from the site's address,

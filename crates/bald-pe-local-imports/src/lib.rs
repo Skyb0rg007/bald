@@ -255,6 +255,7 @@ impl<'a> LocalImports<'a> {
         let context = RelocTargetContext {
             objects: &[],
             absolutes: &symbols.absolutes,
+            unresolved: &symbols.unresolved,
             definitions: &symbols.definitions,
             alternate_names: &prepared.alternate_by_source,
             coff_weak: &prepared.coff_weak_by_source,

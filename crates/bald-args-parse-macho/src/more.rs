@@ -59,6 +59,16 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     };
     let macho = &mut *state.macho;
     match name {
+        // Branch-thunk tuning does not change Bald's placement policy.
+        "--slop_scale" if joined.is_some() => {
+            let count = joined.unwrap();
+            if bald_args_spelling::numbers::llvm_unsigned(count, 0)
+                .and_then(|v| u32::try_from(v).ok())
+                .is_none()
+            {
+                bail!("--slop_scale=: expected a non-negative integer, but got '{count}'");
+            }
+        }
         "--icf" if joined == Some("safe_thunks") => {
             state.common.icf = bald_args_common::IcfArg::Safe;
             macho
