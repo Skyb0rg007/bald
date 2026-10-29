@@ -22,7 +22,9 @@ def main():
     p.add_argument('--oracle-only', action='store_true')
     p.add_argument('--cpu', type=int, default=31)
     p.add_argument('--cases')
-    a = p.parse_args(); os.sched_setaffinity(0, {a.cpu})
+    a = p.parse_args()
+    assert a.oracle_only or a.pairs == 15, 'hardware qualification requires exactly 15 matched pairs'
+    os.sched_setaffinity(0, {a.cpu})
     root = a.out.resolve(); root.mkdir(parents=True, exist_ok=True)
     assert not (root / 'report.json').exists(), 'preserve earlier reports'
     arms = {'baseline': a.baseline.resolve(), 'candidate': a.candidate.resolve()}

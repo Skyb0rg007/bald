@@ -63,31 +63,28 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         expressions: expanded.as_ref().or(roots.expressions),
         ..roots
     };
-    let active_definitions = if roots.ld_lld {
-        None
-    } else {
-        bald_resolve_extract_expressions::definitions::prepare(
-            files,
-            roots.definitions,
-            roots.forced,
-            roots.expressions,
-            |prefix, definitions| {
-                select_live_inputs(
-                    storage,
-                    prefix,
-                    Roots {
-                        definitions,
-                        skip_backward: true,
-                        ..roots
-                    },
-                    pre,
-                    None,
-                    None,
-                )
-                .map(|selection| selection.live)
-            },
-        )?
-    };
+    let active_definitions = bald_resolve_extract_expressions::definitions::prepare(
+        files,
+        roots.definitions,
+        (roots.undefined, roots.forced),
+        roots.expressions,
+        (roots.ld_lld, roots.wrap.is_empty() && roots.lto.count == 0),
+        |prefix, definitions| {
+            select_live_inputs(
+                storage,
+                prefix,
+                Roots {
+                    definitions,
+                    skip_backward: true,
+                    ..roots
+                },
+                pre,
+                None,
+                None,
+            )
+            .map(|selection| selection.live)
+        },
+    )?;
     let roots = Roots {
         definitions: active_definitions.as_deref().unwrap_or(roots.definitions),
         ..roots

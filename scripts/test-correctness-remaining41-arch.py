@@ -340,6 +340,17 @@ class Architecture(Audit):
             self.checked(['clang', '-fsanitize=hwaddress', '-fsanitize-hwaddress-experimental-aliasing', '-fuse-ld=' + linker, *flags, source, '-o', output])
             self.assertEqual(self.tool([output]).returncode, 42)
         if not REFERENCE_ONLY:
+            def dense_tagged(tag):
+                code = '.globl _start\n_start:' + ''.join(f'movq g{i}@GOTPCREL(%rip),%rax;' for i in range(512))
+                code += 'movabs $g511,%rdx;cmp %rdx,%rax;mov $43,%edi;jne 1f;mov $42,%edi;1:mov $60,%eax;syscall\n.data\n'
+                code += ''.join(f'.globl g{i}\ng{i}:.quad {i}\n' for i in range(511))
+                code += f'g511.real:.quad 511\n.globl g511\n.type g511,@object\n.set g511,g511.real+{tag}\n.size g511,8\n'
+                return self.obj('dense-tagged', code, flags=['-Wa,-mrelax-relocations=no'])
+            for flavor in ['ld', 'ld.lld']:
+                obj = dense_tagged('0')
+                out = self.retained(flavor, [obj], ['--no-relax'] if flavor == 'ld' else [], lambda: dense_tagged('0x7600000000000000'))
+                self.assertEqual(Elf(out).sections['.got'][5], 512 * 8)
+                self.assertEqual(self.tool([out]).returncode, 42)
             for flavor in ['ld', 'ld.lld']:
                 for relaxable in [False, True]:
                     for local in [False, True]:

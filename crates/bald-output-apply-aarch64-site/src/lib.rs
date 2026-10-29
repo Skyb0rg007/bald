@@ -148,7 +148,7 @@ pub fn apply_site<const BE: bool>(
                 addend = 0;
             }
             let target = got_target(obj, resolution, target_id)?;
-            let offset = layout.got.offsets.get(&GotEntry::Addr(target));
+            let offset = layout.got.get(&GotEntry::Addr(target));
             offset.map(|offset| layout.got_addr + offset)
         }
         R_AARCH64_GOT_LD_PREL19 | R_AARCH64_GOTPCREL32 => {

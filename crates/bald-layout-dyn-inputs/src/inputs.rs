@@ -77,7 +77,11 @@ pub fn collect(
     got.size = reserved * got.word;
     let mut iplt = IpltTable::default();
     let mut ifunc_aliases = FxHashMap::default();
+    let mut largest_got: &[bald_got_types::GotEntry] = &[];
     for scan in &per_file_got {
+        if scan.got.len() > largest_got.len() {
+            largest_got = &scan.got;
+        }
         if let Some(targets) = &scan.canonical_ifuncs {
             for &target in targets.iter() {
                 iplt.canonical.insert(target);
@@ -86,6 +90,9 @@ pub fn collect(
                 }
             }
         }
+    }
+    if largest_got.len() >= 64 {
+        got.reserve(largest_got, resolution.globals.len());
     }
     // TensorFlow's 8k files name 380k imports 711k times: their flags and
     // first-reference order are then gathered in parallel.

@@ -1,7 +1,7 @@
 use crate::{ApplyInput, got_addr_offset, preemptible_plt_target};
 use anyhow::Result;
-use bald_elf_types::R_X86_64_CODE_4_GOTPCRELX;
 use bald_elf_types::SHF_EXECINSTR;
+use bald_elf_types::{R_X86_64_CODE_4_GOTPCRELX, R_X86_64_GOTPCREL};
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
@@ -107,13 +107,15 @@ pub(crate) fn apply<const INSPECT: bool>(
             unsafe { write64_at_off(dst, off, sap(sv, a, layout.got_base as i64) as u64) };
         }
         Kind::GotPcRelative => {
-            let global = (sym_idx >= obj.first_global).then(|| {
+            let may_relax = layout.x86_relax && !(layout.lld && rtype == R_X86_64_GOTPCREL);
+            let global = (may_relax && sym_idx >= obj.first_global).then(|| {
                 let file_globals = &resolution.file_globals[job.section.file().index()];
                 layout.global_flags[file_globals[sym_idx - obj.first_global].index()]
             });
             let symbol = &obj.symbols[sym_idx];
             let pic = layout.pie || layout.shared;
-            let use_kind = if gotpcrel_relaxable(global, symbol, pic, !layout.iplt.keys.is_empty())
+            let use_kind = if may_relax
+                && gotpcrel_relaxable(global, symbol, pic, !layout.iplt.keys.is_empty())
             {
                 classify_gotpcrel_for(
                     rtype,
@@ -123,11 +125,6 @@ pub(crate) fn apply<const INSPECT: bool>(
                     obj.sections[job.section.section().index()].sh_flags & SHF_EXECINSTR != 0,
                     layout.lld,
                 )
-            } else {
-                GotUse::Slot
-            };
-            let use_kind = if layout.x86_relax {
-                use_kind
             } else {
                 GotUse::Slot
             };

@@ -118,13 +118,13 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         )
         .collect();
     if scope.needs.got {
-        k.optional(l.got.offsets.get(&GotEntry::TlsLdIndex).copied());
+        k.optional(l.got.get(&GotEntry::TlsLdIndex).copied());
     }
     for t in targets {
         target(&mut k, t);
         if scope.needs.got {
             for kind in crate::slots::per_table(l.arch, l.got) {
-                k.optional(l.got.offsets.get(&kind(t)).copied());
+                k.optional(l.got.get(&kind(t)).copied());
             }
         }
         let slot = l.iplt.slots.get(&t).map(|s| s.index());

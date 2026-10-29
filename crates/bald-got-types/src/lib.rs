@@ -1,4 +1,6 @@
 //! GOT keys and tables, with rare PPC64 addends kept off ordinary slot storage.
+#[cfg(test)]
+mod dense_tests;
 pub mod tls;
 use bald_elf_types::Arch;
 use bald_input_types::{FileId, GlobalId, SectionRelocationId, SymbolId};
@@ -125,7 +127,12 @@ impl GotEntry {
 #[derive(Clone, Default)]
 pub struct GotTable {
     /// Byte offset of each entry within .got.
-    pub offsets: FxHashMap<GotEntry, u64>,
+    offsets: FxHashMap<GotEntry, u64>,
+    #[expect(
+        clippy::box_collection,
+        reason = "ordinary tables retain only a nullable pointer"
+    )]
+    global_addr: Option<Box<Vec<Option<u64>>>>,
     /// Entries with their offsets, in allocation order.
     pub entries: Vec<(GotEntry, u64)>,
     /// Total .got size in bytes.
@@ -173,6 +180,36 @@ impl GotTable {
             ..Default::default()
         }
     }
+    /// Reserve for a known per-file demand set before the serial merge. Using
+    /// the largest set bounds spare capacity when many files share their GOT.
+    pub fn reserve(&mut self, sample: &[GotEntry], num_globals: usize) {
+        self.entries.reserve(sample.len());
+        if self.entries.is_empty()
+            && sample.len() >= 64
+            && num_globals <= sample.len().saturating_mul(2)
+            && sample
+                .iter()
+                .all(|key| matches!(key, GotEntry::Addr(GotTarget::Global(_))))
+        {
+            self.global_addr = Some(Box::new(vec![None; num_globals]));
+        } else {
+            self.offsets.reserve(sample.len());
+        }
+    }
+    /// Sparse and rare slot kinds retain hashing; dense ordinary globals use
+    /// their existing index without hashing the same address at every stage.
+    #[inline]
+    pub fn get(&self, entry: &GotEntry) -> Option<&u64> {
+        if let GotEntry::Addr(GotTarget::Global(global)) = entry
+            && let Some(slot) = self
+                .global_addr
+                .as_ref()
+                .and_then(|slots| slots.get(global.index()))
+        {
+            return slot.as_ref();
+        }
+        self.offsets.get(entry)
+    }
     /// Extend a cold target-specific header after PLT selection, before any
     /// address-bearing relocation records have been constructed.
     pub fn prepend(&mut self, size: u64) {
@@ -182,6 +219,11 @@ impl GotTable {
         for offset in self.offsets.values_mut() {
             *offset += size;
         }
+        if let Some(slots) = &mut self.global_addr {
+            for offset in slots.iter_mut().flatten() {
+                *offset += size;
+            }
+        }
         if let Some(authenticated) = &mut self.authenticated {
             for (_, offset) in authenticated.iter_mut() {
                 *offset += size;
@@ -189,9 +231,27 @@ impl GotTable {
         }
         self.size += size;
     }
+    #[inline]
     pub fn add(&mut self, entry: GotEntry) {
-        if let Entry::Vacant(e) = self.offsets.entry(entry) {
-            e.insert(self.size);
+        let inserted = if let GotEntry::Addr(GotTarget::Global(global)) = entry
+            && let Some(slot) = self
+                .global_addr
+                .as_mut()
+                .and_then(|slots| slots.get_mut(global.index()))
+        {
+            if slot.is_some() {
+                false
+            } else {
+                *slot = Some(self.size);
+                true
+            }
+        } else if let Entry::Vacant(slot) = self.offsets.entry(entry) {
+            slot.insert(self.size);
+            true
+        } else {
+            false
+        };
+        if inserted {
             self.entries.push((entry, self.size));
             if matches!(entry, GotEntry::AuthAddr(_) | GotEntry::AuthTlsDesc(_)) {
                 self.authenticated
@@ -323,10 +383,7 @@ impl GotTable {
     /// non-allocated sections on most targets, so a GOT relocation in debug
     /// info finds no entry: that is malformed input.
     pub fn offset_of(&self, entry: GotEntry) -> anyhow::Result<u64> {
-        self.offsets
-            .get(&entry)
-            .copied()
-            .ok_or_else(missing_got_entry)
+        self.get(&entry).copied().ok_or_else(missing_got_entry)
     }
     /// Per-global byte offset of each global's `Addr` slot, indexed by global index (`None` where a
     /// global has no `Addr` slot). Built once from the entry list so the apply pass can skip the

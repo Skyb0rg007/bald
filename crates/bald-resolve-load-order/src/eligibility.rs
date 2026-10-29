@@ -7,7 +7,7 @@ use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 
 #[inline(never)]
-pub(super) fn plain_native_inputs<'link, T: ExtractionInput<'link>>(
+pub fn plain_native_inputs<'link, T: ExtractionInput<'link>>(
     files: &[T],
     order: &bald_resolve_scan_order::ScanOrder,
     unchecked_dsos: &[T],

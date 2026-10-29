@@ -264,13 +264,13 @@ fn write_imports_and_ifuncs(
     };
     for &global_index in dynamic.glob_dat {
         let entry = GotEntry::Addr(GotTarget::global(global_index));
-        match layout.got.offsets.get(&entry) {
+        match layout.got.get(&entry) {
             Some(&slot) => emit(global_index, slot, 0)?,
             None if layout.got.addends.is_some()
                 || layout
                     .got
-                    .offsets
-                    .contains_key(&GotEntry::AuthAddr(GotTarget::global(global_index))) => {}
+                    .get(&GotEntry::AuthAddr(GotTarget::global(global_index)))
+                    .is_some() => {}
             None => bail!(
                 "internal error: no GOT slot for import {}",
                 String::from_utf8_lossy(resolution.globals[global_index.index()].name)

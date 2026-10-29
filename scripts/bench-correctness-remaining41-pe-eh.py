@@ -28,6 +28,7 @@ def main():
     parser.add_argument('--oracle-only', '--semantic-only', dest='semantic_only', action='store_true')
     parser.add_argument('--cpu', type=int, default=31)
     args = parser.parse_args()
+    assert args.semantic_only or args.pairs == 15, 'hardware qualification requires exactly 15 matched pairs'
     os.sched_setaffinity(0, {args.cpu})
     root = args.out.resolve(); root.mkdir(parents=True, exist_ok=True)
     assert not (root / 'report.json').exists(), 'preserve earlier measurements'

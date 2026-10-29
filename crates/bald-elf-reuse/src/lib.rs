@@ -192,14 +192,11 @@ impl Reuse {
             let got = bald_reloc::got_target(object, resolution, target).ok();
             if scope.needs.got {
                 for kind in slots::per_table(layout.arch, layout.got) {
-                    key.optional(
-                        got.and_then(|target| layout.got.offsets.get(&kind(target)).copied()),
-                    );
+                    key.optional(got.and_then(|target| layout.got.get(&kind(target)).copied()));
                 }
                 key.optional(
                     layout
                         .got
-                        .offsets
                         .get(&bald_got_types::GotEntry::TlsLdIndex)
                         .copied(),
                 );
