@@ -27,6 +27,12 @@ pub(super) struct Revisit {
     bloom: u64,
 }
 impl Revisit {
+    #[inline]
+    fn note(&mut self, name: &[u8], visit: Visit, weak: bool) {
+        if let Some(first) = self.names.get_mut(name) {
+            first.note(visit, weak);
+        }
+    }
     pub(super) fn collect<'link, T: ExtractionInput<'link>>(
         &mut self,
         keys: &NameHashKeys,
@@ -78,11 +84,16 @@ impl Revisit {
             .filter_map(|(index, file)| match file.extraction_view() {
                 ExtractionView::Dso(dso)
                     if dso.as_needed
-                        && (dso.defs.keys().any(|name| self.names.contains_key(*name))
-                            || dso
-                                .strong_undefs
-                                .iter()
-                                .any(|(name, _)| self.names.contains_key(*name))) =>
+                        && ((if self.names.len() <= dso.defs.len() {
+                            self.names
+                                .keys()
+                                .any(|name| dso.defs.contains_key(name.as_ref()))
+                        } else {
+                            dso.defs.keys().any(|name| self.names.contains_key(*name))
+                        }) || dso
+                            .strong_undefs
+                            .iter()
+                            .any(|(name, _)| self.names.contains_key(*name))) =>
                 {
                     Some(index)
                 }
@@ -105,11 +116,6 @@ impl Revisit {
         for (index, file) in files.iter().enumerate() {
             let visit = lazy.order().read(index);
             let bloom = self.bloom;
-            let mut note = |name: &[u8], weak| {
-                if let Some(first) = self.names.get_mut(name) {
-                    first.note(visit, weak);
-                }
-            };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
                     let metadata = object.gsym_meta_all();
@@ -121,8 +127,9 @@ impl Revisit {
                         {
                             continue;
                         }
-                        note(
+                        self.note(
                             object.sym_name(symbol),
+                            visit,
                             symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK,
                         );
                     }
@@ -140,7 +147,7 @@ impl Revisit {
                         {
                             continue;
                         }
-                        note(name(symbol), matches!(symbol, LazySym::WeakUndef(_)));
+                        self.note(name(symbol), visit, matches!(symbol, LazySym::WeakUndef(_)));
                     }
                 }
                 ExtractionView::Dso(dso) => {
@@ -150,11 +157,19 @@ impl Revisit {
                     {
                         continue;
                     }
-                    for name in dso.defs.keys() {
-                        note(name, false);
+                    if self.names.len() <= dso.defs.len() {
+                        for (name, first) in &mut self.names {
+                            if dso.defs.contains_key(name.as_ref()) {
+                                first.note(visit, false);
+                            }
+                        }
+                    } else {
+                        for name in dso.defs.keys() {
+                            self.note(name, visit, false);
+                        }
                     }
                     for (name, _) in &dso.strong_undefs {
-                        note(name, false);
+                        self.note(name, visit, false);
                     }
                 }
                 ExtractionView::Summary { lazy: true, .. } => {}

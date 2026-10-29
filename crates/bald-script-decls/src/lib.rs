@@ -166,6 +166,22 @@ impl LazyWarnings {
             state.messages.push(text);
         }
     }
+    /// Deduplicate a named warning before allocating or formatting its text.
+    pub fn push_once_parts(&self, prefix: &str, name: &[u8], suffix: &str) {
+        let name = String::from_utf8_lossy(name);
+        let mut state = self
+            .state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.messages.iter().any(|message| {
+            message
+                .strip_prefix(prefix)
+                .and_then(|text| text.strip_suffix(suffix))
+                == Some(name.as_ref())
+        }) {
+            state.messages.push([prefix, &name, suffix].concat());
+        }
+    }
     fn claim_memory(&self, name: &[u8], kind: u8) -> bool {
         let mut state = self
             .state()
@@ -388,6 +404,20 @@ mod tests {
         );
         assert_eq!(warnings.take(), ["memory region `absent` not declared"]);
         assert!(warnings.take().is_empty());
+    }
+
+    #[test]
+    fn named_warnings_deduplicate_across_apis_and_lossy_names() {
+        let warnings = LazyWarnings::default();
+        assert!(warnings.0.get().is_none());
+        warnings.push_once_parts("before `", b".data", "'");
+        warnings.push_once("before `.data'".into());
+        warnings.push_once_parts("before `", b".data", "'");
+        warnings.push_once_parts("before `", b".\xff", "'");
+        warnings.push_once_parts("before `", b".\xfe", "'");
+        assert_eq!(warnings.take(), ["before `.data'", "before `.�'"]);
+        warnings.push_once_parts("before `", b".data", "'");
+        assert_eq!(warnings.take(), ["before `.data'"]);
     }
 
     /// `(w)` is BFD's SEC_DATA and `(r)` its SEC_READONLY, as GNU ld assigns

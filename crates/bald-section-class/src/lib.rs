@@ -242,13 +242,17 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
         return true;
     }
     let one = |p: &[u8]| name == p || (name.starts_with(p) && name.get(p.len()) == Some(&b'.'));
-    name == b".init"
-        || name == b".fini"
-        || name == b".jcr"
-        || one(b".init_array")
-        || one(b".ctors")
-        || one(b".dtors")
-        || (!lld && (one(b".fini_array") || name == b".preinit_array"))
+    // Intrinsic note candidates that follow another section reach this
+    // fallback too; dispatch once instead of comparing every KEEP name.
+    match name.get(1) {
+        Some(b'i') => name == b".init" || one(b".init_array"),
+        Some(b'f') => name == b".fini" || (!lld && one(b".fini_array")),
+        Some(b'j') => name == b".jcr",
+        Some(b'c') => one(b".ctors"),
+        Some(b'd') => one(b".dtors"),
+        Some(b'p') => !lld && name == b".preinit_array",
+        _ => false,
+    }
 }
 
 /// Header counterpart of the compact graph-source classifier.

@@ -110,6 +110,10 @@ class FirstHalfRoot(Audit):
                 for i in range(12):
                     self.assertEqual(('f' + str(i)).encode() in names, i < 8)
             if not REFERENCE_ONLY:
+                single_worker = path.read_bytes()
+                result, parallel = self.link(flavor, [obj], ['--gc-sections', '--threads=4'])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(parallel.read_bytes(), single_worker)
                 self.compare(flavor, [obj], ['--gc-sections'])
                 self.compare(flavor, [obj], ['--gc-sections'])
 

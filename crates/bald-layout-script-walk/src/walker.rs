@@ -427,7 +427,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             || self.inputs.empty_backend_orphan(&self.outsecs[section])
             || self
                 .inputs
-                .restore_empty_cursor(section, &self.outsecs[section], |id| {
+                .restore_empty_cursor((section, plan), &self.outsecs[section], |id| {
                     !self.body_assignments.contains_key(&id)
                 })
         {
@@ -734,6 +734,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         let script = self.inputs.layout.sections;
+        let plan = self.plan(section);
         let output = command
             .and_then(|index| script.commands().get(index))
             .and_then(Command::output);
@@ -799,7 +800,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma))
         });
         pass::note_input_load(
-            (script, self.plan(section)),
+            (script, plan),
             &mut self.loads,
             &self.outsecs[section],
             (vma_region, tracking_region, lma_region),
@@ -807,7 +808,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         );
         if self
             .inputs
-            .restore_empty_cursor(section, &self.outsecs[section], |id| {
+            .restore_empty_cursor((section, plan), &self.outsecs[section], |id| {
                 !self.body_assignments.contains_key(&id)
             })
         {
@@ -876,8 +877,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         result
     }
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
-        self.eval_in((expression, None), dot, None)
-            .map(|(value, _)| value)
+        Ok(self.eval_in((expression, None), dot, None)?.0)
     }
     fn eval_in(
         &self,

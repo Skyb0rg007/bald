@@ -14,7 +14,10 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bald_gc_state::{Live, definition_section, group_ring, merge_roots_from_pre, sweep_pre};
-use bald_gc_unwind::{ArmedFdeGroup, ArmedFdes, Fde, arm_fdes, link_order_edges};
+use bald_gc_unwind::{
+    ArmedFdeGroup, ArmedFdes, Fde, append_link_order_edges, arm_fdes, expand_live_dependents,
+    live_dependents,
+};
 
 /// Exported default/protected definitions are shared-library roots, even without
 /// input references. Hidden/internal and version-localized names use reachability.
@@ -547,26 +550,27 @@ fn fde_fixpoint(
     worklist: &mut Vec<InputSectionId>,
 ) {
     loop {
-        // Millions of FDEs may be rescanned each round. Marking
-        // is an atomic test-and-set and the live set is a closure, so the
-        // scan order cannot change the result.
-        let found: Vec<InputSectionId> = fdes
-            .groups
-            .par_iter()
-            .flat_map_iter(|group| {
-                group.fdes.iter().flat_map(move |fde| {
-                    let start = fde.lsda_start as usize;
-                    let end = start + fde.lsda_len as usize;
-                    let lsdas: &[InputSectionId] = if live.get(fde.func) {
-                        &group.lsdas[start..end]
-                    } else {
-                        &[]
-                    };
-                    lsdas.iter().copied().filter(|&target| live.mark(target))
+        // Atomic marking makes the closure independent of scan order.
+        let mut activated = false;
+        let found: Vec<InputSectionId> = if let [group] = fdes.groups.as_slice() {
+            let (found, changed) = expand_live_dependents(
+                group,
+                |func| live.get(func),
+                |target| live.mark(target),
+                |target, out| expand_pre(graph, live, target, out),
+            );
+            activated = changed;
+            found
+        } else {
+            fdes.groups
+                .par_iter()
+                .flat_map_iter(|group| {
+                    live_dependents(group, |func| live.get(func))
+                        .filter(|&target| live.mark(target))
                 })
-            })
-            .collect();
-        if found.is_empty() {
+                .collect()
+        };
+        if found.is_empty() && !activated {
             break;
         }
         worklist.extend(found);
@@ -574,10 +578,7 @@ fn fde_fixpoint(
     }
 }
 
-/// Stage 2 of the staged gc: arm the FDE skeletons and run the mark to a
-/// fixpoint. Touches only gc-owned state (the target table was copied out
-/// in `gc_early`), so it runs CONCURRENTLY with `resolve_finish` — the
-/// drain's poorly-parallel frontier fills the merge's spare capacity.
+/// Run the FDE fixpoint on GC-owned targets, concurrently with resolution finish.
 pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
     let GcEarly {
         storage: _,
@@ -618,7 +619,7 @@ fn arm(pre: &GcPre<'_>, targets: &[&[GcTarget]], files: &[FileRef<'_>], lld: boo
         targets[f].get(di).and_then(|target| target.section())
     };
     let mut armed = arm_fdes(pre, files, &tof, lld);
-    armed.groups.extend(link_order_edges(files));
+    append_link_order_edges(files, &mut armed.groups);
     armed
 }
 /// Inputs used to apply final-resolution roots and sweep the compact mark.

@@ -811,17 +811,14 @@ impl PassInputs<'_> {
     }
     pub fn restore_empty_cursor(
         &self,
-        section: usize,
+        (section, plan): (usize, Option<&ScriptSecPlan>),
         output: &OutputSection,
         unused: impl Fn(AssignId) -> bool,
     ) -> bool {
         !(self.lld && output.inputs.any())
-            && self.stripped_empty_section(section, output)
-            && self
-                .plans
-                .iter()
-                .find(|plan| plan.out_sec.index() == section)
-                .is_none_or(|plan| {
+            && self.can_strip_empty(output)
+            && self.stripped_empty_plan(section, output, plan)
+            && plan.is_none_or(|plan| {
                     plan.items
                         .iter()
                         .all(|item| item.input_like() || matches!(item, bald_layout_script_types::ScriptItem::Symbol { id } if unused(*id)))
@@ -870,21 +867,31 @@ impl PassInputs<'_> {
     }
     /// Empty inputs lose their headers unless KEEP (or, as in LLD, any input) retains them.
     pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
-        if self.relocatable
+        self.can_strip_empty(output)
+            && self.stripped_empty_plan(
+                section,
+                output,
+                self.plans
+                    .iter()
+                    .find(|plan| plan.out_sec.index() == section),
+            )
+    }
+    fn can_strip_empty(&self, output: &OutputSection) -> bool {
+        !(self.relocatable
             || output.size != 0
             || self.lld
                 && (output.inputs.any()
                     || output.script_index().is_some_and(|command| {
                         self.empty_retention.keeps(self.layout.sections, command)
-                    }))
-        {
-            return false;
-        }
-        let Some(plan) = self
-            .plans
-            .iter()
-            .find(|plan| plan.out_sec.index() == section)
-        else {
+                    })))
+    }
+    fn stripped_empty_plan(
+        &self,
+        section: usize,
+        output: &OutputSection,
+        plan: Option<&ScriptSecPlan>,
+    ) -> bool {
+        let Some(plan) = plan else {
             // An orphan: ld drops it, empty, without moving `.` for its alignment.
             let made = |input: &LinkerMade| input.id.is_some_and(|id| id.index() == section);
             return self.assign_addresses && !self.linker_made.iter().any(made);
@@ -904,6 +911,14 @@ impl PassInputs<'_> {
             |item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot_marker() || self.lld && !a.provide),
         ) {
             return false;
+        }
+        // Without KEEP no generated input can retain this empty description.
+        if !description
+            .body
+            .iter()
+            .any(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if spec.keep))
+        {
+            return true;
         }
         !self.linker_made.iter().any(|input| {
             let Some(bald_script_sections::Place::Into { rank, .. }) = self.layout.sections.place(self.layout.sections.linker_file(), input.name, input.flags) else { return false; };

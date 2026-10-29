@@ -371,10 +371,9 @@ pub fn warn_inherited_backwards(
                 && section.addr + section.size <= previous
         })
     {
-        script.lazy_warnings.push_once(format!(
-            "dot moved backwards before `{}'",
-            String::from_utf8_lossy(&section.name)
-        ));
+        script
+            .lazy_warnings
+            .push_once_parts("dot moved backwards before `", &section.name, "'");
     }
 }
 
