@@ -27,3 +27,27 @@ fn decodes_response_byte_order_marks_and_rejects_corrupt_utf16() {
     assert!(decode_response(vec![0xff, 0xfe, 0], false).is_err());
     assert!(decode_response(vec![0xff, 0xfe, 0, 0xd8], false).is_err());
 }
+
+#[test]
+fn llvm_native_posix_tokens_keep_vertical_whitespace() {
+    use bald_response_bytes::tokens;
+    for separator in [b'\x0b', b'\x0c'] {
+        for quoted in [false, true] {
+            let mut input = if quoted {
+                b"\"left\"".to_vec()
+            } else {
+                b"left".to_vec()
+            };
+            input.push(separator);
+            input.extend_from_slice(b"right");
+            let mut expected = b"left".to_vec();
+            expected.push(separator);
+            expected.extend_from_slice(b"right");
+            assert_eq!(
+                tokens(&input, false, false).unwrap()[1..],
+                [String::from_utf8(expected).unwrap()]
+            );
+            assert_eq!(tokens(&input, false, true).unwrap()[1..], ["left", "right"]);
+        }
+    }
+}

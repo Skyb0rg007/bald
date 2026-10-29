@@ -46,6 +46,19 @@ class Round7(Audit):
         result, _ = self.link('bald', [entry, '-r', '-G'])
         self.assertNotEqual(result.returncode, 0)
 
+    def test_f1336_llvm_response_keeps_vertical_whitespace(self):
+        entry = self.obj('entry', '.globl _start\n_start: ret\n')
+        for separator in ['\x0b', '\x0c']:
+            name = 'left' + separator + 'right.o'
+            (self.root / name).write_bytes(entry.read_bytes())
+            for contents in [name, '"left"' + separator + 'right.o']:
+                response = self.root / 'args.rsp'
+                response.write_text(contents)
+                result, _ = self.link('ld.lld', ['@' + str(response)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result, _ = self.link('bald', ['@' + str(response)])
+                self.assertNotEqual(result.returncode, 0)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
