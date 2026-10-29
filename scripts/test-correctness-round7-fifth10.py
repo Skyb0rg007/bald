@@ -30,6 +30,14 @@ class Round7(Audit):
                 self.assertEqual(word & mask, 0)
         result, _ = self.link('ld.lld', [obj], ['-Ttext=0x120000000'])
         self.assertNotEqual(result.returncode, 0)
+        # A definition at zero remains range-checked; a real weak body is called.
+        for flavor in ['bald', 'ld.lld']:
+            result, _ = self.link(flavor, [obj], ['-Ttext=0x120000000', '--defsym=w=0'])
+            self.assertNotEqual(result.returncode, 0)
+        provider = self.obj('weak-provider', '.weak w\nw: ret\n', 'loongarch64-linux-gnu')
+        image = self.linked('bald', [obj, provider], ['-Ttext=0x120000000'])
+        self.assertNotEqual(struct.unpack('<I', image.bytes_at(image.symbols()['_start'][0], 4))[0] & 0x3ffffff, 0)
+
 
     def test_f1375_lld_loongarch_default_base(self):
         obj = self.obj('base', '.weak w\n.globl _start\n_start: bl w\nret\n', 'loongarch64-linux-gnu')
