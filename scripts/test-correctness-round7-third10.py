@@ -132,6 +132,26 @@ class Round7(Audit):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue({'a', 'b', '_Z3fooi'} <= set(Elf(image).symbols()))
 
+    def test_f1361_linkonce_group_pairing_compares_symbols(self):
+        for extra in ['', 'different', 'local']:
+            linkonce = self.obj('old', '.section .gnu.linkonce.t.foo,"ax",@progbits\n'
+                                '.weak foo\n.type foo,@function\nfoo: ret\n')
+            group_name = 'foo3' if extra == 'different' else 'foo'
+            group = self.obj('new', '.section .text.foo,"axG",@progbits,foo,comdat\n'
+                             '.weak ' + group_name + '\n.type ' + group_name + ',@function\n' + group_name + ': ret\n'
+                             + ('local: \n' if extra == 'local' else ''))
+            for flavor in ['bald', 'ld.lld']:
+                for objects in [[linkonce, group], [group, linkonce]]:
+                    sizes = []
+                    for reference in [True, False]:
+                        result, image = self.link(flavor, objects, ['-shared'], reference=reference)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        elf = Elf(image)
+                        sizes.append(sum(h[5] for h in elf.sections.values() if h[2] & 4 and h[1] == 1))
+                        if extra == 'different':
+                            self.assertTrue({'foo', 'foo3'} <= set(elf.symbols()))
+                    self.assertEqual(sizes[0], sizes[1], (extra, flavor, objects))
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

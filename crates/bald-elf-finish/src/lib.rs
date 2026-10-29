@@ -100,7 +100,7 @@ pub fn finish_link_expanded<'link>(
         || {
             bald_join::join(
                 serial,
-                || dedup_comdats(input_context.storage(), &files),
+                || dedup_comdats(input_context.storage(), &files, args.elf.linking.ld_lld),
                 || resolve_phase1(input_context.storage(), &files, &args.elf.dynamic.wrap),
             )
         },

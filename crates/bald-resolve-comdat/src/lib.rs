@@ -18,10 +18,11 @@ use bald_resolve_types::{NSHARDS, same_name};
 pub fn dedup_comdats<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
+    lld: bool,
 ) -> Result<Vec<Option<Vec<bool>>>> {
     // Plain-C links have no COMDAT groups; skip all three passes.
     if files.iter().all(|o| o.comdat_groups.is_empty()) {
-        let masks = dedup_linkonce(files, (0..files.len()).map(|_| None).collect());
+        let masks = dedup_linkonce(files, (0..files.len()).map(|_| None).collect(), lld);
         return Ok(drop_link_order_dependents(files, masks));
     }
 
@@ -124,7 +125,7 @@ pub fn dedup_comdats<'link>(
                 Ok(mask)
             }),
     )
-    .map(|masks| drop_link_order_dependents(files, dedup_linkonce(files, masks)))
+    .map(|masks| drop_link_order_dependents(files, dedup_linkonce(files, masks, lld)))
 }
 
 /// A link-order section outside the group it describes (GCC <= 10's
@@ -286,6 +287,7 @@ fn key_linkonce(obj: &FileRef<'_>, hits: &mut [LinkonceSection<'_>]) {
 fn dedup_linkonce<'link>(
     files: &[FileRef<'link>],
     mut masks: Vec<Option<Vec<bool>>>,
+    lld: bool,
 ) -> Vec<Option<Vec<bool>>> {
     // Parse already looked at every section's name (it has to, for
     // `.gnu.lto_`) and recorded the answer; rescanning here is measurable on
@@ -311,7 +313,9 @@ fn dedup_linkonce<'link>(
                     })
                 })
                 .collect();
-            key_linkonce(obj, &mut hits);
+            if !lld {
+                key_linkonce(obj, &mut hits);
+            }
             FileLinkonceSections {
                 file: FileId::from_usize_unchecked(fi),
                 sections: hits,
@@ -325,7 +329,8 @@ fn dedup_linkonce<'link>(
     // order owns the name, exactly as with a group signature. A key's owner
     // is a linkonce section (true) or a group (false).
     let mut seen: FxHashSet<&'link [u8]> = FxHashSet::default();
-    let mut owners: FxHashMap<(u64, u32), bool> = FxHashMap::default();
+    let mut owners: FxHashMap<(u64, u32), Vec<(usize, SectionId, bool)>> = FxHashMap::default();
+    let mut symbol_sets = SymbolSets::default();
     let read_order = bald_resolve_load_order::group_files(files);
     if let Some(order) = &read_order {
         let mut ranks = vec![0; files.len()];
@@ -353,8 +358,13 @@ fn dedup_linkonce<'link>(
             {
                 continue;
             }
-            if *owners.entry(key).or_insert(false) {
+            let earlier = owners.entry(key).or_default();
+            if earlier.iter().any(|&(owner, section, linkonce)| {
+                linkonce && symbol_sets.matches(files, (owner, section), (fi, *member))
+            }) {
                 lose(&mut masks, m);
+            } else {
+                earlier.push((fi, *member, false));
             }
         }
         let Some(found) = found.next_if(|found| found.file.index() == fi) else {
@@ -365,14 +375,59 @@ fn dedup_linkonce<'link>(
             if masks[fi].as_ref().is_some_and(|m| m[shndx]) {
                 continue;
             }
-            if !seen.insert(hit.name)
-                || hit
-                    .key
-                    .is_some_and(|key| !*owners.entry(key).or_insert(true))
-            {
+            let duplicate = !seen.insert(hit.name)
+                || hit.key.is_some_and(|key| {
+                    let earlier = owners.entry(key).or_default();
+                    if earlier.iter().any(|&(owner, section, linkonce)| {
+                        !linkonce && symbol_sets.matches(files, (owner, section), (fi, hit.section))
+                    }) {
+                        true
+                    } else {
+                        earlier.push((fi, hit.section, true));
+                        false
+                    }
+                });
+            if duplicate {
                 lose(&mut masks, shndx);
             }
         }
     }
     masks
+}
+
+/// GNU compares names, binding, type and visibility, excluding section symbols.
+/// Build each candidate once, only when both constructions actually collide.
+#[derive(Default)]
+struct SymbolSets<'a>(FxHashMap<(usize, SectionId), Vec<(&'a [u8], u8, u8)>>);
+impl<'a> SymbolSets<'a> {
+    fn matches(
+        &mut self,
+        files: &[FileRef<'a>],
+        left: (usize, SectionId),
+        right: (usize, SectionId),
+    ) -> bool {
+        if files[left.0].sections[left.1.index()].sh_type
+            != files[right.0].sections[right.1.index()].sh_type
+        {
+            return false;
+        }
+        for key in [left, right] {
+            self.0.entry(key).or_insert_with(|| {
+                let obj = files[key.0];
+                let mut symbols: Vec<_> = obj
+                    .symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, sym)| {
+                        obj.sym_shndx(*i) == key.1.get()
+                            && sym.sym_type() != bald_elf_types::STT_SECTION
+                    })
+                    .map(|(_, sym)| (obj.sym_name(sym), sym.st_info, sym.st_other))
+                    .collect();
+                symbols.sort_unstable();
+                symbols
+            });
+        }
+        !self.0[&left].is_empty() && self.0[&left] == self.0[&right]
+    }
 }
