@@ -1,6 +1,6 @@
 use bald_dso_selection_policy::order::InputOrder;
 mod metadata;
-mod selection;
+pub mod selection;
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 

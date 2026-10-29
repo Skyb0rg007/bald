@@ -38,7 +38,7 @@ pub struct GcOptions<'a> {
     pub entry: &'a [u8],
     pub keep_exported: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
-    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
+    pub dynamic_exports: Option<&'a bald_layout_options::Options<'a>>,
     /// `-z start-stop-gc`: no `__start_`/`__stop_` GC roots.
     pub start_stop_gc: bool,
     pub print_collected_sections: bool,
@@ -49,6 +49,9 @@ pub struct GcOptions<'a> {
     /// GNU DT_NEEDED closure libraries whose names executables export too.
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
 }
+#[cfg(target_pointer_width = "64")]
+const _: [(); 96] = [(); std::mem::size_of::<GcOptions<'static>>()];
+
 #[derive(Clone, Copy)]
 pub struct PreLayoutOptions<'a> {
     pub enabled: bool,
@@ -363,6 +366,10 @@ pub fn run<'link>(
     let pre_core = pre_core?;
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
     let mut with_roots = None;
+    let mut exports = bald_elf_common_policy::gc_exports::Roots {
+        keep_exported: gc.keep_exported,
+        dynamic_list: None,
+    };
     let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::GcOverlapped {
             mut resolution,
@@ -377,6 +384,13 @@ pub fn run<'link>(
             );
             let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
+            exports = bald_elf_common_policy::gc_exports::roots(
+                gc.dynamic_exports,
+                files,
+                dsos,
+                &resolution,
+                gc.keep_exported,
+            )?;
             let dynamic_globals = bald_gc_start_stop::dynamic_globals(
                 &mut resolution,
                 dsos,
@@ -392,6 +406,7 @@ pub fn run<'link>(
                     &mut discarded,
                     undefined,
                     dynamic_globals.roots(),
+                    exports,
                 ),
             );
             let mut resolution = *resolution;
@@ -409,6 +424,13 @@ pub fn run<'link>(
             );
             let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
+            exports = bald_elf_common_policy::gc_exports::roots(
+                gc.dynamic_exports,
+                files,
+                dsos,
+                &resolution,
+                gc.keep_exported,
+            )?;
             let dynamic_globals = bald_gc_start_stop::dynamic_globals(
                 &mut resolution,
                 dsos,
@@ -425,6 +447,7 @@ pub fn run<'link>(
                     &mut discarded,
                     undefined,
                     dynamic_globals.roots(),
+                    exports,
                 ),
                 resolve.symbols.ld_lld,
             );
@@ -487,8 +510,8 @@ pub fn run<'link>(
                 entry: gc.entry,
                 undefined,
                 header_roots: gc.roots,
-                keep_exported: gc.keep_exported,
-                dynamic_list: gc.dynamic_list,
+                keep_exported: exports.keep_exported,
+                dynamic_list: exports.dynamic_list,
                 script: gc.script,
                 version_script: gc.version_script,
             },
@@ -560,7 +583,7 @@ pub fn run<'link>(
             Some(file) => Box::new(std::io::BufWriter::new(file)),
             None => Box::new(std::io::stdout().lock()),
         };
-        report_collected_sections(files, &before, &discarded, &mut writer)?;
+        bald_elf_reports::collected_sections(files, &before, &discarded, &mut writer)?;
         writer.flush()?;
     }
     if let Some(script) = resolve.script {
@@ -597,6 +620,7 @@ fn gc_inputs<'a, 'link>(
     discarded: &'a mut [Option<Vec<bool>>],
     undefined: &'a [bald_script_name::Name],
     dynamic_globals: &'a [Option<bald_input_types::GlobalId>],
+    exports: bald_elf_common_policy::gc_exports::Roots<'a>,
 ) -> bald_gc_mark::GcInputs<'a, 'link> {
     bald_gc_mark::GcInputs {
         lld: options.lld,
@@ -606,36 +630,11 @@ fn gc_inputs<'a, 'link>(
         entry: options.entry,
         undefined,
         header_roots: options.roots,
-        keep_exported: options.keep_exported,
+        keep_exported: exports.keep_exported,
         dynamic_globals,
         version_script: options.version_script,
-        dynamic_list: options.dynamic_list,
+        dynamic_list: exports.dynamic_list,
         start_stop_gc: options.start_stop_gc,
         script: options.script,
     }
-}
-
-fn report_collected_sections(
-    files: &[FileRef<'_>],
-    before: &[Option<Vec<bool>>],
-    after: &[Option<Vec<bool>>],
-    writer: &mut dyn std::io::Write,
-) -> Result<()> {
-    for (file_index, object) in files.iter().enumerate() {
-        let Some(now) = &after[file_index] else {
-            continue;
-        };
-        let was = before[file_index].as_deref().unwrap_or(&[]);
-        for (shndx, section) in object.sections.iter().enumerate() {
-            if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
-                writeln!(
-                    writer,
-                    "bald: removing unused section '{}' in file '{}'",
-                    String::from_utf8_lossy(object.section_name(section)),
-                    object.name
-                )?;
-            }
-        }
-    }
-    Ok(())
 }

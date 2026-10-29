@@ -285,7 +285,11 @@ pub fn finish_link_expanded<'link>(
                     || args.elf.exports_dynamic(!dsos.is_empty())
                     || args.elf.linking.gc_keep_exported,
                 version_script: args.elf.dynamic.version_script.as_ref(),
-                dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+                dynamic_exports: ((args.elf.dynamic.dynamic_list.is_some()
+                    || args.elf.linking.export_dynamic)
+                    && !args.elf.output_kind.is_shared()
+                    && !args.elf.linking.gc_keep_exported)
+                    .then_some(&opts),
                 start_stop_gc: args.elf.linking.z_flags.symbols.start_stop_gc,
                 collected_sections_file: args.elf.linking.print_gc_sections_file.as_deref(),
                 print_collected_sections: args.elf.linking.print_gc_sections
