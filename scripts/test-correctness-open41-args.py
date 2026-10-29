@@ -221,7 +221,11 @@ class Arguments(unittest.TestCase):
                 out=self.root/f'alias-{flavor}-{route}.elf'
                 result=self.tool([*driver,weak,'--defsym=zz=xa',archive,'-o',out])
                 if flavor=='ld':
-                    self.assertNotEqual(result.returncode,0);self.assertIn(b'undefined symbol',result.stderr.lower())
+                    message=result.stderr.lower()
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn(b'xa',message);self.assertIn(b'undefined',message)
+                    self.assertTrue(b'target symbol' in message or b'undefined symbol' in message)
+                    self.assertNotIn(b'unknown argument',message)
                 else:
                     self.assertEqual(result.returncode,0,result.stderr);self.assertTrue(self.facts(out)['ctor'])
 

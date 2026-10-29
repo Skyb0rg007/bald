@@ -357,8 +357,19 @@ class Resolution(Audit):
                                 continue
                             table=symbols(path)
                             kept=not lazy or not weak_reference
-                            self.assertEqual('foo' in table,kept,(weak_definition,weak_reference,lazy,gc,reference,table))
-                            if kept:self.assertEqual(table['foo'][0],1);self.assertNotEqual(table['foo'][3],0)
+                            if kept:
+                                self.assertIn('foo',table)
+                                self.assertEqual(table['foo'][0],1);self.assertNotEqual(table['foo'][3],0)
+                            else:
+                                # LLD omits this unused original spelling; a
+                                # retained WEAK/UND zero is equally unbound and
+                                # must not imply that its archive body was read.
+                                if 'foo' in table:self.assertEqual(table['foo'],(2,0,0,0,0,0))
+                                if not gc:self.assertEqual(table['__wrap_foo'],(2,0,0,0,0,0))
+                                why=self.root/'weak-real.why'
+                                reported,image=self.link('ld.lld',[root,archive],['--wrap=foo','-u','__real_foo',*gc,'--why-extract='+str(why)],reference=reference,warm=not reference)
+                                self.assertEqual(reported.returncode,0,reported.stderr)
+                                self.assertEqual(why.read_text().splitlines(),['reference\textracted\tsymbol'])
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

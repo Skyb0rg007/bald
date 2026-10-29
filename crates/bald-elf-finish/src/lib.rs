@@ -198,8 +198,8 @@ pub fn finish_link_expanded<'link>(
         undefined,
         args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty(),
     );
-    let force_undefined = force_undefined
-        .map(|roots| bald_elf_common_policy::force_undefined(&roots, &args.elf.dynamic.wrap));
+    // Resolution must see literal __real_X until wrapper binding is captured;
+    // roots::real then promotes the original and normalizes that forced alias.
     let undefined = bald_script_wrap::roots::wrap_roots(
         undefined,
         &args.elf.dynamic.wrap,

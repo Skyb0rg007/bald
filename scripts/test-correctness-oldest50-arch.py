@@ -476,6 +476,13 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                   ([common,libs['init'],weak],['--as-needed']),
                   ([weak,libs['init'],common],['--as-needed']),
                   ([common,libs['weak'],libs['bss']],['--as-needed'])]
+        # Earlier ignored providers retain possible copy provenance, not a
+        # second load event at COMMON. A later hidden weak may localize that
+        # copy, whereas an ordinary weak must continue to lose to COMMON.
+        hidden=self.obj('context-hidden-weak','.data\n.weak s1\n.hidden s1\n.type s1,@object\n.size s1,8\ns1:.quad 42\n')
+        for first in ['weak','bss']:
+            cases += [([libs[first],libs['init'],common,hidden],[]),
+                      ([libs[first],libs['init'],hidden,common],[])]
         archive=self.root/'context-weak.a';self.checked(['ar','rcs',archive,weak])
         demand=self.obj('context-demand','.data\n.quad X\n')
         late=[libs['init'],'--start-group',archive,common,demand,'--end-group']

@@ -261,9 +261,24 @@ pub fn bind(
                         && !dsos[binding].displaces_common(dsos[binding].defs[name])
                         && let Some(provider) = initialized_provider
                     {
-                        state = Binding::Dynamic {
-                            source: provider,
-                            binding: provider,
+                        // The later DSO was already ignored before COMMON
+                        // arrived. Retain its possible copy provenance, not
+                        // a new load event: a later regular weak must still
+                        // lose to COMMON (or localize an inherited copy).
+                        let symbol = dsos[binding].defs[name];
+                        let enlarges = dsos[binding].enlarges_common(symbol);
+                        state = Binding::Common {
+                            size: if enlarges {
+                                size.max(symbol.size)
+                            } else {
+                                size
+                            },
+                            align: if enlarges {
+                                align.max(dsos[binding].copy_alignment(symbol))
+                            } else {
+                                align
+                            },
+                            provider: Some(provider),
                         };
                     }
                     if let Binding::Dynamic { binding, .. } = state
