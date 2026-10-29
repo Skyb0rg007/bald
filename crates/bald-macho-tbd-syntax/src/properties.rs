@@ -322,6 +322,7 @@ pub fn as_json_with_policy(
                 library[to] = version;
             }
         }
+        library["flags"] = json!([{ "attributes": strings(node.get("flags"))? }]);
         let mut symbols = Vec::new();
         let mut clients = Vec::new();
         let mut client_policy = false;
