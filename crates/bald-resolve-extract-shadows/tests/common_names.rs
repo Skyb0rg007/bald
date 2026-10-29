@@ -41,6 +41,7 @@ fn dense_common_membership_matches_literal_alias_and_absent_name_set() {
         })
         .collect();
     let member = MemberUnit {
+        grouped: false.into(),
         has_deplibs: false,
         name: "lib.a(member)",
         archive_name_len: 5,

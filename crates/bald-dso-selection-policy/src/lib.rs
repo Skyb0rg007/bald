@@ -124,7 +124,7 @@ pub fn common_positions(
     resolution: &Resolution<'_>,
     positions: &[usize],
     relevant: &FxHashSet<GlobalId>,
-) -> Vec<(usize, GlobalId)> {
+) -> Vec<(usize, GlobalId, bool)> {
     let mut events = Vec::new();
     if !relevant.is_empty() {
         for (file, globals) in resolution.file_globals.iter().enumerate() {
@@ -132,7 +132,11 @@ pub fn common_positions(
                 if relevant.contains(&global)
                     && files[file].symbols[files[file].first_global + local].is_common()
                 {
-                    events.push((positions.get(file).copied().unwrap_or(0), global));
+                    events.push((
+                        positions.get(file).copied().unwrap_or(0),
+                        global,
+                        files[file].symbols[files[file].first_global + local].st_other & 3 != 0,
+                    ));
                 }
             }
         }

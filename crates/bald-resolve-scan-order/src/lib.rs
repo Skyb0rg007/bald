@@ -6,6 +6,7 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 /// Each input's `Origin::rank` and the first input of its archive.
 pub struct ScanOrder {
     rank: Vec<u32>,
+    explicit_groups: Vec<u64>,
     /// A member's references find its own archive's members first, wherever
     /// they sit in it: GNU ld rescans an archive until it extracts nothing.
     start: Vec<u32>,
@@ -52,7 +53,15 @@ impl ScanOrder {
             }
             previous = archive;
         }
+        let mut explicit_groups = Vec::new();
+        for (index, file) in files.iter().enumerate() {
+            if file.grouped() {
+                explicit_groups.resize(files.len().div_ceil(64), 0);
+                explicit_groups[index / 64] |= 1 << (index % 64);
+            }
+        }
         Self {
+            explicit_groups,
             rank,
             start,
             lld: false,
@@ -147,7 +156,17 @@ impl ScanOrder {
 
     /// Whether GNU ld's scan visits `input`'s archive more than once: its
     /// group's rank is that of an input outside the archive.
+    pub fn has_explicit_groups(&self) -> bool {
+        !self.explicit_groups.is_empty()
+    }
     pub fn grouped(&self, input: usize) -> bool {
+        if self
+            .explicit_groups
+            .get(input / 64)
+            .is_some_and(|bits| bits & (1 << (input % 64)) != 0)
+        {
+            return true;
+        }
         let (start, rank) = (self.start[input], self.rank[input]);
         let end = (input..self.rank.len()).find(|&next| self.start[next] != start);
         (start > 0 && self.rank[start as usize - 1] == rank)
@@ -236,6 +255,12 @@ pub struct Visit {
 }
 
 impl Visit {
+    pub fn next_group_pass(self) -> Self {
+        Self {
+            pass: self.pass + 1,
+            ..self
+        }
+    }
     /// The group rank and its pass number.
     pub fn group_pass(self) -> (u32, u32) {
         (self.rank, self.pass)
@@ -297,6 +322,7 @@ mod tests {
     fn a_group_revisits_its_earlier_archives_in_the_next_pass() {
         // An object, then a group of two archives of two members each.
         let order = ScanOrder {
+            explicit_groups: Vec::new(),
             rank: vec![2, 4, 4, 4, 4],
             start: vec![0, 1, 1, 3, 3],
             lld: false,
@@ -321,6 +347,7 @@ mod tests {
     fn a_reference_to_an_earlier_member_waits_for_the_next_sweep() {
         // An object, then an archive of three members.
         let order = ScanOrder {
+            explicit_groups: Vec::new(),
             rank: vec![2, 4, 4, 4],
             start: vec![0, 1, 1, 1],
             lld: false,
@@ -334,6 +361,11 @@ mod tests {
         // One visit takes up every reference.
         assert!(!order.grouped(2));
         assert!(!order.needs_group_tracking());
+        let mut explicit = order;
+        explicit.explicit_groups = vec![0b1110];
+        assert!(explicit.grouped(2) && !explicit.grouped(0));
+        assert!(explicit.has_explicit_groups());
+        assert_eq!(visit.next_group_pass().group_pass(), (4, 1));
     }
 
     #[test]

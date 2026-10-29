@@ -611,6 +611,7 @@ mod tests {
         let symbols = [LazySym::Def(b"wanted")];
         let metadata: [GsymMeta; 0] = [];
         let member = MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: "libsample.a(member.o)",
             archive_name_len: 11,

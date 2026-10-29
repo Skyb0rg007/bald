@@ -89,3 +89,16 @@ pub fn collect<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [
 
     eager
 }
+
+/// A lone explicit archive group needs rank tracking only for weak-to-COMMON growth.
+pub fn has_weak_definition<'link, T: ExtractionInput<'link>>(files: &[T]) -> bool {
+    files.iter().any(|file| match file.extraction_view() {
+        ExtractionView::Object(object) => object.symbols[object.first_global..]
+            .iter()
+            .any(|symbol| !symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK),
+        ExtractionView::Summary { syms, .. } => {
+            syms.iter().any(|symbol| matches!(symbol, LazySym::Def(_)))
+        }
+        ExtractionView::Dso(_) => false,
+    })
+}

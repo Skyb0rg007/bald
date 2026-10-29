@@ -65,6 +65,10 @@ fn materialize_one<'link>(
                         // exactly as GNU's plugin archive scan treats it.
                         return Ok(LoadedFile::Lazy(storage.with_arena(|arena| unsafe {
                             arena.boxed_borrowed(MemberUnit {
+                                grouped: u
+                                    .grouped
+                                    .load(std::sync::atomic::Ordering::Relaxed)
+                                    .into(),
                                 has_deplibs: false,
                                 name,
                                 data,
@@ -87,6 +91,7 @@ fn materialize_one<'link>(
                 // SAFETY: metadata teardown does not read borrowed input.
                 Ok(LoadedFile::Lazy(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
+                        grouped: u.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                         has_deplibs: scan.has_deplibs,
                         name,
                         archive_name_len: u.archive_name_len,

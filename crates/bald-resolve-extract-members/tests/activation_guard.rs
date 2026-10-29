@@ -41,6 +41,7 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
     let b = metadata(&[b"collision", b"weak", b"common", b"unique"]);
     let c = metadata(&[b"versioned@@V1"]);
     let member = |syms, meta| MemberUnit {
+        grouped: false.into(),
         has_deplibs: false,
         name: "lib.a(member)",
         archive_name_len: 5,

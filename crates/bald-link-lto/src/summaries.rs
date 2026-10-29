@@ -97,6 +97,10 @@ pub(super) fn claim<'link>(
             // paths. Borrowed rows belong to storage; teardown only drops metadata.
             let replacement = storage.with_arena(|arena| unsafe {
                 arena.boxed_borrowed(LtoUnit {
+                    grouped: unit
+                        .grouped
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .into(),
                     archive_offset: unit.archive_offset,
                     syms,
                     meta,

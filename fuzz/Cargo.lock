@@ -3942,6 +3942,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-import-identities"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-binary",
+ "bald-wasm-values",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
 name = "bald-wasm-import-names"
 version = "1.0.0"
 dependencies = [
@@ -3965,6 +3974,7 @@ dependencies = [
  "bald-timing",
  "bald-wasm-definitions",
  "bald-wasm-dso",
+ "bald-wasm-import-identities",
  "bald-wasm-import-names",
  "bald-wasm-metadata",
  "bald-wasm-object",

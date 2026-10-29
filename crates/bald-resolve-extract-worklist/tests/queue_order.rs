@@ -24,6 +24,7 @@ fn serial_and_parallel_merges_preserve_order_causes_and_held_libraries() {
         .collect();
     let symbols = names.map(LazySym::StrongDef);
     let member = MemberUnit {
+        grouped: false.into(),
         has_deplibs: false,
         name: "archive(member)",
         archive_name_len: 0,

@@ -55,6 +55,10 @@ pub fn apply_visibility<'link>(
                     // SAFETY: member bytes and summary belong to link storage.
                     RawInput::Member(unsafe {
                         arena.boxed_borrowed(MemberUnit {
+                            grouped: original
+                                .grouped
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                                .into(),
                             has_deplibs: summary.has_deplibs,
                             name,
                             data,

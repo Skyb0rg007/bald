@@ -481,6 +481,7 @@ pub fn append_member<'link>(
     // SAFETY: metadata teardown does not read borrowed input.
     raw.push(RawInput::Member(storage.with_arena(|arena| unsafe {
         arena.boxed_borrowed(MemberUnit {
+            grouped: false.into(),
             has_deplibs: false,
             name: MEMBER_NAME,
             archive_name_len: 0,

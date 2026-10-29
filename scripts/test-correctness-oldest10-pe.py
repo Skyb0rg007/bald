@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import shutil
 import subprocess
 import sys
 from correctness_completion_support import Audit
@@ -18,6 +19,8 @@ parser.add_argument('--frontend', choices=['native', 'universal'], required=True
 parser.add_argument('--reference-only', action='store_true')
 options, rest = parser.parse_known_args()
 sys.argv = [sys.argv[0], *rest]
+HARNESS_BYTES = Path(__file__).read_bytes()
+HARNESS_SHA256 = hashlib.sha256(HARNESS_BYTES).hexdigest()
 
 
 def coff_symbols(image):
@@ -45,6 +48,11 @@ class PE(Audit):
     def setUp(self):
         super().setUp()
         (self.root / 'ld').symlink_to(self.binary)
+        if os.environ.get('BALD_COMPLETION_FIXTURES'):
+            destination = Path(os.environ['BALD_COMPLETION_FIXTURES']) / self._testMethodName
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            (destination.parent / 'harness.py').write_bytes(HARNESS_BYTES)
+            self.addCleanup(lambda: shutil.copytree(self.root, destination, symlinks=True))
 
     def image(self, objects, definitions=(), flags=(), reference=False, output='out.exe', warm=False, flavor='ld', wide=True):
         driver = ('x86_64-w64-mingw32-ld' if wide else 'i686-w64-mingw32-ld') if reference and flavor == 'ld' else reference_lld(flavor) if reference else self.root / flavor
@@ -59,7 +67,7 @@ class PE(Audit):
         destination = self.root / output
         if os.environ.get('BALD_COMPLETION_ROUTES'):
             with open(os.environ['BALD_COMPLETION_ROUTES'], 'a') as stream:
-                stream.write(json.dumps({'test': self.id(), 'reference': reference, 'warm': warm,
+                stream.write(json.dumps({'test': self.id(), 'harness_sha256': HARNESS_SHA256, 'reference': reference, 'warm': warm,
                     'command': list(map(str, command)), 'status': result.returncode,
                     'stderr': result.stderr.decode(errors='replace'),
                     'sha256': hashlib.sha256(destination.read_bytes()).hexdigest() if result.returncode == 0 else None}) + '\n')
@@ -109,6 +117,14 @@ class PE(Audit):
                         ['--image-base=0x140000000', '--disable-dynamicbase', '--disable-reloc-section', *(['--gc-sections'] if gc else [])], reference)
                     self.assertEqual(result.stderr.decode().count('stripping non-representable symbol'), 2)
                     self.assertTrue({'far', 'far2'}.isdisjoint(coff_symbols(image)))
+                    self.execute(image, 42)
+        (self.root / 'address.c').write_text('extern char target; int entry(void){return (unsigned long long)&target==0x140003000ULL?42:99;}\n')
+        for ir in [False, True]:
+            self.checked(['clang', '--target=x86_64-w64-windows-gnu', '-O1', *(['-flto'] if ir else []), '-c', 'address.c', '-o', 'address.obj'])
+            references = ([False] if not options.reference_only else []) if ir else self.references()
+            for reference in references:
+                with self.subTest(ir=ir, reference=reference):
+                    _, image = self.good(['address.obj'], ['target=0x140003000'], reference=reference)
                     self.execute(image, 42)
 
     def test_F1302_repeated_numeric_values_and_absolute_alias(self):
@@ -161,15 +177,18 @@ class PE(Audit):
                     self.assertEqual(b'stripping non-representable symbol' in result.stderr, warned)
                     self.assertEqual(image.exists(), not (fatal and warned))
         missing = self.obj('missing', '.text\n.globl entry\nentry:mov $42,%eax;ret\n.data\n.quad target,missing\n', 'x86_64-pc-windows-msvc')
-        for reference in self.references():
-            result, image = self.good([missing], ['target=0xffffffffffffffff'], ['--noinhibit-exec'], reference)
-            pe = Pe(image)
-            rva = pe.sections[b'.data'][1]
-            self.assertEqual(pe.integer(rva), (1 << 64) - 1)
-            self.assertEqual(pe.integer(rva + 8), pe.base + rva)
-            symbols = coff_symbols(image)
-            self.assertNotIn('target', symbols)
-            self.assertEqual(symbols['missing'], (0, 0))
+        for flags in [['--noinhibit-exec'], ['--noinhibit-exec', '--fatal-warnings'], ['--noinhibit-exec', '--fatal-warnings', '--strip-all']]:
+            for reference in self.references():
+                with self.subTest(partial_flags=flags, reference=reference):
+                    result, image = self.good([missing], ['target=0xffffffffffffffff'], flags, reference)
+                    pe = Pe(image)
+                    rva = pe.sections[b'.data'][1]
+                    self.assertEqual(pe.integer(rva), (1 << 64) - 1)
+                    self.assertEqual(pe.integer(rva + 8), pe.base + rva)
+                    symbols = coff_symbols(image)
+                    self.assertNotIn('target', symbols)
+                    if '--strip-all' not in flags:
+                        self.assertEqual(symbols['missing'], (0, 0))
 
     def test_F1302_personality_controls_and_32bit_representable_value(self):
         obj = self.obj('control', '.text\n.globl entry\nentry:mov $42,%eax;ret\n', 'x86_64-pc-windows-msvc')
@@ -194,22 +213,23 @@ class PE(Audit):
         if options.reference_only:
             return
         source = '.text\n.globl entry\nentry:mov $42,%eax;ret\n.data\n.quad target\n'
-        obj = self.obj('warm', source, 'x86_64-pc-windows-msvc')
-        for spelling in ['0xffffffffffffffff', '0x140003000', '0x240003000']:
-            result, image = self.good([obj], ['target=' + spelling], warm=True)
-            expected = int(spelling, 16)
-            pe = Pe(image)
-            self.assertEqual(pe.integer(pe.sections[b'.data'][1]), expected)
-            _, fresh = self.good([obj], ['target=' + spelling], ['--incremental'], output='fresh/out.exe')
+        for policy in [[], ['--noinhibit-exec', '--fatal-warnings']]:
+            obj = self.obj('warm', source, 'x86_64-pc-windows-msvc')
+            for spelling in ['0xffffffffffffffff', '0x140003000', '0x240003000']:
+                result, image = self.good([obj], ['target=' + spelling], policy, warm=True)
+                expected = int(spelling, 16)
+                pe = Pe(image)
+                self.assertEqual(pe.integer(pe.sections[b'.data'][1]), expected)
+                _, fresh = self.good([obj], ['target=' + spelling], [*policy, '--incremental'], output='fresh/out.exe')
+                self.assertEqual(image.read_bytes(), fresh.read_bytes())
+                result, _ = self.good([obj], ['target=' + spelling], policy, warm=True)
+                self.assertIn(b'bald: null-link:', result.stderr)
+            self.obj('warm', source.replace('$42', '$43'), 'x86_64-pc-windows-msvc')
+            result, image = self.good([obj], ['target=0x240003000'], policy, warm=True)
+            _, fresh = self.good([obj], ['target=0x240003000'], [*policy, '--incremental'], output='fresh/out.exe')
             self.assertEqual(image.read_bytes(), fresh.read_bytes())
-            result, _ = self.good([obj], ['target=' + spelling], warm=True)
-            self.assertIn(b'bald: null-link:', result.stderr)
-        self.obj('warm', source.replace('$42', '$43'), 'x86_64-pc-windows-msvc')
-        result, image = self.good([obj], ['target=0x240003000'], warm=True)
-        _, fresh = self.good([obj], ['target=0x240003000'], ['--incremental'], output='fresh/out.exe')
-        self.assertEqual(image.read_bytes(), fresh.read_bytes())
-        self.assertIn(b'bald: patch-link:', result.stderr)
-        self.execute(image, 43)
+            self.assertIn(b'bald: patch-link:', result.stderr)
+            self.execute(image, 43)
 
 
 if __name__ == '__main__':

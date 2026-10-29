@@ -17,7 +17,7 @@ pub fn expand<'link>(
     data: &'link [u8],
     thin: bool,
     whole_archive: bool,
-    rank: u32,
+    (rank, grouped): (u32, bool),
     (source_path, position): (&Path, usize),
 ) -> Result<RawGroup<'link>> {
     let storage = input_context.storage();
@@ -77,6 +77,7 @@ pub fn expand<'link>(
             if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
                 return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
+                        grouped: grouped.into(),
                         has_deplibs: false,
                         name: member.name,
                         archive_name_len,
@@ -88,7 +89,19 @@ pub fn expand<'link>(
                     })
                 })));
             }
-            lazy_unit(storage, member.name, member.data, (archive_name_len, rank))
+            let unit = lazy_unit(storage, member.name, member.data, (archive_name_len, rank))?;
+            if grouped {
+                match &unit {
+                    RawInput::Member(unit) => unit
+                        .grouped
+                        .store(true, std::sync::atomic::Ordering::Relaxed),
+                    RawInput::Lto(unit) => unit
+                        .grouped
+                        .store(true, std::sync::atomic::Ordering::Relaxed),
+                    RawInput::Object(_) | RawInput::Dso(_) => {}
+                }
+            }
+            Ok(unit)
         })
         .collect::<Result<_>>()
         .map(|units| RawGroup::Many(units, member_bytes))

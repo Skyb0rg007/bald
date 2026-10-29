@@ -16,7 +16,7 @@ pub struct Patcher<'view, 'a> {
     pub type_maps: &'view [Vec<u32>],
     pub got: &'view HashMap<Ref, u32>,
     pub values: &'view IndexedValues<u32>,
-    pub table_indices: &'view TableIndices<'a>,
+    pub table_indices: &'view TableIndices,
     pub code_starts: &'view HashMap<Ref, u64>,
     pub code_locations: &'view HashMap<Ref, Location>,
     /// Each live input data segment's address in the output memory, and

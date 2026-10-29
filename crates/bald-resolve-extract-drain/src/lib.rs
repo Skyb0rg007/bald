@@ -376,10 +376,16 @@ where
         }
         let entry = queue[position];
         let (key, archive) = (entry.entry.key(), order.archive_start(entry.target()));
-        if entry.upgrade_common
-            && (chosen.map_walk.skipped(key, entry.target())
-                || chosen.strong_before(order, entry.entry, visit))
-        {
+        if entry.upgrade_common && chosen.map_walk.skipped(key, entry.target()) {
+            if order.grouped(entry.target())
+                && chosen.group_passes.active()
+                && entry.entry.definition_state(lazy) == COMMON_DEF
+            {
+                pending.push((visit.next_group_pass(), 0), entry.target(), position);
+            }
+            continue;
+        }
+        if entry.upgrade_common && chosen.strong_before(order, entry.entry, visit) {
             continue;
         }
         if !entry.upgrade_common

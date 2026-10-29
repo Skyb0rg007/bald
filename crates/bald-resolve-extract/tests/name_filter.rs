@@ -26,6 +26,7 @@ fn route_filter_collisions_still_require_keyed_name_identity() {
         c: confirm,
     }];
     let members = [MemberUnit {
+        grouped: false.into(),
         has_deplibs: false,
         name: "archive(member)",
         archive_name_len: 0,

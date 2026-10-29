@@ -69,6 +69,42 @@ values.table=i.exports.__indirect_function_table.length; console.log(JSON.string
         archive = self.root / 'providers.a'
         self.checked(['ar', 'rcs', archive, a])
         self.wasm_pair([b, archive], ['--export=pa', '--export=pb'], 1)
+        # Interning must preserve diagnostics before publishing representatives.
+        for kind in ['signature', 'module', 'name']:
+            left = '__attribute__((import_module("m"),import_name("x"))) int ext(int);'
+            right = {'signature': '__attribute__((import_module("m"),import_name("x"))) double ext(double);',
+                     'module': '__attribute__((import_module("other"),import_name("x"))) int ext(int);',
+                     'name': '__attribute__((import_module("m"),import_name("other"))) int ext(int);'}[kind]
+            first = self.source('conflict-a', left + 'int first(void){return ext(1);}', 'wasm32')
+            last = self.source('conflict-b', right + 'int first(void); int run(void){return first()+ext(2);}', 'wasm32')
+            statuses = []
+            for oracle in [True, False]:
+                result, _ = self.link('wasm-ld', [first, last], ['--no-entry', '--allow-undefined', '--export=run'],
+                                      reference=oracle or self.reference_only)
+                self.assertNotEqual(result.returncode, 0, (kind, result.stderr))
+                statuses.append(result.returncode)
+            self.record(kind='wasm-import-error', conflict=kind, statuses=statuses)
+        # GOT maps must use the same representative as later relocations.
+        first = self.source('pic-a', 'extern int ext(int); int first(void){return ext(1);}', 'wasm32', ['-fPIC'])
+        last = self.source('pic-b', 'extern int ext(int); int first(void); void *pointer(void){return ext;} '
+                           'int run(void){return first()+ext(2);}', 'wasm32', ['-fPIC'])
+        javascript = """const fs=require('fs');const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const imports=WebAssembly.Module.imports(m), host={env:{ext:x=>x+7}};
+for(const r of imports){ host[r.module]??={};
+if(r.kind==='global')host[r.module][r.name]=new WebAssembly.Global({value:'i32',mutable:r.module.startsWith('GOT.')||r.name==='__stack_pointer'},r.module==='GOT.func'?123:r.name==='__stack_pointer'?65536:0);
+if(r.kind==='memory')host[r.module][r.name]=new WebAssembly.Memory({initial:16});
+if(r.kind==='table')host[r.module][r.name]=new WebAssembly.Table({initial:128,element:'anyfunc'});}
+const i=new WebAssembly.Instance(m,host);console.log(JSON.stringify({run:i.exports.run(),pointer:i.exports.pointer(),imports}));"""
+        for mode in ['-pie', '-shared']:
+            observations = []
+            for oracle in [True, False]:
+                image = self.linked('wasm-ld', [first, last], [mode, '--no-entry', '--allow-undefined',
+                                    '--export=run', '--export=pointer'], reference=oracle, output='oracle' if oracle else 'out')
+                values = json.loads(self.checked(['node', '-e', javascript, image]))
+                self.assertEqual((values['run'], values['pointer']), (17, 123))
+                observations.append(values)
+            self.assertEqual(observations[0], observations[1])
+            self.record(kind='wasm-pic', mode=mode, values=observations)
 
     def test_f1303_distinct_symbols_sharing_one_import_remain_distinct(self):
         declarations = ('__attribute__((import_module("m"),import_name("x"))) int both(int); '
@@ -129,7 +165,8 @@ values.table=i.exports.__indirect_function_table.length; console.log(JSON.string
             self.skipTest('candidate retained route proof')
         obj = self.macho_object('arm64')
         for segment, section in [('__FOO', '__got'), ('__DATA', '__renamed')]:
-            flags = self.macho_flags('arm64', ['-rename_section', '__DATA', '__got', segment, section])
+            flags = self.macho_flags('arm64', ['-install_name', '/oldest10-format.dylib',
+                                                '-rename_section', '__DATA', '__got', segment, section])
             image, _ = self.compare('ld64.lld', [obj], flags)
             self.assertIn((segment, section), macho(image)['sections'])
             _, stderr = self.compare('ld64.lld', [obj], flags)

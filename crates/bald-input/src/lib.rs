@@ -874,6 +874,7 @@ fn expand_path<'link>(
         as_needed,
         copy_needed,
         whole_archive,
+        grouped,
         link_static,
         lazy,
         rank,
@@ -917,7 +918,7 @@ fn expand_path<'link>(
             data,
             false,
             whole_archive,
-            rank,
+            (rank, grouped),
             (file_path.as_path(), context.remap_position),
         ),
         Kind::ThinArchive => bald_input_expansion_units::archive::expand(
@@ -926,7 +927,7 @@ fn expand_path<'link>(
             data,
             true,
             whole_archive,
-            rank,
+            (rank, grouped),
             (file_path.as_path(), context.remap_position),
         ),
         Kind::SharedObject => expand_shared_object(

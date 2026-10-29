@@ -1,0 +1,16 @@
+[package]
+name = "bald-wasm-import-identities"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+hashbrown.workspace = true
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+
+[lints]
+workspace = true

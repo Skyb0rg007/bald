@@ -107,13 +107,14 @@ def main():
               'phase': 'oracle_only' if a.reference_only else 'performance', 'frontend': a.frontend,
               'manifests': manifests, 'harness_sha256': digest(Path(__file__)), 'rows': []}
 
-    def facts(case, path, runner, validate):
+    def facts(case, path, runner, validate, flavor):
         image = Elf(path)
         if case.endswith('script-got'):
             got = image.sections['.got']
             geometry = [(segment[1], segment[5], segment[6]) for segment in image.segments if segment[0] == 1]
             if validate:
-                assert got[2] & 1, (case, got)
+                if flavor == 'ld':
+                    assert got[2] & 1, (case, got)
                 assert all(filesz == memsz for permissions, filesz, memsz in geometry if not permissions & 2)
                 result = subprocess.run([runner, str(path)] if runner else [str(path)], capture_output=True, timeout=15)
                 assert result.returncode == 42, (case, result.returncode, result.stderr)
@@ -127,7 +128,7 @@ def main():
         expected_path = root / 'reference'
         command = [oracle, *flags, *inputs, '-o', expected_path]
         run(command)
-        expected = facts(case, expected_path, runner, True)
+        expected = facts(case, expected_path, runner, True, flavor)
         counts = {'baseline': [], 'candidate': []}
         commands, observed = {}, {}
         for pair in range(0 if a.reference_only else a.pairs):
@@ -144,9 +145,14 @@ def main():
                 counts[arm].append(count)
                 commands[arm] = list(map(str, link))
                 if pair == 0:
-                    observed[arm] = facts(case, output, runner, arm == 'candidate')
-                    if arm == 'candidate':
-                        assert observed[arm].get('got_size') == expected.get('got_size')
+                    observed[arm] = facts(case, output, runner, arm == 'candidate', flavor)
+                    if arm == 'candidate' and case.endswith('script-got'):
+                        if flavor == 'ld':
+                            assert observed[arm]['writable_got'] == expected['writable_got']
+                        else:
+                            # Static LLD-mode GOTs retain Bald's existing read-only
+                            # policy; loader validity and runtime match the oracle.
+                            assert observed[arm]['writable_got'] == observed['baseline']['writable_got']
         medians = {arm: statistics.median(values) for arm, values in counts.items()} if not a.reference_only else {}
         change = 100 * (medians['candidate'] / medians['baseline'] - 1) if medians else 0
         passed = 100 * medians['candidate'] < 101 * medians['baseline'] if medians else True

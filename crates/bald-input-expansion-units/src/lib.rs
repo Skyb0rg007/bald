@@ -37,6 +37,7 @@ pub fn lto_unit<'link>(
     // SAFETY: metadata teardown does not read borrowed input.
     RawInput::Lto(storage.with_arena(|arena| unsafe {
         arena.boxed_borrowed(LtoUnit {
+            grouped: false.into(),
             name,
             archive_name_len,
             archive_offset,
@@ -63,6 +64,7 @@ pub fn lazy_unit<'link>(
     // SAFETY: metadata teardown does not read borrowed input.
     Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
         arena.boxed_borrowed(MemberUnit {
+            grouped: false.into(),
             has_deplibs: scan.has_deplibs,
             name,
             archive_name_len,

@@ -106,6 +106,10 @@ pub fn suppress_native<'link>(
                     // SAFETY: bytes and symbol metadata belong to link storage.
                     RawInput::Member(unsafe {
                         arena.boxed_borrowed(MemberUnit {
+                            grouped: original
+                                .grouped
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                                .into(),
                             name,
                             data: bytes,
                             syms: summary.symbols,

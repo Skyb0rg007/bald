@@ -31,6 +31,11 @@ impl NativeBackend for Backend {
         } = request;
         // lld's MinGW driver takes no version script.
         let lld = args.pe.lld_link || args.pe.lld_mingw || args.elf.linking.ld_lld;
+        // GNU --noinhibit-exec requests output even when warnings are fatal.
+        // Normalize before either a full link or a retained/null replay.
+        if !lld && args.elf.linking.noinhibit_exec {
+            args.common.fatal_warnings = false;
+        }
         let version_script = args.elf.dynamic.version_script.as_ref().filter(|_| !lld);
         let repeated;
         let defsyms = if args.elf.script.defsyms_only

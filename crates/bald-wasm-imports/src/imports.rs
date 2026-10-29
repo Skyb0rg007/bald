@@ -104,7 +104,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // Like wasm-ld, each undefined symbol has one import module and name,
     // and symbols share an import only when its module, name and type agree.
     let mut import_ids = HashMap::new();
-    let mut import_symbols = HashMap::<&str, (u32, u32)>::new();
+    let mut symbols = live_symbols.into_sorted_positions();
+    let mut import_symbols = bald_wasm_import_identities::FunctionImports::new(&symbols);
     let import_names = import_names(&objects, &active, &defs)?;
     // As in wasm-ld, cooperative threading reaches each thread's TLS block
     // through these functions, which the embedder supplies unless an input
@@ -124,7 +125,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             let index = imports.len() as u32;
             import_ids.insert(("env", name, ty), index);
-            import_symbols.insert(name, (index, ty));
+            import_symbols.insert(name, (index, ty), None);
             imports.push((
                 Import {
                     module: "env",
@@ -155,7 +156,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             );
         }
     }
-    let mut symbols = live_symbols.into_sorted_positions();
     // Like wasm-ld, PIC links import an undefined function only when code
     // calls it; taking its address goes through a GOT.func import alone.
     let called_directly = std::cell::OnceCell::new();
@@ -198,7 +198,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
     let mut weak_functions = Vec::new();
-    // Whether live code uses __wasm_init_tls.
     let mut init_tls = false;
     // References that share an import but not its type, reported after
     // signature conflicts, which wasm-ld words as such.
@@ -207,7 +206,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut tag_import_ids = HashMap::new();
     let mut tag_symbols = HashMap::<&str, u32>::new();
     let mut global_imports = Vec::<Import>::new();
-    // Synthetic and GOT imports by (module, name); global symbols as above.
     let mut global_import_ids = HashMap::new();
     let mut global_symbol_ids = HashMap::new();
     let mut global_symbols = HashMap::<&str, u32>::new();
@@ -297,7 +295,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // undefined symbols are imported only when the policy does not make them
     // errors (--allow-undefined, ignore-all, or with a warning).
     let allow_undefined_other = opts.allow_undefined && (opts.ignore_undefined || warn_unresolved);
-    for r in &symbols {
+    for (position, r) in symbols.iter().enumerate() {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
         if !s.undefined() {
@@ -366,7 +364,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 want_ctors = true;
             }
             (0, name) if tls_base_functions.contains(name) => {
-                let (index, _) = import_symbols[name];
+                let (index, _) = import_symbols.get(name, position).unwrap();
                 // Clang 23's wasm64-wasip3 objects declare these with i32
                 // values; wasm-ld then writes an invalid module.
                 check_tls_signature(&objects, *r, memory64, name)?;
@@ -556,7 +554,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 let import = &o.imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
-                let index = if let Some(&(index, old_ty)) = import_symbols.get(s.name) {
+                let index = if let Some((index, old_ty)) = import_symbols.get(s.name, position) {
                     if old_ty != ty {
                         import_mismatches.push(s.name);
                     }
@@ -569,7 +567,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                             imports.push((import.clone(), ty));
                             imports.len() as u32 - 1
                         });
-                    import_symbols.insert(s.name, (index, ty));
+                    import_symbols.insert(s.name, (index, ty), Some(position));
                     index
                 };
                 values.insert(*r, u64::from(index));
@@ -643,6 +641,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             _ => unresolved_errors.extend(undefined(*r)),
         }
     }
+    let aliases = import_symbols.finish();
     signature_conflicts(&objects, &active, resolve)?;
     if let Some(name) = import_mismatches.first() {
         anyhow::bail!("import signature mismatch for {name}");
@@ -732,6 +731,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 "PIC output requires position-independent code; compile with -fPIC"
             );
         }
+    }
+    aliases.publish(&resolution_cache);
+    if opts.pic() {
         let mut imported_addresses = BTreeSet::new();
         for (oi, chunk) in live_code
             .iter()

@@ -211,12 +211,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 0
             } else {
                 *table_ids
-                    .for_symbol(
-                        objects[r.0].symbols[r.1]
-                            .undefined()
-                            .then_some(objects[r.0].symbols[r.1].name),
-                        value,
-                    )
+                    .for_symbol(Some(r), value)
                     .expect("missing function table index")
             };
         }

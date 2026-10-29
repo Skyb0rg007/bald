@@ -149,6 +149,10 @@ pub fn resolve_with_synthetics<'a>(
                         continue;
                     }
                     if let Some(&old) = absolutes.get(name) {
+                        if old != value && object_index == 0 && command.is_some() {
+                            absolutes.insert(name, value);
+                            continue;
+                        }
                         if old != value
                             && let Some(command) = command
                             && command_names

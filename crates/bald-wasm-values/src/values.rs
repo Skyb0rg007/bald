@@ -70,12 +70,12 @@ impl Index<&Ref> for SymbolValues {
 
 /// Function indices are often dense. Bound direct slots by actual membership;
 /// sparse or very wide indices keep the hash table's bounded allocation.
-pub enum TableIndices<'a> {
+pub enum TableIndices {
     Dense(DenseRange<u64>),
     Sparse(hashbrown::HashMap<u64, u64>),
-    Symbols(Box<Self>, hashbrown::HashMap<&'a str, u64>),
+    Symbols(Box<Self>, hashbrown::HashMap<Ref, u64>),
 }
-impl<'a> TableIndices<'a> {
+impl TableIndices {
     pub fn new(functions: &[u64], table_base: u64) -> Self {
         let first = functions.iter().copied().min().unwrap_or(0);
         let last = functions.iter().copied().max().unwrap_or(0);
@@ -97,17 +97,17 @@ impl<'a> TableIndices<'a> {
         }
     }
     /// Distinct undefined symbols may share one import, but not a table slot.
-    pub fn with_symbols(self, symbols: hashbrown::HashMap<&'a str, u64>) -> Self {
+    pub fn with_symbols(self, symbols: hashbrown::HashMap<Ref, u64>) -> Self {
         if symbols.is_empty() {
             self
         } else {
             Self::Symbols(Box::new(self), symbols)
         }
     }
-    pub fn for_symbol(&self, symbol: Option<&str>, function: u64) -> Option<&u64> {
+    pub fn for_symbol(&self, symbol: Option<Ref>, function: u64) -> Option<&u64> {
         if let Self::Symbols(functions, symbols) = self {
             symbol
-                .and_then(|r| symbols.get(r))
+                .and_then(|r| symbols.get(&r))
                 .or_else(|| functions.get(function))
         } else {
             self.get(function)
@@ -121,7 +121,7 @@ impl<'a> TableIndices<'a> {
         }
     }
 }
-impl Index<&u64> for TableIndices<'_> {
+impl Index<&u64> for TableIndices {
     type Output = u64;
     fn index(&self, function: &u64) -> &u64 {
         self.get(*function).expect("missing function table index")

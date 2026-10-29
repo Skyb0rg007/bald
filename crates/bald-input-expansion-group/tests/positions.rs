@@ -5,6 +5,7 @@ use bald_script_expr::AssignId;
 
 fn member<'a>(name: &'a str, data: &'a [u8]) -> MemberUnit<'a> {
     MemberUnit {
+        grouped: false.into(),
         has_deplibs: false,
         name,
         archive_name_len: 5,

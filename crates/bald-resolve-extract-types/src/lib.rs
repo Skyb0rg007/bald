@@ -19,6 +19,9 @@ pub enum ExtractionView<'a, 'link> {
 }
 
 pub trait ExtractionInput<'link>: Sync {
+    fn grouped(&self) -> bool {
+        false
+    }
     fn extraction_view(&self) -> ExtractionView<'_, 'link>;
     fn extraction_queries_complete(&self) -> bool {
         true
@@ -38,6 +41,13 @@ pub trait ExtractionInput<'link>: Sync {
 }
 
 impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
+    fn grouped(&self) -> bool {
+        match self {
+            LoadedFile::Lazy(unit) => unit.grouped.load(Ordering::Relaxed),
+            LoadedFile::Dso(dso) => dso.grouped,
+            LoadedFile::Eager(_) => false,
+        }
+    }
     fn archive_name_len(&self) -> u32 {
         match self {
             LoadedFile::Eager(object) => object.origin.archive_name_len(),
@@ -77,6 +87,14 @@ impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
 }
 
 impl<'link> ExtractionInput<'link> for RawInput<'link> {
+    fn grouped(&self) -> bool {
+        match self {
+            RawInput::Member(unit) => unit.grouped.load(Ordering::Relaxed),
+            RawInput::Lto(unit) => unit.grouped.load(Ordering::Relaxed),
+            RawInput::Dso(dso) => dso.grouped,
+            RawInput::Object(_) => false,
+        }
+    }
     fn extraction_queries_complete(&self) -> bool {
         !matches!(self, RawInput::Lto(unit) if unit.syms.is_none())
     }
