@@ -43,6 +43,10 @@ pub struct GlobalPrep {
     /// ld.lld without a TLS segment (see [`GlobalPrep::tls_offset`]).
     refuse_tls: bool,
     pub lld: bool,
+    /// GNU default/INSERT end alignment, independent of array fallback.
+    pub gnu_end: bool,
+    /// The preceding emitted section owns a virtual empty-BSS end cursor.
+    pub empty_end_owner: Option<OutputSectionId>,
     /// One plus the index of a file with such a local TLS symbol.
     refused_local_tls: std::sync::atomic::AtomicUsize,
     /// st_other bits beyond visibility that travel from a definition to its
@@ -58,6 +62,22 @@ pub struct GlobalPrep {
 }
 
 impl GlobalPrep {
+    /// Keep virtual BSS cursors relative in PIEs without overriding script assignments.
+    pub fn empty_end_section(&self, name: &[u8], value: u64) -> Option<u32> {
+        self.empty_end_owner
+            .filter(|_| {
+                matches!(name, b"_end" | b"end")
+                    && value
+                        == bald_layout_symbol_range::end_value(
+                            self.image_end,
+                            self.arch.word_size(),
+                            self.gnu_end,
+                        )
+            })
+            .and_then(|id| self.sec_shndx.get(id.index()).copied())
+            .filter(|&index| index != 0)
+    }
+
     /// A directly referenced lld IFUNC exposes the canonical stub as FUNC.
     #[inline]
     pub fn canonical_ifunc(
@@ -207,34 +227,65 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let mut image_end = image.last().map_or(vaddr, end_of);
     // The last initialized section, ahead of the trailing NOBITS run.
     let ordinary = |s: &&OutputSection| arch != Arch::X86_64 || s.flags & (1 << 28) == 0;
+    let statement = |section: &OutputSection| {
+        bald_layout_insert_contract::default_order(&section.name, section.flags, section.sh_type)
+    };
+    let data_statement = bald_layout_insert_contract::default_order(b".data", 0, 0);
+    let data1_statement = bald_layout_insert_contract::default_order(b".data1", 0, 0);
+    let bss_statement = bald_layout_insert_contract::default_order(b".bss", 0, 0);
+    let inserted_at = |section: &OutputSection| {
+        bald_layout_insert_contract::inserted_position(script?, section.script_index()?, |name| {
+            by_name.get(name).map(|id| statement(&outsecs[*id]))
+        })
+    };
     let initialized = |s: &&&OutputSection| {
         !s.is_nobits()
             && ordinary(s)
-            && !script.is_some_and(|script| {
-                !lld && script.insert_groups().any(|(insert, range)| {
-                    !insert.after
-                        && insert.section.as_bytes() == b".bss"
-                        && s.script_index().is_some_and(|index| range.contains(&index))
-                })
-            })
+            && (lld
+                || inserted_at(s).is_none_or(|(position, after)| {
+                    position < data1_statement || position == data1_statement && !after
+                }))
     };
     let file = image.iter().rfind(initialized);
     let mut file_backed_end = file.map_or(base, end_of);
-    let bss_start = by_name
+    let bss = by_name
         .get(b".bss".as_slice())
-        .map(|section| outsecs[*section].addr)
-        .unwrap_or(file_backed_end);
-    // An empty data section can be absent from the emitted order, while its
-    // writable cursor still defines edata. Do not borrow a read-only end.
-    let empty_data = file.is_none_or(|section| section.flags & bald_elf_types::SHF_WRITE == 0);
+        .map(|section| &outsecs[*section]);
+    let bss_start = bss.map_or(file_backed_end, |section| section.addr);
+    // Empty data descriptions still establish the cursor. An INSERT inside
+    // the data statements, including BEFORE .data1, precedes edata too.
+    let empty_data = file.is_none_or(|section| section.flags & bald_elf_types::SHF_WRITE == 0)
+        && !image.iter().any(|section| {
+            initialized(&section)
+                && (section.flags & bald_elf_types::SHF_WRITE != 0
+                    || inserted_at(section).is_some_and(|(position, after)| {
+                        data_statement <= position
+                            && (position < data1_statement || position == data1_statement && !after)
+                    }))
+        });
     if empty_data {
         file_backed_end = by_name
-            .get(b".data".as_slice())
+            .get(b".data1".as_slice())
+            .or_else(|| by_name.get(b".data".as_slice()))
             .map_or(bss_start, |section| {
                 let section = &outsecs[*section];
                 section.addr + section.size
             });
-        image_end = image_end.max(bss_start);
+    }
+    // The default end assignment follows even an empty BSS description.
+    // Explicit statements after BSS keep their own cursor, including low VMAs.
+    let end_at_bss = bss.is_some_and(|bss| {
+        bss.size == 0
+            && image.last().is_none_or(|section| {
+                if let Some((position, after)) = inserted_at(section) {
+                    position < bss_statement || position == bss_statement && !after
+                } else {
+                    ordinary(section) && section.rank < bss.rank
+                }
+            })
+    });
+    if end_at_bss {
+        image_end = bss_start;
     }
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
@@ -256,7 +307,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         };
         let file_owner = if empty_data {
             by_name
-                .get(b".data".as_slice())
+                .get(b".data1".as_slice())
+                .or_else(|| by_name.get(b".data".as_slice()))
                 .or_else(|| by_name.get(b".bss".as_slice()))
                 .copied()
                 .or_else(|| owner(file))
@@ -264,7 +316,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             owner(file)
         };
         [
-            if image_end != image.last().map_or(vaddr, end_of) {
+            if end_at_bss {
                 by_name.get(b".bss".as_slice()).copied()
             } else {
                 owner(image.last())
@@ -418,10 +470,25 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .filter(|_| emit_symtab)
             .map(|s| bald_layout_placement::symbol_section(sec_shndx[s.index()]))
             .unwrap_or((SHN_ABS, 0)),
+        empty_end_owner: (end_at_bss
+            && script.is_none_or(|script| script.default_precedes || script.insert().is_some()))
+        .then(|| {
+            order.iter().rev().find_map(|id| {
+                let section = &outsecs[*id];
+                (section.flags & SHF_ALLOC != 0
+                    && section.size != 0
+                    && !(section.flags & SHF_TLS != 0 && section.is_nobits())
+                    && sec_shndx.get(id.index()).is_some_and(|&index| index != 0))
+                .then_some(*id)
+            })
+        })
+        .flatten(),
         sec_shndx,
         tls_vaddr,
         refuse_tls: lld && tls.is_none() && emit_symtab,
         lld,
+        gnu_end: !lld
+            && script.is_none_or(|script| script.default_precedes || script.insert().is_some()),
         refused_local_tls: Default::default(),
         other_mask: if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
             0xe0

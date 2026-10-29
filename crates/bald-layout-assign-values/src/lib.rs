@@ -92,8 +92,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .map(|(o, section)| (o.addr, o.addr + o.size, prep.sec_shndx[section.index()]))
             .collect();
         by_addr.sort_unstable();
-        // Only evaluated assignments can need fallback metadata. Unused
-        // PROVIDEs have no value and must not build a names index here.
+        // Unused PROVIDEs need no fallback metadata or names index.
         let absolute_syms = policy
             .script
             .filter(|_| !symbols.script_syms.is_empty())
@@ -251,7 +250,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"_end" | b"end" => bald_layout_symbol_range::end_value(
                 self.prep.image_end,
                 self.prep.arch.word_size(),
-                self.gnu_arrays,
+                self.prep.gnu_end,
             ),
             b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
             b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
@@ -349,10 +348,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     pub fn section_of_value(&self, value: u64) -> Option<u32> {
         bald_layout_symbol_range::section_of_value(&self.by_addr, value)
     }
-    /// A script symbol's evaluated section, else the
-    /// section its value falls in, absolute only when nothing contains it
-    /// or the script says so.
-    /// `(st_shndx, extended index)`, as `symbol_section` pairs them.
+    /// Evaluated script owner, then numeric/default-cursor fallback.
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> (u16, u32) {
         let by_value = || {
             self.section_of_value(bald_layout_symbol_range::lookup_address(
@@ -360,8 +356,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 value,
                 self.prep.image_end,
                 self.prep.arch.word_size(),
-                self.gnu_arrays,
+                self.prep.gnu_end,
             ))
+            .or_else(|| {
+                self.prep
+                    .empty_end_section(name, value)
+                    .filter(|_| !self.symbols.script_syms.contains_key(name))
+            })
             .map_or((SHN_ABS, 0), symbol_section)
         };
         match self.symbols.script_sym_sections.get(name) {
@@ -385,8 +386,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             None => by_value(),
         }
     }
-    /// Prefetch hints for `collect_global_records`: a global's defining
-    /// symbol, then that symbol's section placement.
+    /// Prefetch a global's symbol or section placement.
     #[inline(always)]
     pub fn prefetch(&self, global: &Global<'link>, stage: PrefetchStage) {
         let Definition::Section(reference) = global.def else {

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-got-types = { path = "../bald-got-types" }
 bald-address-domains = { path = "../bald-address-domains" }
@@ -29,6 +30,8 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+bald-layout-symbol-range = { path = "../bald-layout-symbol-range" }
 
 [lints]
 workspace = true

@@ -49,6 +49,18 @@ def main():
         ('ordinary-sections-1024', ''.join(f'.section .text.f{i},"ax"\nf{i}:ret\n' for i in range(1024)) + '.data\n.quad 17\n'),
     ]:
         cases.append((name, [obj(name, entry + body)], roots))
+    for name, data, bss, side, anchor, address in [
+        ('ro-insert-empty-data', '', '', 'AFTER', '.data', ''),
+        ('ro-insert-initialized-data', '.data\n.quad 17\n', '.zero 8\n', 'AFTER', '.data', ''),
+        ('ro-insert-custom-data', '.section .custom,"aw"\n.quad 17\n', '', 'AFTER', '.data', ''),
+        ('ro-insert-before-data1', '', '.zero 8\n', 'BEFORE', '.data1', ''),
+        ('ro-insert-low-after-bss', '', '', 'AFTER', '.bss', '0x2000'),
+    ]:
+        source = obj(name, entry + data + '.data\n.section .data1,"aw"\n'
+                     + '.section .extra,"a"\n.byte 19\n.bss\n.p2align 12\n' + bss)
+        script = root / (name + '.ld')
+        script.write_text('SECTIONS { .ins ' + address + ' : { *(.extra) } } INSERT ' + side + ' ' + anchor + ';')
+        cases.append((name, [source], [*roots, '-T', script]))
     lma = obj('lma-orphan', '.section .bbb,"a"\n.byte 2\n.section .ccc,"ax"\n.p2align 2\n.byte 4\n')
     script = root / 'orphan.ld'
     script.write_text('SECTIONS { . = 0x1000; .bbb : AT(0x2000) { *(.bbb) } .ccc : { *(.ccc) } }')

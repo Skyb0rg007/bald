@@ -106,9 +106,7 @@ pub fn assign_addresses<'link>(
             }
         }
     }
-    // Direct aliases inherit the evaluator's value and section, including
-    // ABSOLUTE. Resolution orders targets before their users, so chains
-    // need one pass here rather than a chase for every emitted symbol.
+    // Target-first resolution lets aliases inherit values and owners in one pass.
     if !symbols.script_syms.is_empty() {
         for &(alias, target) in &resolution.linker_aliases {
             if let Some(value) = symbols.script_syms.get(target).copied() {
@@ -210,11 +208,8 @@ pub fn assign_addresses<'link>(
             .bulk_copy_assignment(dynamic.metadata.copies.len())
             .then(|| std::mem::take(&mut dynamic.metadata.copies))
     });
-    // Each global's value depends only on read-only shared state (placements,
-    // outsecs, merge, iplt, dyn_info) and writes only its own slot, so this
-    // scatters across cores. On large links (100k+ globals) it is a serial
-    // hotspot otherwise. The optional output record is a by-product of the
-    // same pass, replacing collect_symtab's second walk.
+    // Independent global slots share read-only layout state and scatter across
+    // cores. Records from this pass replace collect_symtab's second walk.
     if !resolution.rejected_symbols.is_empty() {
         resolution.undefined_assigned = symbols
             .script_sym_sections
@@ -480,6 +475,32 @@ pub fn assign_addresses<'link>(
             .collect();
         if !indices.is_empty() {
             resolution.script_sections = Some(Box::new(indices));
+        }
+    }
+
+    // A virtual empty BSS cursor still moves with the image in .dynsym.
+    if layout.synthetic.dyn_info.is_some()
+        && let Some(owner) = prep.empty_end_owner
+    {
+        for name in [b"_end".as_slice(), b"end".as_slice()] {
+            if !symbols.script_syms.contains_key(name)
+                && let Some(global) = resolution.lookup_idx(name)
+                && matches!(
+                    resolution.globals[global.index()].def,
+                    Definition::LinkerDefined
+                )
+                && prep
+                    .empty_end_section(
+                        name,
+                        resolution.globals[global.index()].value.resolved_value(),
+                    )
+                    .is_some()
+            {
+                resolution
+                    .script_sections
+                    .get_or_insert_with(Default::default)
+                    .insert(global, owner.index() as u32);
+            }
         }
     }
 

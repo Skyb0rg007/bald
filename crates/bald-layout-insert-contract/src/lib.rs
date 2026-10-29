@@ -379,6 +379,15 @@ pub fn inserted_order(
     command: usize,
     existing: impl Fn(&[u8]) -> Option<u16>,
 ) -> Option<u16> {
+    inserted_position(sc, command, existing).map(|(order, _)| order)
+}
+
+/// Default statement and side, following nested INSERT anchors.
+pub fn inserted_position(
+    sc: &Sections,
+    command: usize,
+    existing: impl Fn(&[u8]) -> Option<u16>,
+) -> Option<(u16, bool)> {
     let mut command = command;
     for _ in sc.insert_groups() {
         let (insert, _) = sc
@@ -391,11 +400,12 @@ pub fn inserted_order(
         }) {
             command = other;
         } else {
-            return Some(if duplicate_unwind(name) && !insert.after {
+            let order = if duplicate_unwind(name) && !insert.after {
                 default_order(name, 0, 0)
             } else {
                 existing(name).unwrap_or_else(|| default_order(name, 0, 0))
-            });
+            };
+            return Some((order, insert.after));
         }
     }
     None

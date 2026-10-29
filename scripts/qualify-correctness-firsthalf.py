@@ -17,26 +17,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--candidate-manifest', default='candidate4-artifacts.json')
+    parser.add_argument('--candidate-manifest', default='candidate6-artifacts.json')
+    parser.add_argument('--baseline-manifest', default='new-baseline-artifacts.json')
     for domain in ['root', 'layout', 'archives', 'formats']:
         parser.add_argument('--' + domain, type=Path, required=True)
     args = parser.parse_args()
     evidence = args.evidence.resolve()
     manifests = {arm: json.loads((evidence / name).read_text()) for arm, name in [
-        ('baseline', 'merged-baseline-artifacts.json'), ('candidate', args.candidate_manifest)]}
+        ('baseline', args.baseline_manifest), ('candidate', args.candidate_manifest)]}
     for manifest in manifests.values():
         assert manifest['profile'] == 'release' and manifest['default_features']
         assert manifest['lto'] == 'thin' and manifest['codegen_units'] == 1
         assert not any(manifest['environment'].values())
         for binary in manifest['binaries'].values():
             assert digest(Path(binary['path'])) == binary['sha256']
-    assert manifests['baseline']['source_commit'].startswith('6142345921')
+    assert manifests['baseline']['source_commit'] != manifests['candidate']['source_commit']
     audit = {'counter': 'Callgrind Ir; hardware instructions unavailable',
              'gate': '100 * median(candidate) < 101 * median(baseline)',
              'candidate_source': manifests['candidate']['source_commit'],
              'baseline_source': manifests['baseline']['source_commit'],
              'manifests': manifests, 'rows': []}
-    expected = {'root': 36, 'layout': 44, 'archives': 44, 'formats': 16}
+    expected = {'root': 36, 'layout': 64, 'archives': 44, 'formats': 16}
     seen = set()
     for domain, count in expected.items():
         directory = getattr(args, domain).resolve()
