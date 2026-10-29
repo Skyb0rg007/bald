@@ -1,10 +1,11 @@
 //! Immutable archive-member lookup keys, reusable after definition-state reset.
 
+pub mod metadata;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_queue::QueueEntry;
-use bald_resolve_extract_seeds::shadows::DsoShadows;
+use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_types::{name_confirm, name_hash};
@@ -109,16 +110,26 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
 }
 
 impl<'table> ResolvedMembers<'_, '_, 'table> {
+    #[inline(always)]
     pub fn member(&self, index: usize) -> &[Option<EntryRef<'table>>] {
         match &self.on_demand {
             None => &self.entries[self.starts[index]..self.starts[index + 1]],
-            Some(on_demand) => on_demand.cells[index].get_or_init(|| {
-                let syms = on_demand.syms[index];
-                let mut slots = vec![None; syms.len()].into_boxed_slice();
-                on_demand.resolver.resolve(index, syms, &mut slots);
-                slots
-            }),
+            Some(on_demand) => match on_demand.cells[index].get() {
+                Some(entries) => entries,
+                None => on_demand.initialize(index),
+            },
         }
+    }
+}
+impl<'table> OnDemand<'_, '_, 'table> {
+    #[inline(never)]
+    fn initialize(&self, index: usize) -> &[Option<EntryRef<'table>>] {
+        self.cells[index].get_or_init(|| {
+            let syms = self.syms[index];
+            let mut slots = vec![None; syms.len()].into_boxed_slice();
+            self.resolver.resolve(index, syms, &mut slots);
+            slots
+        })
     }
 }
 

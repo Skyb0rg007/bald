@@ -59,6 +59,7 @@ pub struct ResolveInputs<'a, 'link> {
 #[derive(Clone, Copy)]
 struct UndefinedBindingInputs<'a, 'link> {
     script_layout: Option<&'a bald_script_sections::Sections>,
+    script_symbols: &'a [(&'a [u8], bool, bool)],
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     shared: bool,
@@ -75,6 +76,7 @@ struct UndefinedBindingInputs<'a, 'link> {
 }
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
+    pub relocatable: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub discarded: &'a [Option<Vec<bool>>],
     pub files: &'a [FileRef<'link>],
@@ -286,13 +288,24 @@ fn classify_undefined<'link>(
             if global.name == b"__tdata_start" && global.visibility == 0 {
                 global.visibility = 2;
             }
-        } else if start_stop_target(global.name).is_some_and(&mut have_section) {
+        } else if start_stop_target(global.name).is_some_and(&mut have_section)
+            && !(inputs.symbols.ld_lld
+                && inputs
+                    .script_symbols
+                    .iter()
+                    .any(|&(name, _, _)| name == global.name))
+        {
             global.def = Definition::LinkerDefined;
             if !inputs.relocatable {
                 global.visibility = marker_visibility(global.visibility);
             }
             start_stop_defined.push(index);
         } else if inputs.symbols.start_stop_all
+            && !(inputs.symbols.ld_lld
+                && inputs
+                    .script_symbols
+                    .iter()
+                    .any(|&(name, _, _)| name == global.name))
             && let Some(suffix) = start_stop_suffix(global.name)
             && let Some(&section) = output_names
                 .get_or_insert_with(|| alloc_output_names(inputs.files))
@@ -707,6 +720,7 @@ pub fn resolve_finish<'link>(
         &undefined,
         UndefinedBindingInputs {
             script_layout,
+            script_symbols,
             files,
             dsos,
             shared,
@@ -820,6 +834,13 @@ pub fn diagnose_live_undefined<'link>(
     let candidates = indices
         .filter_map(|index| {
             let global = &resolution.globals[index];
+            if inputs.relocatable
+                && resolution
+                    .start_stop_defined
+                    .contains(&GlobalId::from_usize_unchecked(index))
+            {
+                return None;
+            }
             if inputs.ld_lld
                 && global.lost_copy == bald_resolve_types::LostCopy::Weak
                 && global.strong_ref != Some(StrongReference::Forced)

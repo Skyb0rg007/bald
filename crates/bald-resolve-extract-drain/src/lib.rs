@@ -550,6 +550,11 @@ where
                 raise_definitions(lazy, symbols)?;
             }
         }
+        if !LLD {
+            chosen
+                .shared_commons
+                .selected(member, symbols.0, symbols.1, symbols.2);
+        }
         append_references::<LLD, _>(
             lazy, chosen, symbols, rename, want_why, member, live, queue, causes,
         )?;
@@ -611,6 +616,11 @@ where
     };
     for &(offset, member) in &claimed {
         live[member] = true;
+        if let Some(symbols) = members(member) {
+            chosen
+                .shared_commons
+                .selected(member, symbols.0, symbols.1, symbols.2);
+        }
         let cause = (!causes.is_empty())
             .then(|| chosen.extraction_cause(lazy, member, members, (queue, causes), head + offset))
             .flatten();

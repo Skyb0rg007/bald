@@ -76,7 +76,7 @@ pub(super) fn assign(
             input.rosegment,
             input.section_start,
             (input.execute_only, script.lld),
-            (false, (!script.lld).then_some(script)),
+            (false, (!script.lld).then_some(script), false),
         );
         split_addresses(&mut segments, input.order, outputs, &addresses);
         let (mut base, mut vaddr, mut off) = (
@@ -106,6 +106,7 @@ pub(super) fn assign(
                 magic: input.magic,
                 now: input.now,
                 script_addresses: Some(&addresses),
+                scriptless: false,
                 gnu_insert: (!script.lld).then_some(script),
                 base: &mut base,
                 page: input.page,

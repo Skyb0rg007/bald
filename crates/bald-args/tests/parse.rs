@@ -489,7 +489,11 @@ fn defsym_parsing() {
         common_page_size: 4096,
     };
     let dot = ok(&["--defsym=x=.+4", "o.o"]);
+    assert!(dot.elf.script.defsyms_only);
     let dot = dot.elf.script.script_sections.as_deref().unwrap();
+    assert!(dot.insert().is_some());
+    assert_eq!(dot.symbols(), vec![(b"x".as_slice(), false, false)]);
+    assert!(dot.symbol_refs().is_empty());
     let assignment = dot
         .effective_assignments()
         .find(|assign| assign.name.as_bytes() == b"x")

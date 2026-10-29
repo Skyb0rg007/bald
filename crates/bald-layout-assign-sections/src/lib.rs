@@ -79,7 +79,8 @@ fn order_sections(
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type))
             as u16;
-        if script.is_none()
+        if !opts.lld
+            && script.is_none()
             && osec.flags & SHF_ALLOC != 0
             && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
         {
@@ -131,6 +132,9 @@ fn order_sections(
             }
             if !control.section_order.is_empty() {
                 user_placement::order::sort(&control.section_order, outsecs, &mut order)?;
+            }
+            if opts.lld && script.is_none() && !section_start.is_empty() {
+                bald_layout_builtin_order::address_first(outsecs, &mut order, section_start);
             }
         }
     }
@@ -581,7 +585,7 @@ pub fn prepare<'link>(
             opts.rosegment,
             opts.section_start,
             (opts.execute_only, opts.lld),
-            (script_plan.is_some(), gnu_insert),
+            (script_plan.is_some(), gnu_insert, opts.script.is_none()),
         ),
     };
     if relro_phdr
@@ -602,7 +606,12 @@ pub fn prepare<'link>(
             &segments,
             &outsecs,
             &order,
-            (opts.section_start, opts.control, opts.rosegment),
+            (
+                opts.section_start,
+                opts.control,
+                opts.rosegment,
+                opts.script.is_none(),
+            ),
             base,
             page,
         );

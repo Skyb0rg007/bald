@@ -523,7 +523,7 @@ impl Deletions {
     /// the count of deletions ending at/before `off` and read the prefix sum.
     /// Inline: on every non-relaxed link this is one load and a branch, and
     /// it runs once per section symbol in layout.
-    #[inline]
+    #[inline(always)]
     pub fn remap(&self, section: InputSectionId, off: u64) -> u64 {
         // No relaxation: identity, no map lookup.
         if self.map.is_empty() {
@@ -535,6 +535,10 @@ impl Deletions {
         if off == 0 {
             return 0;
         }
+        self.remap_populated(section, off)
+    }
+    #[inline(never)]
+    fn remap_populated(&self, section: InputSectionId, off: u64) -> u64 {
         match self.map.get(&section) {
             Some(sd) => sd.remap(off),
             None => off,

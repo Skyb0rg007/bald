@@ -33,6 +33,15 @@ impl SideOutputs {
         }
         bytes
     }
+    /// An absence snapshot contains no artifact bytes that need a replay seal.
+    pub fn all_missing(&self) -> bool {
+        self.records.iter().all(|record| {
+            record.get(..4).is_some_and(|length| {
+                let length = u32::from_le_bytes(length.try_into().unwrap()) as usize;
+                length.checked_add(5) == Some(record.len()) && record.last() == Some(&0)
+            })
+        })
+    }
     /// Compare the recorded identities, allowing only named outputs to differ.
     /// Parse the complete old record so malformed or reordered paths decline.
     pub fn matches_except(&self, old: &[u8], allowed: &[&Path]) -> bool {
@@ -148,6 +157,24 @@ pub fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{SideOutputs, output_proof};
+    #[test]
+    fn absence_snapshots_distinguish_empty_files_and_nonregular_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = [
+            directory.path().join("manifest"),
+            directory.path().join("map"),
+        ];
+        let missing = SideOutputs::read(&paths).unwrap();
+        assert!(missing.all_missing());
+        std::fs::write(&paths[0], b"").unwrap();
+        let present = SideOutputs::read(&paths).unwrap();
+        assert!(!present.all_missing());
+        assert_ne!(present.proof(), missing.proof());
+        std::fs::remove_file(&paths[0]).unwrap();
+        assert_eq!(SideOutputs::read(&paths).unwrap().proof(), missing.proof());
+        std::fs::create_dir(&paths[1]).unwrap();
+        assert!(SideOutputs::read(&paths).is_none());
+    }
     #[test]
     fn a_failed_stream_does_not_replace_the_previous_record() {
         use std::io::Write;

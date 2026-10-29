@@ -4,11 +4,12 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::FileId;
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
+use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_drain::ReadDefinition;
 use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_seeds::FileSeed;
-use bald_resolve_extract_seeds::shadows::DsoShadows;
-use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_extract_shadows::DsoShadows;
+use bald_resolve_extract_types::{ExtractionInput, WhyReferrer};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
@@ -31,6 +32,28 @@ pub fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     chosen.lld_watch = ld_lld && !chosen.lld_order;
     chosen.restart_on_conflict = compact && !chosen.lld_order;
     chosen
+}
+pub fn seed_definitions(
+    chosen: &mut Chosen<'_>,
+    file_seeds: &[FileSeed<'_, '_>],
+    shadows: &DsoShadows,
+) {
+    for (file, seed) in file_seeds.iter().enumerate() {
+        for &entry in &seed.strong_shadows {
+            if seed.dso {
+                chosen.shared_commons.define(
+                    entry.key(),
+                    file,
+                    seed.as_needed && !shadows.is_active(file),
+                );
+            } else {
+                chosen.note_strong_definer(entry, file);
+            }
+        }
+        if chosen.lld_watch {
+            (chosen.lld_shadowed).extend(seed.shadows.iter().map(|entry| entry.key()));
+        }
+    }
 }
 /// The definitions each input makes after its name's first provider, in
 /// input order: shared libraries' (not --as-needed ones') raise the state
@@ -60,8 +83,10 @@ pub fn read_definitions<'table>(
                 (input, entry.state(lazy), WEAK_DEF)
             });
         }
-        for &entry in &seed.strong_shadows {
-            definitions.push((input, entry.state(lazy), REAL_DEF));
+        if !seed.dso {
+            for &entry in &seed.strong_shadows {
+                definitions.push((input, entry.state(lazy), REAL_DEF));
+            }
         }
     }
     definitions
@@ -159,7 +184,9 @@ pub fn drop_defined_command_line_seeds(
     let keep: Vec<bool> = roots
         .iter()
         .map(|entry| {
-            entry.entry.definition_state(lazy) == NO_DEF && !needed.contains(&entry.entry.key())
+            entry.entry.definition_state(lazy) == NO_DEF
+                && !needed.contains(&entry.entry.key())
+                && !shadows.hides(entry, 0, lazy.order())
         })
         .collect();
     if keep.iter().all(|&kept| kept) {
@@ -281,4 +308,58 @@ pub fn keeps_seed(lazy: &LazyTable, entry: &QueueEntry<'_>) -> bool {
     } else {
         state == NO_DEF
     }
+}
+
+/// Queue the held references of each library a member extracted since now
+/// needs. Returns whether there is more to drain.
+pub fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
+    name_hash_keys: &NameHashKeys,
+    files: &[T],
+    shadows: &DsoShadows,
+    want_why: bool,
+    held: &mut Vec<HeldReferences<'_, 'link, 'table>>,
+    scan: &mut Option<DemandScan>,
+    worklist: &mut Worklist<'link, 'table>,
+) -> bool {
+    // A library whose references the drain has since settled extracts
+    // nothing either way.
+    let lazy = worklist.lazy;
+    let order = lazy.order();
+    held.retain(|library| {
+        library
+            .seed
+            .queue
+            .iter()
+            .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, library.library, order))
+    });
+    if held.is_empty() {
+        return false;
+    }
+    let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
+    let demanded =
+        as_needed_libraries_demanded(name_hash_keys, files, &libraries, &worklist.live, scan);
+    let mut demanded = demanded.into_iter();
+    worklist.queue.clear();
+    worklist.causes.clear();
+    held.retain(|library| {
+        if demanded.next() != Some(true) {
+            return true;
+        }
+        let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
+        for (index, entry) in library.seed.queue.iter().enumerate() {
+            if keeps_seed(lazy, entry)
+                && !shadows.hides(entry, library.library, worklist.lazy.order())
+            {
+                worklist.queue.push(*entry);
+                if want_why {
+                    worklist.causes.push((
+                        library.seed.names.get(index).copied().unwrap_or_default(),
+                        referrer,
+                    ));
+                }
+            }
+        }
+        false
+    });
+    !worklist.queue.is_empty()
 }

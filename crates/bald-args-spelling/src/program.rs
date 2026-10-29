@@ -28,6 +28,15 @@ pub fn name(program: Option<&OsStr>) -> Option<&str> {
 /// A target triple's `gnu` component remains a GNU/BFD convention, while an
 /// explicit lld-gnu alias selects LLVM's ELF grammar.
 pub fn flavor(program: Option<&OsStr>) -> Option<Flavor> {
+    // Canonical drivers need neither UTF-8 validation nor dash-component scans.
+    match Path::new(program?).file_name()?.as_encoded_bytes() {
+        b"ld64.lld" | b"ld64" => return Some(Flavor::Macho),
+        b"lld-link" | b"link" => return Some(Flavor::Coff),
+        b"ld.lld" => return Some(Flavor::Elf),
+        b"wasm-ld" | b"ld-wasm" => return Some(Flavor::Wasm),
+        b"ld" => return None,
+        _ => {}
+    }
     let name = name(program)?;
     for component in name.split('-') {
         if component.eq_ignore_ascii_case("link") {

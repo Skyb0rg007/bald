@@ -1,4 +1,3 @@
-//! GNU group passes repeat only after the undefined list grows.
 mod dense;
 mod prepared;
 pub mod tracking;
@@ -10,7 +9,6 @@ use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
-
 #[derive(Default)]
 pub struct GroupPasses<'link> {
     seen: FxHashSet<Cow<'link, [u8]>>,
@@ -156,6 +154,7 @@ impl<'link> GroupPasses<'link> {
             };
             if !self.defined.contains(name)
                 && (matches!(symbol, LazySym::Common(_))
+                    || self.weak_only.contains(name)
                     || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                 && (self.seen.insert(Cow::Borrowed(name))
                     || matches!(symbol, LazySym::StrongUndef(_)) && self.weak_only.remove(name))

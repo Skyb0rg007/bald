@@ -1,8 +1,9 @@
 //! Staged ELF section-liveness marking and sweeping.
-use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
+use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
+use bald_gc_start_stop::exports::{dynamic_list_roots, dynamic_reference_roots};
 use bald_gc_state::{Live, definition_section, merge_roots_from_pre, sweep_pre};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
@@ -103,57 +104,10 @@ pub fn exported_section_roots(
         })
         .collect()
 }
-/// Executables root default/protected names referenced or defined by input DSOs.
-fn dynamic_reference_roots(
-    files: &[FileRef],
-    resolution: &Resolution,
-    globals: &[Option<GlobalId>],
-) -> Vec<InputSectionId> {
-    globals
-        .par_iter()
-        .filter_map(|&global| export_root(files, &resolution.globals[global?.index()], None))
-        .collect()
-}
-
-/// Root explicitly exported names; scan only when an export option is supplied.
-fn dynamic_list_roots(
-    files: &[FileRef],
-    resolution: &Resolution,
-    list: &bald_version_script::DynamicList,
-) -> Vec<InputSectionId> {
-    resolution
-        .globals
-        .par_iter()
-        .filter_map(|g| export_root(files, g, Some(list)))
-        .collect()
-}
-
-/// The allocated default/protected definition, filtered by `list` when given.
-fn export_root(
-    files: &[FileRef],
-    g: &bald_resolve_types::Global,
-    list: Option<&bald_version_script::DynamicList>,
-) -> Option<InputSectionId> {
-    let Definition::Section(r) = g.def else {
-        return None;
-    };
-    if !matches!(g.visibility(), 0 | 3) {
-        return None;
-    }
-    let obj = &files[r.file.index()];
-    if let Some(list) = list {
-        let is_data = obj.symbols.get(r.sym.index())?.sym_type() == STT_OBJECT;
-        if !list.matches(g.name, is_data) {
-            return None;
-        }
-    }
-    let si = obj.sym_real_section(r.sym.index())?;
-    (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
-        .then_some(InputSectionId::new(r.file, si))
-}
-
-/// `gc_early` builds state at the phase2/merge boundary; `gc_drain` runs
-/// concurrently with resolution, then `gc_finish` adds final roots and sweeps.
+/// Mark state carried across the staged (resolve-overlapped) gc:
+/// `gc_early` builds it at the phase2/merge boundary, `gc_drain` runs the
+/// fixpoint concurrently with `resolve_finish`, and `gc_finish` applies
+/// the rare final-resolution roots and sweeps.
 pub struct GcEarly<'link> {
     storage: &'link LinkStorage,
     pre: GcPre<'link>,
@@ -810,7 +764,7 @@ pub fn gc_finish<'link>(
     } else {
         let mut roots = dynamic_reference_roots(files, resolution, dynamic_globals);
         if let Some(list) = dynamic_list {
-            roots.extend(dynamic_list_roots(files, resolution, list));
+            roots.extend(dynamic_list_roots(files, resolution, list, lld));
         }
         roots
     };
@@ -840,12 +794,13 @@ pub fn gc_finish<'link>(
     let marker_root_start = late_roots.len();
     let mut marker_references = Vec::new();
     if let Some(markers) = &start_stop
-        && !start_stop_gc
-        && !if keep_exported {
-            !lld && markers.root_exports(resolution, version_script, &mut late_roots)
-        } else {
-            markers.root_dynamic(dynamic_globals, &mut late_roots)
-        }
+        && (!start_stop_gc || !lld)
+        && (start_stop_gc
+            || !if keep_exported {
+                !lld && markers.root_exports(resolution, version_script, &mut late_roots)
+            } else {
+                markers.root_dynamic(dynamic_globals, &mut late_roots)
+            })
     {
         let mut group = ArmedFdeGroup {
             fdes: Vec::new(),
@@ -856,7 +811,7 @@ pub fn gc_finish<'link>(
             starts.push(group.lsdas.len() as u32);
             group.lsdas.extend(targets);
         }
-        marker_references = markers.referrers(files, resolution, &early.pre);
+        marker_references = markers.referrers(files, resolution, &early.pre, start_stop_gc);
         for &(func, name) in &marker_references {
             let name = name as usize;
             group.fdes.push(Fde {

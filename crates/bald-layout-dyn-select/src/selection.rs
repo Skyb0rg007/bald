@@ -131,6 +131,8 @@ fn collect_initial_demands<'link>(
                     Some(StrongReference::File(file)) => {
                         order.file_positions.get(file.index()).copied().unwrap_or(0)
                     }
+                    None if resolution.positional_history.iter().any(|event| matches!(
+                        event, PositionalHistory::CommonDefinition { global } if *global == global_index)) => continue,
                     Some(StrongReference::Forced) | None => {
                         let demand = state.unresolved.entry(global.name).or_default();
                         demand.regular = true;

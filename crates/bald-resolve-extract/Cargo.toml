@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
+bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-extract-expressions = { path = "../bald-resolve-extract-expressions" }
 bald-script-name = { path = "../bald-script-name" }
 rustc-hash.workspace = true

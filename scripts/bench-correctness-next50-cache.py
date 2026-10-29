@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import re
 import statistics
+import struct
 import subprocess
 from bench_env import controlled_environment
 from correctness_completion_support import macho, elf
+from correctness_elf_support import Elf
 
 
 def digest(path):
@@ -22,6 +24,26 @@ def run(command, root, env):
     return result
 
 
+def normalized_gnu_end(path, arm):
+    image = Elf(path)
+    assert image.wide
+    raw_end = max(h[3] + h[5] for h in image.headers if h[2] & 2 and h[5])
+    expected = (raw_end + 7) & -8 if arm == 'candidate' else raw_end
+    data = bytearray(image.data)
+    table = image.sections['.symtab']
+    strings = image.section_bytes(image.headers[table[6]])
+    values = {}
+    for at in range(table[4], table[4] + table[5], table[9]):
+        name = image.string(strings, struct.unpack_from(image.endian + 'I', data, at)[0])
+        if name in ['_end', 'end']:
+            value = struct.unpack_from(image.endian + 'Q', data, at + 8)[0]
+            assert value == expected, (arm, name, value, expected)
+            values[name] = value
+            struct.pack_into(image.endian + 'Q', data, at + 8, 0)
+    assert '_end' in values
+    return hashlib.sha256(data).hexdigest(), values
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
@@ -30,6 +52,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--samples', type=int, default=15)
     parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
+    parser.add_argument('--allow-gnu-end-padding', action='store_true',
+                        help='verify and normalize only the repaired default GNU end-symbol values')
     args = parser.parse_args()
     os.sched_setaffinity(0, {args.cpu})
     root = args.output.resolve()
@@ -71,7 +95,7 @@ def main():
               'harness_sha256': digest(Path(__file__)), 'artifacts': {arm: {'path': str(binary), 'sha256': digest(binary)} for arm, binary in binaries.items()},
               'inputs': {str(obj): digest(obj) for obj in objects}, 'rows': []}
     for case in ['null-default', 'null-explicit', 'retained-explicit']:
-        row = {'case': case, 'samples': {'baseline': [], 'candidate': []}, 'routes': {}, 'commands': {}, 'output_sha256': {}}
+        row = {'case': case, 'samples': {'baseline': [], 'candidate': []}, 'routes': {}, 'commands': {}, 'output_sha256': {}, 'normalized_output_sha256': {}, 'end_values': {}}
         for pair in range(args.samples):
             for arm in (['baseline', 'candidate'] if pair % 2 == 0 else ['candidate', 'baseline']):
                 objects[1].write_bytes(old)
@@ -104,13 +128,17 @@ def main():
                 row['commands'][arm] = list(map(str, command))
                 row['routes'][arm] = 'null-link' if 'null-link' in stderr else 'retained full-link'
                 row['output_sha256'][arm] = digest(output)
+                if args.allow_gnu_end_padding:
+                    assert args.format == 'elf'
+                    row['normalized_output_sha256'][arm], row['end_values'][arm] = normalized_gnu_end(output, arm)
                 if args.format == 'elf':
                     assert elf(output)['bits'] == 64
                     runtime = subprocess.run([str(output)], cwd=root, env=env)
                     assert runtime.returncode == 7, runtime.returncode
                 else:
                     assert '_f31' in macho(output)['symbols']
-        assert row['output_sha256']['baseline'] == row['output_sha256']['candidate']
+        hashes = row['normalized_output_sha256'] if args.allow_gnu_end_padding else row['output_sha256']
+        assert hashes['baseline'] == hashes['candidate']
         row['percent_change'] = (statistics.median(row['samples']['candidate']) / statistics.median(row['samples']['baseline']) - 1) * 100
         row['pass'] = row['percent_change'] < 1
         report['rows'].append(row)

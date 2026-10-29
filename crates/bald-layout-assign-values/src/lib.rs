@@ -140,6 +140,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 continue;
             };
             let global = &resolution.globals[index.index()];
+            bald_resolve_defsym::check_undefined_alias_target(self.files, resolution, index)?;
             let sym_type = match global.def {
                 Definition::LinkerDefined => continue,
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => STT_OBJECT,
@@ -239,7 +240,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
             b"__bss_start" if self.lld => self.bounds(b".bss", false).0,
             b"__bss_start" => self.prep.bss_start,
-            b"_end" | b"end" => self.prep.image_end,
+            b"_end" | b"end" => bald_layout_symbol_range::end_value(
+                self.prep.image_end,
+                self.prep.arch.word_size(),
+                self.gnu_arrays,
+            ),
             b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
             b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
             b"__global_pointer$" => self.prep.gp_anchor,
@@ -342,23 +347,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     /// A script symbol's evaluated section, else the
     /// section its value falls in, absolute only when nothing contains it
     /// or the script says so.
-    fn section_index(&self, section: &bald_script_env::SectionRef) -> Option<usize> {
-        match section {
-            SectionRef::Undefined => None,
-            SectionRef::Name(name) => self
-                .symbols
-                .by_name
-                .get(name.as_bytes())
-                .map(|id| id.index()),
-            SectionRef::Output(index) => Some(*index as usize),
-        }
-    }
-
     /// `(st_shndx, extended index)`, as `symbol_section` pairs them.
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> (u16, u32) {
         let by_value = || {
-            self.section_of_value(value)
-                .map_or((SHN_ABS, 0), symbol_section)
+            self.section_of_value(bald_layout_symbol_range::lookup_address(
+                name,
+                value,
+                self.prep.image_end,
+                self.prep.arch.word_size(),
+                self.gnu_arrays,
+            ))
+            .map_or((SHN_ABS, 0), symbol_section)
         };
         match self.symbols.script_sym_sections.get(name) {
             Some(
@@ -372,8 +371,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 | SymbolSection::Input(section)
                 | SymbolSection::BodyDot(section)
                 | SymbolSection::DotIn(section),
-            ) => self
-                .section_index(section)
+            ) => bald_layout_symbol_range::section_index(section, &self.symbols.by_name)
                 .and_then(|index| self.prep.sec_shndx.get(index).copied())
                 .filter(|&shndx| shndx != 0)
                 .map_or_else(by_value, symbol_section),

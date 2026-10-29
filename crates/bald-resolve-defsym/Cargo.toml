@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+anyhow.workspace = true
 bald-script-gc-roots = { path = "../bald-script-gc-roots" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-version-script = { path = "../bald-version-script" }

@@ -33,6 +33,7 @@ pub struct OrderedClaim(Claim);
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
 pub struct Chosen<'link> {
+    pub shared_commons: bald_resolve_extract_shadows::commons::Commons,
     /// Allocated only for requested/retained extraction reports.
     pub reasons: Option<Box<reasons::Index>>,
     /// Private chronology needs the extracting event, not a rendered map reason.
@@ -241,14 +242,14 @@ impl<'tracking> Chosen<'tracking> {
         member: usize,
         upgrade: usize,
     ) -> bool {
-        if self.strong_definers.is_empty() {
-            return false;
-        }
         self.strong_definers
             .get(&entry.key())
             .is_some_and(|&definer| {
                 definer < member || order.key(definer, member) < order.key(upgrade, member)
             })
+            || self
+                .shared_commons
+                .blocks(order, entry.key(), member, upgrade)
     }
 
     /// The archive map finds a regular strong definition already read.
@@ -256,6 +257,7 @@ impl<'tracking> Chosen<'tracking> {
         self.strong_definers
             .get(&entry.key())
             .is_some_and(|&file| order.read(file) <= visit)
+            || self.shared_commons.before(order, entry.key(), visit)
     }
 
     /// Note that `input`, inside a group, defines the name with table key

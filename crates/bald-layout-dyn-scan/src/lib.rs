@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSectionId, SectionFold};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::{export_versions::exported_spelling, split_symver};
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
@@ -125,45 +125,7 @@ pub struct ScanPrepare {
     has_ifuncs: bool,
 }
 
-impl ScanPrepare {
-    /// An executable without --export-dynamic exports what a shared library
-    /// or a dynamic list names, and --gc-sections roots exactly those
-    /// definitions. Refuse one it collected anyway rather than export it as
-    /// an absolute zero. (An ICF fold is no collection: the symbol moves to
-    /// its representative.)
-    pub fn check_collected_exports(
-        &self,
-        files: &[FileRef],
-        resolution: &Resolution,
-        discarded: &[Option<Vec<bool>>],
-        folds: &[SectionFold],
-    ) -> Result<()> {
-        for &gidx in &self.exports {
-            let g = &resolution.globals[gidx.index()];
-            let Definition::Section(r) = g.def else {
-                continue;
-            };
-            let obj = &files[r.file.index()];
-            let Some(section) = obj.sym_real_section(r.sym.index()) else {
-                continue;
-            };
-            let id = InputSectionId::new(r.file, section);
-            if discarded[r.file.index()]
-                .as_ref()
-                .is_some_and(|mask| mask.get(section.index()) == Some(&true))
-                && !folds.iter().any(|fold| fold.removed() == id)
-            {
-                return Err(bald_error::internal(format!(
-                    "exported symbol {} is defined in {}({}), which --gc-sections collected",
-                    String::from_utf8_lossy(g.name),
-                    obj.name,
-                    String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]))
-                )));
-            }
-        }
-        Ok(())
-    }
-}
+mod collected;
 /// GNU ld takes in an --as-needed library's symbols only once it knows the
 /// output depends on it, so an executable exports what the libraries it
 /// keeps (`kept_by_selection`, with those loaded for DT_NEEDED) define or
@@ -661,7 +623,7 @@ pub fn scan_prepare(
         resolution,
         &preemptible,
         loader_weak,
-        shared || lld_exports,
+        bald_reloc::imports_ignored_strong(files, shared, lld_exports, loader_present),
         !lld_exports
             && !shared
             && dynamic_undefined_weak != Some(true)

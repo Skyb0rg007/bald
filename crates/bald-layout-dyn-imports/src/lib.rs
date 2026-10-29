@@ -154,6 +154,7 @@ pub fn classify(
                 return Ok(Outcome::Skip);
             }
             if flags.0 & RefFlags::TEXT_WORD != 0
+                && !(policy.arch.is_riscv() && !policy.lld)
                 && is_import
                 && !(policy.lld && policy.ignore_data_address_equality && symbol_type == STT_OBJECT)
             {
@@ -275,12 +276,24 @@ pub fn classify(
                     canonical.push(global_index);
                 }
             }
-            Slot::Copy => imports.copies.push(CopyRelocation {
-                global: global_index,
-                duplicate: false,
-                readonly: false,
-                address: 0,
-            }),
+            Slot::Copy => {
+                if !policy.lld
+                    && policy.arch.is_riscv()
+                    && protected_dso(dsos, resolution, effective, global_index).is_some()
+                    && let Some(diagnostics) = policy.diagnostics
+                {
+                    diagnostics.warn(format_args!(
+                        "copy reloc against protected `{}` is dangerous",
+                        String::from_utf8_lossy(resolution.globals[global_index.index()].name)
+                    ));
+                }
+                imports.copies.push(CopyRelocation {
+                    global: global_index,
+                    duplicate: false,
+                    readonly: false,
+                    address: 0,
+                });
+            }
             Slot::AbsImport => imports.abs_imports.push(global_index),
         }
     }
@@ -375,6 +388,9 @@ fn canonical_unless_protected(
     }
     if !takes_address(flags, policy.arch) {
         return Ok(Slot::Plt { canonical: false });
+    }
+    if !policy.lld && policy.arch.is_riscv() {
+        return Ok(Slot::Plt { canonical: true });
     }
     if policy.arch == Arch::M68k || policy.arch.is_sh4() {
         if let Some(diagnostics) = policy.diagnostics {

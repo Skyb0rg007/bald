@@ -43,20 +43,31 @@ def main():
                    + '.data\n.byte 1\n.bss\n.space 7\n.section .note.GNU-stack,"",@progbits\n')
     eh = obj('eh', '.globl _start\n_start: ret\n' + ''.join(
              f'.globl e{i}\ne{i}:\n.cfi_startproc\nret\n.cfi_endproc\n' for i in range(1024)))
+    many_eh = [obj('ehpart' + str(part), ''.join(
+        f'.globl p{part}_{i}\np{part}_{i}:\n.cfi_startproc\nret\n.cfi_endproc\n' for i in range(32))) for part in range(32)]
     retain = root / 'retain.txt'
     retain.write_text('_start\nf1\nf2\n')
+    locals_obj = obj('locals', '.globl _start\n_start:mov $60,%eax;mov $42,%edi;syscall\n' + ''.join(
+        f'local{i}:.byte 0\n' for i in range(4096)))
+    large_retain = root / 'large-retain.txt'
+    large_retain.write_text('_start\n' + ''.join(f'absent{i}\n' for i in range(4096)))
     script = root / 'regions.ld'
     script.write_text('MEMORY { ram (rwx) : ORIGIN = 0x10000, LENGTH = 16M } '
                       'SECTIONS { .text : { *(.text) } > ram .data : { *(.data) } > ram .bss : { *(.bss) } > ram }')
     arm = obj('arm', '.globl _start\n_start: bx lr\n.data\n.word 1\n.bss\n.space 3\n', 'arm-none-eabi')
     aarch = obj('aarch64', '.globl _start\n_start: ret\n.data\n.word 1\n', 'aarch64-none-elf')
     cases = [('ordinary', [ordinary], []), ('partial-symbols', [ordinary], ['-r']),
-             ('partial-unwind', [eh], ['-r']),
+             ('partial-unwind', [eh], ['-r']), ('partial-unwind-many', many_eh, ['-r']),
              ('partial-retain', [ordinary], ['-r', '--retain-symbols-file=' + str(retain)]),
+             ('partial-retain-locals', [locals_obj], ['-r', '--retain-symbols-file=' + str(large_retain)]),
              ('partial-memory', [ordinary], ['-r', '-T', script]),
              ('arm-defaults', [arm], []), ('arm-bare', [arm], ['-m', 'armelf']),
              ('aarch64-bare', [aarch], ['-m', 'aarch64elf'])]
     report = {'cpu': a.cpu, 'counter': 'instructions:u', 'pairs': a.samples,
+              'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+              'environment': {'BALD_CACHE': 'off', 'workers': 1, 'filesystem': 'warm'},
+              'inputs': {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+                         for path in root.iterdir() if path.suffix in ['.o', '.s', '.ld', '.txt']},
               'artifacts': {k: {'path': str(v), 'sha256': hashlib.sha256(v.read_bytes()).hexdigest()}
                             for k, v in arms.items()}, 'rows': []}
     for flavor in ['ld', 'ld.lld']:
@@ -88,6 +99,8 @@ def main():
                         assert child.returncode == 42
                     if arm_name == 'candidate' and case == 'partial-retain':
                         assert set(parsed.symbols()) == {'_start', 'f1', 'f2'}
+                    if arm_name == 'candidate' and case == 'partial-retain-locals':
+                        assert set(parsed.symbols()) == {'_start'}
                     if arm_name == 'candidate' and case == 'arm-bare' and flavor == 'ld':
                         assert parsed.sections['.text'][3] == 0x8000
             change = (statistics.median(counts['candidate']) / statistics.median(counts['baseline']) - 1) * 100

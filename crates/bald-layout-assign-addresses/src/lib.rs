@@ -158,6 +158,7 @@ pub fn assign_addresses(
                 magic,
                 now,
                 script_addresses: None,
+                scriptless: script.is_none(),
                 gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
                 base: &mut base,
                 page,

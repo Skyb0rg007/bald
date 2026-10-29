@@ -66,3 +66,35 @@ pub fn array_fallback(
         .min()
         .unwrap_or(image_end)
 }
+
+/// Resolve an evaluated script owner without recomputing any expressions.
+pub fn section_index(
+    section: &bald_script_env::SectionRef,
+    names: &bald_layout_script_types::SectionNames,
+) -> Option<usize> {
+    match section {
+        bald_script_env::SectionRef::Undefined => None,
+        bald_script_env::SectionRef::Name(name) => names.get(name.as_bytes()).map(|id| id.index()),
+        bald_script_env::SectionRef::Output(index) => Some(*index as usize),
+    }
+}
+
+/// GNU aligns its default end symbol even when no BSS bytes are present.
+#[inline]
+pub fn end_value(value: u64, word: u64, gnu: bool) -> u64 {
+    if gnu {
+        value.wrapping_add(word - 1) & !(word - 1)
+    } else {
+        value
+    }
+}
+
+/// Alignment outside an output section keeps the preceding section's identity.
+#[inline]
+pub fn lookup_address(name: &[u8], value: u64, image_end: u64, word: u64, gnu: bool) -> u64 {
+    if gnu && matches!(name, b"_end" | b"end") && value == end_value(image_end, word, gnu) {
+        image_end
+    } else {
+        value
+    }
+}

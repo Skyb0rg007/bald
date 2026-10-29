@@ -7,7 +7,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_resolve_types::Resolution;
 
-/// How an imported global is referenced, one bit per kind.
 #[derive(Default, Clone, Copy)]
 #[repr(transparent)]
 pub struct RefFlags(pub u8);
@@ -57,8 +56,6 @@ impl RefFlags {
     /// A table of flags built with atomic bit updates.
     pub fn from_atomic(flags: Vec<std::sync::atomic::AtomicU8>) -> Vec<Self> {
         let mut flags = std::mem::ManuallyDrop::new(flags);
-        // SAFETY: AtomicU8 has the size and alignment of u8, and RefFlags
-        // is a transparent u8; the vector's allocation moves over whole.
         unsafe {
             Vec::from_raw_parts(
                 flags.as_mut_ptr().cast::<Self>(),
@@ -68,7 +65,6 @@ impl RefFlags {
         }
     }
 }
-/// Sparse or per-global reference flags.
 pub enum ImportFlags {
     Sparse(FxHashMap<GlobalId, RefFlags>),
     Dense(Vec<RefFlags>),
@@ -114,7 +110,6 @@ const _: [(); 16] = [(); std::mem::size_of::<EffectiveDynamic>()];
 pub struct DynamicSelection {
     pub used_dsos: FxHashSet<DsoId>,
     pub dso_identities: Vec<DsoId>,
-    /// Direct loader scope in resolution order, with duplicate identities removed.
     pub retained_dsos: Vec<DsoId>,
     pub participating_naked: Vec<GlobalId>,
     pub effective_dynamic: FxHashMap<GlobalId, EffectiveDynamic>,
@@ -135,8 +130,6 @@ pub struct SelectionOptions<'a> {
     pub gc_sections: bool,
     pub order: InputOrder<'a>,
     pub unresolved: UnresolvedPolicy,
-    /// Run as ld.lld: only the link's own references make an --as-needed
-    /// library needed, never a shared library's.
     pub lld: bool,
 }
 
