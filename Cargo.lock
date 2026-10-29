@@ -12957,6 +12957,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-apply-routing",
+ "bald-output-apply-types",
  "bald-reloc-records",
  "bald-reloc-recovery-records",
  "bald-reloc-scan",

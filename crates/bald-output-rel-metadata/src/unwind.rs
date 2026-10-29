@@ -184,7 +184,6 @@ pub fn bridge(
         let &(section, start, size, _, file, input) = &pair[0];
         let &(next_section, next, _, align, _, _) = &pair[1];
         if section != next_section
-            || next == start + size
             || next
                 != bald_arithmetic::checked_align_up_pow2(start + size, align)
                     .context("unwind input alignment overflow")?

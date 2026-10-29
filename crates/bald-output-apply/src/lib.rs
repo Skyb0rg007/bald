@@ -385,6 +385,14 @@ fn apply_relocations_loop<
             );
         }
         if rtype == R_X86_64_NONE {
+            if !layout.lld {
+                bald_reloc_recovery::preflight::none(
+                    obj,
+                    job,
+                    layout,
+                    (rela.sym() as usize, rela.r_offset),
+                )?;
+            }
             continue;
         }
         // A relaxed s390x TLS call's `__tls_get_offset` may have no value.

@@ -48,9 +48,6 @@ pub fn discarded<'link>(
                 continue;
             }
             for relocation in object.relas_for(section)? {
-                if !lld && relocation.rtype() == 0 {
-                    continue;
-                }
                 let symbol = relocation.sym() as usize;
                 if flags
                     .get(symbol)
@@ -79,6 +76,24 @@ pub fn discarded<'link>(
             }
             layout.symbols.symbol_flags[file] = flags;
         }
+    }
+    Ok(())
+}
+
+/// GNU resolves a NONE relocation's symbol even though it writes no bytes.
+#[cold]
+#[inline(never)]
+pub fn none(
+    object: &bald_input_types::ObjectFile<'_>,
+    job: &bald_output_apply_types::Job,
+    layout: &bald_output_apply_types::RelocationLayout<'_, '_>,
+    (symbol, offset): (usize, u64),
+) -> Result<()> {
+    if layout.symbol_flags[job.section.file().index()]
+        .get(symbol)
+        .is_some_and(|flags| flags & DISCARDED != 0)
+    {
+        bald_output_apply_routing::discarded::check(object, job, layout, symbol, offset)?;
     }
     Ok(())
 }
