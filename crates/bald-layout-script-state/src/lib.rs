@@ -825,7 +825,7 @@ impl PassInputs<'_> {
     #[inline]
     pub fn resumes_counter(&self, index: usize, outputs: &[OutputSection]) -> bool {
         outputs[index].flags & bald_elf_types::SHF_ALLOC == 0
-            && !outputs[index].allocated_script_inputs()
+            && (self.lld || !outputs[index].allocated_script_inputs())
     }
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
