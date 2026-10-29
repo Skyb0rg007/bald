@@ -1,6 +1,7 @@
 //! PE symbol binding, separated from relocation field encoding.
 #![forbid(clippy::pub_use)]
 mod discarded;
+pub mod import_rva;
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_ABSOLUTE, Symbol, SymbolId};

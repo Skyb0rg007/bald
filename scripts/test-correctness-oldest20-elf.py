@@ -112,6 +112,36 @@ class OldestElf(Audit):
                         self.assertNotEqual(foo[4], 0)
                         self.assertEqual(foo[1], 4)
 
+    def test_f1292_strong_discarded_definition_still_diagnoses(self):
+        ll = self.root / 'ir.ll'
+        ll.write_text('target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
+                      'target triple = "x86_64-unknown-linux-gnu"\n$foo = comdat any\n'
+                      '@foo = linkonce_odr global i32 31, comdat($foo), align 4\n@irmarker = global i32 91\n')
+        ir = ll.with_suffix('.o')
+        self.checked(['llvm-as', ll, '-o', ir])
+        entry = self.obj('entry', '.globl _start\n_start:mov foo(%rip),%edi;mov $60,%eax;syscall\n')
+        native = self.obj('native', '.section .data.foo,"awG",@progbits,foo,comdat\n.globl foo\n.type foo,@object\nfoo:.long 32\n.size foo,4\n')
+        for gc in [[], ['--gc-sections']]:
+            for reference in self.arms():
+                result, _ = self.link('ld.lld', [entry, ir, native], ['-u', 'irmarker', *gc], reference=reference)
+                self.assertNotEqual(result.returncode, 0, (gc, reference, result.stderr))
+                self.assertIn(b'discarded' if reference else b'foo', result.stderr)
+
+    def test_f1292_unreferenced_discarded_strong_is_harmless(self):
+        ll = self.root / 'ir.ll'
+        ll.write_text('target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
+                      'target triple = "x86_64-unknown-linux-gnu"\n$foo = comdat any\n'
+                      '@foo = linkonce_odr global i32 31, comdat($foo), align 4\n@irmarker = global i32 91\n')
+        ir = ll.with_suffix('.o')
+        self.checked(['llvm-as', ll, '-o', ir])
+        native = self.obj('native', '.section .data.foo,"awG",@progbits,foo,comdat\n.globl foo\n.type foo,@object\nfoo:.long 32\n.size foo,4\n')
+        for dead_reference in [False, True]:
+            entry = self.obj('entry', '.globl _start\n_start:mov $42,%edi;mov $60,%eax;syscall\n'
+                             + ('.section .text.dead,"ax",@progbits\nunused:mov foo(%rip),%eax;ret\n' if dead_reference else ''))
+            for reference in self.arms():
+                path = self.link_ok('ld.lld', [entry, ir, native], ['-u', 'irmarker', '--gc-sections'], reference)
+                self.assertEqual(self.tool([path]).returncode, 42)
+
     def test_f1294_nested_thin_archive_backend_module_identity(self):
         for layout in ['relative', 'absolute']:
             main = self.cc('main', 'int b(int);int main(void){return b(41);}', ['-flto=thin'])
@@ -155,6 +185,20 @@ class OldestElf(Audit):
                     if not partial:
                         self.assertEqual(self.tool([path]).returncode, 42)
 
+    def test_f1297_malformed_metadata_is_an_error(self):
+        obj = self.obj('bad-metadata', '.globl _start\n_start:ret\n.section .text.dead,"ax",@progbits\ndead:ret\n.section .mymeta,"",@progbits\n.quad dead\n')
+        image = Elf(obj)
+        data = bytearray(obj.read_bytes())
+        offset = image.sections['.rela.mymeta'][4]
+        struct.pack_into('<Q', data, offset + 8, (0xffffffff << 32) | 1)
+        obj.write_bytes(data)
+        for reference in self.arms():
+            result, _ = self.link('bald', [obj], ['--gc-sections'], reference=reference)
+            # GNU discards this entire ordinary holder before reading its bad
+            # symbol; Bald may diagnose malformed input, but must stay fallible.
+            self.assertIn(result.returncode, [0, 1])
+            self.assertNotIn(b'panicked', result.stderr)
+
     def test_f1298_shared_symbols_extract_in_dynsym_order(self):
         one = self.cc('one', 'int s5(void){return 1;}')
         two = self.cc('two', 'int s5(void); int s6=6; void *r=(void*)&s5;')
@@ -176,6 +220,28 @@ class OldestElf(Audit):
                 path = self.exe([archive, '-Wl,' + needed, library, main], ['-Wl,-rpath,' + str(self.root)], reference, 'ld.lld')
                 self.assertEqual(self.tool([path]).returncode, 42, (needed, reference))
                 self.assertNotEqual(Elf(path).symbols()['s6'][4], 0)
+
+    def test_f1298_many_shared_reference_coordinates(self):
+        count = 8
+        members = []
+        for index in range(count):
+            members.append(self.cc('one' + str(index), f'int x{index}(void){{return 1;}}'))
+            members.append(self.cc('two' + str(index), f'int x{index}(void); int y{index}=6; void *r{index}=(void*)&x{index};'))
+        archive = self.root / 'many.a'
+        self.checked(['ar', 'rcs', archive, *members])
+        source = ''.join(f'extern int y{index}; int *so_r{index}=&y{index}; int x{index}(void){{return 2;}}\n' for index in range(count))
+        shared = self.cc('many-shared', source, ['-fPIC'])
+        library = self.root / 'libmany.so'
+        self.checked(['ld', '-shared', '-soname', library.name, shared, '-o', library])
+        source = ''.join(f'int x{index}(void);\n' for index in range(count))
+        source += 'int main(void){return ' + '+'.join(f'x{index}()' for index in range(count)) + f'=={count}?42:3;}}'
+        main = self.cc('many-main', source)
+        for needed in ['--no-as-needed', '--as-needed']:
+            for reference in self.arms():
+                path = self.exe([archive, '-Wl,' + needed, library, main], ['-Wl,-rpath,' + str(self.root)], reference, 'ld.lld')
+                self.assertEqual(self.tool([path]).returncode, 42, (needed, reference))
+                for index in range(count):
+                    self.assertNotEqual(Elf(path).symbols()['y' + str(index)][4], 0)
 
 
 if __name__ == '__main__':

@@ -47,16 +47,7 @@ where
     let when = |entry: &QueueEntry<'_>, at: usize| entry.target().max(at);
     // Entry and script roots follow inputs; explicit -u roots precede them.
     let end = live.len();
-    let mut reference_order: Vec<Option<rustc_hash::FxHashMap<usize, u32>>> = Vec::new();
-    for event in read_definitions.iter().filter(|event| event.reference) {
-        if reference_order.is_empty() {
-            reference_order.resize_with(end, || None);
-        }
-        reference_order[event.input]
-            .get_or_insert_with(Default::default)
-            .entry(std::ptr::from_ref(event.state) as usize)
-            .or_insert(event.symbol);
-    }
+    let reference_order = bald_resolve_extract_queue::order::ReferenceOrder::new(read_definitions);
     // The references queued so far, by when lld takes them up (sorted once:
     // there are many), and deferred references in stable per-input queues.
     let mut read: Vec<(usize, usize)> = (queue.iter().enumerate().skip(*head))
@@ -100,16 +91,9 @@ where
                 };
                 now = at;
                 let symbol = match causes.get(position) {
-                    Some(&(_, WhyReferrer::File(file))) if file.index() == now => reference_order
-                        .get(now)
-                        .and_then(Option::as_ref)
-                        .and_then(|order| {
-                            order.get(
-                                &(std::ptr::from_ref(queue[position].entry.state(lazy)) as usize),
-                            )
-                        })
-                        .copied()
-                        .unwrap_or(0),
+                    Some(&(_, WhyReferrer::File(file))) if file.index() == now => {
+                        reference_order.get(now, queue[position].entry.state(lazy))
+                    }
                     _ => 0,
                 };
                 // Native objects publish definitions first; shared libraries

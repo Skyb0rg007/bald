@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 mod call_graph;
 pub mod order_file;
+mod short_names;
 const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
 const IDATA_2_KEY: u64 = u64::from_be_bytes(*b".idata$2");
 const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
@@ -328,6 +329,9 @@ pub fn order(
         // and avoids repeatedly invoking the comparison closure on the large
         // fixed-width contribution sets emitted by C++ and debug builds.
         stable_radix_sort(&mut contributions);
+    } else if short_names::sort(&mut contributions, objects, &import_group, &import_role) {
+        // All names fit their numeric keys; the cached key also includes the
+        // exact GNU import-group/role order and keeps equal inputs stable.
     } else if contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS {
         contributions.par_sort_by(compare);
     } else {

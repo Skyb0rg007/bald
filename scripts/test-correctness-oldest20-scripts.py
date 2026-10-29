@@ -81,6 +81,28 @@ class Scripts(Audit):
                 flags = ['--defsym=marker=256', '-T', script] if before else ['-T', script, '--defsym=marker=256']
                 self.pair(flavor, [entry], flags, ['marker'])
 
+    def test_f1296_insert_observes_cli_definition_before_overwriting_it(self):
+        entry = self.obj('entry', '.globl _start\n_start:ret\n')
+        script = self.script('SECTIONS { seen = DEFINED(marker) ? marker : 99; marker = 5; after = marker; } INSERT AFTER .text;')
+        for rhs in ['256', '128+128']:
+            for before in [False, True]:
+                flags = ['--defsym=marker=' + rhs, '-T', script] if before else ['-T', script, '--defsym=marker=' + rhs]
+                self.pair('bald', [entry], flags, ['seen', 'marker', 'after'])
+
+    def test_f1296_retained_insert_edits_match_fresh_and_null(self):
+        if self.reference_only:
+            self.skipTest('candidate-only route proof')
+        entry = self.obj('entry', '.globl _start\n_start:mov $60,%eax;mov $42,%edi;syscall\n')
+        script = self.script('SECTIONS { marker = 5; } INSERT AFTER .text;')
+        flags = ['-T', script, '--defsym=marker=256']
+        for value in [5, 9]:
+            script.write_text('SECTIONS { marker = ' + str(value) + '; } INSERT AFTER .text;\n')
+            image, _ = self.compare('bald', [entry], flags)
+            self.assertEqual(Elf(image).symbols()['marker'][0], value)
+            image, stderr = self.compare('bald', [entry], flags)
+            self.assertIn('bald: null-link:', stderr)
+            self.assertEqual(self.tool([image]).returncode, 42)
+
     def test_f1300_gnu_queries_of_default_sections_emptied_by_gc(self):
         entry = self.obj('entry', '.globl _start\n_start:ret\n')
         data = self.obj('data', '.data\n.globl dead\ndead:.quad 1\n.bss\n.globl zero\nzero:.zero 16\n')

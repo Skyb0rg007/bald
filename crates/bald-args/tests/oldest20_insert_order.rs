@@ -14,12 +14,10 @@ fn numeric_gnu_insert_definitions_follow_command_line() {
     };
     bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, Vec::new()).unwrap();
     let layout = args.elf.script.script_sections.as_ref().unwrap();
-    let insert = layout.insert_groups().next().unwrap().1;
-    let cli = layout.insert_trailing();
-    assert_eq!(insert, 0..1);
-    assert_eq!(cli, 1..2);
-    for (range, expected) in [(insert, 5), (cli, 256)] {
-        let [Command::Assign(assignment)] = &layout.commands()[range] else {
+    assert_eq!(layout.insert_groups().next().unwrap().1, 1..2);
+    assert!(layout.insert_trailing().is_empty());
+    for (index, expected) in [(0, 256), (1, 5)] {
+        let Command::Assign(assignment) = &layout.commands()[index] else {
             panic!()
         };
         assert_eq!(assignment.expr, bald_script_expr::Expr::Num(expected));

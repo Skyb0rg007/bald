@@ -161,7 +161,7 @@ pub fn export_candidate_names<'link>(
 }
 impl<'link> SharedObject<'link> {
     pub fn definition_index(&self, symbol: &DsoSym<'_>) -> u32 {
-        ((std::ptr::from_ref(symbol) as usize - self.dynsym_base)
+        (((std::ptr::from_ref(symbol) as usize).saturating_sub(self.dynsym_base))
             / std::mem::size_of::<DsoSym<'_>>()) as u32
     }
     /// Original input ABI, retained outside the hot DSO record.
