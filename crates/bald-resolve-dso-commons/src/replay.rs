@@ -6,12 +6,17 @@ use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolId
 use bald_layout_dyn_select::{ImportFlags, SelectionOptions, UnresolvedPolicy};
 use bald_resolve_types::{
     Definition, DynamicSource, PositionalHistory, RANK_COMMON, RANK_UNDEF, RANK_WEAK, Resolution,
+    merge_visibility,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy)]
 enum Event {
-    Common { size: u64, align: u64 },
+    Common {
+        size: u64,
+        align: u64,
+        visibility: u8,
+    },
     Weak(InputSymbolId),
     Provider(usize),
 }
@@ -51,11 +56,12 @@ pub fn bind(
     dsos: &[SharedObject<'_>],
     files: &[FileRef<'_>],
     (file_positions, dso_positions, arrivals): (&[usize], &[usize], Option<&[u32]>),
+    lld: bool,
 ) -> anyhow::Result<()> {
     let mut candidates = Vec::new();
     let mut by_global = FxHashMap::default();
     for (index, global) in resolution.globals.iter().enumerate() {
-        if global.visibility != 0 || !matches!(global.def, Definition::Common { .. }) {
+        if !matches!(global.def, Definition::Common { .. }) {
             continue;
         }
         let events: Vec<_> = dsos
@@ -96,6 +102,7 @@ pub fn bind(
                 Event::Common {
                     size: symbol.st_size,
                     align: alignment(symbol.st_value),
+                    visibility: symbol.st_other & 3,
                 }
             } else if !symbol.is_undef() && symbol.binding() == STB_WEAK {
                 Event::Weak(InputSymbolId::new(
@@ -110,11 +117,26 @@ pub fn bind(
             }
         }
     }
-    let selection = if candidates.iter().any(|candidate| {
-        candidate.events.iter().any(
+    // A hidden declaration alone already excludes dynamic binding. Only a
+    // non-default regular weak definition can change that result during replay.
+    if !lld {
+        candidates.retain(|candidate| {
+            resolution.globals[candidate.global.index()].visibility == 0
+                || candidate.events.iter().any(|&(_, _, event)| match event {
+                    Event::Weak(reference) => {
+                        files[reference.file.index()].symbols[reference.sym.index()].st_other & 3
+                            != 0
+                    }
+                    Event::Common { .. } | Event::Provider(_) => false,
+                })
+        });
+    }
+    let selection = if !lld
+        && candidates.iter().any(|candidate| {
+            candidate.events.iter().any(
             |&(_, _, event)| matches!(event, Event::Provider(provider) if dsos[provider].as_needed),
         )
-    }) {
+        }) {
         Some(bald_layout_dyn_select::select_dynamic_inputs(
             files,
             dsos,
@@ -174,9 +196,13 @@ pub fn bind(
         let mut state = Binding::Empty;
         let mut first_provider = None;
         let mut bound_common = false;
+        let mut visibility = 0;
         for (_, _, event) in candidate.events {
             match event {
                 Event::Provider(provider) => {
+                    if !lld && visibility != 0 {
+                        continue;
+                    }
                     let dso = &dsos[provider];
                     if dso.as_needed
                         && selection.as_ref().is_some_and(|selection| {
@@ -195,6 +221,13 @@ pub fn bind(
                                 source,
                                 binding: provider,
                             }
+                        }
+                        Binding::Common { size, align, .. } if lld => {
+                            state = Binding::Common {
+                                size: size.max(symbol.size),
+                                align,
+                                provider: None,
+                            };
                         }
                         Binding::Common { .. } if dso.displaces_common(symbol) => {
                             state = Binding::Dynamic {
@@ -217,16 +250,28 @@ pub fn bind(
                         Binding::Common { .. } | Binding::Weak(_) | Binding::Dynamic { .. } => {}
                     }
                 }
-                Event::Common { size, align } => {
+                Event::Common {
+                    size,
+                    align,
+                    visibility: incoming,
+                } => {
+                    visibility = merge_visibility(visibility, incoming);
                     state = match state {
+                        Binding::Dynamic { binding, .. } if lld => Binding::Common {
+                            size: size.max(dsos[binding].defs[name].size),
+                            align,
+                            provider: None,
+                        },
                         Binding::Dynamic { source, binding }
-                            if dsos[binding].displaces_common(dsos[binding].defs[name]) =>
+                            if visibility == 0
+                                && dsos[binding].displaces_common(dsos[binding].defs[name]) =>
                         {
                             bound_common = true;
                             Binding::Dynamic { source, binding }
                         }
                         Binding::Dynamic { binding, .. }
-                            if dsos[binding].enlarges_common(dsos[binding].defs[name]) =>
+                            if visibility == 0
+                                && dsos[binding].enlarges_common(dsos[binding].defs[name]) =>
                         {
                             Binding::Common {
                                 size: size.max(dsos[binding].defs[name].size),
@@ -245,7 +290,7 @@ pub fn bind(
                             provider,
                         },
                         Binding::Weak(reference) => {
-                            if historical_weaks.insert((candidate.global, reference.file)) {
+                            if !lld && historical_weaks.insert((candidate.global, reference.file)) {
                                 resolution.positional_history.push(
                                     PositionalHistory::WeakDefinition {
                                         global: candidate.global,
@@ -262,7 +307,7 @@ pub fn bind(
                         Binding::Dynamic { source, .. } => Binding::Common {
                             size,
                             align,
-                            provider: Some(source),
+                            provider: (visibility == 0).then_some(source),
                         },
                         Binding::Empty => Binding::Common {
                             size,
@@ -271,11 +316,24 @@ pub fn bind(
                         },
                     };
                 }
-                Event::Weak(reference) => match &mut state {
-                    Binding::Empty | Binding::Dynamic { .. } => state = Binding::Weak(reference),
-                    Binding::Common { provider, .. } => *provider = None,
-                    Binding::Weak(_) => {}
-                },
+                Event::Weak(reference) => {
+                    let symbol = &files[reference.file.index()].symbols[reference.sym.index()];
+                    visibility = merge_visibility(visibility, symbol.st_other & 3);
+                    match &mut state {
+                        Binding::Empty | Binding::Dynamic { .. } => {
+                            state = Binding::Weak(reference)
+                        }
+                        Binding::Common {
+                            provider: Some(_), ..
+                        } if !lld && symbol.st_other & 3 != 0 => state = Binding::Weak(reference),
+                        Binding::Common { provider, .. } => {
+                            if !lld {
+                                *provider = None;
+                            }
+                        }
+                        Binding::Weak(_) => {}
+                    }
+                }
             }
         }
         if bound_common && historical_commons.insert(candidate.global) {
@@ -288,10 +346,11 @@ pub fn bind(
         // A DSO read before COMMON can leave a dynamic/copy provenance;
         // COMMON remains eligible for archive upgrades, and an ignored regular
         // weak definition clears that provenance without replacing COMMON.
-        if let Binding::Common {
-            provider: Some(source),
-            ..
-        } = state
+        if !lld
+            && let Binding::Common {
+                provider: Some(source),
+                ..
+            } = state
         {
             state = Binding::Dynamic {
                 source,

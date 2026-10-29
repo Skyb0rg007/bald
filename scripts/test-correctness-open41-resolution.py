@@ -104,6 +104,32 @@ class Resolution(Audit):
                     path=self.executable(flavor,[main,libu,archive],['-Wl,-rpath,'+str(self.root),'-Wl,-rpath-link,'+str(self.root)],reference=reference)
                     run=self.tool([path]);self.assertEqual((run.returncode,run.stdout),(0,str(expected).encode()+b'\n'),(flavor,spelling,run.stderr))
 
+    def test_f1264_gnu_weak_common_library_chronology_and_hidden_binding(self):
+        main=self.cobj('ordered-main','#include <stdio.h>\nextern int xa; int main(){printf("%d\\n",xa);}')
+        common=self.cobj('ordered-common','int xa;', ['-fcommon'])
+        for hidden in [False,True]:
+            weak=self.cobj('ordered-weak','__attribute__((weak'+(',visibility("hidden")' if hidden else '')+')) int xa=3;')
+            for name,source in [('initialized','int xa=7;'),('large-bss','int xa[4];')]:
+                definition=self.cobj(name,source,['-fPIC','-fno-common']);lib=self.root/(name+'.so');self.checked(['gcc','-shared',definition,'-o',lib])
+                for objects,expected in [([lib,weak,common],0),([lib,common,weak],3 if name=='initialized' or hidden else 0),([weak,lib,common],0)]:
+                    for reference in [True,False]:
+                        path=self.executable('bald',[main,*objects],['-Wl,--no-as-needed'],reference=reference);run=self.tool([path])
+                        self.assertEqual((run.returncode,run.stdout),(0,str(expected).encode()+b'\n'),(hidden,name,objects,run.stderr))
+                        self.assertEqual(symbols(path)['xa'][5],16 if name=='large-bss' and objects==[lib,common,weak] and not hidden else 4,(hidden,name,objects))
+
+    def test_f1266_lld_common_only_inherits_adjacent_shared_state(self):
+        main=self.obj('size-main','.globl _start\n_start: ret\n.data\n.quad xa\n')
+        lib=self.shared('size-provider','.data\n.globl xa\n.type xa,@object\n.size xa,8\nxa:.quad 1\n')
+        weak=self.obj('size-weak','.data\n.weak xa\n.type xa,@object\n.size xa,8\nxa:.quad 2\n')
+        common=self.obj('size-common','.comm xa,4,4\n')
+        for objects,size in [([lib,weak,common],4),([weak,lib,common],4),([lib,common,weak],8),([weak,common,lib],8),([common,lib,weak],8),([lib,common],8)]:
+            for mode in [[],['-pie'],['-shared']]:
+                for reference in [True,False]:
+                    result,path=self.link('ld.lld',[main,*objects],mode,reference=reference,warm=not reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(symbols(path)['xa'][5],size,(objects,mode))
+                self.compare('ld.lld',[main,*objects],mode)
+
     def test_f1255_weak_default_versions_resolve_by_binding(self):
         main=self.obj('version-main','.globl _start\n_start: mov xa@GOTPCREL(%rip),%rax\n mov (%rax),%edi\n mov $60,%eax\n syscall\n')
         script=self.root/'versions.map';script.write_text('V1 { global: xa*; }; V2 { global: xa*; } V1; V3 { global: xa*; } V2;')
