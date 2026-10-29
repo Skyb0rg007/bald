@@ -186,7 +186,6 @@ fn long_section_name(offset: usize) -> Vec<u8> {
 fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     const IMAGE_SYM_ABSOLUTE: i16 = -1;
     const FUNCTION: u16 = 0x20;
-    let mut listed: FxHashSet<&[u8]> = FxHashSet::default();
     for (oi, object) in inputs.objects.iter().enumerate() {
         let mut index = 0;
         while index < object.symbols.len() {
@@ -204,13 +203,12 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             {
                 continue;
             }
-            let name = object.symbol_name(symbol);
             let rva = inputs.local_rvas[oi][at];
-            if name.is_empty()
-                || name.starts_with(b".")
-                || name.starts_with(b"$")
-                || rva == u64::MAX
-            {
+            if rva == u64::MAX {
+                continue;
+            }
+            let name = object.symbol_name(symbol);
+            if name.is_empty() || name.starts_with(b".") || name.starts_with(b"$") {
                 continue;
             }
             // An external definition resolution passed over (a duplicate,
@@ -235,9 +233,6 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
                 class
             };
             table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
-            if class == IMAGE_SYM_CLASS_EXTERNAL {
-                listed.insert(name);
-            }
         }
     }
     // The rest in name order, for a reproducible table: (name, value,
@@ -274,25 +269,27 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     let synthetic: Vec<(&[u8], Def)> = inputs
         .definitions
         .par_iter()
-        .filter(|(name, definition)| definition.source().is_none() && !listed.contains(name))
+        // Input records above require a matching Some(source) definition.
+        // These unique, source-less definitions therefore cannot be listed yet.
+        .filter(|(_, definition)| definition.source().is_none())
         .map(|(name, &definition)| (name, definition))
         .collect();
     for (name, definition) in synthetic {
         place(Cow::Borrowed(name), definition.rva, Some(definition.out), 0);
     }
     for (name, &rva) in inputs.import_thunks {
-        if !listed.contains(name.as_slice()) && !inputs.definitions.contains_key(name.as_slice()) {
+        if !inputs.definitions.contains_key(name.as_slice()) {
             place(Cow::Borrowed(name.as_slice()), rva, None, FUNCTION);
         }
     }
     for (name, &rva) in inputs.import_slots {
         let slot = [b"__imp_".as_slice(), name.as_slice()].concat();
-        if !listed.contains(slot.as_slice()) && !inputs.definitions.contains_key(&slot) {
+        if !inputs.definitions.contains_key(&slot) {
             place(Cow::Owned(slot), rva, None, 0);
         }
     }
     for (&name, &value) in inputs.absolutes {
-        if !listed.contains(name) && !inputs.definitions.contains_key(name) {
+        if !inputs.definitions.contains_key(name) {
             // GNU partial links keep missing names undefined in the table;
             // their site-dependent relocation fallback is not an ABS value.
             let (value, section) = if value == u64::MAX {
