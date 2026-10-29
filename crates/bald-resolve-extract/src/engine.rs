@@ -222,7 +222,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     );
     let mut conditional_providers = false;
     if !ld_lld {
-        for (name, position, _) in definitions {
+        for (name, position, provide) in definitions {
             let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_slice()) else {
                 continue;
             };
