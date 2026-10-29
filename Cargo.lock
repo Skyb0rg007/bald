@@ -2155,6 +2155,7 @@ dependencies = [
  "bald-output-rel-metadata",
  "bald-resolve-types",
  "bald-script-name",
+ "bald-script-targets",
  "bald-symbol-pattern",
 ]
 
