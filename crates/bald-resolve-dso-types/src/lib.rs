@@ -128,10 +128,20 @@ fn apply(
     let history: FxHashSet<_> = resolution
         .positional_history
         .iter()
-        .filter_map(|event| match event {
-            PositionalHistory::WeakDefinition { global, .. }
-            | PositionalHistory::CommonDefinition { global, .. } => Some(*global),
-            PositionalHistory::Demand { .. } => None,
+        .filter_map(|event| {
+            let global = match event {
+                PositionalHistory::WeakDefinition { global, .. }
+                | PositionalHistory::CommonDefinition { global, .. } => *global,
+                PositionalHistory::Demand { .. } => return None,
+            };
+            // Only surviving native winners can be export nominations.
+            // Imported COMMONs need no native replay; cross-DSO TLS checks
+            // independently select their candidates below.
+            matches!(
+                resolution.globals[global.index()].def,
+                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+            )
+            .then_some(global)
         })
         .collect();
     let regular = AtomicBool::new(false);
@@ -148,7 +158,7 @@ fn apply(
                         Definition::Section(_)
                             | Definition::Common { .. }
                             | Definition::Absolute { .. }
-                    ) || history.contains(&id)
+                    )
                 }) {
                     regular.store(true, Ordering::Relaxed);
                 }

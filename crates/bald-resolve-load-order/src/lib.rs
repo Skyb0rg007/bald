@@ -67,19 +67,58 @@ pub fn ranks(
         ordinal[file] = index as u32 + 1;
     }
     let mut order: Vec<usize> = (0..live.len()).filter(|&file| live[file]).collect();
-    order.sort_unstable_by_key(|&file| match lld {
-        Some(frontiers) => {
-            (frontiers[file] as u128) << 64
-                | (u128::from(ordinal[file] != 0) << 63)
-                | u128::from(ordinal[file])
+    if let Some(frontiers) = lld {
+        // Depth-first extraction normally supplies its exact monotone stream.
+        // Merge it with eager arrivals instead of sorting the same chronology.
+        let monotone = extracted
+            .iter()
+            .enumerate()
+            .all(|(index, &file)| ordinal[file] == index as u32 + 1)
+            && extracted
+                .iter()
+                .copied()
+                .filter(|&file| live[file])
+                .map(|file| frontiers[file])
+                .is_sorted()
+            && order
+                .iter()
+                .copied()
+                .filter(|&file| ordinal[file] == 0)
+                .map(|file| frontiers[file])
+                .is_sorted();
+        if monotone {
+            order.clear();
+            let mut members = extracted
+                .iter()
+                .copied()
+                .filter(|&file| live[file])
+                .peekable();
+            for file in (0..live.len()).filter(|&file| live[file] && ordinal[file] == 0) {
+                while members
+                    .peek()
+                    .is_some_and(|&member| frontiers[member] < frontiers[file])
+                {
+                    order.push(members.next().unwrap());
+                }
+                order.push(file);
+            }
+            order.extend(members);
+        } else {
+            order.sort_unstable_by_key(|&file| {
+                (frontiers[file] as u128) << 64
+                    | (u128::from(ordinal[file] != 0) << 63)
+                    | u128::from(ordinal[file])
+            });
         }
-        None => gnu.unwrap()[file].sweep_key(ordinal[file]),
-    });
-    let mut ranks = vec![0; live.len()];
-    for (index, file) in order.into_iter().enumerate() {
-        ranks[file] = index as u32 + 1;
+    } else {
+        order.sort_unstable_by_key(|&file| gnu.unwrap()[file].sweep_key(ordinal[file]));
     }
-    Ok(ranks)
+    // The old ordinals are dead after ordering; reuse their allocation.
+    ordinal.fill(0);
+    for (index, file) in order.into_iter().enumerate() {
+        ordinal[file] = index as u32 + 1;
+    }
+    Ok(ordinal)
 }
 
 /// Reorder only the ownership walk, retaining physical section concatenation.
