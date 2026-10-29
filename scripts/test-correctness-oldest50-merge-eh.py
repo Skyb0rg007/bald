@@ -68,20 +68,41 @@ class MergeEh(Audit):
         # Equal COMDAT bytes make an available twin an explicit negative control.
         first=self.obj('first','.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo:ret\nnop\n')
         word=('.quad 0\n.reloc slot,R_X86_64_NONE,local' if none else '.quad local+'+str(addend))
-        second=self.obj('second','.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo:ret\nlocal:nop\n.section '+holder+',"'+attributes+'"\n.globl slot\nslot:'+word+'\n')
+        second=self.obj('second','.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo:ret\nlocal:nop\n.section '+holder+',"'+attributes+'"\n.globl slot\nslot:'+word+'\n.data\n.local local_live\nlocal_live:.quad 0\n.globl live\nlive:.quad local_live+3\n')
         return [first,second]
 
     def slot(self,path,expected):
         image=Elf(path);symbol=image.symbols()['slot'];header=image.headers[symbol[4]]
         at=header[4]+symbol[0]-header[3]
         self.assertEqual(int.from_bytes(image.data[at:at+8],'little'),expected)
+        target=image.symbols()['local_live'][0]
+        live=image.symbols()['live'][0]
+        live_value=int.from_bytes(image.bytes_at(live,8),'little')
+        live_relative=0
         # A zero backing word must also remain zero after the loader runs.
         for header in image.headers:
             if header[1]!=4 or not header[2]&2:continue
             for at in range(header[4],header[4]+header[5],header[9]):
-                offset,info,_=struct.unpack_from('<QQq',image.data,at)
+                offset,info,addend=struct.unpack_from('<QQq',image.data,at)
+                if offset==live and info&0xffffffff:
+                    self.assertEqual(info&0xffffffff,8);live_relative+=1;live_value=addend
                 self.assertFalse(offset==symbol[0] and info&0xffffffff,
                                  'a dynamic relocation would replace the recovered null pointer')
+        for header in image.headers:
+            if header[1]!=19:continue
+            address=0
+            for at in range(header[4],header[4]+header[5],8):
+                word=struct.unpack_from('<Q',image.data,at)[0]
+                if not word&1:
+                    sites=[word];address=word+8
+                else:
+                    sites=[address+(bit-1)*8 for bit in range(1,64) if word&(1<<bit)]
+                    address+=63*8
+                self.assertNotIn(symbol[0],sites,'RELR must not replace a recovered pointer')
+                live_relative+=sites.count(live)
+        self.assertEqual(live_value,target+3)
+        if struct.unpack_from('<H',image.data,16)[0]==3:
+            self.assertEqual(live_relative,1,'the live local pointer must retain its dynamic relocation')
 
     def test_gnu_ignored_metadata_and_recovered_custom_values(self):
         policies=[[],['--noinhibit-exec'],['--noinhibit-exec','--fatal-warnings'],
@@ -134,6 +155,24 @@ class MergeEh(Audit):
                     result,image=self.link('ld.lld',objects,['-e','foo',*policy],reference=reference)
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertNotIn(b'discarded section',result.stderr);self.slot(image,8)
+
+    def test_lld_allocated_recovery_keeps_addend_without_a_loader_fixup(self):
+        for holder,attributes in [('.data.slot','aw'),('.text.slot','ax'),('.gcc_except_table','a')]:
+            objects=self.discarded_objects(holder,attributes)
+            for mode in [[],['-pie','--no-dynamic-linker','-z','notext'],
+                         ['-pie','--no-dynamic-linker','-z','notext','--pack-dyn-relocs=relr']]:
+                flags=['-e','foo',*mode]
+                for policy in [[],['--noinhibit-exec'],['--noinhibit-exec','--fatal-warnings'],
+                               ['--noinhibit-exec','--no-warnings']]:
+                    for reference in [True,False]:
+                        result,image=self.link('ld.lld',objects,[*flags,*policy],reference=reference)
+                        success=bool(policy) and '--fatal-warnings' not in policy
+                        self.assertEqual(result.returncode==0,success,result.stderr)
+                        self.assertEqual(b'discarded section' in result.stderr,'--no-warnings' not in policy,result.stderr)
+                        if success:self.slot(image,8)
+                image,_=self.compare('ld.lld',objects,[*flags,'--noinhibit-exec']);self.slot(image,8)
+                image,route=self.compare('ld.lld',objects,[*flags,'--noinhibit-exec'])
+                self.assertIn('null-link:',route);self.slot(image,8)
 
 
 if __name__=='__main__':unittest.main()
