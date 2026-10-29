@@ -99,4 +99,3 @@ pub fn symbols<'a>(
         force_group_allocation: args.elf.script.force_group_allocation,
     }
 }
-
