@@ -3,7 +3,7 @@ use bald_elf_arch_dynamic::dtv_bias;
 use bald_elf_types::Arch;
 use bald_error::implementation::integer_context as int_context;
 use bald_got_types::{GotEntry, GotTable, GotTarget};
-use bald_input_types::{FileRef, SymbolValue};
+use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::GlobalSet;
 use bald_output_apply_types::{RelocationLayout, UnappliedPlaces};
@@ -139,6 +139,17 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         .context("GOT output range overflows usize")?;
     if section_end > output.len() {
         bail!("GOT output range exceeds the image");
+    }
+    if layout.arch == Arch::X86_64
+        && layout.unapplied.is_none()
+        && layout.got.entries.len() >= 64
+        && write_globals(
+            &mut output[section_start..section_end],
+            &layout.got.entries,
+            |global| target_value(GotTarget::Global(global)),
+        )?
+    {
+        return Ok(());
     }
     for &(entry, got_offset) in &layout.got.entries {
         let write_size = match entry {
@@ -295,3 +306,41 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     )?;
     Ok(())
 }
+
+/// Ordinary contiguous address slots need one range check and fixed LE words.
+#[inline]
+fn write_globals(
+    output: &mut [u8],
+    entries: &[(GotEntry, u64)],
+    value: impl Fn(GlobalId) -> Result<u64>,
+) -> Result<bool> {
+    let Some(&(_, first)) = entries.first() else {
+        return Ok(true);
+    };
+    if !entries.iter().enumerate().all(|(index, &(entry, offset))| {
+        matches!(entry, GotEntry::Addr(GotTarget::Global(_)))
+            && offset == first.wrapping_add(index as u64 * 8)
+    }) {
+        return Ok(false);
+    }
+    let start =
+        usize::try_from(first).map_err(|e| int_context(e, "GOT entry offset exceeds usize"))?;
+    let end = entries
+        .len()
+        .checked_mul(8)
+        .and_then(|bytes| start.checked_add(bytes))
+        .context("GOT entry range overflows usize")?;
+    let slots = output
+        .get_mut(start..end)
+        .context("GOT entry range exceeds its output section")?;
+    for (&(entry, _), slot) in entries.iter().zip(slots.as_chunks_mut::<8>().0) {
+        let GotEntry::Addr(GotTarget::Global(global)) = entry else {
+            unreachable!()
+        };
+        slot.copy_from_slice(&value(global)?.to_le_bytes());
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests;

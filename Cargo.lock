@@ -13678,7 +13678,6 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-load-order",
- "bald-resolve-scan-order",
  "bald-script-name",
  "rustc-hash",
 ]

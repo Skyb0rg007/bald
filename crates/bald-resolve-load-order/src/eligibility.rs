@@ -28,21 +28,7 @@ pub fn plain_native_inputs<'link, T: ExtractionInput<'link>>(
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 last_eager = last_eager.max(file.rank());
-                if !object.comdat_groups.is_empty()
-                    || object.section_features.has_linkonce()
-                    || object.sections.iter().any(|header| {
-                        matches!(header.sh_type, SHT_GROUP | SHT_LLVM_DEPENDENT_LIBRARIES)
-                            || header.sh_flags & SHF_GROUP != 0
-                            || object.section_name(header).starts_with(b".gnu.lto_")
-                            || matches!(object.section_name(header), b".llvm.lto" | b".llvmbc")
-                    })
-                    || object.symbols[object.first_global..].iter().any(|symbol| {
-                        symbol.binding() != STB_GLOBAL
-                            || symbol.is_common()
-                            || symbol.sym_type() > 2
-                            || object.sym_name(symbol).contains(&b'@')
-                    })
-                {
+                if !plain_object(object) {
                     return false;
                 }
             }
@@ -81,11 +67,30 @@ pub fn plain_native_inputs<'link, T: ExtractionInput<'link>>(
     cohort.is_some_and(|(_, rank)| last_eager < rank)
 }
 
+/// Complete eager-object side of the ordinary strong-native certificate.
+#[inline]
+pub fn plain_object(object: &bald_input_types::ObjectFile<'_>) -> bool {
+    object.comdat_groups.is_empty()
+        && !object.section_features.has_linkonce()
+        && !object.sections.iter().any(|header| {
+            matches!(header.sh_type, SHT_GROUP | SHT_LLVM_DEPENDENT_LIBRARIES)
+                || header.sh_flags & SHF_GROUP != 0
+                || object.section_name(header).starts_with(b".gnu.lto_")
+                || matches!(object.section_name(header), b".llvm.lto" | b".llvmbc")
+        })
+        && !object.symbols[object.first_global..].iter().any(|symbol| {
+            symbol.binding() != STB_GLOBAL
+                || symbol.is_common()
+                || symbol.sym_type() > 2
+                || object.sym_name(symbol).contains(&b'@')
+        })
+}
+
 // An archive's proxy summary alone cannot rule out strong COMDAT, GNU_UNIQUE,
 // or future/plugin-produced definitions. Certify only complete native ELF64LE
 // relocatables, retaining the conservative path for every other shape.
 #[inline]
-fn plain_member(data: &[u8], syms: &[LazySym<'_>], meta: &[GsymMeta]) -> bool {
+pub fn plain_member(data: &[u8], syms: &[LazySym<'_>], meta: &[GsymMeta]) -> bool {
     syms.len() == meta.len()
         && (meta
             .first()

@@ -76,16 +76,17 @@ pub fn prepare<'link, T: ExtractionInput<'link>>(
                     .iter()
                     .map(|(name, position, _)| (name.clone(), *position, false))
                     .collect();
-                let live = if plain_prefix
+                if plain_prefix
                     && preceding.is_empty()
                     && expressions.is_none_or(|plan| plan.reads.is_empty())
-                    && let Some(live) = crate::prefix::selected(prefix, undefined, forced)
+                    && let Some(observed) =
+                        crate::prefix::observations(prefix, undefined, forced, &name)
                 {
-                    live
+                    (reference, defined) = observed;
                 } else {
-                    select(prefix, &preceding)?
-                };
-                (reference, defined, _) = observations(prefix, Some(&live), &name);
+                    let live = select(prefix, &preceding)?;
+                    (reference, defined, _) = observations(prefix, Some(&live), &name);
+                }
             }
             reference |= forced.iter().any(|forced| forced.as_bytes() == name)
                 || expressions.is_some_and(|plan| {
