@@ -85,6 +85,10 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
     let mut child_edges = Vec::<String>::new();
     let mut child_ranges = Vec::<std::ops::Range<usize>>::new();
     let mut dylib = MachoDylib {
+        app_extension_unsafe: entries(main, "flags").next().is_some_and(|entry| {
+            strings(entry, "attributes").any(|flag| flag == "not_app_extension_safe")
+        }),
+        warnings: Vec::new(),
         dead_strippable: false,
         thread_local_exports: Vec::new(),
         install_name: bald_macho_tbd_json_schema::install_name(main)
@@ -194,6 +198,11 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
                 if EXPORTS {
                     symbols(section, keep, &mut dylib);
                 } else {
+                    dylib.exports.extend(
+                        strings(section, "global")
+                            .filter(|name| name.starts_with("$ld$"))
+                            .map(|name| name.as_bytes().to_vec()),
+                    );
                     dylib
                         .weak_exports
                         .extend(strings(section, "weak").map(|name| name.as_bytes().to_vec()));

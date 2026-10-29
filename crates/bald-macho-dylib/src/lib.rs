@@ -19,6 +19,8 @@ use bald_macho_types::{
 /// `LC_LOAD_DYLIB` dependency) and the set of symbols it exports.
 #[derive(Default)]
 pub struct MachoDylib {
+    pub app_extension_unsafe: bool,
+    pub warnings: Vec<String>,
     pub dead_strippable: bool,
     pub install_name: String,
     pub exports: Vec<Vec<u8>>,
@@ -37,7 +39,7 @@ pub struct MachoDylib {
     /// Explicit clients permitted to link this library directly.
     pub allowable_clients: Vec<String>,
 }
-/// A library inlined in a text stub, as a later document.
+/// A library inlined in a later stub document.
 #[derive(Clone, Debug, Default)]
 pub struct Inlined {
     pub install_name: String,
@@ -52,7 +54,6 @@ pub struct Inlined {
     pub allowable_clients: bool,
 }
 use bald_macho_tbd_syntax::objc_name;
-
 pub fn parse_dylib_bytes(
     name: &str,
     whole: &[u8],
@@ -62,7 +63,6 @@ pub fn parse_dylib_bytes(
     parse_dylib_bytes_impl(name, whole, cputype, subtype, false)
         .with_kind(ErrorKind::MalformedInput)
 }
-
 /// `parse_dylib_bytes` for the executable a `-bundle_loader` binds to.
 pub fn parse_loader_bytes(
     name: &str,
@@ -72,7 +72,6 @@ pub fn parse_loader_bytes(
 ) -> bald_error::Result<MachoDylib> {
     parse_dylib_bytes_impl(name, whole, cputype, subtype, true).with_kind(ErrorKind::MalformedInput)
 }
-
 /// Binary LC_RPATH or target-filtered v5 stub paths, unexpanded. Only a re-export that is not found otherwise
 /// needs them, so they are read on that miss rather than with the exports.
 pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>, arch: Option<&str>) -> Vec<String> {
@@ -81,7 +80,6 @@ pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>, arch: Option<&st
     }
     bald_macho_tbd_policy::binary_rpaths(whole, cputype, subtype)
 }
-
 fn parse_dylib_bytes_impl(
     name: &str,
     whole: &[u8],
@@ -118,7 +116,6 @@ fn parse_dylib_bytes_impl(
     let mut has_export_trie = false;
     let mut section_kinds = Vec::new();
     let mut symtab: Option<(usize, usize, usize, usize)> = None; // symoff,nsyms,stroff,strsize
-
     for (off, lc, command) in commands {
         let cmdsize = command.len();
         match lc.cmd {
@@ -195,7 +192,6 @@ fn parse_dylib_bytes_impl(
             _ => {}
         }
     }
-
     // An export command is authoritative even when it exports nothing.
     // Only older dylibs without one use the external-defined symbol table.
     if let Some((symoff, nsyms, stroff, strsize)) = symtab.filter(|_| !has_export_trie) {
@@ -241,8 +237,9 @@ fn parse_dylib_bytes_impl(
             exports.push(rest[..end].to_vec());
         }
     }
-
     Ok(MachoDylib {
+        app_extension_unsafe: hdr.flags & bald_macho_types::MH_APP_EXTENSION_SAFE == 0,
+        warnings: Vec::new(),
         dead_strippable: hdr.flags & bald_macho_types::MH_DEAD_STRIPPABLE_DYLIB != 0,
         thread_local_exports,
         install_name,
@@ -256,7 +253,6 @@ fn parse_dylib_bytes_impl(
         allowable_clients,
     })
 }
-
 /// Does this file look like a TAPI text stub (.tbd)?
 pub fn is_tbd(data: &[u8]) -> bool {
     // Bytes, not text: 64 bytes may end inside a UTF-8 sequence. TAPI v1
@@ -266,7 +262,6 @@ pub fn is_tbd(data: &[u8]) -> bool {
         || (head.starts_with(b"---") && memchr::memmem::find(head, b"\narchs:").is_some())
         || tbd_v5::is_json_tbd(data)
 }
-
 pub fn parse_tbd_bytes(
     path: &Path,
     data: &[u8],
@@ -275,7 +270,6 @@ pub fn parse_tbd_bytes(
 ) -> bald_error::Result<MachoDylib> {
     parse_tbd_bytes_impl::<true>(path, data, arch, keep, false).with_kind(ErrorKind::MalformedInput)
 }
-
 fn parse_tbd_bytes_impl<const EXPORTS: bool>(
     path: &Path,
     data: &[u8],
@@ -287,7 +281,6 @@ fn parse_tbd_bytes_impl<const EXPORTS: bool>(
     parse_tbd_text_impl::<EXPORTS>(text, arch, keep, implicit)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
-
 pub fn parse_tbd_implicit(
     path: &Path,
     data: &[u8],
@@ -301,7 +294,6 @@ pub fn parse_tbd_implicit(
     }
     .with_kind(ErrorKind::MalformedInput)
 }
-
 pub fn parse_tbd_metadata_bytes(
     path: &Path,
     data: &[u8],
@@ -310,7 +302,6 @@ pub fn parse_tbd_metadata_bytes(
     parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, false)
         .with_kind(ErrorKind::MalformedInput)
 }
-
 #[doc(hidden)]
 pub fn parse_tbd_text<const EXPORTS: bool>(
     text: &str,
@@ -319,7 +310,6 @@ pub fn parse_tbd_text<const EXPORTS: bool>(
 ) -> bald_error::Result<MachoDylib> {
     parse_tbd_text_impl::<EXPORTS>(text, arch, keep, false).with_kind(ErrorKind::MalformedInput)
 }
-
 fn parse_tbd_text_impl<const EXPORTS: bool>(
     text: &str,
     arch: Option<&str>,
@@ -339,8 +329,6 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     }
     parse_yaml_records::<EXPORTS>(text, arch, keep, implicit)
 }
-
-// Keep ordinary streaming code separate from the uncommon tree normalization.
 #[inline(never)]
 fn parse_yaml_records<const EXPORTS: bool>(
     text: &str,
@@ -349,7 +337,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
     implicit: bool,
 ) -> Result<MachoDylib> {
     let policy = bald_macho_tbd_policy::Yaml::new(text, arch, implicit);
-
+    let mut app_extension_unsafe = false;
     let mut install_name: Option<String> = None;
     let mut inlined: Vec<Inlined> = Vec::new();
     // The document being read: where its exports start, its versions and
@@ -384,7 +372,6 @@ fn parse_yaml_records<const EXPORTS: bool>(
     let mut client_record_start = 0;
     let mut client_policy_before_record = false;
     let mut entry_live = true; // current "- targets/archs:" entry matches
-
     for raw in tbd_records(text) {
         let line = raw.trim_end_matches([' ', '\t']);
         if line.is_empty() {
@@ -447,6 +434,11 @@ fn parse_yaml_records<const EXPORTS: bool>(
         let trimmed = line.trim_start();
         let top_level = !line.starts_with(' ') && !trimmed.starts_with('-');
         if top_level {
+            if doc_index <= 0
+                && let Some(flags) = trimmed.strip_prefix("flags:")
+            {
+                app_extension_unsafe = tbd_list(flags).any(|flag| flag == "not_app_extension_safe");
+            }
             if let Some((key, _)) = trimmed.split_once(':') {
                 bald_macho_tbd_syntax::schema::key(tbd_version, "", key)?;
                 schema_section = bald_macho_tbd_syntax::schema::section(key);
@@ -602,14 +594,14 @@ fn parse_yaml_records<const EXPORTS: bool>(
             Key::Weak if document_live && entry_live => {
                 for name in tbd_list(value) {
                     weak_exports.push(name.as_bytes().to_vec());
-                    if EXPORTS && keep(name.as_bytes()) {
+                    if name.starts_with("$ld$") || (EXPORTS && keep(name.as_bytes())) {
                         exports.push(name.as_bytes().to_vec());
                     }
                 }
             }
-            Key::Symbols | Key::Tls if document_live && entry_live && EXPORTS => {
+            Key::Symbols | Key::Tls if document_live && entry_live => {
                 for name in tbd_list(value) {
-                    if keep(name.as_bytes()) {
+                    if name.starts_with("$ld$") || (EXPORTS && keep(name.as_bytes())) {
                         if field == Key::Tls {
                             thread_local_exports.push(name.as_bytes().to_vec());
                         }
@@ -653,7 +645,6 @@ fn parse_yaml_records<const EXPORTS: bool>(
             | Key::Eh => {}
         }
     }
-
     if !document_live {
         exports.truncate(document.exports.start);
         weak_exports.truncate(document.weak_exports.start);
@@ -673,6 +664,8 @@ fn parse_yaml_records<const EXPORTS: bool>(
     let install_name =
         install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
     let mut dylib = MachoDylib {
+        app_extension_unsafe,
+        warnings: Vec::new(),
         dead_strippable: false,
         thread_local_exports,
         reexported: root_reexported,

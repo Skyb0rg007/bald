@@ -183,7 +183,10 @@ fn coalesced_row(
 /// ld64.lld does, final link or `-r`: the output has one record whose
 /// class-properties flag (0x40) needs every input to set it, and whose
 /// Swift ABI version (bits 8-15) is the one the Swift inputs agree on.
-pub fn merge_objc_image_info(objects: &mut [MachoObject]) -> Result<(), String> {
+pub fn merge_objc_image_info(
+    objects: &mut [MachoObject],
+    warn: &mut impl FnMut(String),
+) -> Result<(), String> {
     const HAS_CATEGORY_CLASS_PROPERTIES: u32 = 1 << 6;
     let mut records = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
@@ -193,7 +196,7 @@ pub fn merge_objc_image_info(objects: &mut [MachoObject]) -> Result<(), String> 
             }
         }
     }
-    if records.len() < 2 {
+    if records.is_empty() {
         return Ok(());
     }
     let mut properties = true;
@@ -201,10 +204,15 @@ pub fn merge_objc_image_info(objects: &mut [MachoObject]) -> Result<(), String> 
     for &(object_index, section_index) in &records {
         let object = &objects[object_index];
         let bytes = object.section_bytes(&object.sections[section_index]);
-        let Some(flags) = bytes.get(4..8) else {
-            return Err(format!("{}: invalid __objc_imageinfo size", object.name));
+        let flags = if bytes.len() < 8 {
+            warn(format!("{}: invalid __objc_imageinfo size", object.name));
+            0
+        } else if bytes[..4] != [0; 4] {
+            warn(format!("{}: invalid __objc_imageinfo version", object.name));
+            0
+        } else {
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap_or_default())
         };
-        let flags = u32::from_le_bytes(flags.try_into().unwrap_or_default());
         properties &= flags & HAS_CATEGORY_CLASS_PROPERTIES != 0;
         let version = (flags >> 8) & 0xff;
         match swift {
