@@ -45,13 +45,20 @@ impl SectionClass {
         if shdr.sh_flags & SHF_MERGE != 0 {
             class |= Self::MERGE;
         }
-        // Without GC_NAMED, GC_PINNED records an intrinsic ungrouped note.
-        if shdr.sh_type == bald_elf_types::SHT_NOTE
-            && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0
-        {
-            class |= Self::GC_PINNED;
+        if shdr.sh_type == bald_elf_types::SHT_NOTE {
+            return Self(class).intrinsic_note(shdr.sh_flags);
         }
         Self(class)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn intrinsic_note(mut self, flags: u64) -> Self {
+        // Without GC_NAMED, GC_PINNED records an intrinsic ungrouped note.
+        if flags & bald_elf_types::SHF_GROUP == 0 {
+            self.0 |= Self::GC_PINNED;
+        }
+        self
     }
 
     /// GNU stabs tables are payload. Only objects needing a rewritten view
