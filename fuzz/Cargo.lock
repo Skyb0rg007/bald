@@ -192,6 +192,7 @@ dependencies = [
  "bald-args-values",
  "bald-input-script",
  "bald-script",
+ "bald-script-assignments",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-linker-made",
@@ -1714,6 +1715,7 @@ dependencies = [
  "bald-error",
  "bald-input-storage",
  "bald-reloc-records",
+ "bald-section-class",
  "bytemuck",
 ]
 
@@ -1746,6 +1748,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-script",
  "bald-script-expr",
+ "bald-script-linker-made",
  "bald-script-name",
  "bald-script-parse",
  "bald-script-sections",
