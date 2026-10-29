@@ -949,7 +949,7 @@ pub fn got_target_value(
     }
 }
 
-/// GNU imports ignored strong undefineds on x86 and RISC-V when a loader runs.
+/// GNU imports ignored strong undefineds on RISC-V when a loader runs.
 pub fn imports_ignored_strong(
     files: &[FileRef<'_>],
     shared: bool,
@@ -962,12 +962,5 @@ pub fn imports_ignored_strong(
             && files
                 .iter()
                 .find(|file| file.e_machine != 0)
-                .is_some_and(|file| {
-                    matches!(
-                        file.e_machine,
-                        bald_elf_types::EM_386
-                            | bald_elf_types::EM_X86_64
-                            | bald_elf_types::EM_RISCV
-                    )
-                })
+                .is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV)
 }

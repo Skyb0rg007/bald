@@ -52,6 +52,71 @@ class Round7(Audit):
                     segment = next(p for p in e.segments if p[0] == 1 and p[3] <= runtime < p[3] + p[6])
                     self.assertEqual(segment[4] + runtime - segment[3], load)
 
+    def test_f1346_aarch64_prel_unsigned_half_is_lld_only(self):
+        for target, byteorder in [('aarch64-linux-gnu', 'little'), ('aarch64_be-linux-gnu', 'big')]:
+            for directive, bits in [('.hword', 16), ('.word', 32)]:
+                obj = self.obj('prel', '.data\n.globl _start\n_start: ' + directive + ' far - .\n', target)
+                for value in [-(1 << (bits - 1)), (1 << (bits - 1)) - 1, 1 << (bits - 1), (1 << bits) - 1]:
+                    flags = ['--defsym=far=_start+' + str(value)]
+                    e = self.linked('ld.lld', [obj], flags)
+                    field = e.section_bytes(e.sections['.data'])[:bits // 8]
+                    self.assertEqual(int.from_bytes(field, byteorder), value % (1 << bits))
+                    result, _ = self.link('bald', [obj], flags)
+                    self.assertEqual(result.returncode == 0, value < (1 << (bits - 1)))
+                for value in [-(1 << (bits - 1)) - 1, 1 << bits]:
+                    result, _ = self.link('ld.lld', [obj], ['--defsym=far=_start+' + str(value)])
+                    self.assertNotEqual(result.returncode, 0)
+
+    def test_f1347_gnu_lists_preserve_tls_and_ifunc_interposition(self):
+        (self.root / 'library.c').write_text('''__thread int tv=5;
+int readtv(void){return tv;}
+static int impl(void){return 7;} static void *resolve(void){return impl;}
+int status(void) __attribute__((ifunc("resolve")));
+int lib_call(void){return status();} int other(void){return 0;}
+''')
+        (self.root / 'main.c').write_text('''#include <stdio.h>
+__thread int tv=1; int status(void){return 5;}
+int readtv(void); int lib_call(void);
+int main(void){printf("%d %d\\n",readtv(),lib_call());}
+''')
+        self.checked(['gcc', '-fPIC', '-O1', '-c', 'library.c', '-o', 'library.o'])
+        self.checked(['gcc', '-c', 'main.c', '-o', 'main.o'])
+        listing = self.root / 'dynamic.list'
+        listing.write_text('{ other; };')
+        for options in [['--dynamic-list=' + str(listing)], ['--dynamic-list-data'],
+                        ['--dynamic-list-cpp-typeinfo'], ['--dynamic-list-cpp-new']]:
+            for symbolic in [[], ['-Bsymbolic-functions'], ['-Bsymbolic']]:
+                flags = ['-shared', *options, *symbolic]
+                self.checked(['ld', *flags, 'library.o', '-o', 'libprobe.so'])
+                self.checked(['gcc', 'main.o', '-L.', '-lprobe', '-Wl,-rpath,' + str(self.root),
+                              '-rdynamic', '-o', 'client'])
+                expected = self.checked([self.root / 'client'])
+                result, _ = self.link('bald', [self.root / 'library.o'], flags, output='libprobe.so')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.checked([self.root / 'client']), expected, (options, symbolic))
+                if not symbolic or symbolic == ['-Bsymbolic-functions']:
+                    self.assertEqual(expected, b'1 5\n')
+
+    def test_f1348_ignored_x86_undefineds_do_not_become_loader_imports(self):
+        (self.root / 'ld').symlink_to(self.binary)
+        source = self.root / 'ignored.c'
+        source.write_text('int missing_fn(void); int main(int c,char**v){if(c>1)return missing_fn();return 0;}')
+        for compile_flags in [[], ['-fPIC'], ['-fPIE']]:
+            self.checked(['gcc', '-O1', *compile_flags, '-c', source, '-o', 'ignored.o'])
+            for mode in [[], ['-no-pie']]:
+                for policy in ['--unresolved-symbols=ignore-all', '--unresolved-symbols=ignore-in-object-files',
+                               '--warn-unresolved-symbols', '-z,undefs', '--noinhibit-exec']:
+                    self.checked(['gcc', '-B' + str(self.root), 'ignored.o', *mode,
+                                  '-Wl,-z,now', '-Wl,' + policy, '-o', 'client'])
+                    e = Elf(self.root / 'client')
+                    self.assertNotIn('missing_fn', e.symbols(dynamic=True))
+                    self.checked([self.root / 'client'])
+
+        riscv = self.obj('riscv-ignored', '.globl _start\n_start: call missing_fn@plt\n', 'riscv64-linux-gnu')
+        e = self.linked('bald', [riscv], ['-pie', '--dynamic-linker=/lib/ld-linux-riscv64-lp64d.so.1',
+                                        '--unresolved-symbols=ignore-all'])
+        self.assertIn('missing_fn', e.symbols(dynamic=True))
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

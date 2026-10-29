@@ -256,7 +256,7 @@ pub fn apply_site<const BE: bool>(
         branch_symbol = veneer as i64;
         branch_addend = 0;
     }
-    aarch64::apply::<BE>(
+    aarch64::apply_with_mode::<BE>(
         dst,
         aarch64::ApplyInput {
             offset: off,
@@ -269,6 +269,7 @@ pub fn apply_site<const BE: bool>(
             got_slot,
             got_addr: layout.got_addr,
         },
+        layout.lld,
         err,
     )
     .map(|()| false)
