@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-resolve-dso-types = { path = "../bald-resolve-dso-types" }
 bald-layout-options = { path = "../bald-layout-options" }
+bald-gc-edges = { path = "../bald-gc-edges" }
 bald-elf-lto-diagnostics = { path = "../bald-elf-lto-diagnostics" }
 bald-layout-script-constraints = { path = "../bald-layout-script-constraints" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }

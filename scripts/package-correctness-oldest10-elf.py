@@ -70,8 +70,8 @@ def main():
                'observations': len(audit) * 30, 'pairs': 15,
                'maximum_percent_change': max(row['percent_change'] for row in audit),
                'completion_routes': {'total': len(routes),
-                   'null': sum('cache: null link' in entry['stderr'] for entry in routes),
-                   'retained': sum('applied retained' in entry['stderr'] for entry in routes)},
+                   'null': sum('bald: null-link:' in entry['stderr'] for entry in routes),
+                   'patch': sum('bald: patch-link:' in entry['stderr'] for entry in routes)},
                'artifact_manifests': {arm: {'path': os.path.relpath(Path(reports['correctness']['manifests'][arm]['path']).resolve(), output),
                                            'sha256': reports['correctness']['manifests'][arm]['sha256']}
                                       for arm in ['baseline', 'candidate']},

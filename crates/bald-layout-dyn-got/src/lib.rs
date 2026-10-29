@@ -129,10 +129,14 @@ pub fn configure_got_section(
     if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc {
         return None;
     }
-    let flags = if dynamic || toc {
+    let flags = (if dynamic || toc {
         SHF_ALLOC | SHF_WRITE
     } else {
         SHF_ALLOC
+    }) | if got.ppc32_base != 0 {
+        SHF_EXECINSTR
+    } else {
+        0
     };
     let index = outsecs.get_sec(b".got", flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[index];

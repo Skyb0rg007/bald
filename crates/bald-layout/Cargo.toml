@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-gc-edges = { path = "../bald-gc-edges" }
 bald-layout-script-merge = { path = "../bald-layout-script-merge" }
 bald-plt-unwind = { path = "../bald-plt-unwind" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }

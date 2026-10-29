@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-gc-edges = { path = "../bald-gc-edges" }
 bald-layout-mbind = { path = "../bald-layout-mbind" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-section-init = { path = "../bald-layout-section-init" }

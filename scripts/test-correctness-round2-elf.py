@@ -154,7 +154,7 @@ dv: .fill 0x100,1,0x55
                         values.append(elf(output)['sections']['.note.GNU-stack'][0][2])
                     self.assertEqual(*values, (executable, flavor, policy))
 
-    def test_f963_notype_dso_does_not_steal_common_storage(self):
+    def test_f963_notype_dso_common_direct_access_links(self):
         (self.root / 'ld').symlink_to(self.binary)
         main = self.root / 'main.c'
         main.write_text('long x; int main(void){return x;}')
