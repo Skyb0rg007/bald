@@ -62,7 +62,7 @@ impl InputSpec {
             return true;
         }
         let file = file.into();
-        if self.exclude.iter().any(|p| p.matches(file)) {
+        if self.exclude.iter().any(|p| p.matches_exclusion(file)) {
             return false;
         }
         self.file.matches(file)
