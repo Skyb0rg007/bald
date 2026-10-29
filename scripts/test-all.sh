@@ -271,6 +271,7 @@ uv run --managed-python --script scripts/test-correctness-pe-coordinates-complet
 uv run --managed-python --script scripts/test-correctness-pe-search-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-pe-guard-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-properties-completion.py target/release/bald || exit 1
+python3 scripts/test-correctness-withdrawn.py target/release/bald || exit 1
 python3 scripts/test-correctness-debug-discard-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1

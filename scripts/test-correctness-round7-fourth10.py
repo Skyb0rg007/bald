@@ -3,7 +3,8 @@
 from pathlib import Path
 import sys
 import unittest
-from correctness_completion_support import Audit
+import struct
+from correctness_completion_support import Audit, macho
 from correctness_elf_support import Elf
 
 
@@ -155,6 +156,65 @@ class Round7(Audit):
             self.assertIn(b'S_GPROC32', symbols)
             lines = self.checked(['llvm-pdbutil', 'dump', '-l', 'k.pdb'])
             self.assertIn(b'common.h', lines)
+
+    def test_f1370_insert_before_bss_keeps_edata_before_insert(self):
+        obj = self.obj('edata', '.globl _start\n_start: ret\n.data\n.quad 1,edata\n'
+                       '.section .x2,"aw"\n.quad 2\n.bss\n.zero 8\n')
+        for relation in ['BEFORE .bss', 'AFTER .data']:
+            script = self.script('SECTIONS { snapshot = _edata; .ins : { *(.x2) } } INSERT ' + relation + ';')
+            expected = self.linked('bald', [obj], ['-T', script], reference=True)
+            for warm in [False, True, True]:
+                actual = self.linked('bald', [obj], ['-T', script], warm)
+                for name in ['_edata', 'edata', '__bss_start', 'snapshot']:
+                    self.assertEqual(actual.symbols()[name][0], expected.symbols()[name][0], (relation, name, warm))
+
+    def test_f1371_insert_leading_symbols_see_default_alignment(self):
+        obj = self.obj('leading', '.globl _start\n_start: ret\n.section .rodata,"a"\n.long 1\n'
+                       '.data\n.quad 1\n.section .x2,"aw"\n.p2align 4\n.quad 2\n'
+                       '.section .x3,"ax"\n.byte 0xc3\n')
+        for anchor, section, selector in [('.text', '.mya', '.x3'), ('.data', '.myb', '.x2')]:
+            for advance in ['', '. = ALIGN(64);']:
+                script = self.script('SECTIONS { begin = .; ' + advance + section + ' : { *(' + selector + ') } end = .; } INSERT BEFORE ' + anchor + ';')
+                expected = self.linked('bald', [obj], ['-T', script], reference=True)
+                actual = self.linked('bald', [obj], ['-T', script])
+                for name in ['begin', 'end']:
+                    self.assertEqual(actual.symbols()[name][0], expected.symbols()[name][0], (anchor, advance, name))
+                self.assertEqual(actual.sections[section][3], expected.sections[section][3])
+
+    def test_f1372_local_weak_aliases_share_the_selected_body(self):
+        library = self.root / 'libSystem.tbd'
+        library.write_text("--- !tapi-tbd-v3\narchs: [ arm64, x86_64 ]\nplatform: macosx\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - archs: [ arm64, x86_64 ]\n    symbols: [ dyld_stub_binder ]\n...\n")
+        for arch, target in [('arm64', 'arm64-apple-macos11'), ('x86_64', 'x86_64-apple-macos11')]:
+            body1 = 'mov w0,#1; ret' if arch == 'arm64' else 'movl $1,%eax; ret'
+            body2 = 'mov w0,#2; ret' if arch == 'arm64' else 'movl $2,%eax; ret'
+            for label in ['_wloc', 'l_wloc']:
+                call = ('bl ' + label + '; b _w') if arch == 'arm64' else ('call ' + label + '; jmp _w')
+                a = self.obj('wa', '.text\n.globl _w\n.weak_definition _w\n_w:\n' + label + ': ' + body1 +
+                             '\n.globl _main\n_main: ' + call + '\n.data\n.globl _ptr\n_ptr: .quad ' + label + '\n.subsections_via_symbols\n', target)
+                for strong in [False, True]:
+                    b = self.obj('wb', '.text\n.globl _w\n' + ('' if strong else '.weak_definition _w\n') + '_w: ' + body2 + '\n.subsections_via_symbols\n', target)
+                    for gc in [[], ['-dead_strip']]:
+                        flags = ['-arch', arch, '-platform_version', 'macos', '11.0', '11.0', '-u', '_ptr', *gc]
+                        for reference in [True, False]:
+                            result, image = self.link('ld64.lld', [b, a, library], flags, reference=reference)
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            parsed = macho(image)
+                            names = parsed['symbols']
+                            winner = names['_w'][3]
+                            if label in names:
+                                self.assertEqual(names[label][3], winner)
+                            data = parsed['sections'][('__DATA', '__data')]
+                            self.assertEqual(struct.unpack_from('<Q', data[3], names['_ptr'][3] - data[0])[0], winner)
+                            text = parsed['sections'][('__TEXT', '__text')]
+                            offset = names['_main'][3] - text[0]
+                            if arch == 'arm64':
+                                opcode = struct.unpack_from('<I', text[3], offset)[0]
+                                displacement = (opcode & 0x3ffffff) << 2
+                                if displacement & (1 << 27): displacement -= 1 << 28
+                                branch = names['_main'][3] + displacement
+                            else:
+                                branch = names['_main'][3] + 5 + struct.unpack_from('<i', text[3], offset + 1)[0]
+                            self.assertEqual(branch, winner)
 
 
 if __name__ == '__main__':

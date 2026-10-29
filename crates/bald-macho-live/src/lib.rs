@@ -28,6 +28,18 @@ pub fn compute(
 /// The unwind-table edges liveness adds to relocations: each function keeps
 /// its LSDA. They need no names, so a caller may build them early.
 pub struct UnwindEdges(RaggedTable<Vec<AtomId>>);
+impl UnwindEdges {
+    /// A reference to a coalesced local label retains the selected weak body.
+    pub fn add_representatives(&mut self, representatives: &[(AtomId, AtomId)]) {
+        for &(atom, target) in representatives {
+            if let Some(row) = self.0.get_mut(atom.object().index())
+                && let Some(edges) = row.get_mut(atom.section().index())
+            {
+                edges.push(target);
+            }
+        }
+    }
+}
 /// Build `UnwindEdges` for the objects' current (split) atoms.
 pub fn unwind_edges(objects: &[MachoObject]) -> UnwindEdges {
     UnwindEdges(graph::unwind_edges(objects))

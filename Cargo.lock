@@ -4488,6 +4488,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-sections",
  "rustc-hash",
 ]
 
@@ -5638,6 +5639,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -5904,6 +5906,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-env",
@@ -6861,12 +6864,14 @@ dependencies = [
 name = "bald-macho-coalesce"
 version = "1.0.0"
 dependencies = [
+ "bald-macho-atoms",
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-live-state",
  "bald-macho-names",
  "bald-macho-types",
  "bald-rayon",
+ "rustc-hash",
 ]
 
 [[package]]

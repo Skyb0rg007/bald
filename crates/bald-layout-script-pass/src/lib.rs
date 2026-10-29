@@ -117,7 +117,7 @@ fn linker_bounds(
         .into_iter()
         .filter(|name| !objsyms.contains_key(*name) && !assigned.iter().any(|(n, ..)| n == name))
         .filter_map(|name| {
-            let bound = bald_layout_script_bounds::bound(name, outsecs, base)?;
+            let bound = bald_layout_script_bounds::for_script(name, outsecs, base, sc)?;
             Some((name.to_vec(), ObjSym::Bound(bound)))
         })
         .collect()

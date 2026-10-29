@@ -163,6 +163,7 @@ pub fn assign_addresses<'link>(
     )?;
     let prep = prepare_globals(GlobalPrepRequest {
         crossrefs: options.no_cross_refs,
+        script: options.sections.script,
         vaddr: symbols.vaddr,
         base: layout.image.base,
         outsecs: &layout.sections.outsecs,

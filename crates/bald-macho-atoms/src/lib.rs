@@ -516,7 +516,7 @@ fn weak_function_cuts(
     cuts: &mut [Vec<u64>],
 ) {
     // Per section: (offset, auto-hidden) for every symbol that starts an atom.
-    let mut starts: Vec<Vec<(u64, bool)>> = vec![Vec::new(); old.len()];
+    let mut starts: Vec<Vec<(u64, bool, bool)>> = vec![Vec::new(); old.len()];
     for (syi, sym) in obj.symbols.iter().enumerate() {
         if sym.is_stab() || !sym.is_defined_sect() || sym.n_desc & N_ALT_ENTRY != 0 {
             continue;
@@ -532,23 +532,28 @@ fn weak_function_cuts(
         if !sym.is_ext() && obj.sym_name(sym).starts_with(b"l") {
             continue;
         }
-        starts[si].push((sym.n_value - sec.addr, narrow.wants(obj, sym)));
+        starts[si].push((sym.n_value - sec.addr, narrow.wants(obj, sym), sym.is_ext()));
     }
     for (si, mut symbols) in starts.into_iter().enumerate() {
-        if !symbols.iter().any(|&(_, weak)| weak) {
+        if !symbols.iter().any(|&(_, weak, _)| weak) {
             continue;
         }
         symbols.sort_unstable();
-        // Aliases at one offset: the atom is weak only if every name is.
+        // Local aliases do not override the weakness of the external owner.
         symbols.dedup_by(|next, kept| {
             let same = next.0 == kept.0;
-            if same {
-                kept.1 &= next.1;
+            if same && (next.2 || !kept.2) {
+                kept.1 = if kept.2 == next.2 {
+                    kept.1 && next.1
+                } else {
+                    next.1
+                };
+                kept.2 |= next.2;
             }
             same
         });
         for index in 0..symbols.len() {
-            let (offset, weak) = symbols[index];
+            let (offset, weak, _) = symbols[index];
             let after_weak = index > 0 && symbols[index - 1].1;
             if offset > 0 && (weak || after_weak) {
                 cuts[si].push(offset);
