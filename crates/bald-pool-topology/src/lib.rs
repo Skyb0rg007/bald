@@ -481,10 +481,25 @@ fn distinct_core_mask(
 
 #[cfg(target_os = "linux")]
 fn performance_cpu_mask() -> Option<CpuMask> {
-    if !std::path::Path::new("/sys/devices/cpu_atom/cpus").exists() {
+    if !linux_hybrid_host() {
         return None;
     }
     parse_cpu_list(&std::fs::read_to_string("/sys/devices/cpu_core/cpus").ok()?)
+}
+
+#[cfg(target_os = "linux")]
+static LINUX_HYBRID_HOST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Read an earlier hybrid-host decision without probing files or affinity.
+pub fn cached_linux_hybrid_host() -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        LINUX_HYBRID_HOST.get().copied()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Some(false)
+    }
 }
 
 /// Whether Linux exposes distinct performance and efficiency CPU sets.
@@ -493,8 +508,8 @@ fn performance_cpu_mask() -> Option<CpuMask> {
 pub fn linux_hybrid_host() -> bool {
     #[cfg(target_os = "linux")]
     {
-        static DETECTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *DETECTED.get_or_init(|| std::path::Path::new("/sys/devices/cpu_atom/cpus").exists())
+        *LINUX_HYBRID_HOST
+            .get_or_init(|| std::path::Path::new("/sys/devices/cpu_atom/cpus").exists())
     }
     #[cfg(not(target_os = "linux"))]
     {

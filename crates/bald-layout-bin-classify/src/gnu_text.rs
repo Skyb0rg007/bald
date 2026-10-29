@@ -1,5 +1,6 @@
 //! GNU text groups are file-local chunks, placed before the existing scatter.
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::implementation::missing;
 use bald_layout_bin_script::ContribRank;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_script_sections::{Command, InputSpecId, Sections};
@@ -90,11 +91,11 @@ pub fn place(
     for (fi, ci) in groups.into_iter().flatten() {
         let chunk = &bins[fi].chunks.as_slice()[ci];
         size = bald_arithmetic::checked_align_up_pow2(size, chunk.align)
-            .context("text group alignment overflows")?;
+            .ok_or_else(|| missing("text group alignment overflows"))?;
         places[fi][ci].1 = size;
         size = size
             .checked_add(chunk.size)
-            .context("text group size overflows")?;
+            .ok_or_else(|| missing("text group size overflows"))?;
     }
     outputs[output.index()].size = size;
     Ok(())

@@ -85,6 +85,7 @@ pub struct Options {
     pub gc: bool,
     pub pie: bool,
     pub relax: bool,
+    pub lld: bool,
     /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: FxHashSet<Vec<u8>>,
 }

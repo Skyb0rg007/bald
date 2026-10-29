@@ -10,6 +10,7 @@ impl ScanPrepare {
         discarded: &[Option<Vec<bool>>],
         folds: &[SectionFold],
         (gc, opts): (bool, ScanPrepareOptions<'_>),
+        static_output: impl FnMut() -> anyhow::Result<bool>,
     ) -> anyhow::Result<()> {
         if !gc || opts.shared || opts.export_dynamic {
             return Ok(());
@@ -21,6 +22,7 @@ impl ScanPrepare {
             discarded,
             folds,
             opts.dynamic_list.filter(|_| !opts.lld_exports),
+            static_output,
         )
     }
 }

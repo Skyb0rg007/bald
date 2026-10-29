@@ -331,7 +331,7 @@ impl State {
                 || fact.member_definition.is_some_and(|read| read < at);
             if let Some(name) = &provider.external {
                 if if provider.expression {
-                    weak && !strong && !defined
+                    defined || weak && !strong
                 } else {
                     strong || weak || defined
                 } {

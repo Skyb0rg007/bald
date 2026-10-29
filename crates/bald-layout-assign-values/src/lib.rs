@@ -64,6 +64,7 @@ pub struct GlobalResolvePolicy<'a> {
     pub shared: bool,
     pub lld: bool,
     pub gc_sections: bool,
+    pub headerless: bool,
     pub relocation_needed: &'a [bool],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
@@ -206,7 +207,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         STT_NOTYPE
     }
-
+    /// Linker values follow script assignments and `--defsym` aliases.
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         for _ in 0..=self.linker_aliases.len() {
             if let Some(&value) = self.symbols.script_syms.get(name) {
@@ -236,6 +237,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         Ok(match name {
             b"__ehdr_start" => self.headers.address.unwrap_or(0),
             b"__executable_start" | b"__dso_handle" => self.layout.image.base,
+            b"__GNU_EH_FRAME_HDR" => self
+                .layout
+                .synthetic
+                .eh_hdr_sec
+                .map_or(0, |section| self.layout.sections.outsecs[section].addr),
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
             b"__bss_start" if self.lld => self.bounds(b".bss", false).0,
@@ -254,7 +260,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 sdata => sdata + 0x8000,
             },
             b"_DYNAMIC" => self.bounds(b".dynamic", false).0,
-            b"__GNU_EH_FRAME_HDR" => self.bounds(b".eh_frame_hdr", false).0,
             b"__init_array_start" => self.init_array_bounds(b".init_array").0,
             b"__init_array_end" => self.init_array_bounds(b".init_array").1,
             b"__fini_array_start" => self.init_array_bounds(b".fini_array").0,
@@ -325,25 +330,20 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             None => (self.layout.image.base, self.layout.image.base),
         }
     }
-
     pub fn tls_vaddr(&self) -> u64 {
         self.prep.tls_vaddr
     }
-
     pub fn layout(&self) -> &'a PreparedLayout<'link> {
         self.layout
     }
-
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
         (self.gc_sections || global.lost_copy != bald_resolve_types::LostCopy::None)
             && (global.strong_ref != Some(StrongReference::Forced) || self.gc_sections && self.lld)
             && self.relocation_needed.get(index).copied() != Some(true)
     }
-
     pub fn section_of_value(&self, value: u64) -> Option<u32> {
         bald_layout_symbol_range::section_of_value(&self.by_addr, value)
     }
-
     /// A script symbol's evaluated section, else the
     /// section its value falls in, absolute only when nothing contains it
     /// or the script says so.
@@ -380,7 +380,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             None => by_value(),
         }
     }
-
     /// Prefetch hints for `collect_global_records`: a global's defining
     /// symbol, then that symbol's section placement.
     #[inline(always)]
@@ -412,7 +411,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
         }
     }
-
     pub fn resolve_general(
         &self,
         global_index: usize,
@@ -708,9 +706,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         (sym_type, size) = (t, s);
                     }
                 }
-                // An import is listed in .symtab too, as GNU ld, lld and
-                // Mold list it (and a relocation --emit-relocs keeps names
-                // it), without a version.
+                // An import is listed in .symtab too, as GNU ld, lld and Mold list it (and a
+                // relocation --emit-relocs keeps names it), without a version.
                 (self.prep.emit_symtab && listed).then(|| {
                     let value = global.value.resolved_value();
                     let (st_shndx, st_name, st_value, st_size) =
@@ -737,10 +734,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::LinkerDefined => {
+                // The outer header pass rebinds real providers and diagnoses missing anchors.
                 if self.headers.missing(
                     global,
                     self.relocation_needed.get(global_index) == Some(&true),
-                    true,
+                    false,
                 )? {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
@@ -790,6 +788,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
                         })
                         .unwrap_or((SHN_ABS, 0))
+                } else if global.name == b"__GNU_EH_FRAME_HDR"
+                    && !self.symbols.script_syms.contains_key(global.name)
+                {
+                    self.layout
+                        .synthetic
+                        .eh_hdr_sec
+                        .map(|section| symbol_section(self.prep.sec_shndx[section.index()]))
+                        .unwrap_or((SHN_ABS, 0))
                 } else if self.lld
                     && global.name == b"__bss_start"
                     && !self.symbols.script_syms.contains_key(global.name)
@@ -833,71 +839,68 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 .copied()
                                 .unwrap_or(false)
                     });
-                (self.prep.emit_symtab && emit).then(|| GlobalOut {
-                    symbol: Sym {
-                        st_name: index,
-                        st_info: (original.map_or(
-                            if ehdr
-                                || script_hidden
-                                || toc
-                                || !self.lld
-                                    && bald_elf_reserved_symbols::local_symbol(global.name)
-                                    && !self.symbols.script_syms.contains_key(global.name)
-                            {
-                                STB_LOCAL
+                (self.prep.emit_symtab && emit).then(|| {
+                    let metadata = self.script_metadata.as_deref().and_then(|values| {
+                        values.get(&GlobalId::from_usize_unchecked(global_index))
+                    });
+                    GlobalOut {
+                        symbol: Sym {
+                            st_name: index,
+                            st_info: (original.map_or(
+                                if script_hidden
+                                    || toc
+                                    || ehdr
+                                    || !self.lld
+                                        && (global.name == b"__GNU_EH_FRAME_HDR"
+                                            || global.name.starts_with(b"__preinit_array_")
+                                            || global.name.starts_with(b"__init_array_")
+                                            || global.name.starts_with(b"__fini_array_"))
+                                        && !self.symbols.script_syms.contains_key(global.name)
+                                {
+                                    STB_LOCAL
+                                } else {
+                                    STB_GLOBAL
+                                },
+                                |o| {
+                                    bald_script_rejected::binding(
+                                        o,
+                                        self.files,
+                                        global.strong_reference().is_some() || shndx != SHN_UNDEF,
+                                    )
+                                },
+                            ) << 4)
+                                | if let Some(&(kind, _)) = metadata {
+                                    kind
+                                } else if global.name == b"_TLS_MODULE_BASE_" {
+                                    STT_TLS
+                                } else if self.alias_targets.is_empty() {
+                                    STT_NOTYPE
+                                } else {
+                                    self.alias_type(global.name)
+                                },
+                            st_other: if ehdr && self.lld {
+                                2
+                            } else if original.is_some_and(|o| o.hidden) || script_hidden {
+                                0
                             } else {
-                                STB_GLOBAL
+                                global.visibility()
                             },
-                            |o| {
-                                bald_script_rejected::binding(
-                                    o,
-                                    self.files,
-                                    global.strong_reference().is_some() || shndx != SHN_UNDEF,
-                                )
-                            },
-                        ) << 4)
-                            | if let Some(&(kind, _)) =
-                                self.script_metadata.as_deref().and_then(|metadata| {
-                                    metadata.get(&GlobalId::from_usize_unchecked(global_index))
-                                })
-                            {
-                                kind
-                            } else if global.name == b"_TLS_MODULE_BASE_" {
-                                STT_TLS
-                            } else if self.alias_targets.is_empty() {
-                                STT_NOTYPE
+                            st_shndx: shndx,
+                            st_value: value.wrapping_sub(if global.name == b"_TLS_MODULE_BASE_" {
+                                self.prep.tls_vaddr
                             } else {
-                                self.alias_type(global.name)
-                            },
-                        st_other: if ehdr && self.lld {
-                            2
-                        } else if original.is_some_and(|o| o.hidden) || script_hidden {
-                            0
-                        } else {
-                            global.visibility()
+                                0
+                            }),
+                            st_size: metadata.map_or(0, |&(_, size)| size),
                         },
-                        st_shndx: shndx,
-                        st_value: value.wrapping_sub(if global.name == b"_TLS_MODULE_BASE_" {
-                            self.prep.tls_vaddr
-                        } else {
-                            0
-                        }),
-                        st_size: self
-                            .script_metadata
-                            .as_deref()
-                            .and_then(|metadata| {
-                                metadata.get(&GlobalId::from_usize_unchecked(global_index))
-                            })
-                            .map_or(0, |&(_, size)| size),
-                    },
-                    name: global.name,
-                    origin: None,
+                        name: global.name,
+                        origin: None,
+                    }
                 })
             }
         };
         Ok(emitted)
     }
-
     pub fn resolve_fast<const RELAXED: bool>(
         &self,
         global_index: usize,
@@ -961,7 +964,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         })
     }
 }
-
 /// The section `symbol` is defined in, for `.symtab` filtering.
 fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId> {
     let Definition::Section(origin) = global.def else {
@@ -971,15 +973,10 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
     let section = object.sym_real_section(origin.sym.index())?;
     Some(InputSectionId::new(origin.file, section))
 }
-
-/// `.symtab` leaves out symbols defined in a section ICF folded into an
-/// identical copy, as Mold does: that copy's own symbols already name the
-/// address, and on Chrome release the folded duplicates were 387k symbols
-/// and 62 MB of output. Values are unchanged; only the records go.
-///
-/// Callers test each global right after resolving it, while its defining
-/// symbol is still in cache: a separate pass over every record re-read
-/// each definition's symbol cold (0.7% of a Chrome release link).
+/// Omit ICF-folded records; representatives already name unchanged addresses.
+/// This saved 387k symbols and 62 MB on a Chrome release link.
+/// Call immediately after resolution while defining symbols remain cached:
+/// a separate cold definition pass cost 0.7% of that link.
 #[inline]
 pub fn defined_in_folded(
     files: &[FileRef],
@@ -988,7 +985,6 @@ pub fn defined_in_folded(
 ) -> bool {
     defining_section(files, global).is_some_and(|section| folded.contains(&section))
 }
-
 /// Final-output localization of hidden/internal, GOT and marked script records.
 /// Partial output preserves globals through a separate emission path.
 #[inline]

@@ -1,10 +1,11 @@
 //! lld-link options that exist only for link.exe compatibility, which
 //! lld-link 23 takes and does nothing with, the lld-link options Bald
 //! recognises but refuses by name, and lld-link's `/OPT:` list.
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use bald_args_common::IcfArg;
 use bald_args_pe::PeArgs;
 use bald_args_state::ParseState;
+use bald_error::implementation::message as msg;
 
 /// Which settings a `/OPT:` list named, which decide lld-link's defaults
 /// for the others.
@@ -73,15 +74,19 @@ pub fn opt(options: &str, state: &mut ParseState<'_>) -> Result<OptNamed> {
                     .flatten()
                     .filter(|count| *count != 0);
                 let Some(partitions) = partitions else {
-                    bail!("/opt:lldltopartitions: invalid partition count: {count}");
+                    return Err(msg(format!(
+                        "/opt:lldltopartitions: invalid partition count: {count}"
+                    )));
                 };
                 state.pe.lto_tuning.partitions = Some(partitions as usize);
             }
-            _ => bail!(
-                "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, \
+            _ => {
+                return Err(msg(format!(
+                    "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, \
                  ICF[=N], SAFEICF, NOICF, LLDLTO=N, LLDLTOCGO=N, LLDLTOJOBS=N, \
                  LLDLTOPARTITIONS=N, [NO]LLDTAILMERGE and [NO]LBR"
-            ),
+                )));
+            }
         }
     }
     Ok(named)
@@ -100,7 +105,7 @@ fn jobs(text: &str, option: &str) -> Result<Option<usize>> {
         {
             Some(Ok(0)) => None,
             Some(Ok(jobs)) => Some(jobs as usize),
-            _ => bail!("{option}: invalid job count: {text}"),
+            _ => return Err(msg(format!("{option}: invalid job count: {text}"))),
         },
     })
 }
@@ -210,7 +215,7 @@ pub fn mingw_option<'a>(
         None if name == "functionpadmin" => return Ok(Some(vec!["/functionpadmin".into()])),
         None => match next() {
             Some(value) => value,
-            None => bail!("--{name}: missing argument"),
+            None => return Err(msg(format!("--{name}: missing argument"))),
         },
     };
     Ok(Some(vec![if lld_link.is_empty() {
@@ -248,7 +253,7 @@ pub fn cache_policy(policy: &str) -> Result<()> {
         return Ok(());
     }
     bald_lld_lto_options::cache_policy::check(policy.split(':'))
-        .map_err(|error| anyhow::anyhow!("/lldltocachepolicy: invalid cache policy: {error}"))
+        .map_err(|error| msg(format!("/lldltocachepolicy: invalid cache policy: {error}")))
 }
 
 /// Whether lld-link 23 takes `/name` (`value` `None`) or `/name:value`, with
@@ -305,7 +310,7 @@ pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bo
         "lto-sample-profile" | "lto-cs-profile-file" => {
             let value = value
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| anyhow::anyhow!("/{name} requires a value"))?;
+                .ok_or_else(|| msg(format!("/{name} requires a value")))?;
             let profile = pe.lto_tuning.profiles.get_or_insert_with(Default::default);
             if name == "lto-sample-profile" {
                 profile.sample = Some(value.into());
@@ -323,7 +328,7 @@ pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bo
         "lto-obj-path" => {
             let value = value
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| anyhow::anyhow!("/{name} requires a value"))?;
+                .ok_or_else(|| msg(format!("/{name} requires a value")))?;
             pe.lto_tuning
                 .thin_lto
                 .get_or_insert_with(Default::default)
@@ -344,7 +349,7 @@ pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bo
         "thinlto-prefix-replace" | "thinlto-object-suffix-replace" => {
             let value = value
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| anyhow::anyhow!("/{name} requires a value"))?;
+                .ok_or_else(|| msg(format!("/{name} requires a value")))?;
             let count = value.split(';').count();
             ensure!(
                 count == 2 || name == "thinlto-prefix-replace" && count == 3,
@@ -436,7 +441,7 @@ pub fn incremental_ref_warning(state: &ParseState<'_>, explicit_ref: bool) -> bo
 
 /// Last-wins SDK path options use an empty joined value to cancel an earlier one.
 pub fn joined_path(value: Option<&str>, arg: &str) -> Result<Option<String>> {
-    let value = value.ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))?;
+    let value = value.ok_or_else(|| msg(format!("{arg} requires a value")))?;
     Ok((!value.is_empty()).then(|| value.to_owned()))
 }
 

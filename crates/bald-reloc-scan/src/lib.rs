@@ -177,20 +177,26 @@ pub fn scan_eh_frame_absolute(
     absolute: u32,
     imports: &mut Vec<(GlobalId, ImportKind)>,
 ) -> Result<()> {
+    let mut relative_fields = None;
     for rela in obj.relas_for(shndx)? {
         if rela.rtype() != absolute {
             continue;
         }
         let si = SymbolId::from_u32(rela.sym()).index();
-        let rewritten = pic
+        if pic
             && !common.lld
-            && bald_eh_frame_rewrite::field(
-                obj.section_bytes(shndx)?,
-                rela.r_offset as usize,
-                if obj.elf32 { 4 } else { 8 },
-                obj.big_endian,
-            )?;
-        if pic && !rewritten {
+            && bald_eh_frame_policy::converted_field(
+                obj,
+                shndx,
+                rela,
+                common.resolution,
+                common.resolution.file_globals[file_idx.index()],
+                &mut relative_fields,
+            )?
+        {
+            continue;
+        }
+        if pic {
             return Err(bald_error::unsupported(format!(
                 "{}: an absolute pointer to `{}` in .eh_frame needs a dynamic relocation, which \
                  bald does not emit there; recompile with -fPIC",
@@ -228,9 +234,47 @@ pub struct ScanInputs<'a> {
     pub common: ScanCommonInputs<'a>,
 }
 
+/// Borrowed link-wide placement view, used only for unwind liveness queries.
+pub struct EhInputs<'a> {
+    files: &'a [FileRef<'a>],
+    placements: &'a [(usize, usize)],
+}
+impl<'a> EhInputs<'a> {
+    /// # Safety
+    /// Placement pointers must remain valid; concurrent writes may only change offset.
+    pub unsafe fn new(files: &'a [FileRef<'a>], placements: &'a [(usize, usize)]) -> Self {
+        Self { files, placements }
+    }
+    pub fn dead_target(&self, resolution: &Resolution<'_>, file: FileId, symbol: u32) -> bool {
+        bald_eh_frame_policy::dead_target(
+            self.files,
+            &resolution.globals,
+            &resolution.file_globals,
+            file,
+            symbol,
+            false,
+            |section| {
+                let Some(&(address, len)) = self.placements.get(section.file().index()) else {
+                    return false;
+                };
+                let index = section.section().index();
+                if index >= len {
+                    return false;
+                }
+                let row = (address as *const bald_layout_placement::Placement).wrapping_add(index);
+                // SAFETY: constructor guarantees validity and an immutable out_sec field.
+                unsafe {
+                    std::ptr::addr_of!((*row).out_sec).read() == bald_layout_placement::DROPPED
+                }
+            },
+        )
+    }
+}
+
 /// Inputs every architecture-specific relocation scanner consumes.
 #[derive(Clone, Copy)]
 pub struct ScanCommonInputs<'a> {
+    pub eh: Option<&'a EhInputs<'a>>,
     pub report_errors: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub resolution: &'a Resolution<'a>,
     pub section_flags: &'a [u64],
@@ -788,3 +832,4 @@ pub fn refuse_ifunc(object: &ObjectFile<'_>, symbol: usize, arch: &str) -> anyho
         object.sym_display_name(symbol)
     ))
 }
+pub mod import_filter;

@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use bald_binary_read::lookup::ForwardLookup;
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 use bald_coff::CoffObject;
+use bald_error::implementation::integer_context as int_context;
 
 use super::coff::{Name, Resource};
 
@@ -120,7 +121,7 @@ fn directory(tree: &[u8], at: usize) -> Result<Vec<(Name, u32)>> {
                         .collect::<Result<_>>()?,
                 )
             } else {
-                Name::Id(u16::try_from(id).context("resource ID is too large")?)
+                Name::Id(u16::try_from(id).map_err(|e| int_context(e, "resource ID is too large"))?)
             };
             Ok((name, offset))
         })

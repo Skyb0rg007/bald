@@ -1,6 +1,7 @@
 //! Exceptional --defsym assignment-name lexing.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
+use bald_error::implementation::{literal, message};
 
 #[cold]
 pub fn parse<'a>(
@@ -40,14 +41,14 @@ pub fn parse<'a>(
             parser.pos -= 1;
         }
         if parser.pos == start || parser.src[start].is_ascii_digit() || parser.src[start] == b'-' {
-            bail!("--defsym expects an assignment name");
+            return Err(literal("--defsym expects an assignment name"));
         }
         text[start..parser.pos].to_owned()
     } else {
         String::from_utf8(
             parser
                 .optional_statement_name()?
-                .ok_or_else(|| anyhow::anyhow!("--defsym expects an assignment name"))?
+                .ok_or_else(|| literal("--defsym expects an assignment name"))?
                 .into_bytes(),
         )?
     };
@@ -115,9 +116,7 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
     parser.expect("(")?;
     let (name, remaining, compound) = parse(&text[parser.pos..], false, None)?;
     if compound.is_some() {
-        return Err(bald_error::implementation::message(format!(
-            "{kind} requires `=`"
-        )));
+        return Err(message(format!("{kind} requires `=`")));
     }
     // Plain --defsym already implements expression-state assignment names.
     // Rewind its '=' so the shared assignment parser retains PROVIDE demand.
@@ -128,9 +127,7 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
             kind != "HIDDEN",
             kind != "PROVIDE",
         )?
-        .ok_or_else(|| {
-            bald_error::implementation::message(format!("{kind} requires an assignment"))
-        })?;
+        .ok_or_else(|| message(format!("{kind} requires an assignment")))?;
     parser.expect(")")?;
     parser.eat(";");
     parser.skip_ws();

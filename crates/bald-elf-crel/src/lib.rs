@@ -1,7 +1,8 @@
 //! Decoding of `SHT_CREL`, LLVM's compact relocation tables.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_elf_abi::Rela;
+use bald_error::implementation::integer_context as int_context;
 use bald_reloc_records::CompactRela;
 use std::mem::MaybeUninit;
 
@@ -41,7 +42,8 @@ impl std::error::Error for Malformed {}
 pub fn count(bytes: &[u8]) -> Result<usize> {
     let mut pos = 0;
     let header = leb(bytes, &mut pos, false)?;
-    let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
+    let count = usize::try_from(header >> 3)
+        .map_err(|e| int_context(e, "CREL count exceeds address space"))?;
     // Every record consumes at least one byte. Check before allocating.
     if count > bytes.len() - pos {
         return Err(Malformed::TruncatedRecords.into());
@@ -56,7 +58,8 @@ pub fn count(bytes: &[u8]) -> Result<usize> {
 pub fn decode_into(bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
     let mut pos = 0;
     let header = leb(bytes, &mut pos, false)?;
-    let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
+    let count = usize::try_from(header >> 3)
+        .map_err(|e| int_context(e, "CREL count exceeds address space"))?;
     if count != out.len() {
         return Err(Malformed::CountChanged.into());
     }
@@ -71,7 +74,8 @@ pub fn try_decode_compact_into(
 ) -> Result<Option<u32>> {
     let mut pos = 0;
     let header = leb(bytes, &mut pos, false)?;
-    let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
+    let count = usize::try_from(header >> 3)
+        .map_err(|e| int_context(e, "CREL count exceeds address space"))?;
     if count != out.len() {
         return Err(Malformed::CountChanged.into());
     }

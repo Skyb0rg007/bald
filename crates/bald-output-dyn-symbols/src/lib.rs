@@ -1,5 +1,8 @@
 //! Dynamic string and symbol table emission.
 
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_got_types::GotTarget;
 use std::ops::Range;
 
@@ -266,8 +269,9 @@ pub fn write_symbols<'link>(
                                 "internal error: unwind dynamic symbol has no output section",
                             )?
                     } else if p.out_sec == MERGE_SEC {
-                        let merge_index = usize::try_from(p.offset)
-                            .context("merge-fragment index exceeds address space")?;
+                        let merge_index = usize::try_from(p.offset).map_err(|error| {
+                            int_context(error, "merge-fragment index exceeds address space")
+                        })?;
                         let fm = layout.merge.get(merge_index).internal_context(
                             "internal error: dynamic symbol references missing merge fragments",
                         )?;
@@ -716,14 +720,19 @@ fn validate_payload_range(
     if output_section.is_nobits() {
         return Ok(0..0);
     }
-    let payload_len_u64 = u64::try_from(payload_len).context("output payload is too large")?;
+    let payload_len_u64 =
+        u64::try_from(payload_len).map_err(|e| int_context(e, "output payload is too large"))?;
     if payload_len_u64 > output_section.size {
         return Err(bald_error::internal(format!(
             "internal error: {name} payload exceeds its output section"
         )));
     }
-    let start = usize::try_from(output_section.offset)
-        .with_context(|| format!("{name} offset exceeds address space"))?;
+    let start = usize::try_from(output_section.offset).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("{name} offset exceeds address space"),
+        )
+    })?;
     let end = start
         .checked_add(payload_len)
         .with_context(|| format!("{name} output range overflows"))?;

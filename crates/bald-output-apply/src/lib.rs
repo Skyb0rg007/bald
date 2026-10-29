@@ -54,7 +54,6 @@ fn apply_section<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
-    // Empty eager tables need no setup; deferred CREL tables still need decoding.
     if obj.lazy_relas.is_empty() && obj.relas.get(job.section.section().index()).is_empty() {
         return Ok(());
     }
@@ -105,7 +104,6 @@ fn apply_section<'link>(
             |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
-    // SPARC walks backwards so a relaxed TLS call sees its final delay slot.
     if layout.arch == Arch::Sparc64 {
         let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
@@ -119,7 +117,6 @@ fn apply_section<'link>(
             |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
-    // S390x/m68k handle byte order internally, so their specialization keeps BE=false.
     macro_rules! apply_arch {
         ($target:ident) => {
             apply_arch!($target, false)
@@ -156,8 +153,6 @@ fn apply_section<'link>(
             src,
         })
     } else if layout.arch == Arch::Sh4 {
-        // Never the merge-first loop: its shortcuts are x86-64 type numbers,
-        // and R_X86_64_64 is R_SH_DIR32.
         apply_arch!(Sh4)
     } else if layout.arch == Arch::Sh4Be {
         apply_arch!(Sh4Be)
@@ -239,8 +234,6 @@ fn apply_relocations_arch<
     src: &'link [u8],
     backend: impl Backend,
 ) -> Result<()> {
-    // Recoverable range errors resume the loop. Specialize inspection links so
-    // ordinary relocations retain the fatal error path and its register lifetimes.
     if !A64
         && !X86
         && !ARM
@@ -260,7 +253,6 @@ fn apply_relocations_arch<
             )
         };
     }
-    // Keep LLD-only checks out of GNU x86-64's hot loop.
     if !A64 && !X86 && !ARM && !SH4 && !S390 && !M68K && !layout.lld {
         apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, false, false>(
             job, dst, obj, resolution, layout, src, backend,
@@ -313,8 +305,6 @@ fn apply_relocations_loop<
         && !M68K
         && layout.arch == Arch::X86_64
         && shared_dyn.is_none();
-    // Dynamic executables route undefined weak calls through the PLT.
-    // ARM unwind data and AArch64 PLT32 data can also name a PLT entry.
     let weak_calls = layout.dynamic.is_some()
         && obj.sections[shndx].sh_flags
             & if ARM || A64 {
@@ -334,12 +324,11 @@ fn apply_relocations_loop<
     let jump_flip = layout.x86_jump_flips.get(&job.section);
     let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
-    let use_tombstone =
-        unallocated && discarded::uses_tombstone(obj, shndx, layout.dead_reloc, layout.lld);
-    let tombstone = if use_tombstone {
-        discarded::tombstone(obj, shndx, layout.dead_reloc, layout.lld) as i64
+    let tombstone = if unallocated {
+        bald_output_apply_routing::discarded::tombstone(obj, shndx, layout.dead_reloc, layout.lld)
+            .map(|value| value as i64)
     } else {
-        0
+        None
     };
     let tls_offsets = LLD_DEBUG && unallocated && layout.lld;
     let debug_tombstones = if LLD_DEBUG {
@@ -351,7 +340,6 @@ fn apply_relocations_loop<
     let mut twins = bald_output_apply_routing::KeptTwinCache::new(obj, layout, job);
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
-    // Debug indices need validation; NONE relocations need not name symbols.
     let mut decoded = std::mem::MaybeUninit::uninit();
     while i < relas.len() {
         let mut rela = relas.at_with_scratch(i, &mut decoded);
@@ -375,7 +363,6 @@ fn apply_relocations_loop<
         }
         let off = rela.r_offset as usize;
         let rtype = rela.rtype();
-        // Bound debug offsets too, preventing overflow in later width checks.
         if off > dst.len() {
             anyhow::bail!(
                 "{}: relocation offset {:#x} is outside its {}-byte section",
@@ -395,7 +382,6 @@ fn apply_relocations_loop<
             }
             continue;
         }
-        // A relaxed s390x TLS call's `__tls_get_offset` may have no value.
         if S390 && !layout.shared && bald_output_apply_s390x::relaxed_call(relas, i - 1) {
             continue;
         }
@@ -445,20 +431,27 @@ fn apply_relocations_loop<
                 if branch { 4 } else { 0 },
             );
         }
-        if value == 0
-            && !is_merge
-            && symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0
-        {
-            if use_tombstone {
-                match twins.find(sym_idx, rela.r_offset)? {
-                    Some(twin) => value = twin,
-                    None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
-                    None => {
-                        a = bald_output_apply_util::narrow_tombstone(layout.arch, rtype, tombstone)
+        if value == 0 && !is_merge {
+            if symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0 {
+                if unallocated {
+                    if let Some(tombstone) = tombstone {
+                        match twins.find(sym_idx, rela.r_offset)? {
+                            Some(twin) => value = twin,
+                            None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => {
+                                continue;
+                            }
+                            None => a = narrow_tombstone(layout.arch, rtype, tombstone),
+                        }
+                    }
+                } else {
+                    if discarded::check(obj, job, layout, sym_idx, rela.r_offset)? {
+                        a = 0;
                     }
                 }
-            } else if !unallocated && discarded::check(obj, job, layout, sym_idx, rela.r_offset)? {
-                a = 0;
+            } else if bald_output_apply_routing::forced_import_field(
+                obj, resolution, layout, job, sym_idx, rtype,
+            ) {
+                continue;
             }
         }
         if tls_offsets && tls::absolute(layout.arch, rtype) {
@@ -749,7 +742,6 @@ fn apply_relocations_loop<
             i += 1;
             continue;
         }
-
         if X86 {
             let site = bald_output_apply_types::site::Site {
                 job,
@@ -765,7 +757,6 @@ fn apply_relocations_loop<
             bald_output_apply_i386::site::apply_site(dst, site, &err)?;
             continue;
         }
-
         if x86_64::apply::<INSPECT>(
             dst,
             x86_64::ApplyInput {
@@ -791,4 +782,19 @@ fn apply_relocations_loop<
         }
     }
     Ok(())
+}
+/// A `-z dead-reloc-in-nonalloc` value as a 32-bit word holds it: lld
+/// writes the value truncated to the field, which a range check would
+/// otherwise refuse.
+#[cold]
+fn narrow_tombstone(arch: Arch, rtype: u32, tombstone: i64) -> i64 {
+    let word = arch.is_32bit()
+        || arch == Arch::X86_64 && rtype == R_X86_64_32
+        || arch.is_aarch64() && rtype == bald_elf_types::R_AARCH64_ABS32
+        || arch.is_riscv() && rtype == bald_elf_types::R_RISCV_32;
+    if word {
+        i64::from(tombstone as u32)
+    } else {
+        tombstone
+    }
 }

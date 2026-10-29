@@ -146,7 +146,7 @@ type SectionCursor<'a> = Option<(
 /// walks: as a call it reloaded the layout's tables for every symbol, 1% of
 /// a single-threaded mold link.
 #[inline(always)]
-fn visit_local<'a, 'link, const CURSOR: bool>(
+fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
     file_index: usize,
     object: FileRef<'link>,
@@ -191,7 +191,17 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     let mut record_value = None;
     let mut canonical_ifunc = false;
     if !undefined && !dropped {
-        let value = if CURSOR
+        let value = if !CURSOR
+            && context.deletions.is_empty()
+            && !symbol.is_abs()
+            && let Some((_, placement)) = placed
+            && placement.out_sec.output_section().is_some()
+        {
+            outsecs[placement.out_sec.output_index()]
+                .addr
+                .wrapping_add(placement.offset)
+                .wrapping_add(symbol.st_value)
+        } else if CURSOR
             && !symbol.is_abs()
             && let Some((section, placement)) = placed
             && placement.out_sec.output_section().is_some()
@@ -229,7 +239,8 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
             .unwrap_or(0)
         };
         *value_slot = SymbolValue::resolved(value);
-        if symbol_type == STT_GNU_IFUNC
+        if IFUNCS
+            && symbol_type == STT_GNU_IFUNC
             && let Some(&slot) = iplt.slots.get(&GotTarget::local(
                 FileId::from_usize_unchecked(file_index),
                 SymbolId::from_usize_unchecked(index),
@@ -283,7 +294,7 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     {
         return None;
     }
-    let (shndx, index) = if canonical_ifunc {
+    let (shndx, extended) = if canonical_ifunc {
         context
             .prep
             .ifunc_section(context.layout.synthetic.ifunc_sections)
@@ -299,31 +310,39 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
             context.prep.sec_shndx[placement.out_sec.output_index()]
         })
     };
-    Some((
-        Sym {
-            st_name: index,
-            st_info: if canonical_ifunc {
-                (symbol.st_info & 0xf0) | STT_FUNC
-            } else {
-                plain_binding(symbol.st_info, context.gnu_unique)
-            },
-            st_other: symbol.st_other & context.prep.other_mask,
-            st_shndx: shndx,
-            st_value: if symbol_type == STT_TLS {
-                (context.prep).local_tls_offset(symbol, value_slot.resolved_value(), file_index)
-            } else {
-                record_value.unwrap_or_else(|| value_slot.resolved_value())
-            },
-            st_size: placed.map_or(symbol.st_size, |(section, _)| {
-                context.deletions.remap_size(
-                    InputSectionId::new(FileId::from_usize_unchecked(file_index), section),
-                    symbol.st_value,
-                    symbol.st_size,
-                )
-            }),
+    let mut record = Sym {
+        st_name: extended,
+        st_info: plain_binding(symbol.st_info, context.gnu_unique),
+        st_other: symbol.st_other & context.prep.other_mask,
+        st_shndx: shndx,
+        st_value: if symbol_type == STT_TLS {
+            (context.prep).local_tls_offset(symbol, value_slot.resolved_value(), file_index)
+        } else {
+            record_value.unwrap_or_else(|| value_slot.resolved_value())
         },
-        object.sym_name(symbol),
-    ))
+        st_size: placed.map_or(symbol.st_size, |(section, _)| {
+            context.deletions.remap_size(
+                InputSectionId::new(FileId::from_usize_unchecked(file_index), section),
+                symbol.st_value,
+                symbol.st_size,
+            )
+        }),
+    };
+    if IFUNCS
+        && symbol_type == STT_GNU_IFUNC
+        && iplt.canonical.contains(&GotTarget::local(
+            FileId::from_usize_unchecked(file_index),
+            SymbolId::from_usize_unchecked(index),
+        ))
+    {
+        record.st_info = (record.st_info & 0xf0) | STT_FUNC;
+        record.st_value = value_slot.resolved_value();
+        if let Some(sections) = context.layout.synthetic.ifunc_sections {
+            (record.st_shndx, record.st_name) =
+                symbol_section(context.prep.sec_shndx[sections.iplt.index()]);
+        }
+    }
+    Some((record, object.sym_name(symbol)))
 }
 
 /// Local symbol `index`'s scattered reads, fetched `LOCAL_AHEAD` symbols
@@ -343,8 +362,22 @@ fn prefetch_local(object: FileRef<'_>, placements: &[Placement], names: bool, in
 
 const LOCAL_AHEAD: usize = 16;
 
+// Select the existing per-object IFUNC fact before the local-symbol walk.
 #[inline]
 fn build_object_symbols<'a, 'link, const CURSOR: bool>(
+    context: &FileSymbolContext<'a, 'link, '_>,
+    file_index: usize,
+    object: FileRef<'link>,
+) -> FileSymbols<'link> {
+    if object.symbol_features.has_ifunc() {
+        build_object_symbols_inner::<CURSOR, true>(context, file_index, object)
+    } else {
+        build_object_symbols_inner::<CURSOR, false>(context, file_index, object)
+    }
+}
+
+#[inline]
+fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
     file_index: usize,
     object: FileRef<'link>,
@@ -379,7 +412,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
             let mut flag = MaybeUninit::uninit();
             let record = file_local
                 .then(|| {
-                    visit_local::<CURSOR>(
+                    visit_local::<CURSOR, IFUNCS>(
                         context,
                         file_index,
                         object,
@@ -485,7 +518,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
                 {
                     let index = first + offset;
                     prefetch(index + LOCAL_AHEAD);
-                    if let Some((sym, name)) = visit_local::<CURSOR>(
+                    if let Some((sym, name)) = visit_local::<CURSOR, IFUNCS>(
                         context,
                         file_index,
                         object,
@@ -524,7 +557,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
         (0..LOCAL_AHEAD).for_each(prefetch);
         for index in 0..local_capacity {
             prefetch(index + LOCAL_AHEAD);
-            let Some(record) = visit_local::<CURSOR>(
+            let Some(record) = visit_local::<CURSOR, IFUNCS>(
                 context,
                 file_index,
                 object,

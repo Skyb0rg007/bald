@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 pub mod decode;
 use anyhow::{Context, Result, ensure};
+use bald_error::implementation::integer_context as int_context;
 use bald_llvm_lto_types::Resolutions;
 use std::{borrow::Cow, path::Path};
 pub(crate) const MAGIC: &[u8; 8] = b"BLDLTO\0\0";
@@ -49,7 +50,7 @@ pub struct Module<'a> {
 fn count(out: &mut Vec<u8>, n: usize) -> Result<()> {
     out.extend_from_slice(
         &u32::try_from(n)
-            .context("LTO protocol length exceeds u32")?
+            .map_err(|e| int_context(e, "LTO protocol length exceeds u32"))?
             .to_le_bytes(),
     );
     Ok(())

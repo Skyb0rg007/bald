@@ -1,11 +1,10 @@
 //! AMD64, ARM64 and i386 PE relocation application.
 
-use bstr::BString;
-mod discarded;
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 pub mod imports;
-
 use anyhow::{Context, Result, bail};
-use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
     IMAGE_REL_AMD64_ABSOLUTE, IMAGE_REL_AMD64_ADDR32, IMAGE_REL_AMD64_ADDR32NB,
@@ -19,181 +18,13 @@ use bald_coff_types::{
     IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECREL_HIGH12A, IMAGE_REL_ARM64_SECREL_LOW12A,
     IMAGE_REL_ARM64_SECREL_LOW12L, IMAGE_REL_ARM64_SECTION, IMAGE_REL_I386_ABSOLUTE,
     IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_REL32, IMAGE_REL_I386_SECREL,
-    IMAGE_REL_I386_SECTION, IMAGE_SYM_ABSOLUTE, Symbol, SymbolId,
+    IMAGE_REL_I386_SECTION,
 };
 use bald_output_field::Field;
 use bald_pe_write_plan::{
-    Def, IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW, NO_RVA,
-    Placement, RelocTarget,
+    IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW,
 };
-use rustc_hash::FxHashMap;
 use std::fmt;
-
-pub struct RelocTargetContext<'a, 'data> {
-    pub objects: &'a [CoffObject<'data>],
-    pub absolutes: &'a FxHashMap<&'data [u8], u64>,
-    pub definitions: &'a bald_pe_names::names::NameMap<'data, Def>,
-    pub alternate_names: &'a FxHashMap<&'data [u8], &'data [u8]>,
-    pub coff_weak: &'a FxHashMap<&'data [u8], &'data [u8]>,
-    pub local_rvas: &'a [u64],
-    pub placements: &'a [Placement],
-    pub import_slot_rvas: &'a FxHashMap<BString, u64>,
-    pub thunk_rvas: &'a FxHashMap<BString, u64>,
-}
-
-/// Resolve a relocation's target symbol to an image RVA and, when applicable,
-/// the output section containing it.
-pub fn resolve_target(
-    o: &CoffObject,
-    sym: &Symbol,
-    idx: SymbolId,
-    context: &RelocTargetContext<'_, '_>,
-    discarded_local: bald_pe_write_plan::LocalDiscard,
-) -> Result<RelocTarget> {
-    // Bound the parallel local-symbol table independently.
-    let rva = *context.local_rvas.get(idx.index()).with_context(|| {
-        format!(
-            "{}: relocation names symbol {} but the table has {}",
-            o.name,
-            idx.get(),
-            context.local_rvas.len()
-        )
-    })?;
-    if rva != NO_RVA {
-        let input = usize::try_from(sym.section_number - 1)
-            .with_context(|| format!("{}: local relocation target has no section", o.name))?;
-        let placement = context.placements.get(input).with_context(|| {
-            format!(
-                "{}: relocation target names section {} but the object has {}",
-                o.name,
-                sym.section_number,
-                context.placements.len()
-            )
-        })?;
-        return Ok(RelocTarget {
-            absolute: false,
-            rva,
-            out: Some(placement.out),
-        });
-    }
-    if sym.section_number == IMAGE_SYM_ABSOLUTE
-        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-    {
-        return Ok(RelocTarget {
-            absolute: true,
-            rva: sym.value as u64,
-            out: None,
-        });
-    }
-    if sym.section_number > 0
-        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-    {
-        if discarded_local == bald_pe_write_plan::LocalDiscard::Ignore
-            && bald_pe_write_plan::ignored_local(sym, context.placements)
-        {
-            return Ok(RelocTarget {
-                absolute: true,
-                rva: 0,
-                out: None,
-            });
-        }
-        if discarded_local == bald_pe_write_plan::LocalDiscard::Retarget
-            && let Some(target) = discarded::resolve(o, sym, context)?
-        {
-            return Ok(target);
-        }
-        bail!(
-            "{}: relocation against local symbol `{}` in a discarded section",
-            o.name,
-            String::from_utf8_lossy(o.symbol_name(sym))
-        );
-    }
-    // GNU COFF uses IMAGE_WEAK_EXTERN_SEARCH_NOLIBRARY with an
-    // absolute-zero fallback for optional hooks such as
-    // `__cxa_pure_virtual`. Absolute symbols are intentionally absent
-    // from `defs` (they have no output section), so resolve that aux
-    // target directly instead of reporting the weak name undefined.
-    let absolute_fallback = || {
-        let fallback = o.symbols.get(o.weak_fallback_index(idx)?.index())?;
-        (fallback.section_number == IMAGE_SYM_ABSOLUTE).then_some(fallback.value as u64)
-    };
-    resolve_name(o.symbol_name(sym), context, absolute_fallback)
-}
-
-/// Resolve a symbol by name, as an undefined reference to it resolves:
-/// the image base, a definition, an absolute value, an import's slot or
-/// thunk, or what a weak or alternate name leads to. `absolute_fallback` is
-/// the absolute value a weak reference named `original` falls back to.
-pub fn resolve_name(
-    original: &[u8],
-    context: &RelocTargetContext<'_, '_>,
-    absolute_fallback: impl Fn() -> Option<u64>,
-) -> Result<RelocTarget> {
-    // Both spellings are conventional linker-defined symbols for the PE
-    // image base. Their RVA is zero; absolute relocations add ImageBase in
-    // `apply_reloc`, which produces the loader-visible virtual address.
-    let mut name = original;
-    for _ in 0..=context.alternate_names.len() + context.coff_weak.len() {
-        if let Some(d) = context.definitions.get(name) {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: d.rva,
-                out: Some(d.out),
-            });
-        }
-        if let Some(&value) = context.absolutes.get(name) {
-            return Ok(RelocTarget {
-                absolute: true,
-                rva: value,
-                out: None,
-            });
-        }
-        if name == b"__ImageBase" {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: 0,
-                out: None,
-            });
-        }
-        if let Some(&fallback_name) = context.coff_weak.get(name) {
-            if name == original
-                && let Some(value) = absolute_fallback()
-            {
-                return Ok(RelocTarget {
-                    absolute: true,
-                    rva: value,
-                    out: None,
-                });
-            }
-            name = fallback_name;
-            continue;
-        }
-        // `__imp_<X>` is the address of X's IAT slot; a bare code import
-        // resolves to its jump thunk.
-        if let Some(x) = name.strip_prefix(b"__imp_")
-            && let Some(&slot) = context.import_slot_rvas.get(x)
-        {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: slot,
-                out: None,
-            });
-        }
-        if let Some(&t) = context.thunk_rvas.get(name) {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: t,
-                out: None,
-            });
-        }
-        let Some(&next) = context.alternate_names.get(name) else {
-            break;
-        };
-        name = next;
-    }
-    bail!("undefined symbol `{}`", String::from_utf8_lossy(original));
-}
 
 /// Relocations whose value depends on an output section's coordinates.
 pub fn section_relative(machine: u16, kind: u16) -> bool {
@@ -203,9 +34,7 @@ pub fn section_relative(machine: u16, kind: u16) -> bool {
         matches!(kind, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL)
     }
 }
-
-/// Check the actual field width so valid narrow fields at the image end fit.
-/// The relocation offset is untrusted and may point past the image.
+/// Check the actual field width so valid narrow fields at the image end fit. The relocation offset is untrusted and may point past the image.
 fn output_field<const N: usize>(file: &mut [u8], offset: usize) -> Result<Field<'_, N>> {
     let file_len = file.len();
     Field::at(file, offset).with_context(|| {
@@ -214,28 +43,32 @@ fn output_field<const N: usize>(file: &mut [u8], offset: usize) -> Result<Field<
         )
     })
 }
-
 fn write_checked_i32(mut field: Field<'_, 4>, value: i128, name: fmt::Arguments) -> Result<()> {
-    let value = i32::try_from(value)
-        .with_context(|| format!("{name} relocation value {value:#x} exceeds signed 32 bits"))?;
+    let value = i32::try_from(value).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("{name} relocation value {value:#x} exceeds signed 32 bits"),
+        )
+    })?;
     field.write_signed_le(value);
     Ok(())
 }
-
 fn write_checked_u32(mut field: Field<'_, 4>, value: i128, name: fmt::Arguments) -> Result<()> {
-    // A COFF word can also encode a positive unsigned addend. When its
-    // signed interpretation stays negative, use the unsigned interpretation.
+    // A COFF word can also encode a positive unsigned addend. When its signed interpretation stays negative, use the unsigned interpretation.
     let value = if value < 0 {
         value + (1i128 << 32)
     } else {
         value
     };
-    let value = u32::try_from(value)
-        .with_context(|| format!("{name} relocation value {value:#x} exceeds 32 bits"))?;
+    let value = u32::try_from(value).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("{name} relocation value {value:#x} exceeds 32 bits"),
+        )
+    })?;
     field.write_le(value);
     Ok(())
 }
-
 #[derive(Clone, Copy)]
 pub struct RelocInput {
     pub target_absolute: bool,
@@ -248,7 +81,6 @@ pub struct RelocInput {
     pub site_rva: u64,
     pub image_base: u64,
 }
-
 /// The relocation forms AMD64 and ARM64 apply identically.
 #[derive(Clone, Copy)]
 enum SharedForm {
@@ -258,7 +90,6 @@ enum SharedForm {
     SecRel,
     Section,
 }
-
 impl SharedForm {
     fn of(input: &RelocInput) -> Option<Self> {
         let arm64 = input.machine == IMAGE_FILE_MACHINE_ARM64;
@@ -272,7 +103,6 @@ impl SharedForm {
         })
     }
 }
-
 fn apply_shared(
     file: &mut [u8],
     input: RelocInput,
@@ -303,8 +133,7 @@ fn apply_shared(
             let value = i128::from(output.read_signed_le())
                 + i128::from(target_rva)
                 + i128::from(image_base);
-            // LLD applies ADDR32 modulo 2^32, including the image base.
-            // GNU overflow diagnostics are checked by bald_pe_gnu_reach.
+            // LLD applies ADDR32 modulo 2^32, including the image base. GNU overflow diagnostics are checked by bald_pe_gnu_reach.
             let mut output = output;
             output.write_le(value as u32);
             if !arm64 {
@@ -325,7 +154,8 @@ fn apply_shared(
                 format!("{machine} SECREL relocation targets a non-section symbol")
             })?;
             let output = output_field::<4>(file, field)?;
-            let offset = u32::try_from(offset).context("SECREL target offset exceeds 32 bits")?;
+            let offset = u32::try_from(offset)
+                .map_err(|e| int_context(e, "SECREL target offset exceeds 32 bits"))?;
             let mut output = output;
             output.write_le(output.read_le().wrapping_add(offset));
         }
@@ -339,7 +169,6 @@ fn apply_shared(
     }
     Ok(())
 }
-
 pub fn apply_reloc(
     file: &mut [u8],
     input: RelocInput,
@@ -392,9 +221,7 @@ pub fn apply_reloc(
     }
     Ok(())
 }
-
-/// Add an ARM64 instruction relocation value to an existing imm12 field.
-/// `range_limit` removes high encoded bits that would extend beyond the
+/// Add an ARM64 instruction relocation value to an existing imm12 field. `range_limit` removes high encoded bits that would extend beyond the
 /// relocation's byte range after a load/store scale is applied.
 fn apply_arm64_imm12(mut output: Field<'_, 4>, imm: u64, range_limit: u32) {
     let orig = output.read_le();
@@ -510,7 +337,8 @@ pub fn write_arm64_range_thunk(
             )
         })?;
     let output = &mut file[field..end];
-    let target32 = u32::try_from(target_rva).context("ARM64 thunk target exceeds 32-bit PE RVA")?;
+    let target32 = u32::try_from(target_rva)
+        .map_err(|e| int_context(e, "ARM64 thunk target exceeds 32-bit PE RVA"))?;
     let page_delta = (target_rva as i64 >> 12) - (thunk_rva as i64 >> 12);
     if !fits_signed(page_delta, 21) {
         bail!("ARM64 range-extension thunk target is outside ADRP's +/-4 GiB range");
@@ -526,7 +354,8 @@ pub fn write_arm64_range_thunk(
 /// Write a 12-byte thunk to the absolute address `value`, which must fit 32
 /// bits: `movz x16, #lo; movk x16, #hi, lsl #16; br x16`.
 pub fn write_arm64_absolute_thunk(output: &mut [u8], value: u64) -> Result<()> {
-    let value = u32::try_from(value).context("ARM64 absolute thunk target exceeds 32 bits")?;
+    let value = u32::try_from(value)
+        .map_err(|e| int_context(e, "ARM64 absolute thunk target exceeds 32 bits"))?;
     let movz = 0xd280_0010 | ((value & 0xffff) << 5);
     let movk = 0xf2a0_0010 | ((value >> 16) << 5);
     output[..4].copy_from_slice(&movz.to_le_bytes());
@@ -732,8 +561,12 @@ fn apply_arm64_branch(
     let orig = output.read_le();
     let effective = target_rva.wrapping_add_signed(arm64_branch_addend(orig, bits));
     let delta = i128::from(effective) - i128::from(site_rva);
-    let delta = i64::try_from(delta)
-        .with_context(|| format!("ARM64 {name} relocation offset exceeds i64"))?;
+    let delta = i64::try_from(delta).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("ARM64 {name} relocation offset exceeds i64"),
+        )
+    })?;
     check_arm64_branch_offset(delta, bits, name)?;
     let width = bits - 2;
     let imm = ((delta >> 2) & ((1 << width) - 1)) as u32;
@@ -857,8 +690,9 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
             if kind > 0xf {
                 bail!("PE base relocation kind {kind:#x} exceeds four bits");
             }
-            let offset = u16::try_from(rva - page)
-                .context("PE base relocation page offset exceeds 12 bits")?;
+            let offset = u16::try_from(rva - page).map_err(|error| {
+                int_context(error, "PE base relocation page offset exceeds 12 bits")
+            })?;
             entries.push((kind << 12) | offset);
             i += 1;
         }
@@ -870,9 +704,10 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
             .checked_mul(2)
             .and_then(|size| size.checked_add(8))
             .context("PE base-relocation block size exceeds usize")?;
-        let page = u32::try_from(page).context("PE base-relocation RVA exceeds u32")?;
-        let block_size =
-            u32::try_from(block_size).context("PE base-relocation block size exceeds u32")?;
+        let page = u32::try_from(page)
+            .map_err(|e| int_context(e, "PE base-relocation RVA exceeds u32"))?;
+        let block_size = u32::try_from(block_size)
+            .map_err(|e| int_context(e, "PE base-relocation block size exceeds u32"))?;
         out.extend_from_slice(&page.to_le_bytes());
         out.extend_from_slice(&block_size.to_le_bytes());
         for &e in &entries {

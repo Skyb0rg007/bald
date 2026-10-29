@@ -317,7 +317,8 @@ fn scan_member_impl<'link>(
     // big-endian member is transcoded here too — into an image of just
     // those tables, converted exactly as a later full parse of the same
     // member sees them. Most members are only ever scanned.
-    let data = if elf32::needs_transcoding(data) {
+    let native = !elf32::needs_transcoding(data);
+    let data = if !native {
         elf32::transcode_summary(storage, name, data)?
     } else {
         data
@@ -349,6 +350,7 @@ fn scan_member_impl<'link>(
     let mut lto_symtabs: Vec<&[u8]> = Vec::new();
     let mut symtab_section = None;
     let mut extended_indices = None;
+    let mut plain = native && view.object_type() == bald_elf_types::ET_REL;
     for (i, sh) in view.sections().enumerate() {
         has_deplibs |= sh.section_type() == bald_elf_types::SHT_LLVM_DEPENDENT_LIBRARIES;
         // Names sit scattered through a cold section-name table; fetch the
@@ -366,20 +368,40 @@ fn scan_member_impl<'link>(
             );
         }
         let rest = &shstr[name_off..];
-        if let Some(lto_name) = rest.strip_prefix(b".gnu.lto_") {
-            lto = true;
-            // `ld -r` of several LTO objects keeps a table for each.
-            if prefer_lto_symbols
-                && (lto_name.starts_with(b".symtab\0") || lto_name.starts_with(b".symtab."))
-                && let Some(range) = sh.file_range(data.len())
-            {
-                lto_symtabs.push(&data[range]);
+        plain &= sh.section_type() != bald_elf_types::SHT_GROUP && sh.flags() & SHF_GROUP == 0;
+        // Most section names cannot name either special container. Share their
+        // discriminator with the preexisting GNU LTO check.
+        match rest.get(1) {
+            Some(b'g') => {
+                if let Some(gnu_name) = rest.strip_prefix(b".gnu.") {
+                    plain &= !gnu_name.starts_with(b"linkonce.");
+                    if let Some(lto_name) = gnu_name.strip_prefix(b"lto_") {
+                        lto = true;
+                        // `ld -r` can retain a symbol table for each LTO input.
+                        if prefer_lto_symbols
+                            && (lto_name.starts_with(b".symtab\0")
+                                || lto_name.starts_with(b".symtab."))
+                            && let Some(range) = sh.file_range(data.len())
+                        {
+                            lto_symtabs.push(&data[range]);
+                        }
+                    }
+                }
             }
+            Some(b'l') => {
+                plain &= !(rest.starts_with(b".llvm.lto\0") || rest.starts_with(b".llvmbc\0"));
+            }
+            _ => {}
         }
-        if symtab_section.is_none() && sh.section_type() == SHT_SYMTAB {
-            symtab_section = Some((i, sh));
-            extended_indices = extended_indices
-                .filter(|table: &bald_elf64_view::SectionHeader<'_>| table.link() as usize == i);
+        if sh.section_type() == SHT_SYMTAB {
+            plain &= symtab_section.is_none();
+            if symtab_section.is_none() {
+                symtab_section = Some((i, sh));
+                extended_indices =
+                    extended_indices.filter(|table: &bald_elf64_view::SectionHeader<'_>| {
+                        table.link() as usize == i
+                    });
+            }
         }
         if sh.section_type() == SHT_SYMTAB_SHNDX
             && bald_elf64_view::select_symtab_companion(
@@ -477,6 +499,7 @@ fn scan_member_impl<'link>(
                 globals[gi].flags |= GsymMeta::REGISTER_REFERENCE;
             }
             let binding = st_info >> 4;
+            plain &= st_info.wrapping_sub(bald_elf_types::STB_GLOBAL << 4) <= 2;
             let section = match st_shndx {
                 SHN_XINDEX => {
                     let at = (sh.info() as usize + gi) * 4;
@@ -503,6 +526,7 @@ fn scan_member_impl<'link>(
             } else if st_shndx == SHN_COMMON
                 || st_shndx == 0xff02 && view.machine() == bald_elf_types::EM_X86_64
             {
+                plain = false;
                 LazySym::Common(nm)
             } else if binding == STB_WEAK {
                 LazySym::Def(nm)
@@ -517,12 +541,20 @@ fn scan_member_impl<'link>(
         // One pass over the whole table finds the rare member with a
         // versioned name; checking each name would cost every member.
         if bald_byte_search::find(b'@', strtab).is_some() {
+            plain = false;
             for (row, symbol) in globals.iter_mut().zip(syms.iter()) {
                 let (LazySym::Def(name) | LazySym::StrongDef(name)) = *symbol else {
                     continue;
                 };
                 row.flags |= default_version_flag(true, name);
             }
+        }
+        if plain
+            && !lto
+            && !has_deplibs
+            && let Some(first) = globals.first_mut()
+        {
+            first.flags |= GsymMeta::PLAIN_NATIVE_MEMBER;
         }
         meta = globals;
     }

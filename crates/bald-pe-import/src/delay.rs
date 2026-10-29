@@ -1,4 +1,5 @@
 //! Delayed imports and resolver thunks for x64, ARM64 and i386 PE images.
+use bald_error::implementation::integer_context as int_context;
 use bstr::{BString, ByteSlice};
 mod arm64;
 use super::{Needed, group};
@@ -336,7 +337,7 @@ fn put32(bytes: &mut [u8], at: usize, value: u64) -> Result<()> {
 }
 fn rel32(bytes: &mut [u8], at: usize, rva: u64, target: u64) -> Result<()> {
     let displacement = i32::try_from(target as i64 - (rva + at as u64 + 4) as i64)
-        .context("delay import thunk target is outside REL32 range")?;
+        .map_err(|e| int_context(e, "delay import thunk target is outside REL32 range"))?;
     bytes[at..at + 4].copy_from_slice(&displacement.to_le_bytes());
     Ok(())
 }

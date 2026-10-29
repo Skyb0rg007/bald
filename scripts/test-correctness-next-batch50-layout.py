@@ -5,7 +5,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
-from correctness_completion_support import Audit, elf
+from correctness_completion_support import Audit, elf, elf_object, elf_symbols
 from correctness_elf_support import Elf
 from correctness_f1145 import source as unwind_source
 
@@ -106,6 +106,19 @@ class Layout(Audit):
             self.assertEqual(actual.sections['.text'][3], text)
             self.assertTrue(all(p[7] == page for p in actual.segments if p[0] == 1))
             self.assertTrue(all(p[2] != 0 for p in actual.segments if p[0] == 1))
+            self.assertEqual([p[7] for p in actual.segments if p[0] == 1],
+                             [p[7] for p in expected.segments if p[0] == 1])
+            # Bare ARM's effective common page also controls LOAD alignment;
+            # ordinary Linux GNU defaults have a separate F571 policy.
+            for page_option in ['common-page-size=0x20000', 'max-page-size=0x20000']:
+                options = ['-m', emulation, *(['--be8'] if target.startswith('armeb') else []),
+                           '-z', page_option]
+                self.checked(['aarch64-linux-gnu-ld', *options, obj, '-o', reference])
+                tuned = Elf(self.linked('bald', [obj], options))
+                primary = Elf(reference)
+                self.assertEqual([p[7] for p in tuned.segments if p[0] == 1],
+                                 [p[7] for p in primary.segments if p[0] == 1])
+                self.assertTrue(all(p[7] == 0x20000 for p in tuned.segments if p[0] == 1))
             alias = self.root / f'{target}-ld'
             if not alias.exists():
                 alias.symlink_to(self.binary)
@@ -270,6 +283,24 @@ class Layout(Audit):
                 result, _ = self.link('ld.lld', [obj], flags, reference=ref, output='full')
                 self.assertNotEqual(result.returncode, 0)
 
+    def test_f1235_partial_memberships_preserve_logical_expressions(self):
+        for mode in ['explicit','implicit','unknown','address']:
+            member=(' > missing AT > absent' if mode=='unknown' else
+                    ' > ram AT > rom' if mode in ['explicit','address'] else '')
+            text=('MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 1 '
+                  'ram (rw) : ORIGIN = 0x20000000, LENGTH = 1 } SECTIONS { . = 0x1000; .text '+
+                  ('0x4000' if mode=='address' else '')+' : { *(.text) } '+
+                  ('> rom' if mode in ['explicit','address'] else '')+
+                  ' after_text = .; .data : { *(.data) } '+member+' after_data = .; } '
+                  'origin = ORIGIN(rom); length = LENGTH(ram); text_address = ADDR(.text); '
+                  'data_address = ADDR(.data); data_load = LOADADDR(.data);')
+            images=self.compared('partial-memberships',text,[('.text',1,6,1),('.data',8,3,1)])
+            expected={'after_text':1,'after_data':8,'origin':0x8000,'length':1,
+                      'text_address':0,'data_address':0,'data_load':0x4001 if mode=='address' else 0x1001}
+            for image in images:
+                self.assertEqual(self.values(image,list(expected)),expected,mode)
+                self.assertTrue(all(section[0][3]==0 for section in image['sections'].values()))
+
     def test_retained_partial_symbol_and_region_policies(self):
         obj = self.obj('retained', '.globl root,extra\nroot: ret\nextra: nop\nret\n.data\n.quad root\n')
         names = self.root / 'names.txt'
@@ -299,6 +330,64 @@ class Layout(Audit):
                 result, _ = self.link('ld.lld', [first, second], partial)
                 self.assertEqual(result.returncode == 0, ref.returncode == 0, result.stderr)
 
+
+    def obj_sections(self, name, sections):
+        path=self.root/(name+'.o')
+        elf_object(path,[{'name':n,'data':bytes(size) if kind!=8 else b'',
+                          'size':size,'flags':flags,'type':kind,'align':1}
+                         for n,size,flags,kind in sections])
+        return path
+
+    def compared(self, name, script, sections, *, partial=True, lld=True, flags=()):
+        obj=self.obj_sections(name,sections);layout=self.root/(name+'.ld');layout.write_text(script)
+        images=[]
+        for reference in [True,False]:
+            result,path=self.link('ld.lld' if lld else 'bald',[obj],
+                                  [*(['-r'] if partial else []),'-T',layout,*flags],reference=reference)
+            self.assertEqual(result.returncode,0,result.stderr.decode())
+            images.append(elf(path))
+        return images
+
+    def values(self,image,names):
+        symbols=elf_symbols(image)
+        return {name:symbols[name][0] for name in names}
+
+    def test_nonallocated_owner_preserves_nominal_dot_in_partial_and_final_links(self):
+        for partial in [False,True]:
+            for address in ['', '0x880123']:
+                text=('SECTIONS { .text 0x400000 : {*(.text)} '
+                      '.query 0x401000 : {BYTE(1); . += 47;} .info '+address+
+                      ' (INFO) : {inside = .; inside_abs = ABSOLUTE(.); BYTE(7); inside_end = .;} '
+                      'after = .; alias = after; PROVIDE(provided = after); HIDDEN(hidden = after); absolute = ABSOLUTE(.); }')
+                images=self.compared('owner',text,[('.text',12,6,1)],partial=partial,flags=['-u','provided'])
+                names=['inside','inside_abs','inside_end','after','alias','provided','hidden','absolute']
+                self.assertEqual(self.values(images[0],names),self.values(images[1],names))
+                self.assertEqual(self.values(images[0],['after','absolute']),{'after':0x401030,'absolute':0x401030})
+                self.assertEqual(images[1]['sections']['.text'][0][3],0 if partial else 0x400000)
+
+    def test_preplacement_prefix_and_postbody_arithmetic_keep_their_phase(self):
+        for initial in [0,0x1000]:
+            text=(f'SECTIONS {{ . = {initial}; before = DEFINED(marker); marker = .; alias = marker; '
+                  'PROVIDE(provided = marker); HIDDEN(hidden = marker); absolute = ABSOLUTE(.); '
+                  'prefix_shifted = ABSOLUTE(.)-4; seen = DEFINED(marker); .text 0x400000 : {*(.text)} '
+                  'later = marker; absolute_later = ABSOLUTE(marker); shifted = marker+4; '
+                  'forced_shifted = ABSOLUTE(marker)-4; direct_shifted = ABSOLUTE(.)-4; }')
+            images=self.compared('prefix',text,[('.text',4,6,1)],flags=['-u','provided'])
+            names=['before','marker','alias','provided','hidden','absolute','prefix_shifted','seen',
+                   'later','absolute_later','shifted','forced_shifted','direct_shifted']
+            self.assertEqual(self.values(images[0],names),self.values(images[1],names))
+            self.assertEqual(self.values(images[1],['direct_shifted']),{'direct_shifted':0})
+            self.assertEqual(images[1]['sections']['.text'][0][3],0)
+
+    def test_overlay_load_addresses_survive_zero_partial_wire_addresses(self):
+        text=('SECTIONS { OVERLAY 0x500000 : AT(0x800000) { .one {*(.ov1)} .two {*(.ov2)} } } '
+              'one_lma = LOADADDR(.one); two_lma = LOADADDR(.two); one_vma = ADDR(.one); two_vma = ADDR(.two);')
+        for lld,partial in [(False,False),(False,True),(True,True)]:
+            images=self.compared('overlay',text,[('.ov1',3,2,1),('.ov2',2,2,1)],lld=lld,partial=partial)
+            names=['one_lma','two_lma','one_vma','two_vma']
+            self.assertEqual(self.values(images[0],names),self.values(images[1],names))
+            for name in ['.one','.two']:
+                self.assertEqual(images[0]['sections'][name][0][3],images[1]['sections'][name][0][3])
 
 if __name__ == '__main__':
     Layout.binary = Path(sys.argv.pop(1)).resolve()

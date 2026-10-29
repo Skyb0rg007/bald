@@ -36,12 +36,10 @@ pub struct Chosen<'link> {
     pub shared_commons: bald_resolve_extract_shadows::commons::Commons,
     /// Allocated only for requested/retained extraction reports.
     pub reasons: Option<Box<reasons::Index>>,
-    /// Private chronology needs the extracting event, not a rendered map reason.
     pub causal_only: bool,
     pub read_at: usize,
     /// Backward member loads: the input being read when they are extracted.
     pub load_at: Vec<(usize, usize)>,
-    pub arrivals: Option<Box<bald_resolve_load_order::Arrival>>,
     /// The owner will discard a conflicted speculative selection and replay
     /// it in order. Other drain callers still receive a complete selection.
     pub restart_on_conflict: bool,
@@ -59,6 +57,8 @@ pub struct Chosen<'link> {
     pub visits: Option<Vec<Visit>>,
     /// Draining in lld's order instead (run as ld.lld): depth first.
     pub lld_order: bool,
+    /// Native equal-rank ownership needs the eager input frontier of a load.
+    pub lld_frontiers: Option<Vec<usize>>,
     /// Initial roots still need referrers for LLD ordering. Recursive
     /// references need causes only when the owner will report extraction.
     pub lld_omit_member_causes: bool,

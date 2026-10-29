@@ -1,5 +1,6 @@
 use anyhow::Result;
 use anyhow::{Context, bail};
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{Arch, Def, Imports, OutSec, write_objc_stub, write_stub};
 use bald_macho_input::MachoObject;
 use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
@@ -142,7 +143,8 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     // limit is the 32-bit file offset: large but valid images (a debug
     // browser framework, an incremental image with its reserves) may well
     // exceed any smaller "sanity" cap.
-    u32::try_from(linkedit_fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
+    u32::try_from(linkedit_fileoff)
+        .map_err(|e| int_context(e, "Mach-O __LINKEDIT offset exceeds u32"))?;
     let mut output = vec![0u8; align_up(linkedit_fileoff, page) as usize];
     copy_sections(&mut output, objects, &out_secs);
     for (&(section, relative), (_, _, data)) in synthetic.sectcreate.iter().zip(sectcreate) {

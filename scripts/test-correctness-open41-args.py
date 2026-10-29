@@ -186,6 +186,20 @@ class Arguments(unittest.TestCase):
                         expected=None
                         for route,driver in self.elf_routes(flavor):
                             out=self.root/f'{flavor}-{route}-{binding[1:5]}-{order}-{gc}.elf';self.good([*driver,*(['--gc-sections'] if gc else []),*inputs,'-o',out]);facts=self.facts(out)
+                            if flavor=='ld' and binding=='.weak xa' and not facts['ctor']:
+                                # GNU omits this unused UND WEAK, whereas the frozen
+                                # Bald baseline already retained it without EXTERN.
+                                # Check the binding and relocated value, not optional
+                                # static symbol-table membership.
+                                self.assertIn(facts['xa_kind'],[None,'w'])
+                                if facts['xa_kind']=='w':
+                                    rows=self.good(['readelf','--wide','--symbols',out]).stdout.decode().splitlines()
+                                    row=next(line for line in rows if line.split()[-1:] == ['xa'])
+                                    self.assertIn('WEAK',row);self.assertIn('UND',row)
+                                raw=out.with_suffix('.data.bin')
+                                self.good(['objcopy','-j','.data','-O','binary',out,raw])
+                                self.assertEqual(raw.read_bytes(),b'' if gc else bytes(8))
+                                facts=dict(facts,xa_kind='undefined-weak')
                             if expected is None:expected=facts
                             self.assertEqual(facts,expected);self.good([out])
         # A later weak definition is still an EXTERN GC root; the earlier weak
@@ -210,6 +224,15 @@ class Arguments(unittest.TestCase):
                     self.assertNotEqual(result.returncode,0);self.assertIn(b'undefined symbol',result.stderr.lower())
                 else:
                     self.assertEqual(result.returncode,0,result.stderr);self.assertTrue(self.facts(out)['ctor'])
+
+        # Already-defined expression lookups must not manufacture a second
+        # archive demand merely because an earlier object was weak.
+        strong=self.obj('strong-expression','.data\n.globl xa\nxa:.quad 7\n.section .note.GNU-stack,"",@progbits\n')
+        for order in ['before','after']:
+            inputs=[weak,strong,'--defsym=zz=xa',archive] if order=='before' else [weak,'--defsym=zz=xa',strong,archive]
+            for route,driver in self.elf_routes('ld'):
+                out=self.root/f'defined-expression-{route}-{order}.elf'
+                self.good([*driver,*inputs,'-o',out]);self.assertFalse(self.facts(out)['ctor']);self.good([out])
 
     def test_f1261_implicit_entry_does_not_extract_gnu_archive(self):
         user=self.obj('start','.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')

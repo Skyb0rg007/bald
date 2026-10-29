@@ -112,6 +112,18 @@ pub fn inject<'link>(
     errors: &mut Vec<String>,
     tls_candidates: &mut Vec<GlobalId>,
 ) -> Injected<'link> {
+    if inputs.defsyms.is_empty()
+        && inputs.just_symbols.0.is_empty()
+        && inputs.script_symbols.is_empty()
+        && inputs.script_reads.provides.is_empty()
+        && inputs.undefined.is_empty()
+        && inputs.version_nodes.is_empty()
+    {
+        return Injected {
+            originals: FxHashMap::default(),
+            provides: ProvideActivation::Resolved,
+        };
+    }
     let provides = capture_provides(&inputs, globals, shards, name_hash_keys);
     let mut originals = FxHashMap::default();
     inputs.storage.with_arena(|arena| {
@@ -256,8 +268,10 @@ pub fn inject<'link>(
         // Apply HIDDEN and PROVIDE_HIDDEN visibility.
         for &(name, provide, hidden) in inputs.script_symbols {
             if hidden
-                && (!provide || taken.contains(name))
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
+                && (!provide
+                    || taken.contains(name)
+                    || !inputs.lld && globals[index.index()].rank != RANK_UNDEF)
             {
                 let visibility = &mut globals[index.index()].visibility;
                 *visibility = if *visibility == 0 {

@@ -6,6 +6,7 @@
 //! rebuild — need no extra logic).
 
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
 use bald_cache_gc_codec::GcPreParts;
@@ -70,13 +71,18 @@ pub fn script_keep_roots(
         return Vec::new();
     }
     let keeps: Vec<_> = (sc.commands().iter().enumerate())
-        .filter(|(ci, c)| matches!(c, Command::Output(_)) && !sc.dropped(*ci))
+        .filter(|(_, c)| matches!(c, Command::Output(_)))
         .flat_map(|(_, c)| c.input_specs().filter(|spec| spec.keep))
         .collect();
     let keeps_section = |obj: &FileRef, shdr: &bald_elf_abi::Shdr| {
         let (file, name) = (obj.origin.source(obj.name), obj.section_name(shdr));
-        matches!(sc.place(file, name, shdr.sh_flags), Some(Place::Into { keep, .. })
-            if keep || keeps.iter().any(|spec| spec.matches(file, name, shdr.sh_flags)))
+        match sc.place(file, name, shdr.sh_flags) {
+            Some(Place::Into { keep, .. }) => {
+                keep || keeps.iter().any(|s| s.matches(file, name, shdr.sh_flags))
+            }
+            None => keeps.iter().any(|s| s.matches(file, name, shdr.sh_flags)),
+            Some(Place::Discard) => false,
+        }
     };
     files
         .par_iter()
@@ -714,10 +720,8 @@ pub fn precompute<'link>(
                         }
                         continue;
                     }
-                    // Debug-section relocs (.debug_info -> functions) can never
-                    // fire as edges — a non-alloc section is never a root and no
-                    // alloc section's code references one — so a -g link skipped
-                    // the bulk of its relocations before the name lookup above.
+                    // Debug relocations never fire as roots; ungrouped notes
+                    // are the intentional non-allocated exception above.
                     let relas = obj.relas_for(si)?;
                     if relas.is_empty() {
                         continue;
@@ -857,7 +861,7 @@ pub fn precompute<'link>(
 
 #[inline]
 fn validate_fde_capacity(count: usize) -> Result<()> {
-    u32::try_from(count).context("FDE count exceeds u32")?;
+    u32::try_from(count).map_err(|e| int_context(e, "FDE count exceeds u32"))?;
     Ok(())
 }
 

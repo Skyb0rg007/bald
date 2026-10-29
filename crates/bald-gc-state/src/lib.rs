@@ -1,9 +1,41 @@
 use bald_gc_pre::GcPre;
+use bald_resolve_types::Definition;
+pub mod report;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::MergeRoot;
-use bald_resolve_types::Definition;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+/// Resolve a global definition to its input section for GC edges.
+#[inline]
+pub fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
+    let Definition::Section(r) = def else {
+        return None;
+    };
+    files[r.file.index()]
+        .sym_real_section(r.sym.index())
+        .map(|section| InputSectionId::new(r.file, section))
+}
+
+/// A COMDAT group lives or dies as a unit, as in GNU ld and lld: each
+/// member's slot names the next member, round the group, so marking one
+/// marks them all. Empty for a file without groups; `u32::MAX` outside one.
+#[inline]
+pub fn group_ring(obj: &FileRef) -> Vec<u32> {
+    if obj.comdat_groups.is_empty() {
+        return Vec::new();
+    }
+    let mut next = vec![u32::MAX; obj.sections.len()];
+    for group in obj.comdat_groups {
+        let members = group.members;
+        for (index, member) in members.iter().enumerate() {
+            if let Some(slot) = next.get_mut(member.index()) {
+                *slot = members[(index + 1) % members.len()].get();
+            }
+        }
+    }
+    next
+}
+
 /// Flat per-section liveness bitmap with atomic test-and-set marking, so
 /// the fixpoint can fan a wide frontier across the worker pool. The final
 /// live SET is traversal-order independent (marking is monotone), so any
@@ -172,16 +204,6 @@ pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>
             }
         }
     }
-}
-
-#[inline]
-pub fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
-    let Definition::Section(r) = def else {
-        return None;
-    };
-    files[r.file.index()]
-        .sym_real_section(r.sym.index())
-        .map(|section| InputSectionId::new(r.file, section))
 }
 
 /// BFD cannot attach an undefined input PC symbol to a conditional FDE edge.

@@ -8,7 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-eh-frame-rewrite = { path = "../bald-eh-frame-rewrite" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

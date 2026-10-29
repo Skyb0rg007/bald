@@ -15,6 +15,7 @@ use bald_elf_types::{
     SHT_GROUP, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
     SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
+use bald_error::implementation::{integer_context as integer, io_context_message as io_msg};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
@@ -191,12 +192,14 @@ fn layout_output(
     let string_offset = add(symbol_offset, symbol_size, "string-table offset")?;
     let section_name_offset = add(
         string_offset,
-        u64::try_from(plan.strtab.len()).context("string-table size exceeds u64")?,
+        u64::try_from(plan.strtab.len())
+            .map_err(|e| integer(e, "string-table size exceeds u64"))?,
         "section-name table offset",
     )?;
     let section_names_end = add(
         section_name_offset,
-        u64::try_from(names.table.len()).context("section-name table size exceeds u64")?,
+        u64::try_from(names.table.len())
+            .map_err(|e| integer(e, "section-name table size exceeds u64"))?,
         "section-name table layout",
     )?;
     let extended_index_offset = align_up(section_names_end, 4, "extended-index table")?;
@@ -227,7 +230,8 @@ fn layout_output(
         .and_then(|count| count.checked_add(3))
         .and_then(|count| count.checked_add(needs_extended_indices as usize))
         .context("relocatable section count overflows usize")?;
-    u32::try_from(section_count).context("relocatable section count exceeds u32")?;
+    u32::try_from(section_count)
+        .map_err(|e| integer(e, "relocatable section count exceeds u32"))?;
     let section_name_table_index = section_count
         .checked_sub(1 + needs_extended_indices as usize)
         .context("relocatable output has no section-name table")?;
@@ -240,7 +244,7 @@ fn layout_output(
         byte_size(section_count, shdr_size(arch), "section-header table")?,
         "relocatable output size",
     )?;
-    usize::try_from(total).context("relocatable output size exceeds usize")?;
+    usize::try_from(total).map_err(|e| integer(e, "relocatable output size exceeds usize"))?;
 
     Ok(OutputLayout {
         names,
@@ -303,8 +307,12 @@ fn create_output(output: &RelocatableOutput<'_, '_>, size: u64) -> Result<(std::
         file.set_len(0)?;
     }
     file.set_len(size)?;
-    let map = unsafe { memmap2::MmapMut::map_mut(&file) }
-        .with_context(|| format!("cannot mmap output file {}", output.path.display()))?;
+    let map = unsafe { memmap2::MmapMut::map_mut(&file) }.map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot mmap output file {}", output.path.display()),
+        )
+    })?;
     Ok((file, Image::new(map, sparse)))
 }
 
@@ -392,7 +400,7 @@ fn write_elf_header(
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
     ident[EI_OSABI] = osabi;
-    if osabi == 0 && files.iter().any(|file| file.gnu_osabi) {
+    if osabi == 0 && files.iter().any(|file| file.name_flags.gnu()) {
         ident[EI_OSABI] = ELFOSABI_GNU;
     }
     let header = Ehdr {
@@ -492,6 +500,17 @@ fn primary_section_headers(
             .get(index)
             .context("payload layout is missing an output section")?;
         let address = if lld { 0 } else { section.addr };
+        let strings = if !lld && section.name.as_ref() == b".stab" {
+            outsecs
+                .iter()
+                .enumerate()
+                .find(|(_, section)| {
+                    section.sh_type == SHT_STRTAB && section.name.as_ref() == b".stabstr"
+                })
+                .map_or(0, |(index, _)| plan.shndx_of[index])
+        } else {
+            0
+        };
         headers.push(Shdr {
             sh_name: name,
             sh_type: section.sh_type,
@@ -499,21 +518,10 @@ fn primary_section_headers(
             sh_addr: address,
             sh_offset: offset,
             sh_size: section.size,
-            sh_link: if !lld && section.name.as_ref() == b".stab" {
-                outsecs
-                    .iter()
-                    .position(|s| s.name.as_ref() == b".stabstr")
-                    .map_or(0, |i| plan.shndx_of[i])
-            } else {
-                0
-            },
+            sh_link: strings,
             sh_info: u32::from(section.mbind_node),
             sh_addralign: (section.align.max(1) | address).isolate_lowest_one(),
-            sh_entsize: if !lld && section.name.as_ref() == b".stab" {
-                12
-            } else {
-                section.entsize
-            },
+            sh_entsize: if strings != 0 { 12 } else { section.entsize },
         });
     }
     headers.extend(layout.stack_note.then_some(Shdr {
@@ -610,7 +618,8 @@ fn append_table_headers(
         sh_flags: 0,
         sh_addr: 0,
         sh_offset: layout.tables.strings,
-        sh_size: u64::try_from(plan.strtab.len()).context("string-table size exceeds u64")?,
+        sh_size: u64::try_from(plan.strtab.len())
+            .map_err(|e| integer(e, "string-table size exceeds u64"))?,
         sh_link: 0,
         sh_info: 0,
         sh_addralign: 1,
@@ -623,7 +632,7 @@ fn append_table_headers(
         sh_addr: 0,
         sh_offset: layout.tables.section_names,
         sh_size: u64::try_from(layout.names.table.len())
-            .context("section-name table size exceeds u64")?,
+            .map_err(|e| integer(e, "section-name table size exceeds u64"))?,
         sh_link: 0,
         sh_info: 0,
         sh_addralign: 1,
@@ -677,7 +686,7 @@ fn write_section_headers(
     }
     if layout.section_name_table_index >= SHN_LORESERVE as usize {
         headers[0].sh_link = u32::try_from(layout.section_name_table_index)
-            .context("section-name table index exceeds u32")?;
+            .map_err(|e| integer(e, "section-name table index exceeds u32"))?;
     }
     if headers.len() != layout.section_count {
         bail!(

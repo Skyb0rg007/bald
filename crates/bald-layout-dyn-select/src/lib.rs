@@ -142,11 +142,6 @@ pub fn select_dynamic_inputs<'link>(
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<DynamicSelection> {
-    let materialized = options.order.materialize();
-    let options = SelectionOptions {
-        order: options.order.materialized(&materialized),
-        ..options
-    };
     let (used_dsos, dso_identities) = selection::select_needed(
         files,
         dsos,

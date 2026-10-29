@@ -138,3 +138,32 @@ mod materialize_tests {
         .unwrap();
     }
 }
+
+#[inline]
+pub fn clear_gap(bytes: &mut [u8]) {
+    if bytes.iter().any(|&byte| byte != 0) {
+        bytes.fill(0);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod gap_tests {
+    #[test]
+    fn zero_holes_remain_clean_and_corrupted_holes_are_repaired() {
+        use std::io::Write;
+        use std::time::{Duration, UNIX_EPOCH};
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&[0; 8193]).unwrap();
+        file.sync_all().unwrap();
+        // SAFETY: the exclusively owned backing file stays mapped and is never resized.
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        let old = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        file.set_times(std::fs::FileTimes::new().set_modified(old))
+            .unwrap();
+        super::clear_gap(&mut map);
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), old);
+        map[4095..4098].fill(0xa5);
+        super::clear_gap(&mut map[4096..4098]);
+        assert_eq!(&map[4095..4099], &[0xa5, 0, 0, 0]);
+    }
+}

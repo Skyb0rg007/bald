@@ -1,6 +1,7 @@
 //! Extern subtractor pairs for the `__eh_frame` pointers of `-r` output.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{Arch, read_field, write_field};
 use bald_macho_types::{N_SECT, Nlist64, RelocationInfo};
 use rustc_hash::FxHashMap;
@@ -80,13 +81,15 @@ pub fn extern_eh_frame_pairs(
         at.insert((sect, value), index);
         Ok(index)
     };
-    let eh_sect = u8::try_from(out_number[eh]).context("-r output has over 255 sections")?;
+    let eh_sect = u8::try_from(out_number[eh])
+        .map_err(|e| int_context(e, "-r output has over 255 sections"))?;
     let eh_addr = out[eh].addr;
     let mut rewrites = Vec::with_capacity(pairs.len());
     for &i in &pairs {
         let sub = out[eh].relocs[i];
         let minuend = out[eh].relocs[i + 1];
-        let field = usize::try_from(sub.r_address).context("negative relocation address")?;
+        let field = usize::try_from(sub.r_address)
+            .map_err(|e| int_context(e, "negative relocation address"))?;
         let Some(&fde) = starts.get(
             starts
                 .partition_point(|&start| start <= field)
@@ -102,7 +105,8 @@ pub fn extern_eh_frame_pairs(
             i64::from(raw as u32 as i32)
         };
         let target = (eh_addr + field as u64).wrapping_add_signed(distance);
-        let target_sect = u8::try_from(minuend.symbolnum()).context("section number")?;
+        let target_sect =
+            u8::try_from(minuend.symbolnum()).map_err(|e| int_context(e, "section number"))?;
         let pc = local(eh_sect, eh_addr + fde as u64, &mut at)?;
         let to = local(target_sect, target, &mut at)?;
         rewrites.push((i, pc, to, field, width, -((field - fde) as i64)));

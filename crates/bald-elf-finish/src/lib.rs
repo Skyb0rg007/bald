@@ -10,6 +10,7 @@ use bald_elf_memory::{
     live_unmerged_section_bytes,
 };
 use bald_elf_post::post_process_debug;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_load::InputContext;
 use bald_layout as layout;
 use bald_layout_bin_types::PreLayout;
@@ -40,9 +41,9 @@ pub fn finish_link_expanded<'link>(
         mut files,
         excluded_lto_symbols,
         mut file_indices,
-        native_arrivals,
         dsos,
-        dso_indices,
+        mut dso_indices,
+        load_order,
         needed,
         merge_pipeline,
         gc_pipeline,
@@ -59,8 +60,8 @@ pub fn finish_link_expanded<'link>(
         elf: typed.as_deref().unwrap_or(args.elf),
     };
     let script_warnings = bald_elf_diagnostics::script_warnings(args.elf, diagnostics);
-    u32::try_from(files.len()).context("too many regular input files")?;
-    u32::try_from(dsos.len()).context("too many shared-object inputs")?;
+    u32::try_from(files.len()).map_err(|e| int_context(e, "too many regular input files"))?;
+    u32::try_from(dsos.len()).map_err(|e| int_context(e, "too many shared-object inputs"))?;
     bald_elf_prepare::capacity::validate(
         &files,
         args.elf.script.script_sections.as_deref(),
@@ -140,6 +141,7 @@ pub fn finish_link_expanded<'link>(
         .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
+    bald_resolve_load_order::positions(load_order, &mut file_indices, &mut dso_indices);
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
@@ -187,7 +189,6 @@ pub fn finish_link_expanded<'link>(
         needed: &needed,
         file_indices: &file_indices,
         dso_indices: &dso_indices,
-        native_arrivals: native_arrivals.as_deref(),
         excluded_lto_symbols: &excluded_lto_symbols,
         has_lto: lto.is_some(),
         rpath: rpath_joined.as_deref(),
@@ -197,6 +198,8 @@ pub fn finish_link_expanded<'link>(
         undefined,
         args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty(),
     );
+    let force_undefined = force_undefined
+        .map(|roots| bald_elf_common_policy::force_undefined(&roots, &args.elf.dynamic.wrap));
     let undefined = bald_script_wrap::roots::wrap_roots(
         undefined,
         &args.elf.dynamic.wrap,
@@ -244,10 +247,14 @@ pub fn finish_link_expanded<'link>(
                         || args.elf.output_kind.is_pie()
                         || !dsos.is_empty(),
                     args.elf.layout.build_id.is_some(),
+                )
+                .with_eh_frame_hdr(
+                    !args.elf.linking.ld_lld
+                        && args.elf.layout.eh_frame_hdr
+                        && !args.elf.output_kind.is_relocatable(),
                 ),
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
                 pic: args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie(),
-                eh_frame_hdr: args.elf.layout.eh_frame_hdr,
                 relocatable: args.elf.output_kind.is_relocatable(),
                 allocate_common: (!args.elf.output_kind.is_relocatable()
                     || args.elf.linking.force_common)
@@ -270,8 +277,9 @@ pub fn finish_link_expanded<'link>(
                 script: args.elf.script.script_sections.as_deref(),
                 layout_control: &args.elf.layout.control,
             },
-            gc: resolution::GcOptions {
+            gc: bald_elf_common_policy::gc_exports::GcOptions {
                 lld: args.elf.linking.ld_lld,
+                relocatable: args.elf.output_kind.is_relocatable(),
                 enabled: args.elf.layout.gc_sections,
                 entry: if args.elf.output_kind.is_relocatable()
                     && !args.common.entry_explicit
@@ -318,7 +326,6 @@ pub fn finish_link_expanded<'link>(
             force_undefined: force_undefined.as_deref().unwrap_or(&undefined),
             file_indices: &file_indices,
             dso_indices: &dso_indices,
-            native_arrivals: native_arrivals.as_deref(),
             merge_pipeline: merge_pipeline.as_ref(),
             bin_options: bald_layout_build_options::bin_options(&opts),
             phase1,
@@ -364,7 +371,7 @@ pub fn finish_link_expanded<'link>(
                     exports_all: args.elf.output_kind.is_shared()
                         || args.elf.exports_dynamic(!dsos.is_empty()),
                     version_script: args.elf.dynamic.version_script.as_ref(),
-                    dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+                    dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, !dsos.is_empty()),
                     print_sections: args.elf.layout.print_icf_sections,
                     script: args.elf.script.script_sections.as_deref(),
                 },
@@ -413,7 +420,6 @@ pub fn finish_link_expanded<'link>(
             needed: &needed,
             file_indices: &file_indices,
             dso_indices: &dso_indices,
-            native_arrivals: native_arrivals.as_deref(),
             excluded_lto_symbols: &excluded_lto_symbols,
             has_lto: lto.is_some(),
             rpath: rpath_joined.as_deref(),
@@ -667,7 +673,7 @@ pub fn finish_link_expanded<'link>(
         }
     }
     drop(early_sparse_prepopulate);
-    let mut layout = layout::compute(
+    let mut layout = bald_elf_header_symbols::compute(
         diagnostics,
         input_context.cache_recorder(),
         layout::LayoutInputs {
@@ -682,8 +688,8 @@ pub fn finish_link_expanded<'link>(
         },
         &mut resolution,
         pre_core,
-    )
-    .map_err(bald_error::Error::into_anyhow)?;
+        args,
+    )?;
     timer.phase("layout");
     if arch.is_aarch64() {
         bald_gnu_properties::report_dynamic(
@@ -774,7 +780,6 @@ pub fn finish_link_expanded<'link>(
             },
         },
     )?;
-    // Build compressed blobs before committing rewritten section geometry.
     let debug_blobs = if opts.sections.compress_debug == Default::default()
         && opts.sections.compress_sections.is_empty()
     {
@@ -856,8 +861,7 @@ pub fn finish_link_expanded<'link>(
                 tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
                 retained_build_id: Some(&retained_build_id),
                 final_bytes: bald_elf_link_options::output_final_at_write(args),
-                // Closing a large macOS mapping writes it back; a fork parent
-                // need not wait. Otherwise exit pays this cost later and slower.
+                // Close large macOS mappings now; otherwise exit pays a slower writeback.
                 defer_close: cfg!(target_os = "macos")
                     && args.common.fork
                     && input_context.storage().is_one_shot(),
@@ -934,7 +938,7 @@ pub fn finish_link_expanded<'link>(
         )?;
         timer.phase("debug-split");
     }
-    // Drop the mapping before completion so teardown overlaps arena discard.
+    // Drop the output mapping before reporting completion; without a fork parent, exit reports it and teardown runs beside the arena discard.
     if let Some(pending) = pending_unmap {
         if !args.common.fork && input_context.storage().is_one_shot() {
             bald_output_unmap::defer_until_exit(pending);
@@ -943,58 +947,15 @@ pub fn finish_link_expanded<'link>(
         }
     }
     if args.elf.linking.in_implib.is_some() || args.elf.linking.out_implib.is_some() {
-        cmse_import_library(args, &files, &resolution, &layout)?;
+        bald_elf_post::cmse::import_library(args, &files, &resolution, &layout)?;
     }
     if let Some(plugin) = &mut lto {
         plugin.cleanup()?;
         timer.phase("lto-cleanup");
     }
-    // Embedded callers destroy here; one-shot processes defer heap teardown to exit.
+    // Embedded callers need teardown; one-shot links defer it to avoid delaying the fork parent.
     if input_context.storage().is_one_shot() {
         let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
-    }
-    Ok(())
-}
-/// Finish the ARMv8-M Secure Gateway import library from its generated veneers.
-fn cmse_import_library(
-    args: &LinkArgs<'_, '_>,
-    files: &[bald_input_types::FileRef<'_>],
-    resolution: &bald_resolve_types::Resolution<'_>,
-    layout: &bald_layout_types::Layout<'_>,
-) -> anyhow::Result<()> {
-    let veneers = bald_arm_cmse::linked_entries(
-        files,
-        |file, index| {
-            layout
-                .symbols
-                .values
-                .get(file)?
-                .get(index)?
-                .get(layout.symbols.symbol_flags[file][index])
-        },
-        |name| match resolution.lookup(name).map(|global| global.def) {
-            Some(bald_resolve_types::Definition::Section(id)) => {
-                files[id.file.index()].symbols[id.sym.index()].st_info >> 4
-            }
-            _ => bald_elf_types::STB_GLOBAL,
-        },
-    )?;
-    let linked = bald_arm_cmse::Linked {
-        veneers,
-        section: (layout.sections.outsecs.iter())
-            .find(|section| &*section.name == b".gnu.sgstubs")
-            .map(|section| section.addr),
-        flags: layout.target.e_flags,
-    };
-    let linking = &args.elf.linking;
-    let library = bald_arm_cmse::finish(
-        &linked,
-        linking.in_implib.as_deref(),
-        linking.out_implib.as_deref(),
-    )?;
-    if let (Some(path), Some(library)) = (&linking.out_implib, library) {
-        std::fs::write(path, library)
-            .map_err(|error| anyhow::anyhow!("cannot write {}: {error}", path.display()))?;
     }
     Ok(())
 }

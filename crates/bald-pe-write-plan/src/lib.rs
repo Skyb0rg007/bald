@@ -1,5 +1,8 @@
 //! Shared PE32/PE32+ writer options, layouts, symbol roots and import plans.
 
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_pe_guid::{GuidHash, GuidImports};
 use bstr::BString;
 
@@ -37,7 +40,8 @@ pub fn validate_options<'a>(
     opts: ValidationOptions,
 ) -> Result<(u64, u64, bool, u64)> {
     let total_sections = objects.iter().try_fold(0usize, |total, object| {
-        u32::try_from(object.sections.len()).context("PE object section count exceeds u32")?;
+        u32::try_from(object.sections.len())
+            .map_err(|e| int_context(e, "PE object section count exceeds u32"))?;
         total
             .checked_add(object.sections.len())
             .context("aggregate PE section count overflows usize")
@@ -107,14 +111,15 @@ pub fn validate_options<'a>(
 }
 
 fn validate_id_capacities(objects: usize, input_sections: usize) -> Result<()> {
-    u32::try_from(objects).context("PE object count exceeds u32")?;
+    u32::try_from(objects).map_err(|e| int_context(e, "PE object count exceeds u32"))?;
     // Preparation can add at most the ctor/dtor/common sections plus five
     // import/export/debug/thunk sections. Reserve all eight up front so every
     // subsequent ID construction is a branch-free cast.
     let output_section_bound = input_sections
         .checked_add(8)
         .context("PE output-section bound overflows usize")?;
-    u32::try_from(output_section_bound).context("PE output-section count exceeds u32")?;
+    u32::try_from(output_section_bound)
+        .map_err(|e| int_context(e, "PE output-section count exceeds u32"))?;
     Ok(())
 }
 
@@ -854,28 +859,6 @@ pub struct RelocTarget {
     pub out: Option<OutputSectionId>,
 }
 
-/// Per-call policy in the former boolean slot; no per-relocation storage.
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LocalDiscard {
-    Refuse,
-    Retarget,
-    Ignore,
-}
-
-/// A losing local contribution has no address; collected inputs keep the GC policy.
-pub fn ignored_local(symbol: &bald_coff_types::Symbol, placements: &[Placement]) -> bool {
-    symbol.section_number > 0
-        && !matches!(
-            symbol.storage_class,
-            bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-        )
-        && placements
-            .get(symbol.section_number as usize - 1)
-            .is_some_and(|p| p.dropped && !p.collected)
-}
-
 /// Find a loader-visible section for a synthetic address. Hidden merged
 /// ranges share the parent's section number; the earliest RVA is the parent.
 pub fn section_at_rva(sections: &[OutSec], numbers: &[u16], rva: u64) -> Option<OutputSectionId> {
@@ -917,8 +900,9 @@ pub fn output_range(
     width: usize,
     field: &str,
 ) -> Result<std::ops::Range<usize>> {
-    let start =
-        usize::try_from(offset).with_context(|| format!("PE {field} offset exceeds usize"))?;
+    let start = usize::try_from(offset).map_err(|conversion_error| {
+        int_context_message(conversion_error, format!("PE {field} offset exceeds usize"))
+    })?;
     let end = start
         .checked_add(width)
         .with_context(|| format!("PE {field} range overflows usize"))?;

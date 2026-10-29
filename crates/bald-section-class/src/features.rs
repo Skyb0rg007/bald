@@ -454,3 +454,40 @@ mod flag_independence {
         }
     }
 }
+
+/// Name-derived facts share the byte that formerly held only the GNU ABI flag.
+#[derive(Clone, Copy)]
+pub struct NameFlags(u8);
+impl NameFlags {
+    pub fn new(gnu: bool) -> Self {
+        Self(u8::from(gnu))
+    }
+    pub fn gnu(self) -> bool {
+        self.0 & 1 != 0
+    }
+    pub fn with_gnu_warnings(mut self, warnings: bool) -> Self {
+        self.0 = (self.0 & !8) | (u8::from(warnings) << 3);
+        self
+    }
+    pub fn gnu_warnings(self) -> bool {
+        self.0 & 8 != 0
+    }
+}
+
+#[cfg(test)]
+mod input_name_flags {
+    use super::NameFlags;
+
+    #[test]
+    fn warning_updates_preserve_the_gnu_abi_flag() {
+        for gnu in [false, true] {
+            let mut flags = NameFlags::new(gnu);
+            for warnings in [true, false, true] {
+                flags = flags.with_gnu_warnings(warnings);
+                assert_eq!(flags.gnu(), gnu);
+                assert_eq!(flags.gnu_warnings(), warnings);
+            }
+        }
+        assert_eq!(size_of::<NameFlags>(), 1);
+    }
+}

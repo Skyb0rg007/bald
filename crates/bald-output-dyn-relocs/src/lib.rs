@@ -117,8 +117,7 @@ pub fn write_dynamic<'link>(
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
     let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
-        // A fully packed image can have RELR without a RELA section. Only
-        // the enabled CET producer needs this otherwise unnecessary walk.
+        // Only enabled CET needs a walk when RELR leaves no RELA section.
         if layout.cet.is_some() && layout.pie && dynamic.relr_dyn_sec.is_some() {
             let mut unused = 0;
             write_pie_relative::<Track>(out, files, resolution, layout, dynamic, &mut unused)?;
@@ -317,8 +316,7 @@ fn write_ifunc_records(
     dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
-    // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
-    // in `.rela.dyn`, where startup's own relocation loop finds them.
+    // Static PIE startup reads IFUNC records from .rela.dyn without JMPREL.
     if (dynamic.rela_plt_sec.is_none() || irelative_in_rela_dyn(layout.arch))
         && !layout.iplt_resolvers.is_empty()
     {
@@ -366,8 +364,7 @@ fn write_tls(
                         .tpoff_entry(entry)
                         .internal_context("internal error: missing GOT TP-relative target")?
                 };
-                // i386's negated slot has its own type, and the loader adds
-                // the block's offset where it subtracts it for the other.
+                // i386's negated slot adds this offset; other types subtract it.
                 let negated = matches!(entry, GotEntry::NegTpOff(_));
                 let relocation_type = if negated {
                     u64::from(bald_elf_types::R_386_TLS_TPOFF32)
@@ -448,8 +445,7 @@ fn write_tls(
                         },
                     )?;
                 } else if dynamic.loader {
-                    // The offset half is a link-time constant; only the module
-                    // id needs the loader.
+                    // Only the module ID needs the loader; its offset is fixed.
                     layout.put(
                         out,
                         offset,
@@ -623,9 +619,9 @@ fn pie_file_relocations<C: Capture>(
         if bald_reloc::base_relative_site(
             object,
             resolution,
-            layout.global_flags,
+            (layout.global_flags, Some(&layout.iplt.canonical)),
             target,
-            (layout.arch, layout.lld.then_some(layout.iplt)),
+            layout.arch,
             (relocation.rtype(), relocation.r_addend),
         ) {
             let symbol_id = target.sym;
@@ -705,8 +701,12 @@ fn pie_file_relocations<C: Capture>(
                 .tp_words
                 .push((address, value.wrapping_sub(layout.tls_base) as i64));
         } else if matches!(layout.arch, Arch::X86 | Arch::X86_64)
-            && let Some(ifunc) =
-                bald_reloc::irelative_site(object, resolution, layout.global_flags, target)
+            && let Some(ifunc) = bald_reloc::irelative_site(
+                object,
+                resolution,
+                (layout.global_flags, Some(&layout.iplt.canonical)),
+                target,
+            )
         {
             let resolver = layout.iplt.slots.get(&ifunc).map(|slot| slot.index());
             let resolver = resolver
@@ -882,9 +882,9 @@ fn non_pie_file_symbolic(
         if bald_reloc::base_relative_site(
             object,
             resolution,
-            layout.global_flags,
+            (layout.global_flags, Some(&layout.iplt.canonical)),
             target,
-            (layout.arch, layout.lld.then_some(layout.iplt)),
+            layout.arch,
             (relocation.rtype(), relocation.r_addend),
         ) {
             continue;

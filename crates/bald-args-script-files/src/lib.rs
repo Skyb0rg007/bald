@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 pub mod memory;
-use bald_args_values::{fnv1a, parse_remap_bytes};
+use bald_args_values::{fnv1a, parse_remap_bytes, parse_remap_bytes_for};
 use std::path::{Path, PathBuf};
 pub mod named;
 
@@ -71,7 +71,7 @@ pub fn read_remap_file(
             .map_or(start, |i| i + 1);
         let line = &line[start..end];
         if !line.is_empty() && !line.starts_with(b"#") {
-            rules.push(parse_remap_bytes(line, true)?);
+            rules.push(parse_remap_bytes(line)?);
         }
     }
     Ok(())
@@ -81,10 +81,9 @@ pub fn read_remap_file(
 pub fn push_remap_rule(
     rules: &mut Vec<(Vec<u8>, PathBuf, usize)>,
     text: &str,
-    position: usize,
-    lld: bool,
+    (position, lld): (usize, bool),
 ) -> Result<()> {
-    let (pattern, path) = parse_remap_bytes(text.as_bytes(), lld)?;
+    let (pattern, path) = parse_remap_bytes_for(text.as_bytes(), lld)?;
     rules.push((pattern, path, position));
     Ok(())
 }

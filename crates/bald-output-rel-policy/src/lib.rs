@@ -1,6 +1,7 @@
 //! Cold validation and explicit symbol retention for relocatable ELF output.
 #![forbid(clippy::pub_use)]
 use anyhow::Result;
+use bald_error::implementation::message;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::{DROPPED, Deletions};
@@ -10,7 +11,7 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
     let placements = &bin.placements;
     let outsecs = &bin.outsecs.secs;
     if placements.len() != files.len() {
-        return Err(bald_error::implementation::message(format!(
+        return Err(message(format!(
             "relocatable plan has {} input files but {} placement tables",
             files.len(),
             placements.len()
@@ -18,7 +19,7 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
     }
     for (file_index, (object, object_placements)) in files.iter().zip(placements).enumerate() {
         if object_placements.len() != object.sections.len() {
-            return Err(bald_error::implementation::message(format!(
+            return Err(message(format!(
                 "{}: relocatable plan has {} sections but {} placements",
                 object.name,
                 object.sections.len(),
@@ -31,7 +32,7 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
             }
             let output_index = placement.out_sec.output_index();
             let Some(output_section) = outsecs.get(output_index) else {
-                return Err(bald_error::implementation::message(format!(
+                return Err(message(format!(
                     "{}: section {section_index} in input {file_index} references missing output section {output_index}",
                     object.name,
                 )));
@@ -47,7 +48,7 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
                 "input-section placement",
             )?;
             if placement_end > output_section.size {
-                return Err(bald_error::implementation::message(format!(
+                return Err(message(format!(
                     "{}: section {section_index} ends at {placement_end:#x}, past output section {} size {:#x}",
                     object.name,
                     String::from_utf8_lossy(&output_section.name),
@@ -87,4 +88,24 @@ pub fn retained_globals(
         }
     }
     Ok(keep)
+}
+
+/// Group membership is a set; retain first occurrence order for tool readers.
+#[inline]
+pub fn dedup_group_members<T: Copy + Ord + std::hash::Hash>(members: &mut Vec<T>) {
+    if members.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    dedup_unordered(members);
+}
+#[cold]
+#[inline(never)]
+fn dedup_unordered<T: Copy + Ord + std::hash::Hash>(members: &mut Vec<T>) {
+    if members.windows(2).all(|pair| pair[0] <= pair[1]) {
+        members.dedup();
+    } else {
+        let mut seen =
+            rustc_hash::FxHashSet::with_capacity_and_hasher(members.len(), Default::default());
+        members.retain(|&member| seen.insert(member));
+    }
 }

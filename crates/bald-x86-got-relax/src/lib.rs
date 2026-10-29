@@ -73,6 +73,23 @@ pub fn gotpcrel_reach(
     }
 }
 
+/// Apply dialect policy before classifying assembler-approved relaxations.
+#[inline]
+pub fn classify_gotpcrel_for(
+    rtype: u32,
+    sec: &[u8],
+    offset: u64,
+    addend: i64,
+    executable: bool,
+    lld: bool,
+) -> GotUse {
+    if lld && rtype == R_X86_64_GOTPCREL {
+        GotUse::Slot
+    } else {
+        classify_gotpcrel(rtype, sec, offset, addend, executable)
+    }
+}
+
 /// Rewrite a relaxable `mov sym@GOTPCREL(%rip), %reg` (legacy REX or APX
 /// REX2, whose field is at `off`) to `mov $imm32, %reg`.
 pub fn rewrite_mov_to_immediate(dst: &mut [u8], off: usize, apx: bool) {
@@ -85,19 +102,6 @@ pub fn rewrite_mov_to_immediate(dst: &mut [u8], off: usize, apx: bool) {
     };
     dst[off - 2] = 0xc7;
     dst[off - 1] = 0xc0 | ((modrm >> 3) & 7);
-}
-
-/// LLD preserves legacy GOTPCREL loads; GNU may relax proven instructions.
-#[inline]
-pub fn classify_gotpcrel_for(
-    lld: bool,
-    rtype: u32,
-    sec: &[u8],
-    r_offset: u64,
-    addend: i64,
-    executable: bool,
-) -> GotUse {
-    classify_gotpcrel(rtype, sec, r_offset, addend, executable && !lld)
 }
 
 pub fn classify_gotpcrel(

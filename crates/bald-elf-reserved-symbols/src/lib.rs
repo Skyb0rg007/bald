@@ -149,6 +149,63 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
     )
 }
 
+/// GNU's header marker exists only when an input EH frame can make a header.
+/// Probe the referenced name before looking at inputs: ordinary links do no scan.
+#[cold]
+pub fn eh_frame_hdr(
+    mid: &bald_resolve_shards::ResolveMid<'_>,
+    files: &[bald_input_types::FileRef<'_>],
+    script: Option<&bald_script_sections::Sections>,
+    symbols: &mut Vec<(&[u8], bool, bool)>,
+    allow_multiple: bool,
+) -> anyhow::Result<()> {
+    use bald_resolve_types::Definition;
+    use bald_script_sections::Place;
+    const NAME: &[u8] = b"__GNU_EH_FRAME_HDR";
+    let Some(definition) = mid.lookup_def(NAME) else {
+        return Ok(());
+    };
+    if symbols.iter().any(|(name, _, _)| *name == NAME)
+        || script.and_then(|s| s.claim_linker_made(b".eh_frame_hdr")) == Some(Place::Discard)
+        || !files.iter().any(|file| {
+            file.sections.iter().enumerate().any(|(index, section)| {
+                section.sh_size != 0
+                    && file.section_name(section) == b".eh_frame"
+                    && file.section_bytes(index).is_ok_and(|bytes| {
+                        bytes.len() > 8 || bytes.get(..4).is_some_and(|length| length != [0; 4])
+                    })
+                    && script.and_then(|s| {
+                        s.place(
+                            file.origin.source(file.name),
+                            b".eh_frame",
+                            section.sh_flags,
+                        )
+                    }) != Some(Place::Discard)
+            })
+        })
+    {
+        return Ok(());
+    }
+    if let Definition::Section(origin) = definition {
+        let file = files[origin.file.index()];
+        if file.symbols[origin.sym.index()].binding() != bald_elf_types::STB_WEAK {
+            anyhow::ensure!(
+                allow_multiple,
+                "multiple definition of __GNU_EH_FRAME_HDR in {}",
+                file.name
+            );
+            return Ok(());
+        }
+    } else if !matches!(
+        definition,
+        Definition::WeakUndef | Definition::DeferredUndef
+    ) {
+        return Ok(());
+    }
+    symbols.push((NAME, false, false));
+    Ok(())
+}
+
 /// GNU synthetic definitions that stay local in the static symbol table.
 pub fn local_symbol(name: &[u8]) -> bool {
     matches!(name, b"__ehdr_start" | b"__GNU_EH_FRAME_HDR")

@@ -1,16 +1,12 @@
-//! `--separate-debug-file`: split a finished image into a stripped program
-//! and a debug file, joined by `.gnu_debuglink`.
+//! `--separate-debug-file`: split a finished image into a stripped program and a debug file, joined by `.gnu_debuglink`.
 //!
-//! This is `objcopy --only-keep-debug` + `--strip-debug` +
-//! `--add-gnu-debuglink` done in the linker, which is what mold's flag of the
+//! This is `objcopy --only-keep-debug` + `--strip-debug` + `--add-gnu-debuglink` done in the linker, which is what mold's flag of the
 //! same name does. It runs on the written image rather than inside layout,
 //! for one reason: the two files must agree about every address, and the only
 //! way to be certain of that is to derive both from the same bytes.
 //!
-//! Both files are produced by one rewriter with different verdicts per
-//! section. The debug file keeps the debug sections, the symbol table and the
-//! notes, and turns every other allocated section into `SHT_NOBITS` with its
-//! address and size intact — a map of the program with the program taken out.
+//! Both files are produced by one rewriter with different verdicts per section. The debug file keeps the debug sections, the symbol table and the
+//! notes, and turns every other allocated section into `SHT_NOBITS` with its address and size intact — a map of the program with the program taken out.
 //! The stripped file is the reverse, plus the `.gnu_debuglink` section naming
 //! its partner and carrying its CRC.
 
@@ -21,6 +17,7 @@ use bald_binary_read::read_u64_le;
 use bald_binary_read::slice_u64;
 use bald_elf_section_table::{Image, Numbering, Shdr, parse, write_shdr, write_trailing_shdrs};
 use bald_elf_types::{SHF_ALLOC, SHT_GROUP, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_REL, SHT_RELA};
+use bald_error::implementation::integer_context as int_context;
 
 mod symtab;
 
@@ -91,8 +88,8 @@ fn rewrite(
     let mut kept: Vec<usize> = Vec::with_capacity(image.shdrs.len());
     for (i, v) in verdicts.iter().enumerate() {
         if i == 0 || *v != Verdict::Drop {
-            new_index[i] =
-                u32::try_from(kept.len()).context("rewritten ELF section index exceeds u32")?;
+            new_index[i] = u32::try_from(kept.len())
+                .map_err(|e| int_context(e, "rewritten ELF section index exceeds u32"))?;
             kept.push(i);
         }
     }
@@ -118,25 +115,26 @@ fn rewrite(
         if i == 0 {
             continue;
         }
-        name_off[i] =
-            u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
+        name_off[i] = u32::try_from(shstrtab.len())
+            .map_err(|e| int_context(e, "ELF section-name table exceeds u32"))?;
         shstrtab.extend_from_slice(&image.shdrs[i].name);
         shstrtab.push(0);
     }
     let extra_name_off = extra
         .map(|(name, _)| -> Result<_> {
-            let off =
-                u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
+            let off = u32::try_from(shstrtab.len())
+                .map_err(|e| int_context(e, "ELF section-name table exceeds u32"))?;
             shstrtab.extend_from_slice(name);
             shstrtab.push(0);
             Ok(off)
         })
         .transpose()?;
-    let shstrtab_name_off =
-        u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
+    let shstrtab_name_off = u32::try_from(shstrtab.len())
+        .map_err(|e| int_context(e, "ELF section-name table exceeds u32"))?;
     shstrtab.extend_from_slice(b".shstrtab");
     shstrtab.push(0);
-    u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
+    u32::try_from(shstrtab.len())
+        .map_err(|e| int_context(e, "ELF section-name table exceeds u32"))?;
 
     // Everything ALLOCATED that survives keeps the file offset it already
     // has. That is what makes the program headers copyable verbatim — a
@@ -151,7 +149,8 @@ fn rewrite(
         .and_then(|size| image.phoff.checked_add(size))
         .map(|end| end.max(image.ehdr.len()))
         .context("ELF header range overflows usize")?;
-    let mut prefix_end = u64::try_from(header_end).context("ELF header range exceeds u64")?;
+    let mut prefix_end =
+        u64::try_from(header_end).map_err(|e| int_context(e, "ELF header range exceeds u64"))?;
     for &i in &kept {
         let sh = &image.shdrs[i];
         if verdicts[i] == Verdict::Content
@@ -165,7 +164,8 @@ fn rewrite(
             prefix_end = prefix_end.max(end);
         }
     }
-    let prefix_end = usize::try_from(prefix_end).context("ELF content prefix exceeds usize")?;
+    let prefix_end = usize::try_from(prefix_end)
+        .map_err(|e| int_context(e, "ELF content prefix exceeds usize"))?;
     if prefix_end > data.len() {
         bail!("allocated ELF content prefix exceeds the image");
     }
@@ -178,7 +178,8 @@ fn rewrite(
     out.extend_from_slice(&data[..prefix_end]);
 
     let align_to = |out: &mut Vec<u8>, align: u64| -> Result<()> {
-        let align = usize::try_from(align.max(1)).context("ELF alignment exceeds usize")?;
+        let align = usize::try_from(align.max(1))
+            .map_err(|e| int_context(e, "ELF alignment exceeds usize"))?;
         let pad = (align - out.len() % align) % align;
         let end = out
             .len()
@@ -202,7 +203,8 @@ fn rewrite(
             continue;
         }
         align_to(&mut out, sh.sh_addralign)?;
-        new_offset[i] = u64::try_from(out.len()).context("rewritten ELF offset exceeds u64")?;
+        new_offset[i] = u64::try_from(out.len())
+            .map_err(|e| int_context(e, "rewritten ELF offset exceeds u64"))?;
         match &symbols.bytes[i] {
             Some(bytes) => out.extend_from_slice(bytes),
             None => out.extend_from_slice(
@@ -214,16 +216,18 @@ fn rewrite(
     let extra_offset = extra
         .map(|(_, body)| -> Result<_> {
             align_to(&mut out, 8)?;
-            let off = u64::try_from(out.len()).context("ELF extra-section offset exceeds u64")?;
+            let off = u64::try_from(out.len())
+                .map_err(|e| int_context(e, "ELF extra-section offset exceeds u64"))?;
             out.extend_from_slice(body);
             Ok(off)
         })
         .transpose()?;
-    let shstrtab_offset =
-        u64::try_from(out.len()).context("ELF section-name table offset exceeds u64")?;
+    let shstrtab_offset = u64::try_from(out.len())
+        .map_err(|e| int_context(e, "ELF section-name table offset exceeds u64"))?;
     out.extend_from_slice(&shstrtab);
     align_to(&mut out, 8)?;
-    let shoff = u64::try_from(out.len()).context("ELF section-header offset exceeds u64")?;
+    let shoff = u64::try_from(out.len())
+        .map_err(|e| int_context(e, "ELF section-header offset exceeds u64"))?;
 
     let section_header_bytes = shnum
         .checked_mul(format.shdr_size())
@@ -254,22 +258,22 @@ fn rewrite(
             new_offset[i]
         };
         let link = if sh.sh_link != 0 {
-            new_index
-                [usize::try_from(sh.sh_link).context("ELF linked-section index exceeds usize")?]
+            new_index[usize::try_from(sh.sh_link)
+                .map_err(|e| int_context(e, "ELF linked-section index exceeds usize"))?]
         } else {
             0
         };
         // sh_info is a section index only for the relocation section types.
         let info = if matches!(sh.sh_type, SHT_RELA | SHT_REL) && sh.sh_info != 0 {
-            new_index[usize::try_from(sh.sh_info)
-                .context("ELF relocation target-section index exceeds usize")?]
+            new_index[usize::try_from(sh.sh_info).map_err(|error| {
+                int_context(error, "ELF relocation target-section index exceeds usize")
+            })?]
         } else {
             symbols.info[i].unwrap_or(sh.sh_info)
         };
         let size = match (&symbols.bytes[i], nobits) {
-            (Some(bytes), false) => {
-                u64::try_from(bytes.len()).context("ELF section size exceeds u64")?
-            }
+            (Some(bytes), false) => u64::try_from(bytes.len())
+                .map_err(|e| int_context(e, "ELF section size exceeds u64"))?,
             _ => sh.sh_size,
         };
         write_shdr(
@@ -304,7 +308,8 @@ fn rewrite(
     // file's whole point. What survives in a segment is the headers (if it
     // starts at zero) plus the allocated sections still carrying content.
     for (pi, ph) in image.phdrs.iter().enumerate() {
-        let header_end_u64 = u64::try_from(header_end).context("ELF header range exceeds u64")?;
+        let header_end_u64 = u64::try_from(header_end)
+            .map_err(|e| int_context(e, "ELF header range exceeds u64"))?;
         let segment_limit = ph
             .p_offset
             .checked_add(ph.p_filesz)
@@ -474,8 +479,8 @@ pub fn add_section_tail(
     // All existing section bodies must survive. Bald normally writes its
     // section-header table last, so reuse that offset; unusual but valid ELF
     // layouts fall back to appending after the original file instead.
-    let mut content_end =
-        u64::try_from(format.ehdr_size()).context("ELF header size exceeds u64")?;
+    let mut content_end = u64::try_from(format.ehdr_size())
+        .map_err(|e| int_context(e, "ELF header size exceeds u64"))?;
     for section in &image.shdrs {
         if !matches!(section.sh_type, SHT_NOBITS | SHT_NULL) {
             content_end = content_end.max(
@@ -489,7 +494,7 @@ pub fn add_section_tail(
     let at = if content_end <= old_shoff {
         old_shoff
     } else {
-        u64::try_from(data.len()).context("ELF image size exceeds u64")?
+        u64::try_from(data.len()).map_err(|e| int_context(e, "ELF image size exceeds u64"))?
     };
 
     // Fresh names let dropped sections disappear without compacting the
@@ -500,16 +505,17 @@ pub fn add_section_tail(
         if dropped[index] {
             continue;
         }
-        name_offsets[index] =
-            u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
+        name_offsets[index] = u32::try_from(shstrtab.len())
+            .map_err(|e| int_context(e, "ELF section-name table exceeds u32"))?;
         shstrtab.extend_from_slice(&section.name);
         shstrtab.push(0);
     }
-    let extra_name = u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
+    let extra_name = u32::try_from(shstrtab.len())
+        .map_err(|e| int_context(e, "ELF section-name table exceeds u32"))?;
     shstrtab.extend_from_slice(name);
     shstrtab.push(0);
-    let shstrtab_name =
-        u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
+    let shstrtab_name = u32::try_from(shstrtab.len())
+        .map_err(|e| int_context(e, "ELF section-name table exceeds u32"))?;
     shstrtab.extend_from_slice(b".shstrtab\0");
 
     // The body is written by the caller between `head` and `rest`; `rest`
@@ -519,7 +525,10 @@ pub fn add_section_tail(
         .checked_add(head.len() as u64)
         .context("ELF extra-section offset overflows u64")?;
     let rest_base = body_offset
-        .checked_add(u64::try_from(body_len).context("ELF extra-section size exceeds u64")?)
+        .checked_add(
+            u64::try_from(body_len)
+                .map_err(|e| int_context(e, "ELF extra-section size exceeds u64"))?,
+        )
         .context("ELF tail offset overflows u64")?;
     let mut bytes = Vec::with_capacity(
         shstrtab
@@ -533,7 +542,9 @@ pub fn add_section_tail(
     let padding = (8 - (rest_base + bytes.len() as u64) % 8) % 8;
     bytes.resize(bytes.len() + padding as usize, 0);
     let section_headers = rest_base
-        .checked_add(u64::try_from(bytes.len()).context("ELF tail size exceeds u64")?)
+        .checked_add(
+            u64::try_from(bytes.len()).map_err(|e| int_context(e, "ELF tail size exceeds u64"))?,
+        )
         .context("ELF section-header offset overflows u64")?;
 
     for (index, section) in image.shdrs.iter().enumerate().take(old_count) {
@@ -547,7 +558,7 @@ pub fn add_section_tail(
         }
         let link = if section.sh_link != 0
             && dropped[usize::try_from(section.sh_link)
-                .context("ELF linked-section index exceeds usize")?]
+                .map_err(|e| int_context(e, "ELF linked-section index exceeds usize"))?]
         {
             0
         } else {
@@ -555,9 +566,9 @@ pub fn add_section_tail(
         };
         let info = if matches!(section.sh_type, SHT_RELA | SHT_REL)
             && section.sh_info != 0
-            && dropped[usize::try_from(section.sh_info)
-                .context("ELF relocation target-section index exceeds usize")?]
-        {
+            && dropped[usize::try_from(section.sh_info).map_err(|error| {
+                int_context(error, "ELF relocation target-section index exceeds usize")
+            })?] {
             0
         } else {
             section.sh_info
@@ -627,10 +638,9 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     for i in 0..image.shdrs.len() {
         let sh = &image.shdrs[i];
         if matches!(sh.sh_type, SHT_RELA | SHT_REL)
-            && dropped.get(
-                usize::try_from(sh.sh_info)
-                    .context("ELF relocation target-section index exceeds usize")?,
-            ) == Some(&true)
+            && dropped.get(usize::try_from(sh.sh_info).map_err(|error| {
+                int_context(error, "ELF relocation target-section index exceeds usize")
+            })?) == Some(&true)
         {
             dropped[i] = true;
         }

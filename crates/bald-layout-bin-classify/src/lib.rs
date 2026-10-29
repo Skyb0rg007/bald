@@ -14,7 +14,7 @@ use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 use bald_layout_bin_names::{
     DebugOutput, OrphanNaming, classified_name, decompressed_debug_suffix,
     incremental_pad_eligible, incremental_slot, is_eh_frame_section, is_gnu_property_section,
-    is_riscv_attributes_section, name_irrelevant_section, scripted_orphan_name,
+    is_riscv_attributes_section, scripted_orphan_name,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
@@ -687,8 +687,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
     let mut chunk_lookup = ChunkLookup::new(naming.lld);
     for (shndx, shdr) in obj.sections.iter().enumerate() {
-        if name_irrelevant_section(obj, shdr, naming.lld)
-            || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
+        if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
         {
             continue;
         }

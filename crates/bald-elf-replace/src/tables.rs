@@ -96,6 +96,7 @@ pub fn rewrite(
         lld: false,
         pie: image.pie,
         relax: false,
+        lld: false,
         tls_end: None,
     };
     for laid in &plan.objects {

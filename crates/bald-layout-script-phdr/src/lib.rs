@@ -513,7 +513,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 mem_end.saturating_sub(vaddr)
             },
             p_align: match d.p_type {
-                PT_LOAD => page.max(align),
+                PT_LOAD => align,
                 // lld aligns a segment to its widest member, the headers
                 // included: the table to the word, the ELF header to 1.
                 _ if lld && d.phdrs => align.max(arch.word_size()),

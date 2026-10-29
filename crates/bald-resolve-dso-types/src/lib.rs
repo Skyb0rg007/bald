@@ -90,7 +90,17 @@ pub fn finish(
     (lld, shared): (bool, bool),
 ) -> anyhow::Result<()> {
     if resolution.has_common {
-        bald_resolve_dso_commons::bind(resolution, libraries.0, files, positions, lld)?;
+        bald_resolve_dso_commons::bind(
+            resolution,
+            libraries.0,
+            files,
+            &bald_resolve_dso_commons::CommonInputs {
+                file_positions: positions.0,
+                dso_positions: positions.1,
+                discarded,
+            },
+            lld,
+        )?;
     }
     if lld {
         return Ok(());
@@ -120,7 +130,7 @@ fn apply(
         .iter()
         .filter_map(|event| match event {
             PositionalHistory::WeakDefinition { global, .. }
-            | PositionalHistory::CommonDefinition { global } => Some(*global),
+            | PositionalHistory::CommonDefinition { global, .. } => Some(*global),
             PositionalHistory::Demand { .. } => None,
         })
         .collect();

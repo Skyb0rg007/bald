@@ -25,5 +25,8 @@ bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 
+[dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+
 [lints]
 workspace = true

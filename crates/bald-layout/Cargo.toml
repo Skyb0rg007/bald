@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-merge = { path = "../bald-layout-script-merge" }
+bald-plt-unwind = { path = "../bald-plt-unwind" }
+bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
+bald-layout-unwind = { path = "../bald-layout-unwind" }
 bald-script-type-choices = { path = "../bald-script-type-choices" }
 bald-reloc-recovery = { path = "../bald-reloc-recovery" }
 bald-layout-dyn-plt = { path = "../bald-layout-dyn-plt" }

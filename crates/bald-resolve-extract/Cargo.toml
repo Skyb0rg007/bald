@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-resolve-script-opening = { path = "../bald-resolve-script-opening" }
+bald-error = { path = "../bald-error" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-extract-expressions = { path = "../bald-resolve-extract-expressions" }
@@ -17,7 +18,6 @@ rustc-hash.workspace = true
 bald-resolve-extract-worklist = { path = "../bald-resolve-extract-worklist" }
 bald-resolve-queries = { path = "../bald-resolve-queries" }
 bald-resolve-extract-members = { path = "../bald-resolve-extract-members" }
-bald-pool-topology = { path = "../bald-pool-topology" }
 bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
 bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
 bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }

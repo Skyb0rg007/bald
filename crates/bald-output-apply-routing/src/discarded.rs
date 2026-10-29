@@ -5,10 +5,8 @@ use bald_elf_types::SHF_ALLOC;
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 
-/// The replacement for S+A, after the caller has checked DISCARDED.
-/// Allocated references must not silently become null pointers. Debug
-/// references either follow a surviving debug-group twin or take the
-/// configured tombstone, independently of the original addend.
+/// Diagnose allocated dead targets after DISCARDED validation. Debug references
+/// follow a kept twin or take the configured tombstone independently of A.
 #[cold]
 #[inline(never)]
 pub fn value(
@@ -29,13 +27,13 @@ pub fn value(
             addend as u64
         });
     }
-    if !uses_tombstone(obj, section, layout.dead_reloc, layout.lld) {
+    let Some(value) = tombstone(obj, section, layout.dead_reloc, layout.lld) else {
         return Ok(addend as u64);
-    }
+    };
     if let Some(twin) = crate::kept_twin(obj, layout, job, symbol) {
         return Ok(twin.wrapping_add_signed(addend));
     }
-    Ok(tombstone(obj, section, layout.dead_reloc, layout.lld))
+    Ok(value)
 }
 
 /// The value ld writes for a non-allocated section's reference to a
@@ -50,27 +48,11 @@ pub fn tombstone(
     section: usize,
     dead_reloc: &[(String, u64)],
     lld: bool,
-) -> u64 {
+) -> Option<u64> {
     named_tombstone(obj.section_name(&obj.sections[section]), dead_reloc, lld)
 }
 
-/// LLD limits tombstones to DWARF metadata and explicitly matched sections.
-#[cold]
-pub fn uses_tombstone(
-    obj: &ObjectFile<'_>,
-    section: usize,
-    rules: &[(String, u64)],
-    lld: bool,
-) -> bool {
-    let name = obj.section_name(&obj.sections[section]);
-    !lld || name.starts_with(b".debug_")
-        || name.starts_with(b".zdebug_")
-        || rules
-            .iter()
-            .any(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
-}
-
-fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> u64 {
+fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> Option<u64> {
     let renamed;
     let name = match raw.strip_prefix(b".zdebug_") {
         Some(suffix) => {
@@ -79,20 +61,21 @@ fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> u64 {
         }
         None => raw,
     };
-    dead_reloc
+    if let Some(&(_, value)) = dead_reloc
         .iter()
         .rev()
         .find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
-        .map_or_else(
-            || {
-                if lld && name == b".debug_names" {
-                    u64::MAX
-                } else {
-                    u64::from(matches!(name, b".debug_ranges" | b".debug_loc"))
-                }
-            },
-            |&(_, value)| value,
-        )
+    {
+        return Some(value);
+    }
+    if lld && !name.starts_with(b".debug") && !name.starts_with(b".zdebug") {
+        return None;
+    }
+    Some(if lld && name == b".debug_names" {
+        u64::MAX
+    } else {
+        u64::from(matches!(name, b".debug_ranges" | b".debug_loc"))
+    })
 }
 
 /// ICF aliases keep their runtime address but LLD clears their debug ranges.
@@ -144,10 +127,18 @@ pub fn check(
     let recovered = layout.symbol_flags[job.section.file().index()][symbol]
         & bald_input_types::symbol_flags::RECOVER_DISCARDED
         != 0;
-    if layout.lld || !ignored {
-        crate::discarded_target(obj, section, symbol, offset, recovered)?;
+    if (layout.lld || !ignored)
+        && let Err(error) = crate::discarded_target(obj, section, symbol, offset, recovered)
+    {
+        if layout.lld && layout.noinhibit_exec {
+            eprintln!("bald: warning: {error}");
+        } else {
+            return Err(error);
+        }
     }
-    Ok(crate::opd_tombstone(obj, section) || !layout.lld && (ignored || recovered))
+    // GNU undefined globals retain A; a discarded local clears the full field.
+    Ok(crate::opd_tombstone(obj, section)
+        || !layout.lld && (ignored || recovered && symbol < obj.first_global))
 }
 
 #[cfg(test)]
@@ -156,16 +147,16 @@ mod tests {
 
     #[test]
     fn zdebug_sections_take_their_debug_tombstones() {
-        assert_eq!(named_tombstone(b".zdebug_ranges", &[], true), 1);
-        assert_eq!(named_tombstone(b".zdebug_loc", &[], true), 1);
-        assert_eq!(named_tombstone(b".zdebug_info", &[], true), 0);
-        assert_eq!(named_tombstone(b".debug_ranges", &[], true), 1);
-        assert_eq!(named_tombstone(b".debug_names", &[], true), u64::MAX);
-        assert_eq!(named_tombstone(b".zdebug_names", &[], true), u64::MAX);
-        assert_eq!(named_tombstone(b".debug_names", &[], false), 0);
+        assert_eq!(named_tombstone(b".zdebug_ranges", &[], true), Some(1));
+        assert_eq!(named_tombstone(b".zdebug_loc", &[], true), Some(1));
+        assert_eq!(named_tombstone(b".zdebug_info", &[], true), Some(0));
+        assert_eq!(named_tombstone(b".debug_ranges", &[], true), Some(1));
+        assert_eq!(named_tombstone(b".debug_names", &[], true), Some(u64::MAX));
+        assert_eq!(named_tombstone(b".zdebug_names", &[], true), Some(u64::MAX));
+        assert_eq!(named_tombstone(b".debug_names", &[], false), Some(0));
         let rules = [(".debug_*".to_owned(), 42)];
-        assert_eq!(named_tombstone(b".zdebug_info", &rules, true), 42);
-        assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), 42);
-        assert_eq!(named_tombstone(b".foo", &rules, true), 0);
+        assert_eq!(named_tombstone(b".zdebug_info", &rules, true), Some(42));
+        assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), Some(42));
+        assert_eq!(named_tombstone(b".foo", &rules, true), None);
     }
 }

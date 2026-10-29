@@ -25,10 +25,14 @@
 //! walk of an archive's map may take another of the members providing a
 //! name than the drain, and for a reference an input makes back into its
 //! group, which GNU ld takes up on the group's next pass.
-//! Speculation preserves serial live sets and order by dropping references
-//! to names earlier claims define. Recorded command-line roots stay serial:
-//! their map reason may be an earlier member's reference to a later claim,
-//! which speculation omits.
+//! Large queues are drained speculatively instead: whether a reference
+//! extracts depends only on which members are live, so a segment's
+//! first reference to each member that is not live claims it, exactly as
+//! serially. The claimed members' references are found against the state
+//! at the segment start, and those that a member claimed no later in the
+//! segment defines are dropped, as the serial drain never queues them. The
+//! live set, `--why-extract` records and extraction order are those of the
+//! serial drain.
 
 use anyhow::Result;
 use bald_resolve_extract_waiting::scan::Waiting;
@@ -277,21 +281,15 @@ where
             .iter()
             .position(|entry| entry.upgrade_common)
             .map_or(end, |offset| *head + offset);
-        let rendered_reasons = want_why && !chosen.causal_only;
-        let map_roots = rendered_reasons
-            && causes[*head..segment_end]
-                .iter()
-                .any(|cause| matches!(cause.1, WhyReferrer::CommandLine));
-        if segment_end - *head < speculation_min.max(1)
-            || map_roots
-            || rendered_reasons
-                && bald_resolve_extract_chosen::reasons::needs_serial(
-                    lazy,
-                    members,
-                    &queue[*head..segment_end],
-                    live,
-                )
-        {
+        let serial_reasons = want_why
+            && !chosen.causal_only
+            && bald_resolve_extract_chosen::reasons::needs_serial(
+                lazy,
+                members,
+                &queue[*head..segment_end],
+                live,
+            );
+        if segment_end - *head < speculation_min.max(1) || serial_reasons {
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop && !chosen.needs_restart() {
                 serial_step::<false, _, _, _>(
@@ -524,15 +522,10 @@ where
         return none;
     }
     live[member] = true;
-    if let Some(arrivals) = &mut chosen.arrivals {
-        arrivals.member(member);
-    }
     if !LLD {
         chosen.note_lld_pick(lazy, &entry, member);
     }
-    let cause = (!causes.is_empty())
-        .then(|| chosen.extraction_cause(lazy, member, members, (queue, causes), position))
-        .flatten();
+    let cause = chosen.extraction_cause(lazy, member, members, (queue, causes), position);
     on_extract(member, cause);
     if let Some(symbols) = members(member) {
         if claims {
@@ -573,8 +566,9 @@ where
     Ok(Some(member))
 }
 
-/// Separate workers keep the critical-path drain from waiting behind older
-/// member-parse tasks that the link pool would steal before drain splits.
+/// Workers for the drain's parallel steps. The link pool is busy parsing
+/// the members the drain extracts, and its workers steal those older tasks
+/// before the drain's own splits; the drain is the critical path.
 fn drain_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
@@ -632,9 +626,7 @@ where
                 .shared_commons
                 .selected(member, symbols.0, symbols.1, symbols.2);
         }
-        let cause = (!causes.is_empty())
-            .then(|| chosen.extraction_cause(lazy, member, members, (queue, causes), head + offset))
-            .flatten();
+        let cause = chosen.extraction_cause(lazy, member, members, (queue, causes), head + offset);
         on_extract(member, cause);
     }
     let live: &[bool] = live;
@@ -691,10 +683,11 @@ where
     Ok(end)
 }
 
-/// Claim (offset, member) at each first reference to a not-yet-live member,
-/// unless an earlier reference took another provider, matching serial order.
-/// References read after their provider's archive wait alone for all earlier
-/// work to settle; they claim nothing once the name is defined.
+/// Claimed (offset, member) pairs of a segment: the first reference to
+/// each member that is not live extracts it, as in the serial drain, unless
+/// a reference before it took another provider of the name. A reference
+/// read after the provider's archive is queued alone, once everything
+/// before it has settled, and claims nothing once its symbol is defined.
 fn claim_segment<'a, 'link, 'table, M>(
     segment: &[QueueEntry<'table>],
     live: &[bool],

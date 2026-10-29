@@ -4,12 +4,11 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::FileId;
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_drain::ReadDefinition;
 use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_seeds::FileSeed;
 use bald_resolve_extract_shadows::DsoShadows;
-use bald_resolve_extract_types::{ExtractionInput, WhyReferrer};
+use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
@@ -31,6 +30,24 @@ pub struct Worklist<'link, 'table> {
     pub order: Vec<usize>,
 }
 
+/// Choose speculative restart policy once for the process topology.
+#[inline]
+pub fn restart_on_conflict() -> bool {
+    restart_for_host(bald_pool_topology::linux_hybrid_host(), || {
+        let topology = bald_pool_topology::TopologySnapshot::current();
+        EXTRACTION.restart_on_conflict(
+            topology
+                .logical_cpus()
+                .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+            topology.logical_per_core(),
+            topology.performance_cores(),
+        )
+    })
+}
+#[inline]
+fn restart_for_host(hybrid: bool, discover: impl FnOnce() -> bool) -> bool {
+    !hybrid && discover()
+}
 // Ordered LLD drains finish as-needed activation even if COMMON tracking contests them.
 pub fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     let mut chosen = Chosen::default();
@@ -39,6 +56,7 @@ pub fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     chosen.restart_on_conflict = compact && !chosen.lld_order;
     chosen
 }
+/// Seed regular owners and the visibility-aware shared COMMON providers.
 pub fn seed_definitions(
     chosen: &mut Chosen<'_>,
     file_seeds: &[FileSeed<'_, '_>],
@@ -57,7 +75,9 @@ pub fn seed_definitions(
             }
         }
         if chosen.lld_watch {
-            (chosen.lld_shadowed).extend(seed.shadows.iter().map(|entry| entry.key()));
+            chosen
+                .lld_shadowed
+                .extend(seed.shadows.iter().map(|entry| entry.key()));
         }
     }
 }
@@ -75,14 +95,10 @@ pub fn read_definitions<'table>(
                 (
                     input,
                     entry.shared_state(lazy),
-                    if seed
-                        .common_preserving
-                        .as_ref()
-                        .is_some_and(|keys| keys.contains(&entry.key()))
-                    {
-                        WEAK_DEF
-                    } else {
+                    if lazy.order().is_lld() {
                         REAL_DEF
+                    } else {
+                        WEAK_DEF
                     },
                 )
             } else {
@@ -316,56 +332,21 @@ pub fn keeps_seed(lazy: &LazyTable, entry: &QueueEntry<'_>) -> bool {
     }
 }
 
-/// Queue the held references of each library a member extracted since now
-/// needs. Returns whether there is more to drain.
-pub fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
-    name_hash_keys: &NameHashKeys,
-    files: &[T],
-    shadows: &DsoShadows,
-    want_why: bool,
-    held: &mut Vec<HeldReferences<'_, 'link, 'table>>,
-    scan: &mut Option<DemandScan>,
-    worklist: &mut Worklist<'link, 'table>,
-) -> bool {
-    // A library whose references the drain has since settled extracts
-    // nothing either way.
-    let lazy = worklist.lazy;
-    let order = lazy.order();
-    held.retain(|library| {
-        library
-            .seed
-            .queue
-            .iter()
-            .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, library.library, order))
-    });
-    if held.is_empty() {
-        return false;
-    }
-    let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
-    let demanded =
-        as_needed_libraries_demanded(name_hash_keys, files, &libraries, &worklist.live, scan);
-    let mut demanded = demanded.into_iter();
-    worklist.queue.clear();
-    worklist.causes.clear();
-    held.retain(|library| {
-        if demanded.next() != Some(true) {
-            return true;
-        }
-        let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
-        for (index, entry) in library.seed.queue.iter().enumerate() {
-            if keeps_seed(lazy, entry)
-                && !shadows.hides(entry, library.library, worklist.lazy.order())
-            {
-                worklist.queue.push(*entry);
-                if want_why {
-                    worklist.causes.push((
-                        library.seed.names.get(index).copied().unwrap_or_default(),
-                        referrer,
-                    ));
-                }
+#[cfg(test)]
+mod topology_tests {
+    use super::restart_for_host;
+    #[test]
+    fn only_a_hybrid_skips_the_existing_topology_policy() {
+        for hybrid in [false, true] {
+            for late_policy in [false, true] {
+                let mut reads = 0;
+                let result = restart_for_host(hybrid, || {
+                    reads += 1;
+                    late_policy
+                });
+                assert_eq!(reads, usize::from(!hybrid));
+                assert_eq!(result, !hybrid && late_policy);
             }
         }
-        false
-    });
-    !worklist.queue.is_empty()
+    }
 }

@@ -1,9 +1,12 @@
-use bald_eh_frame_types::EhFrames;
 use bald_got_types::GotTable;
+use bald_layout_script_types::EhFrames;
 mod sections;
 use anyhow::Result;
-use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
+#[cfg(test)]
+use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::{DsoId, FileRef, SectionFold, SectionRelocationId};
+#[cfg(test)]
+use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre};
@@ -109,7 +112,18 @@ impl DynShape {
             global_flags: self.global_flags.clone(),
             dyn_info: self.dyn_info.clone(),
             ifunc_sections: self.ifunc_sections,
-            eh: self.eh.with_fragments(frags),
+            eh: EhFrames {
+                frags,
+                size: self.eh.size,
+                fde_count: self.eh.fde_count,
+                base: self.eh.base,
+                unsorted: self.eh.unsorted.clone(),
+                wide_hdr: self.eh.wide_hdr,
+                table: self.eh.table,
+                header_proof: self.eh.header_proof.clone(),
+                generated: self.eh.generated.clone(),
+                input: self.eh.input,
+            },
             eh_sec: self.eh_sec,
             eh_hdr_sec: self.eh_hdr_sec,
             got_sec: self.got_sec,
@@ -181,7 +195,6 @@ fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -
                 .any(|p| p.out_sec.output_section() == Some(section))
         })
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "dynamic layout consumes independent narrow phase inputs"
@@ -249,11 +262,9 @@ pub fn build_dynamic_shape(
         bald_aarch64_pauth_got::requires_dynamic(&got, access.get(), files, &global_flags);
     let dynamic = if !auth_records
         && !auth_got_records
-        && dsos.is_empty()
         && !opts.output.pie_loader
         && !opts.output.force_dynamic
-        && !opts.output.shared
-        && !opts.output.pie
+        && dynamic_sections_disabled(!dsos.is_empty(), opts.output.shared, opts.output.pie)
     {
         DynamicMetadataState::Disabled(preemptible)
     } else {
@@ -399,12 +410,12 @@ pub fn build_dynamic_shape(
         access.get(),
         dynamic.metadata().is_some(),
         dynamic.preemptible(),
-        &global_flags,
+        (&global_flags, &iplt),
         &abs64_sites,
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),
         (&outsecs.secs, placements),
-        (opts.output.arch, opts.output.lld, &iplt),
+        (opts.output.arch, opts.output.lld),
         deletions,
     )?;
     if let Some(sites) = auth_data_sites.as_deref() {
@@ -438,12 +449,12 @@ pub fn build_dynamic_shape(
                 access.get(),
                 true,
                 dynamic.preemptible(),
-                &global_flags,
+                (&global_flags, &iplt),
                 &mut abs64_sites,
                 pic,
                 relr.enabled.then(|| opts.output.arch.word_size()),
                 (&outsecs.secs, placements),
-                (opts.output.arch, &iplt),
+                opts.output.arch,
                 deletions,
                 opts.script.is_some(),
             )?;
@@ -519,9 +530,7 @@ pub fn build_dynamic_shape(
         opts.output.retpoline_plt,
         opts.output.pac_plt,
     );
-    // SPARC's zero-extended PC-relative GOT loads need the table above code.
-    // Moved sections and GNU replacing scripts also put static GOTs with
-    // writable orphans, preserving reach and the script's storage class.
+    // SPARC needs GOT above code; moved sections/replacing scripts use writable orphan policy.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
@@ -547,33 +556,31 @@ pub fn build_dynamic_shape(
         got_sec,
     })
 }
-/// Place frames, and with `hdr`, their search table and PT_GNU_EH_FRAME.
-pub fn attach_eh_frame(
-    outsecs: &mut OutSecs,
-    eh: &EhFrames,
-    hdr: bool,
-) -> (Option<OutputSectionId>, Option<OutputSectionId>) {
-    if eh.size == 0 {
-        return (None, None);
+fn dynamic_sections_disabled(has_dsos: bool, shared: bool, pie: bool) -> bool {
+    !shared && !pie && !has_dsos
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn combined_dynamic_hashes_match_independent_hashes() {
+        for name in [
+            b"".as_slice(),
+            b"main".as_slice(),
+            b"_ZN4core3ptr42drop_in_place$LT$alloc..string..String$GT$".as_slice(),
+        ] {
+            assert_eq!(
+                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Both),
+                (elf_hash(name), gnu_hash(name))
+            );
+            assert_eq!(
+                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Sysv),
+                (elf_hash(name), 0)
+            );
+            assert_eq!(
+                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Gnu),
+                (0, gnu_hash(name))
+            );
+        }
     }
-    let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
-    let osec = &mut outsecs.secs[sec];
-    let payload_alignment = 8;
-    osec.size = eh.size;
-    osec.set_generated_alignment(payload_alignment);
-    if !hdr || eh.frags.is_empty() && eh.plt_unwind.is_none() && !eh.header_check {
-        return (Some(sec), None);
-    }
-    let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-    let osec = &mut outsecs.secs[table];
-    let payload_alignment = 4;
-    // version/enc bytes (4) + eh_frame_ptr + fde_count (4) + table pairs.
-    let width = if eh.wide_hdr { 8 } else { 4 };
-    osec.size = if eh.omit_hdr {
-        4 + width
-    } else {
-        8 + width + eh.header_count.unwrap_or(eh.fde_count) as u64 * 2 * width
-    };
-    osec.set_generated_alignment(payload_alignment);
-    (Some(sec), Some(table))
 }

@@ -5,6 +5,7 @@ use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL,
     SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
+use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSections};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{ObjectFile, SectionId, incremental_slot_of};
 use bald_layout_types::LinkWarning;
@@ -368,11 +369,6 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
 
 /// Linker-owned intermediate-representation sections that are never copied
 /// into a final output.
-#[inline]
-pub fn is_linker_ir_section(name: &[u8]) -> bool {
-    name.starts_with(b".gnu.lto_") || name == b".llvmbc" || name == b".llvmcmd"
-}
-
 /// Which non-allocated debug inputs reach the output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DebugOutput {
@@ -468,11 +464,21 @@ pub fn section_disposition<'link>(
     debug: DebugOutput,
     lld: bool,
 ) -> SectionDisposition<'link> {
-    debug_assert!(
-        !name_irrelevant_type(shdr.sh_type)
-            || !lld && shdr.sh_type == SHT_STRTAB && name == b".stabstr"
-    );
-    if !lld && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
+    section_disposition_in(shdr, name, debug, WarningSections::for_input(true, lld))
+}
+
+#[inline(always)]
+pub fn section_disposition_in<'link>(
+    shdr: &Shdr,
+    name: &'link [u8],
+    debug: DebugOutput,
+    warnings: WarningSections,
+) -> SectionDisposition<'link> {
+    debug_assert!(!name_irrelevant_type(shdr.sh_type) || name == b".stabstr");
+    if warnings == WarningSections::Gnu
+        && name.get(1) == Some(&b'g')
+        && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())
+    {
         return SectionDisposition::LinkWarning(symbol);
     }
     if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC {
@@ -484,7 +490,9 @@ pub fn section_disposition<'link>(
     if shdr.sh_flags & SHF_EXCLUDE != 0 {
         return SectionDisposition::Dropped;
     }
-    if let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
+    if warnings != WarningSections::Absent
+        && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())
+    {
         return SectionDisposition::LinkWarning(symbol);
     }
     let dropped = match debug {
@@ -595,6 +603,12 @@ pub fn bind_linker_file(
 #[derive(Clone, Copy)]
 pub struct SyntheticPolicy(u8);
 impl SyntheticPolicy {
+    pub fn with_eh_frame_hdr(self, enabled: bool) -> Self {
+        Self(self.0 | (u8::from(enabled) << 4))
+    }
+    pub fn eh_frame_hdr(self) -> bool {
+        self.0 & 16 != 0
+    }
     pub fn is_dynamic(self) -> bool {
         self.0 & 4 != 0
     }
@@ -806,7 +820,6 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
 pub fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
     script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
 }
-
 /// A generated property note keeps the type of the input being rebuilt.
 pub fn property_type(
     files: &[bald_input_types::FileRef<'_>],
@@ -816,7 +829,6 @@ pub fn property_type(
         files[input.file().index()].sections[input.section().index()].sh_type
     })
 }
-
 /// An empty partial-link description has its name-derived ELF type.
 pub fn empty_output_type(name: &[u8]) -> u32 {
     if name.starts_with(b".note") {
@@ -825,7 +837,6 @@ pub fn empty_output_type(name: &[u8]) -> u32 {
         bald_elf_types::SHT_PROGBITS
     }
 }
-
 /// A removed property input cannot supply provisional storage for orphan placement.
 #[cold]
 pub fn clear_absent_property_storage(
@@ -854,7 +865,6 @@ pub fn clear_absent_property_storage(
         }
     }
 }
-
 /// Absorbed nonallocated metadata follows the host's final file placement.
 #[cold]
 pub fn refresh_metadata_offsets(
@@ -880,7 +890,6 @@ pub fn refresh_metadata_offsets(
         }
     }
 }
-
 /// Keep script-only descriptions distinct from actual rebuilt metadata storage.
 #[cold]
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -919,7 +928,6 @@ pub fn mark_metadata_storage(
         outsecs[plan.out_sec].script_input_policy.restart(allocated);
     }
 }
-
 /// Ordinary inputs retain their permissions when metadata shares the output.
 #[cold]
 pub fn attribute_flags(
@@ -943,7 +951,6 @@ pub fn attribute_flags(
         0
     }
 }
-
 #[inline]
 pub fn classified_name<'link>(
     storage: &'link LinkStorage,
@@ -963,7 +970,12 @@ pub fn classified_name<'link>(
         }
         None => raw_name,
     };
-    match section_disposition(shdr, in_name, strip_debug, naming.lld) {
+    match section_disposition_in(
+        shdr,
+        in_name,
+        strip_debug,
+        WarningSections::for_input(obj.name_flags.gnu_warnings(), naming.lld),
+    ) {
         SectionDisposition::Placed => {}
         SectionDisposition::LinkWarning(symbol) => {
             warning_secs.push((

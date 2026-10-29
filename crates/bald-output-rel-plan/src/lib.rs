@@ -5,6 +5,7 @@ use bald_elf_types::{
     EM_LOONGARCH, EM_PPC, EM_RISCV, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_LORESERVE, SHN_UNDEF,
     SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
 };
+use bald_error::implementation::integer_context as integer;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, SectionId};
 use bald_layout_bin_types::Bin;
@@ -644,6 +645,8 @@ pub fn plan<'link>(
                 members.push(member);
                 rela_members.push(output_index);
             }
+            bald_output_rel_policy::dedup_group_members(&mut members);
+            bald_output_rel_policy::dedup_group_members(&mut rela_members);
             let group_header = obj.sections.get(gsec.index()).with_context(|| {
                 format!(
                     "{}: missing COMDAT group section {}",
@@ -726,9 +729,8 @@ pub fn plan<'link>(
         sym.st_shndx = match *sec {
             SecIdx::Reserved(v) => v,
             SecIdx::Real(i) if i >= SHN_LORESERVE as u32 => SHN_XINDEX,
-            SecIdx::Real(i) => {
-                u16::try_from(i).context("relocatable symbol section index exceeds u16")?
-            }
+            SecIdx::Real(i) => u16::try_from(i)
+                .map_err(|e| integer(e, "relocatable symbol section index exceeds u16"))?,
         };
     }
 
@@ -874,7 +876,9 @@ pub fn plan<'link>(
                                         sym.st_value,
                                         "COMDAT survivor value",
                                     )?)
-                                    .context("COMDAT survivor offset exceeds i64")?,
+                                    .map_err(|e| {
+                                        integer(e, "COMDAT survivor offset exceeds i64")
+                                    })?,
                                 )),
                                 None => None,
                             }
@@ -886,7 +890,7 @@ pub fn plan<'link>(
                                     sym.st_value,
                                     "section-symbol value",
                                 )?)
-                                .context("section-symbol addend exceeds i64")?,
+                                .map_err(|e| integer(e, "section-symbol addend exceeds i64"))?,
                             ))
                         } else {
                             Some((0, 0))
@@ -920,7 +924,7 @@ pub fn plan<'link>(
                     "relocation output offset",
                 )?;
                 let got2 = if rela.rtype() == R_PPC_PLTREL24 && rela.r_addend != 0 {
-                    i64::try_from(got2).context(".got2 offset exceeds i64")?
+                    i64::try_from(got2).map_err(|e| integer(e, ".got2 offset exceeds i64"))?
                 } else {
                     0
                 };
@@ -979,7 +983,7 @@ pub fn plan<'link>(
         n_groups,
         n_content,
         n_hidden: u32::try_from(n_content - n_headers)
-            .context("hidden section count exceeds u32")?,
+            .map_err(|e| integer(e, "hidden section count exceeds u32"))?,
         shndx_of,
         syms,
         strtab,

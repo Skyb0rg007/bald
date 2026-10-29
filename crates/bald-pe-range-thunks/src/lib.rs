@@ -5,6 +5,7 @@
 //! thunk while that one is still in its reach.
 
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::integer_context as int_context;
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -313,7 +314,7 @@ pub fn route(
         write_arm64_range_thunk(bytes, 0, thunk_rva, effective)?;
     }
     let delta = i64::try_from(i128::from(effective) - i128::from(site_rva))
-        .context("PE ARM64 branch delta exceeds i64")?;
+        .map_err(|e| int_context(e, "PE ARM64 branch delta exceeds i64"))?;
     if delta & 3 != 0 || fits_signed(delta, bits) {
         return Ok(target_rva);
     }
@@ -321,7 +322,7 @@ pub fn route(
         thunk.context("ARM64 branch relocation is out of range and has no thunk")?;
     let thunk_rva = outsecs[out.index()].rva + off;
     let thunk_delta = i64::try_from(i128::from(thunk_rva) - i128::from(site_rva))
-        .context("PE ARM64 range-thunk delta exceeds i64")?;
+        .map_err(|e| int_context(e, "PE ARM64 range-thunk delta exceeds i64"))?;
     if !arm64_branch_offset_fits(thunk_delta, bits) {
         bail!("ARM64 range-extension thunk is out of range of its branch");
     }
@@ -366,7 +367,7 @@ fn thunk_bytes<'f>(
             .checked_add(off)
             .context("PE range-thunk file offset overflows u64")?,
     )
-    .context("PE range-thunk file offset exceeds usize")?;
+    .map_err(|e| int_context(e, "PE range-thunk file offset exceeds usize"))?;
     let thunk_end = thunk_file
         .checked_add(THUNK_SIZE as usize)
         .filter(|&end| end <= file.len())

@@ -8,6 +8,10 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_section_init::{compatible, empty_section, same_class};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
+bald_id::define_u32_id! {
+    /// Index of one rebuilt CIE/FDE record in `EhFrames::frags`.
+    pub struct EhFrameFragmentId;
+}
 /// A run of bytes a linker script contributes to an output section: the
 /// value of a `BYTE`/`LONG`/`QUAD` command, or the fill pattern padding is
 /// made of. Everything else in an output section comes from an input file.
@@ -20,7 +24,6 @@ pub struct ScriptWrite {
     pub len: u64,
     pub pattern: Vec<u8>,
 }
-
 /// Where one linker-script assignment landed in an output section.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +32,6 @@ pub struct ScriptDot {
     pub section: OutputSectionId,
     pub offset: u64,
 }
-
 impl ScriptDot {
     #[inline]
     pub const fn new(assignment: AssignId, section: OutputSectionId, offset: u64) -> Self {
@@ -40,9 +42,7 @@ impl ScriptDot {
         }
     }
 }
-
 const _: [(); 16] = [(); std::mem::size_of::<ScriptDot>()];
-
 /// Where one linker-script data command writes its bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +52,6 @@ pub struct ScriptDataSite {
     pub offset: u64,
     pub size: u8,
 }
-
 impl ScriptDataSite {
     #[inline]
     pub const fn new(
@@ -69,10 +68,8 @@ impl ScriptDataSite {
         }
     }
 }
-
 const _: [(); std::mem::size_of::<(DataCommandId, OutputSectionId, u64, u8)>()] =
     [(); std::mem::size_of::<ScriptDataSite>()];
-
 /// Capacity and consumption of one linker-script `MEMORY` region.
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,10 +79,8 @@ pub struct MemoryRegionUsage {
     pub length: u64,
     pub used: u64,
 }
-
 const _: [(); std::mem::size_of::<(String, u64, u64, u64)>()] =
     [(); std::mem::size_of::<MemoryRegionUsage>()];
-
 /// One step of a script output section's body, in the order the script
 /// wrote it. Binning decides the order and the membership; the offsets come
 /// out of replaying this against the address the section is given, because
@@ -128,7 +123,6 @@ pub enum ScriptItem {
     /// them stood: ld merges them into that one.
     Merged { block: u32, align: u64, size: u64 },
 }
-
 /// Where a script walk's replay put the blocks binning laid out ahead of
 /// it, which their contents' offsets are rebased onto.
 #[derive(Clone, Debug, Default)]
@@ -144,7 +138,6 @@ pub struct BlockBases {
     /// section of their name that holds input sections too.
     pub linker_contents: Vec<(OutputSectionId, u64, u64)>,
 }
-
 /// Source identity remains available after an ordinary input is merged.
 #[derive(Clone, Copy, Debug)]
 pub enum ScriptInputKey {
@@ -152,7 +145,6 @@ pub enum ScriptInputKey {
     Synthetic(&'static [u8]),
     Other,
 }
-
 #[derive(Clone, Debug)]
 pub struct SortedInputs {
     pub range: std::ops::Range<usize>,
@@ -162,14 +154,12 @@ pub struct SortedInputs {
     pub files: bald_script_sort_kind::FileSort,
     pub keys: Vec<ScriptInputKey>,
 }
-
 /// Only explicitly sorted rebuilt-input runs need source-key storage.
 #[derive(Clone, Debug)]
 pub enum ScriptOrderGroup {
     Unsorted(std::ops::Range<usize>),
     Sorted(Box<SortedInputs>),
 }
-
 impl ScriptOrderGroup {
     pub fn range_mut(&mut self) -> &mut std::ops::Range<usize> {
         match self {
@@ -178,7 +168,6 @@ impl ScriptOrderGroup {
         }
     }
 }
-
 /// Move the contents the linker makes for output section `name` ahead of
 /// whatever else its body places, behind only its leading symbols and fill
 /// commands: slot-table writers fill their
@@ -227,19 +216,16 @@ pub fn own_contents_first(
         }
     }
 }
-
 impl ScriptItem {
     pub fn input_like(&self) -> bool {
         matches!(self, Self::Input { .. } | Self::Synthetic { .. })
     }
-
     /// Whether this item places nothing: a section of only such items
     /// is not allocated in ld unless they moved the location counter.
     pub fn assignment_only_or_absent(&self, made: &[LinkerMade]) -> bool {
         self.assignment_only()
             || matches!(self, Self::Synthetic { name } if !made.iter().any(|input| input.name == *name))
     }
-
     pub fn assignment_only(&self) -> bool {
         matches!(
             self,
@@ -567,6 +553,83 @@ impl OutSecs {
     }
 }
 
+/// One parsed .eh_frame record (CIE or FDE) placed in the rebuilt section.
+#[derive(Clone)]
+pub struct Frag {
+    pub section: InputSectionId,
+    /// Offset of this record within the input section.
+    pub in_off: u32,
+    /// Record length including the 4-byte length field.
+    pub len: u32,
+    /// Assigned offset within the output .eh_frame section.
+    pub out_off: u64,
+    pub kind: FragKind,
+}
+
+#[derive(Clone, Copy)]
+pub enum FragKind {
+    Cie {
+        relative_at: u32,
+    },
+    Fde {
+        /// Index into `EhFrames::frags` of the (deduplicated) owning CIE.
+        cie: EhFrameFragmentId,
+        /// pc_begin pointer encoding, from the CIE's 'R' augmentation.
+        pc_enc: u8,
+    },
+}
+
+#[derive(Clone, Default)]
+pub struct EhFrames {
+    pub frags: Vec<Frag>,
+    pub size: u64,
+    pub fde_count: usize,
+    /// Rebuilt record base, after any input payload a script placed first.
+    pub base: u64,
+    /// Input sections with out-of-order relocations; the writer sorts them.
+    pub unsorted: Vec<InputSectionId>,
+    /// `.eh_frame_hdr` uses sdata8 pointers: one is out of sdata4's reach.
+    pub wide_hdr: bool,
+    pub table: bald_eh_frame_policy::Table,
+    pub header_proof: Option<Box<bald_eh_frame_policy::HeaderProof>>,
+    pub generated: Option<Box<bald_plt_unwind_types::Plan>>,
+    pub input: bald_eh_frame_policy::Input,
+}
+
+// Larger inline metadata multiplies stack frames through layout's value copies.
+const _: () = assert!(core::mem::size_of::<EhFrames>() <= 96);
+impl EhFrames {
+    pub fn rewrite_record(&self, offset: u64) -> Option<&bald_eh_frame_rewrite::Record> {
+        self.header_proof
+            .as_ref()?
+            .rewrites
+            .as_ref()?
+            .record(offset)
+    }
+    pub fn output_len(&self, frag: &Frag) -> u64 {
+        self.rewrite_record(frag.out_off)
+            .map_or(u64::from(frag.len), |r| r.bytes.len() as u64)
+    }
+    pub fn relocation_offset(
+        &self,
+        section: bald_input_types::InputSectionId,
+        offset: u64,
+    ) -> Option<u64> {
+        let end = self
+            .frags
+            .partition_point(|f| (f.section, u64::from(f.in_off)) <= (section, offset));
+        let f = self.frags.get(end.checked_sub(1)?)?;
+        (f.section == section && offset - u64::from(f.in_off) < u64::from(f.len)).then(|| {
+            let input = offset - u64::from(f.in_off);
+            self.base
+                + f.out_off
+                + self
+                    .rewrite_record(f.out_off)
+                    .map_or(input, |record| record.offset(input as usize) as u64)
+        })
+    }
+}
+
 /// Script input-spec identity to output-description identity.
 #[derive(Default)]
 pub struct ScriptBindings(Vec<usize>);
@@ -866,8 +929,7 @@ pub fn partial_noload_array(plan: &mut ScriptSecPlan, output: &mut OutputSection
         plan.zero_contents = true;
     }
 }
-
-/// LLD retains initialized empty descriptions with the preceding input's flags.
+/// LLD gives inputless descriptions the preceding input's allocation/write flags.
 #[cold]
 pub fn lld_empty_header(
     plan: &ScriptSecPlan,
@@ -875,15 +937,43 @@ pub fn lld_empty_header(
     made: &[LinkerMade],
     script: &bald_script_sections::Sections,
 ) {
-    if plan
-        .items
-        .iter()
-        .all(|item| item.assignment_only_or_absent(made) || matches!(item, ScriptItem::Data { .. }))
+    let output = &outsecs[plan.out_sec];
+    if output.backend_metadata.produced()
+        || plan.items.iter().any(|item| {
+            !item.assignment_only_or_absent(made) && !matches!(item, ScriptItem::Data { .. })
+        })
     {
-        bald_layout_section_init::lld_inputless_header(outsecs, plan.out_sec, script);
+        return;
+    }
+    let Some(command) = output.script_index() else {
+        return;
+    };
+    let flags = outsecs
+        .iter()
+        .filter(|section| {
+            section.script_index().is_some_and(|index| index < command)
+                && (section.inputs.any() || section.backend_metadata.produced())
+        })
+        .max_by_key(|section| section.script_index())
+        .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));
+    let output = &mut outsecs[plan.out_sec];
+    let Some(description) = output_description(script, output) else {
+        return;
+    };
+    output.flags = flags
+        & if description.readonly {
+            !SHF_WRITE
+        } else {
+            u64::MAX
+        };
+    if description.nonalloc {
+        output.flags &= !SHF_ALLOC;
+    }
+    output.sh_type = description.sh_type.unwrap_or(bald_elf_types::SHT_PROGBITS);
+    if description.noload {
+        output.sh_type = bald_elf_types::SHT_NOBITS;
     }
 }
-
 /// Update storage and apply the driver's empty-description contract.
 pub fn update_output(
     plan: &ScriptSecPlan,

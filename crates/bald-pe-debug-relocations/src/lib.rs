@@ -7,6 +7,7 @@ use bald_coff_types::{
     IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION,
     IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION, Reloc,
 };
+use bald_error::implementation::integer_context as int_context;
 use bald_output_field::Field;
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, NO_RVA, OutSec, Placement, RelocTarget};
@@ -173,8 +174,9 @@ pub fn relocate(
                     continue;
                 };
                 let mut field = relocation_field::<4>(debug, at, &object.name, "SECREL")?;
-                let offset = u32::try_from(section_offset)
-                    .context("debug SECREL target offset exceeds 32 bits")?;
+                let offset = u32::try_from(section_offset).map_err(|error| {
+                    int_context(error, "debug SECREL target offset exceeds 32 bits")
+                })?;
                 field.write_le(field.read_le().wrapping_add(offset));
             }
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECTION)
@@ -193,8 +195,9 @@ pub fn relocate(
                         .read_le()
                         .wrapping_add(target.rva.wrapping_sub(context.image_base) as u32)
                 } else {
-                    u32::try_from(i128::from(target.rva) + i128::from(addend))
-                        .context("debug ADDR32NB relocation value exceeds 32 bits")?
+                    u32::try_from(i128::from(target.rva) + i128::from(addend)).map_err(|error| {
+                        int_context(error, "debug ADDR32NB relocation value exceeds 32 bits")
+                    })?
                 };
                 field.write_le(value);
             }
@@ -219,7 +222,7 @@ pub fn retained(rva: u64, out: OutputSectionId) -> RelocTarget {
 
 pub fn record_missing(
     object: &CoffObject<'_>,
-    context: &bald_pe_write_reloc::RelocTargetContext<'_, '_>,
+    context: &bald_pe_resolve_target::RelocTargetContext<'_, '_>,
     outputs: &[OutSec],
     numbers: &[u16],
     definitions: &mut [Option<(u64, OutputSectionId)>],
@@ -234,12 +237,12 @@ pub fn record_missing(
             if context.local_rvas[index] != NO_RVA || definition.is_some() {
                 continue;
             }
-            let target = bald_pe_write_reloc::resolve_target(
+            let target = bald_pe_resolve_target::resolve_target(
                 object,
                 object.symbols.get(index)?,
                 relocation.symbol,
                 context,
-                bald_pe_write_plan::LocalDiscard::Retarget,
+                bald_pe_resolve_target::DiscardedLocal::Winner,
             )
             .ok()?;
             let out = target

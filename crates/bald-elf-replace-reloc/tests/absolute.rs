@@ -8,6 +8,7 @@ fn absolute_symbols_do_not_gain_a_load_base_or_a_pc_relative_got_load() {
         tls_end: None,
         pie: true,
         relax: true,
+        lld: false,
     };
     let target = Target {
         address: 0x1234,
@@ -47,6 +48,7 @@ fn noncanonical_import_addresses_cannot_use_a_patch_private_call_stub() {
         tls_end: None,
         pie: false,
         relax: true,
+        lld: false,
     };
     let target = Target {
         address: 0x1234,

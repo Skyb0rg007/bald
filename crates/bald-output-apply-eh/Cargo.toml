@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 bald-plt-unwind = { path = "../bald-plt-unwind" }
-bald-eh-frame-types = { path = "../bald-eh-frame-types" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-output-eh-reloc = { path = "../bald-output-eh-reloc" }
 bald-reloc = { path = "../bald-reloc" }

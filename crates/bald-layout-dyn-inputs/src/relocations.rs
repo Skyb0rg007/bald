@@ -73,12 +73,12 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     resolution: &Resolution,
     dynamic_present: bool,
     preemptible: &GlobalSet,
-    global_flags: &[u8],
+    (global_flags, iplt): (&[u8], &bald_layout_types::IpltTable),
     abs64_sites: &[Vec<SectionRelocationId>],
     pic: bool,
     relr_word: Option<u64>,
     placed: (&[OutputSection], &[&mut [Placement]]),
-    (arch, lld, iplt): (bald_elf_types::Arch, bool, &bald_layout_types::IpltTable),
+    (arch, lld): (bald_elf_types::Arch, bool),
     deletions: &Deletions,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
@@ -118,9 +118,9 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 let base_relative = base_relative_site(
                     object,
                     resolution,
-                    global_flags,
+                    (global_flags, Some(&iplt.canonical)),
                     target,
-                    (arch, lld.then_some(iplt)),
+                    arch,
                     (rela.rtype(), rela.r_addend),
                 );
                 let dynamic = if pic && base_relative {
@@ -175,7 +175,13 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                         arch,
                         bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
                     )
-                    && irelative_site(object, resolution, global_flags, target).is_some()
+                    && irelative_site(
+                        object,
+                        resolution,
+                        (global_flags, Some(&iplt.canonical)),
+                        target,
+                    )
+                    .is_some()
                 {
                     // An x86 IRELATIVE record, after the RELATIVE prefix.
                     counts.symbolic += 1;
@@ -297,12 +303,12 @@ pub fn without_textrel(
     resolution: &Resolution,
     dynamic_present: bool,
     preemptible: &GlobalSet,
-    global_flags: &[u8],
+    binding: (&[u8], &bald_layout_types::IpltTable),
     abs64_sites: &mut [Vec<SectionRelocationId>],
     pic: bool,
     relr_word: Option<u64>,
     placed: (&[OutputSection], &[&mut [Placement]]),
-    (arch, iplt): (bald_elf_types::Arch, &bald_layout_types::IpltTable),
+    arch: bald_elf_types::Arch,
     deletions: &Deletions,
     scripted: bool,
 ) -> Result<DynamicRelocCounts> {
@@ -319,12 +325,12 @@ pub fn without_textrel(
         resolution,
         dynamic_present,
         preemptible,
-        global_flags,
+        binding,
         abs64_sites,
         pic,
         relr_word,
         placed,
-        (arch, true, iplt),
+        (arch, true),
         deletions,
     )
 }

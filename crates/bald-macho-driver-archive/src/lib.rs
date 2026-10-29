@@ -256,9 +256,12 @@ pub fn load_archive<'link>(
         .retain(bald_input_file_name::of_path(path).into_owned())
         .as_str();
     let mut members = archive::parse_archive_at_path(input_context, name, path, data, thin)?;
+    let mut has_bitcode = false;
     members.retain(|member| {
-        let supported = bald_llvm_lto::is_bitcode(member.data)
-            || bald_macho_read::filetype(member.data) == bald_macho_types::MH_OBJECT;
+        let bitcode = bald_llvm_lto::is_bitcode(member.data);
+        has_bitcode |= bitcode;
+        let supported =
+            bitcode || bald_macho_read::filetype(member.data) == bald_macho_types::MH_OBJECT;
         if !supported && whole_archive {
             diagnostics.warn(format_args!(
                 "{}: archive member is not a 64-bit Mach-O object",
@@ -267,16 +270,33 @@ pub fn load_archive<'link>(
         }
         supported
     });
+    let source_order = if has_bitcode {
+        members
+            .iter()
+            .map(|member| member.data.as_ptr() as usize)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let (bitcode, macho): (Vec<_>, Vec<_>) = members
         .into_iter()
         .partition(|member| bald_llvm_lto::is_bitcode(member.data));
-    let bitcode: Vec<(String, &'link [u8])> = bitcode
+    let bitcode: Vec<(String, Option<String>, &'link [u8])> = bitcode
         .into_iter()
         .map(|member| {
-            (
-                archive::lto_module_name(member.name, true).into_owned(),
-                member.data,
-            )
+            let (shown, identifier) = match archive::lto::parts(member.name, name.len()) {
+                Some((archive, member, offset)) => (
+                    archive::lto::display(archive, member),
+                    Some(archive::lto::format(
+                        archive,
+                        member,
+                        offset,
+                        archive::lto::Port::Macho,
+                    )),
+                ),
+                None => (member.name.to_string(), None),
+            };
+            (shown, identifier, member.data)
         })
         .collect();
     // A Rust rlib is a crate on the dependency graph, and a link needs
@@ -329,6 +349,7 @@ pub fn load_archive<'link>(
     };
     if !bitcode.is_empty() {
         return Ok(LoadedInput::ArchiveBitcode {
+            source_order,
             forced,
             members,
             bitcode,

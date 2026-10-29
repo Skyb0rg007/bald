@@ -2,6 +2,9 @@
 //! either in memory after the image or straight into the output file.
 
 use anyhow::{Context, Result};
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use std::path::Path;
 
 pub struct LinkeditLayout {
@@ -48,8 +51,12 @@ impl LinkeditLayout {
         signed: bool,
     ) -> Result<Self> {
         let size = |bytes: &[u8], name: &str| -> Result<u32> {
-            u32::try_from(bytes.len())
-                .with_context(|| format!("Mach-O {name} payload exceeds 4 GiB"))
+            u32::try_from(bytes.len()).map_err(|conversion_error| {
+                int_context_message(
+                    conversion_error,
+                    format!("Mach-O {name} payload exceeds 4 GiB"),
+                )
+            })
         };
         // `offset` past `len` bytes, 8-aligned when `align`.
         // `offset` past `len` bytes of the `name` piece, 8-aligned when
@@ -65,7 +72,8 @@ impl LinkeditLayout {
                 Ok(end)
             }
         };
-        let start = u32::try_from(fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
+        let start = u32::try_from(fileoff)
+            .map_err(|e| int_context(e, "Mach-O __LINKEDIT offset exceeds u32"))?;
         let p = payload;
         let strtab_size = size(p.strtab, "string-table")?;
         let function_starts_size = size(p.function_starts, "function-starts")?;
@@ -153,7 +161,8 @@ impl LinkeditLayout {
             let size = bald_macho_sign::signature_size(&signature_identifier, slots)?;
             (
                 code_signature,
-                u32::try_from(size).context("Mach-O code signature exceeds 4 GiB")?,
+                u32::try_from(size)
+                    .map_err(|e| int_context(e, "Mach-O code signature exceeds 4 GiB"))?,
             )
         } else {
             (string_end, 0)

@@ -1,10 +1,12 @@
 use crate::{Roots, Selection};
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_materialize::PreParsed;
+use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, ObjectFile};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_demand::DemandScan;
+use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_drain::DrainState;
 use bald_resolve_extract_members::metadata::collect_lazy_metadata;
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
@@ -16,9 +18,9 @@ use bald_resolve_extract_types::{
     ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs,
 };
 use bald_resolve_extract_worklist::{
-    CodegenSeeds, Worklist, apply_definitions, drop_defined_command_line_seeds,
+    CodegenSeeds, HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds,
     hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
-    release_needed_libraries, seed_command_line,
+    seed_command_line,
 };
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
 use bald_resolve_types::{name_confirm, name_hash};
@@ -56,7 +58,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         expressions: expanded.as_ref().or(roots.expressions),
         ..roots
     };
-    u32::try_from(files.len()).context("linker input count exceeds u32")?;
+    u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
+
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
     if live.iter().all(|is_live| *is_live) && roots.expressions.is_none_or(|p| p.externs.is_empty())
@@ -64,8 +67,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         return Ok(Selection {
             live,
             order: Vec::new(),
+            load_order: None,
             load_at: Vec::new(),
-            arrivals: None,
             script_undefined: None,
         });
     }
@@ -88,6 +91,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             wrap_rename.remove(name.as_bytes());
         }
     }
+
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -218,7 +222,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     );
     let mut conditional_providers = false;
     if !ld_lld {
-        for (name, position, provide) in definitions {
+        for (name, position, _) in definitions {
             let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_slice()) else {
                 continue;
             };
@@ -298,10 +302,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         })
     });
-    let chronology = pre.is_some() && bald_resolve_load_order::may_need(files);
+    let load_order = bald_resolve_load_order::needed(files, !ld_lld, lazy.order());
     let link = Link {
-        causal_only: why.is_none(),
-        chronology,
+        load_order,
         storage,
         files,
         undefined,
@@ -324,17 +327,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         archive_bytes,
         on_parsed,
     };
-    let mut private_why = Vec::new();
-    let mut why = why.or_else(|| chronology.then_some(&mut private_why));
+    let mut why = why;
     let recorded = why.as_ref().map_or(0, |records| records.len());
-    let topology = bald_pool_topology::TopologySnapshot::current();
-    let compact = EXTRACTION.restart_on_conflict(
-        topology
-            .logical_cpus()
-            .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
-        topology.logical_per_core(),
-        topology.performance_cores(),
-    ) && !bald_pool_topology::linux_hybrid_host();
+    let compact = bald_resolve_extract_worklist::restart_on_conflict() || (ld_lld && why.is_some());
     // Conditional providers make speculative definitions provisional; settle them once in order.
     let conditional = ld_lld
         && file_seeds
@@ -351,7 +346,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         )
     };
     let direct_gnu = !ld_lld
-        && (!reads.tracked.is_empty()
+        && (load_order
+            || !reads.tracked.is_empty()
             || !expressions.is_none_or(|p| p.externs.is_empty())
             || conditional_providers
             || !forced.is_empty()
@@ -365,49 +361,27 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } else {
         initial_choice(
             ld_lld,
-            compact
-                || lazy.is_partitioned()
-                || !forced.is_empty()
-                || conditional
-                || ld_lld && why.is_some(),
+            compact || lazy.is_partitioned() || !forced.is_empty() || conditional || load_order,
         )
     };
-    // Nonmonotone or backward LLD loads replay in read order; monotone
-    // forward closures already have that order, including constructors.
+    if ld_lld && load_order {
+        chosen.lld_frontiers = Some((0..files.len()).collect());
+    }
     chosen.restart_on_conflict |= chosen.lld_watch;
     let mut selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
-    // LLD resolves depth first as it reads inputs. Replay where competing
-    // members or later regular definitions can change breadth-first ownership.
-    let ambiguous = chronology
-        && !chosen.in_order()
-        && !chosen.lld_order
-        && pre.is_some_and(|pre| {
-            bald_resolve_load_order::ambiguous(
-                storage,
-                files,
-                &selected.live,
-                pre,
-                if link.causal_only {
-                    why.as_deref().map_or(&[], Vec::as_slice)
-                } else {
-                    &[]
-                },
-                ld_lld,
-            )
-        });
-    if ld_lld && (chosen.lld_conflict() || ambiguous) {
+    if ld_lld && chosen.lld_conflict() {
         lazy.reset_states();
         if let Some(records) = why.as_deref_mut() {
             records.truncate(recorded);
         }
         let mut chosen = Chosen::default();
         chosen.lld_order = true;
+        if load_order {
+            chosen.lld_frontiers = Some((0..files.len()).collect());
+        }
         return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
     }
-    if !ld_lld
-        && !chosen.in_order()
-        && (chosen.contested() || ambiguous || !selected.order.is_sorted())
-    {
+    if !ld_lld && !chosen.in_order() && (chosen.contested() || !selected.order.is_sorted()) {
         lazy.reset_states();
         if let Some(records) = why.as_deref_mut() {
             records.truncate(recorded);
@@ -481,8 +455,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 }
 /// What extraction reads besides the table.
 struct Link<'a, 'link, 'table, T, R> {
-    causal_only: bool,
-    chronology: bool,
+    load_order: bool,
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [bald_script_name::Name],
@@ -514,8 +487,7 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let &Link {
-        causal_only,
-        chronology,
+        load_order,
         storage,
         files,
         undefined,
@@ -535,13 +507,7 @@ where
     } = link;
     let name_hash_keys = storage.name_hash().keys();
     chosen.lld_omit_member_causes = why.is_none();
-    chosen.causal_only = causal_only;
     let want_why = why.is_some() || chosen.in_order() || chosen.lld_order;
-    if chronology && chosen.lld_order {
-        chosen.arrivals = Some(Box::new(bald_resolve_load_order::Arrival::new(
-            live.clone(),
-        )));
-    }
     let mut worklist = Worklist {
         lazy,
         read_definitions: Vec::new(),
@@ -702,32 +668,78 @@ where
         }
         if chosen.needs_restart() || !released {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);
-            let arrivals = chosen
-                .arrivals
-                .take()
-                .map(|arrival| arrival.finish())
-                .or_else(|| {
-                    if chronology {
-                        chosen.visits.as_ref().map(|visits| {
-                            bald_resolve_load_order::gnu_order(
-                                &worklist.live,
-                                visits,
-                                &worklist.order,
-                            )
-                        })
-                    } else {
-                        None
-                    }
-                });
+            let load_order = if load_order {
+                Some(bald_resolve_load_order::ranks(
+                    &worklist.live,
+                    &worklist.order,
+                    chosen.visits.as_deref(),
+                    chosen.lld_frontiers.as_deref(),
+                )?)
+            } else {
+                None
+            };
             return Ok(Selection {
                 script_undefined: chosen.map_walk.finish_script(lazy),
                 live: worklist.live,
+                load_order,
                 order: worklist.order,
                 load_at: std::mem::take(&mut chosen.load_at),
-                arrivals,
             });
         }
     }
+}
+/// Queue the held references of each library a member extracted since now
+/// needs. Returns whether there is more to drain.
+fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
+    name_hash_keys: &NameHashKeys,
+    files: &[T],
+    shadows: &DsoShadows,
+    want_why: bool,
+    held: &mut Vec<HeldReferences<'_, 'link, 'table>>,
+    scan: &mut Option<DemandScan>,
+    worklist: &mut Worklist<'link, 'table>,
+) -> bool {
+    // A library whose references the drain has since settled extracts
+    // nothing either way.
+    let lazy = worklist.lazy;
+    let order = lazy.order();
+    held.retain(|library| {
+        library
+            .seed
+            .queue
+            .iter()
+            .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, library.library, order))
+    });
+    if held.is_empty() {
+        return false;
+    }
+    let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
+    let demanded =
+        as_needed_libraries_demanded(name_hash_keys, files, &libraries, &worklist.live, scan);
+    let mut demanded = demanded.into_iter();
+    worklist.queue.clear();
+    worklist.causes.clear();
+    held.retain(|library| {
+        if demanded.next() != Some(true) {
+            return true;
+        }
+        let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
+        for (index, entry) in library.seed.queue.iter().enumerate() {
+            if keeps_seed(lazy, entry)
+                && !shadows.hides(entry, library.library, worklist.lazy.order())
+            {
+                worklist.queue.push(*entry);
+                if want_why {
+                    worklist.causes.push((
+                        library.seed.names.get(index).copied().unwrap_or_default(),
+                        referrer,
+                    ));
+                }
+            }
+        }
+        false
+    });
+    !worklist.queue.is_empty()
 }
 fn drain_with_pipeline<'link, 'table, T, R>(
     storage: &'link bald_input_storage::LinkStorage,
@@ -819,7 +831,6 @@ where
         ),
     }
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "the drain keeps its tables, reporting and pool choice explicit"

@@ -28,6 +28,8 @@ use bald_script_sections::Sections;
 #[derive(Clone, Copy)]
 pub struct SegmentPolicy<'a> {
     pub anchors: &'a [i64],
+    /// LOAD slots already reserved and target PHDR width for removed LLD headers.
+    pub header_reserve: (u64, u64),
     pub physical: &'a [Option<u64>],
     pub headerless: bool,
     pub page: u64,
@@ -284,6 +286,32 @@ pub fn layout(
         Some(lld) => lld.rosegment,
         None => policy.rules.separate_code,
     };
+    if !declared
+        && !policy.headerless
+        && headers_off_code
+        && policy.rules.lld.is_some()
+        && policy.rules.paging == Paging::Demand
+        && let Some(first) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
+        && let Some(lowest) = sections
+            .iter()
+            .map(|&(_, i)| &outsecs[i])
+            .min_by_key(|o| o.addr)
+            .filter(|o| o.addr < first.addr && o.addr % page >= headers_size)
+    {
+        let address = lowest.addr & !(page - 1);
+        segments.push(Segment {
+            flags: PF_R,
+            first: 0,
+            last: 0,
+            vaddr: address,
+            paddr: address,
+            offset: 0,
+            filesz: headers_size,
+            memsz: headers_size,
+            align: 0,
+        });
+        headers_in_first = false;
+    }
     if headers_in_first
         && headers_off_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
@@ -313,15 +341,30 @@ pub fn layout(
             headers_in_first = false;
         }
     }
+    // LLD computes its table before removing an empty R-header LOAD. Its
+    // file extent remains reserved even when that LOAD is no longer emitted.
+    if !declared
+        && !policy.headerless
+        && segments.is_empty()
+        && !headers_in_first
+        && policy.rules.lld.is_some()
+        && policy.rules.paging == Paging::Demand
+        && first.is_some_and(|o| o.perm() != PF_R && (headers_off_code || o.flags & SHF_WRITE != 0))
+    {
+        let (reserved, width) = policy.header_reserve;
+        if reserved != 0 {
+            offset += (groups.len() as u64 + 1).saturating_sub(reserved) * width;
+        }
+    }
     for group in &groups {
         let (lead_position, lead) = group[0];
         let o = &outsecs[lead];
-        let alignment = group
+        let natural_alignment = group
             .iter()
             .map(|&(_, s)| outsecs[s].align)
             .max()
-            .unwrap_or(1)
-            .max(page);
+            .unwrap_or(1);
+        let alignment = natural_alignment.max(page);
         let (vaddr, segment_offset) = if headers_in_first && segments.is_empty() {
             // The section goes at the first offset past the headers that
             // its address allows, and the segment starts that far below
@@ -351,15 +394,7 @@ pub fn layout(
             memsz: 0,
             // Under -N/-n the widest section's, as GNU ld and lld say (the
             // offset stays congruent modulo the page, so the image loads).
-            align: if policy.rules.paging == Paging::Demand {
-                alignment
-            } else {
-                group
-                    .iter()
-                    .map(|&(_, s)| outsecs[s].align)
-                    .max()
-                    .unwrap_or(1)
-            },
+            align: natural_alignment,
         };
         let mut lma_end = u128::from(segment.paddr);
         // A declared LOAD holds the zeros of a NOBITS section ahead of a
@@ -535,6 +570,10 @@ pub fn finish(
         inputs.layout.base,
         SegmentPolicy {
             anchors: inputs.anchors,
+            header_reserve: (
+                inputs.reserved_loads,
+                bald_layout_placement::phdr_size(arch),
+            ),
             physical: &physical,
             headerless: inputs.layout.headerless,
             page: inputs.layout.page,

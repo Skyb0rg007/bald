@@ -1,6 +1,4 @@
-use std::path::{Path, PathBuf};
-
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, DebugCompress, HashStyle, OrphanHandling, Unresolved};
 use bald_args_state::{PrintRequest, ZOptions};
@@ -8,8 +6,9 @@ use bald_elf_types::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
     DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
 };
+use bald_error::implementation::{literal, message as msg, missing_message as missing_msg};
 use bald_layout_control::SeparateCode;
-
+use std::path::{Path, PathBuf};
 /// Consume the next option value, retaining the flag in missing-value errors.
 #[inline]
 pub fn required_value<'arg>(
@@ -17,18 +16,19 @@ pub fn required_value<'arg>(
     flag: &str,
 ) -> Result<&'arg str> {
     argv.next()
-        .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
+        .ok_or_else(|| msg(format!("{flag} requires an argument")))
 }
-
 /// One `--compress-sections` rule: the glob and what to do with what it
 /// matches.
 pub fn parse_compress_rule(
     diagnostics: &Diagnostics,
     text: &str,
 ) -> Result<(String, DebugCompress)> {
-    let (glob, scheme) = text
-        .rsplit_once('=')
-        .with_context(|| format!("--compress-sections={text}: expected <glob>=<scheme>"))?;
+    let (glob, scheme) = text.rsplit_once('=').ok_or_else(|| {
+        missing_msg(format!(
+            "--compress-sections={text}: expected <glob>=<scheme>"
+        ))
+    })?;
     // lld takes a `:level` suffix; bald compresses at one level, chosen so
     // the stream is deterministic, and says so rather than pretending to
     // honour a number.
@@ -45,11 +45,14 @@ pub fn parse_compress_rule(
         "zlib" => DebugCompress::Zlib,
         "zstd" => DebugCompress::Zstd,
         "none" => DebugCompress::None,
-        other => bail!("--compress-sections: unknown scheme `{other}`"),
+        other => {
+            return Err(msg(format!(
+                "--compress-sections: unknown scheme `{other}`"
+            )));
+        }
     };
     Ok((glob.to_string(), scheme))
 }
-
 /// `-b <format>`: `binary` embeds the following files; the ELF names this
 /// and COFF names this linker already reads are accepted; anything else is
 /// refused.
@@ -66,20 +69,18 @@ pub fn check_input_format(name: &str) -> Result<bool> {
         | "elf64-littleaarch64"
         | "elf64-littleriscv"
         | "elf64-x86-64-freebsd" => Ok(false),
-        other => bail!("-b {other}: unsupported input format"),
+        other => Err(msg(format!("-b {other}: unsupported input format"))),
     }
 }
-
 pub fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
     Ok(match mode {
         "place" => OrphanHandling::Place,
         "warn" => OrphanHandling::Warn,
         "error" => OrphanHandling::Error,
         "discard" => OrphanHandling::Discard,
-        other => bail!("unknown --orphan-handling mode: {other}"),
+        other => return Err(msg(format!("unknown --orphan-handling mode: {other}"))),
     })
 }
-
 /// Parse `--build-id=<style>` and whether GNU must warn and omit the note.
 pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)> {
     let value = match style {
@@ -87,7 +88,7 @@ pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)>
         "md5" => Some(BuildId::Hash(16)),
         "uuid" => {
             let mut bytes = Box::new([0; 16]);
-            getrandom::fill(&mut bytes[..]).map_err(|e| anyhow::anyhow!("--build-id=uuid: {e}"))?;
+            getrandom::fill(&mut bytes[..]).map_err(|e| msg(format!("--build-id=uuid: {e}")))?;
             Some(BuildId::Uuid(bytes))
         }
         s if s.starts_with("0x") => {
@@ -98,7 +99,9 @@ pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)>
                 if !lld {
                     return Ok((None, true));
                 }
-                bail!("--build-id={s}: expected an even-length hex string");
+                return Err(msg(format!(
+                    "--build-id={s}: expected an even-length hex string"
+                )));
             }
             let bytes = (0..hex.len())
                 .step_by(2)
@@ -112,11 +115,10 @@ pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)>
         // As mold: a real SHA-256 of the output.
         "sha256" => Some(BuildId::Hash(32)),
         _ if !lld => return Ok((None, true)),
-        other => bail!("unknown --build-id style: {other}"),
+        other => return Err(msg(format!("unknown --build-id style: {other}"))),
     };
     Ok((value, false))
 }
-
 /// Select a style now, diagnosing a rejected style only if no later one replaces it.
 pub fn set_build_id(layout: &mut bald_args_state::ElfLayoutState, style: &str, lld: bool) {
     match parse_build_id(style, lld) {
@@ -132,7 +134,6 @@ pub fn set_build_id(layout: &mut bald_args_state::ElfLayoutState, style: &str, l
         }
     }
 }
-
 pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool) -> Result<()> {
     let number = |text| {
         if lld {
@@ -161,7 +162,11 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                     "internal" => 1,
                     "hidden" => 2,
                     "protected" => 3,
-                    other => bail!("-z start-stop-visibility: unknown visibility `{other}'"),
+                    other => {
+                        return Err(msg(format!(
+                            "-z start-stop-visibility: unknown visibility `{other}'"
+                        )));
+                    }
                 })
         }
         "start-stop-gc" => z.flags.symbols.start_stop_gc = true,
@@ -175,7 +180,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "nopack-relative-relocs" => z.pack_relative_relocs = false,
         // glibc would rewrite the marked entries into indirect branches.
         "mark-plt" if z.flags.cet.retpoline_plt => {
-            bail!("-z mark-plt may not be used with -z retpolineplt")
+            return Err(literal("-z mark-plt may not be used with -z retpolineplt"));
         }
         "mark-plt" => z.mark_plt = true,
         "nomark-plt" => z.mark_plt = false,
@@ -191,11 +196,13 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "sectionheader" => z.no_section_headers = false,
         s if s.starts_with("max-page-size=") => {
             let v = number(&s["max-page-size=".len()..])
-                .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?;
+                .ok_or_else(|| msg(format!("-z {s}: bad value")))?;
             // Any power of two, as in GNU ld: glibc's tests ask for 0x100 to
             // check that the loader refuses segments aligned below a page.
             if !v.is_power_of_two() && (lld || v != 0) {
-                bail!("-z max-page-size={v:#x}: must be a power of two");
+                return Err(msg(format!(
+                    "-z max-page-size={v:#x}: must be a power of two"
+                )));
             }
             z.max_page_size = (v != 0).then_some(v);
         }
@@ -220,10 +227,12 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                         .strip_prefix("prefix-")
                         .map(|byte| (false, byte))
                         .or_else(|| value.strip_prefix("suffix-").map(|byte| (true, byte)))
-                        .with_context(|| format!("-z {s}: unknown padding"))?;
+                        .ok_or_else(|| missing_msg(format!("-z {s}: unknown padding")))?;
                     let byte = bald_args_spelling::numbers::gnu_unsigned(byte)
                         .and_then(|byte| u8::try_from(byte).ok())
-                        .with_context(|| format!("-z {s}: the padding must be one byte"))?;
+                        .ok_or_else(|| {
+                            missing_msg(format!("-z {s}: the padding must be one byte"))
+                        })?;
                     bald_args_elf::CallNop { suffix, byte }
                 }
             };
@@ -250,13 +259,13 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
             z.flags.stack_size = Some(
                 number(&s["stack-size=".len()..])
                     .filter(|value| lld || *value <= i64::MAX as u64)
-                    .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?,
+                    .ok_or_else(|| msg(format!("-z {s}: bad value")))?,
             );
         }
         "ibt" | "force-ibt" => {
             // lld refuses a forced IBT mark over a PLT without landing pads.
             if z.flags.cet.retpoline_plt {
-                bail!("-z {kw} may not be used with -z retpolineplt");
+                return Err(msg(format!("-z {kw} may not be used with -z retpolineplt")));
             }
             z.flags.cet.ibt = true;
             z.flags.cet.ibt_plt = true;
@@ -269,10 +278,12 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                 } else {
                     "ibt"
                 };
-                bail!("-z {ibt} may not be used with -z retpolineplt");
+                return Err(msg(format!(
+                    "-z {ibt} may not be used with -z retpolineplt"
+                )));
             }
             if z.mark_plt {
-                bail!("-z mark-plt may not be used with -z retpolineplt");
+                return Err(literal("-z mark-plt may not be used with -z retpolineplt"));
             }
             z.flags.cet.retpoline_plt = true;
         }
@@ -296,7 +307,9 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                     "none" => bald_args_elf::CetReport::None,
                     "warning" => bald_args_elf::CetReport::Warning,
                     "error" => bald_args_elf::CetReport::Error,
-                    value => bail!("unknown -z pauth-report= value: {value}"),
+                    value => {
+                        return Err(msg(format!("unknown -z pauth-report= value: {value}")));
+                    }
                 };
             } else {
                 diagnostics.warn(format_args!("-z {s} ignored"));
@@ -347,7 +360,11 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                 "needed" => 1,
                 "used" => 2,
                 "all" => 3,
-                other => bail!("-z isa-level-report: unknown report `{other}'"),
+                other => {
+                    return Err(msg(format!(
+                        "-z isa-level-report: unknown report `{other}'"
+                    )));
+                }
             }
         }
         "norewrite-endbr" => z.flags.cet.rewrite_endbr = false,
@@ -363,9 +380,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         // GC roots, or dynamic-symbol policy. None is safe to consume as a
         // compatibility no-op.
         "execute-only" => diagnostics.warn(format_args!("-z {kw} ignored")),
-        "norelro-nonalloc" => {
-            bail!("-z {kw} is not implemented")
-        }
+        "norelro-nonalloc" => return Err(msg(format!("-z {kw} is not implemented"))),
         // lld's dynamic relocation format: bald writes the target's own,
         // which the link checks this against once the target is known.
         "rel" => z.flags.dynamic_rela = Some(false),
@@ -377,20 +392,22 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         s if s.starts_with("dead-reloc-in-nonalloc=") => {
             let rule = &s["dead-reloc-in-nonalloc=".len()..];
             let (glob, value) = rule.rsplit_once('=').ok_or_else(|| {
-                anyhow::anyhow!("-z dead-reloc-in-nonalloc: expected <section_glob>=<value>")
+                literal("-z dead-reloc-in-nonalloc: expected <section_glob>=<value>")
             })?;
             let value = bald_args_spelling::numbers::llvm_unsigned(value, 0).ok_or_else(|| {
-                anyhow::anyhow!(
+                msg(format!(
                     "-z dead-reloc-in-nonalloc: expected a non-negative integer, but got '{value}'"
-                )
+                ))
             })?;
             z.flags.dead_reloc.push((glob.to_string(), value));
         }
         s if s.starts_with("common-page-size=") => {
             let v = number(&s["common-page-size=".len()..])
-                .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?;
+                .ok_or_else(|| msg(format!("-z {s}: bad value")))?;
             if !v.is_power_of_two() && (lld || v != 0) {
-                bail!("-z common-page-size={v:#x}: must be a power of two");
+                return Err(msg(format!(
+                    "-z common-page-size={v:#x}: must be a power of two"
+                )));
             }
             z.flags.common_page_size = (v != 0).then_some(v);
         }
@@ -400,7 +417,6 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
     }
     Ok(())
 }
-
 /// The `-z` keywords ld.lld 23 does not take: it
 /// warns and ignores them, where GNU ld (or mold) acts on them.
 pub fn lld_ignores_z(kw: &str) -> bool {
@@ -444,7 +460,6 @@ pub fn lld_ignores_z(kw: &str) -> bool {
     .iter()
     .any(|prefix| kw.starts_with(prefix))
 }
-
 /// The `=none|warning|error` of `-z bti-report`, `-z gcs-report` or `-z
 /// gcs-report-dynamic`; GNU ld reads the bare option as `=warning`.
 fn feature_report(option: &str, value: &str) -> Result<bald_args_elf::CetReport> {
@@ -453,10 +468,9 @@ fn feature_report(option: &str, value: &str) -> Result<bald_args_elf::CetReport>
         "" | "=warning" => CetReport::Warning,
         "=none" => CetReport::None,
         "=error" => CetReport::Error,
-        _ => bail!("unknown -z option: {option}"),
+        _ => return Err(msg(format!("unknown -z option: {option}"))),
     })
 }
-
 /// Parse LLD segment protections: lowercase `r`, `w`, `x` and optional dashes.
 pub fn parse_prot(v: &str) -> Result<i32> {
     const MASKS: [u8; 256] = {
@@ -471,13 +485,14 @@ pub fn parse_prot(v: &str) -> Result<i32> {
     for c in v.bytes() {
         let mask = MASKS[usize::from(c)];
         if mask == u8::MAX {
-            bail!("-segprot: invalid protection {v:?}: expected r, w, x, or -");
+            return Err(msg(format!(
+                "-segprot: invalid protection {v:?}: expected r, w, x, or -"
+            )));
         }
         p |= i32::from(mask);
     }
     Ok(p)
 }
-
 /// A platform by name, or by its `PLATFORM_*` number as ld64 and lld take it.
 pub fn parse_macho_platform(platform: &str) -> Result<u32> {
     if let Ok(number @ 1..=12) = platform.parse::<u32>() {
@@ -497,7 +512,7 @@ pub fn parse_macho_platform(platform: &str) -> Result<u32> {
             "driverkit" => 10,
             "xros" | "visionos" => 11,
             "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
-            other => bail!("unknown Mach-O platform {other:?}"),
+            other => return Err(msg(format!("unknown Mach-O platform {other:?}"))),
         },
     )
 }
@@ -526,7 +541,9 @@ pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
 /// corrupt the next one — `1.0.256` must be rejected, not wrapped.
 pub fn parse_dylib_version(v: &str) -> Result<u32> {
     if v.bytes().all(|b| b == b'.') {
-        bail!("bad dylib version \"{v}\": expected a decimal component");
+        return Err(msg(format!(
+            "bad dylib version \"{v}\": expected a decimal component"
+        )));
     }
     // ld64 skips empty components in dylib identities, unlike deployments.
     let mut parts = v.split('.').filter(|part| !part.is_empty());
@@ -535,13 +552,17 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
             None | Some("") => Ok(0),
             Some(t) => {
                 if !t.bytes().all(|b| b.is_ascii_digit()) {
-                    bail!("bad dylib version \"{v}\": {what} is not unsigned decimal");
+                    return Err(msg(format!(
+                        "bad dylib version \"{v}\": {what} is not unsigned decimal"
+                    )));
                 }
                 let n: u32 = t.parse().map_err(|_| {
-                    anyhow::anyhow!("bad dylib version \"{v}\": {what} is not a number")
+                    msg(format!("bad dylib version \"{v}\": {what} is not a number"))
                 })?;
                 if n > max {
-                    bail!("bad dylib version \"{v}\": {what} must be 0..={max}");
+                    return Err(msg(format!(
+                        "bad dylib version \"{v}\": {what} must be 0..={max}"
+                    )));
                 }
                 Ok(n)
             }
@@ -551,7 +572,9 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
     let minor = field(0xff, "minor")?;
     let patch = field(0xff, "patch")?;
     if parts.next().is_some() {
-        bail!("bad dylib version \"{v}\": expected at most x.y.z");
+        return Err(msg(format!(
+            "bad dylib version \"{v}\": expected at most x.y.z"
+        )));
     }
     Ok((major << 16) | (minor << 8) | patch)
 }
@@ -559,7 +582,9 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
 /// Deployment versions require every explicitly spelled component to be present.
 pub fn parse_deployment_version(v: &str) -> Result<u32> {
     if v.split('.').any(str::is_empty) {
-        bail!("bad deployment version \"{v}\": empty component");
+        return Err(msg(format!(
+            "bad deployment version \"{v}\": empty component"
+        )));
     }
     parse_dylib_version(v)
 }
@@ -569,44 +594,46 @@ pub fn parse_deployment_version(v: &str) -> Result<u32> {
 pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
     match emu {
         "i386pep" | "i386pe" | "arm64pe" => Ok(None),
-        "thumb2pe" => bail!(
-            "unsupported emulation thumb2pe: Bald does not link 32-bit ARM (Thumb-2) PE images"
-        ),
-        "arm64ecpe" | "arm64xpe" => {
-            bail!("unsupported emulation {emu}: Bald does not link ARM64EC or ARM64X PE images")
-        }
+        "thumb2pe" => Err(literal(
+            "unsupported emulation thumb2pe: Bald does not link 32-bit ARM (Thumb-2) PE images",
+        )),
+        "arm64ecpe" | "arm64xpe" => Err(msg(format!(
+            "unsupported emulation {emu}: Bald does not link ARM64EC or ARM64X PE images"
+        ))),
         other => match bald_elf_types::Arch::from_emulation(other) {
             Some(target) => Ok(Some(target)),
-            None => bail!(
+            None => Err(msg(format!(
                 "unsupported emulation {other} \
                  (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, sh4, loongarch64, loongarch32, \
                  ppc64le, ppc64, s390x, m68k, sparc64, ppc32; aarch64_be, armeb, riscv64/riscv32 \
                  big-endian, sh4eb)"
-            ),
+            ))),
         },
     }
 }
 
-/// LLD rules have one separator; GNU permits `=` in the destination path.
+/// LLD's remapping rule, including escaped literal equals in the glob.
 pub fn parse_remap_rule(rule: &str) -> Result<(Vec<u8>, PathBuf)> {
-    parse_remap_bytes(rule.as_bytes(), true)
+    parse_remap_bytes(rule.as_bytes())
 }
-
-pub fn parse_remap_bytes(rule: &[u8], lld: bool) -> Result<(Vec<u8>, PathBuf)> {
+pub fn parse_remap_bytes(rule: &[u8]) -> Result<(Vec<u8>, PathBuf)> {
+    parse_remap_bytes_for(rule, true)
+}
+/// GNU retains further equals in the replacement filename; LLD rejects them.
+pub fn parse_remap_bytes_for(rule: &[u8], lld: bool) -> Result<(Vec<u8>, PathBuf)> {
     let mut escaped = false;
     let separator = rule.iter().position(|&byte| {
         let separator = byte == b'=' && !escaped;
         escaped = byte == b'\\' && !escaped;
         separator
     });
-    let Some((from, to)) = separator
-        .map(|at| (&rule[..at], &rule[at + 1..]))
-        .filter(|(_, to)| !to.is_empty() && (!lld || !to.contains(&b'=')))
+    let parts = separator.map(|at| (&rule[..at], &rule[at + 1..]));
+    let Some((from, to)) = parts.filter(|(_, to)| !to.is_empty() && (!lld || !to.contains(&b'=')))
     else {
-        bail!(
+        return Err(msg(format!(
             "--remap-inputs needs <glob>=<file>, not {:?}",
             String::from_utf8_lossy(rule)
-        );
+        )));
     };
     #[cfg(unix)]
     let path = {
@@ -617,29 +644,31 @@ pub fn parse_remap_bytes(rule: &[u8], lld: bool) -> Result<(Vec<u8>, PathBuf)> {
     let path = PathBuf::from(std::str::from_utf8(to)?);
     Ok((from.to_vec(), path))
 }
-
 pub fn parse_hash_style(style: &str) -> Result<HashStyle> {
     Ok(match style {
         "sysv" => HashStyle::Sysv,
         "gnu" => HashStyle::Gnu,
         "both" => HashStyle::Both,
-        _ => bail!("unknown hash style: {style}"),
+        _ => return Err(msg(format!("unknown hash style: {style}"))),
     })
 }
-
 pub fn parse_unresolved(mode: &str) -> Result<Unresolved> {
     Ok(match mode {
         "ignore-all" => Unresolved::IgnoreAll,
         "report-all" => Unresolved::ReportAll,
         "ignore-in-object-files" => Unresolved::IgnoreInObjectFiles,
         "ignore-in-shared-libs" => Unresolved::IgnoreInSharedLibs,
-        other => bail!("unknown --unresolved-symbols mode: {other}"),
+        other => {
+            return Err(msg(format!("unknown --unresolved-symbols mode: {other}")));
+        }
     })
 }
 
 pub fn parse_section_start(spec: &str, lld: bool) -> Result<(String, u64)> {
     let Some((name, addr)) = spec.split_once('=').filter(|(_, addr)| !addr.is_empty()) else {
-        bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
+        return Err(msg(format!(
+            "--section-start expects NAME=ADDRESS, got `{spec}`"
+        )));
     };
     Ok((name.to_string(), parse_section_address(addr, lld)?))
 }
@@ -664,7 +693,7 @@ pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
     let value = match u64::from_str_radix(hex, 16) {
         _ if !lld && text.is_empty() => 0,
         Ok(value) if hex.bytes().all(|b| b.is_ascii_hexdigit()) => value,
-        _ => bail!("cannot parse address `{text}`"),
+        _ => return Err(msg(format!("cannot parse address `{text}`"))),
     };
     Ok(if negative {
         value.wrapping_neg()
@@ -749,7 +778,7 @@ fn parse_defsym_for(
     let (name, val, op) = bald_args_defsym_lex::parse(text, lld, diagnostics)?;
     let val = val.trim_ascii();
     if val.is_empty() {
-        bail!("--defsym expects name=value, got `{s}`");
+        return Err(msg(format!("--defsym expects name=value, got `{s}`")));
     }
     let rhs = match op {
         Some(op) => DefsymRhs::Expr(format!("\"{name}\" {op} ({val})")),
@@ -866,10 +895,10 @@ pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf_formats::RawForm
     if name.starts_with("elf64") || name.starts_with("elf32") || name == "default" {
         return Ok(None);
     }
-    bail!(
+    Err(msg(format!(
         "--oformat {name} is not a format bald writes (binary, ihex, srec or an \
          elf32-*/elf64-* name)"
-    )
+    )))
 }
 
 /// lld's `--image-base` and GNU ld's PE numbers: `0x` hexadecimal, a
@@ -877,11 +906,11 @@ pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf_formats::RawForm
 /// ELF image bases require an exact base-zero number; PE callers retain their
 /// existing whitespace policy through `parse_address`.
 pub fn parse_image_address(text: &str) -> Result<u64> {
-    parse_c_u64(text).ok_or_else(|| anyhow::anyhow!("cannot parse address `{text}`"))
+    parse_c_u64(text).ok_or_else(|| msg(format!("cannot parse address `{text}`")))
 }
 
 pub fn parse_address(text: &str) -> Result<u64> {
-    parse_c_u64(text.trim()).ok_or_else(|| anyhow::anyhow!("cannot parse address `{text}`"))
+    parse_c_u64(text.trim()).ok_or_else(|| msg(format!("cannot parse address `{text}`")))
 }
 
 /// Plain FNV-1a, for aux-input content folded into the args hash.
@@ -931,7 +960,7 @@ pub fn power10_stubs(arg: &str) -> anyhow::Result<Option<Option<bool>>> {
             Some("yes") => Some(true),
             Some("no") => Some(false),
             Some("auto") => None,
-            Some(value) => anyhow::bail!("unknown --power10-stubs value: {value}"),
+            Some(value) => return Err(msg(format!("unknown --power10-stubs value: {value}"))),
             None => return Ok(None),
         },
     };
@@ -945,7 +974,7 @@ pub fn set_error_limit(
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<()> {
     let value = bald_args_spelling::numbers::llvm_signed(text, 10)
-        .ok_or_else(|| anyhow::anyhow!("--error-limit: number expected, but got {text}"))?;
+        .ok_or_else(|| msg(format!("--error-limit: number expected, but got {text}")))?;
     state.error_limit = value as usize;
     diagnostics.set_error_limit(state.error_limit);
     Ok(())
@@ -965,7 +994,7 @@ pub fn check_save_temps_stage(stage: &str) -> Result<()> {
             | "precodegen"
             | "combinedindex"
     ) {
-        bail!("unknown --save-temps value: {stage}");
+        return Err(msg(format!("unknown --save-temps value: {stage}")));
     }
     Ok(())
 }

@@ -445,7 +445,7 @@ pub fn finish(
     outsecs: &[OutputSection],
     thunks: &[u64],
     (big, merge, lld): (bool, bool, bool),
-    track: bool,
+    (track, folded): (bool, &bald_folded_sections::FoldedSections),
 ) -> Result<RelocationOffsets> {
     let word = |bytes: &[u8]| {
         let bytes = bytes[..4].try_into().unwrap();

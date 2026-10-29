@@ -123,7 +123,8 @@ impl Expr {
             .chain(rest.iter().map(|(_, e)| e))
     }
 
-    pub fn any(&self, pred: &impl Fn(&Expr) -> bool) -> bool {
+    /// Does this expression or any subexpression satisfy `pred`?
+    pub fn any<'a>(&'a self, pred: &impl Fn(&'a Expr) -> bool) -> bool {
         pred(self) || self.children().any(|e| e.any(pred))
     }
 

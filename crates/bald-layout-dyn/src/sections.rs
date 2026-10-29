@@ -21,8 +21,7 @@ pub(super) struct DynamicSectionPlan<'a> {
     pub relr_ok: bool,
     pub relr_hint: u64,
     pub has_dsos: bool,
-    /// A library's own `.interp` input sections (glibc's libc.so.6 runs as a
-    /// program).
+    /// Library `.interp` inputs, such as the executable glibc libc.so.6.
     pub interp_inputs: bool,
 }
 
@@ -139,8 +138,7 @@ pub(super) fn configure_dynamic_sections(
             arm_got: opts.arch.is_arm() && !opts.lld,
         },
     );
-    // glibc defers IRELATIVE until after JUMP_SLOT only when the RELA
-    // tables are adjacent. GNU's RELR table follows both of them.
+    // Adjacent RELA tables let glibc defer IRELATIVE after JUMP_SLOT; GNU puts RELR next.
     if use_relr && !opts.lld {
         relocations.relative = configure_relative_relocations(
             outsecs,
@@ -307,7 +305,6 @@ fn configure_symbol_tables(
         gnu_hash,
     }
 }
-
 fn configure_version_sections(
     metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,
@@ -360,7 +357,6 @@ fn configure_version_sections(
         definitions,
     }
 }
-
 fn configure_dynamic_relocations(
     outsecs: &mut OutSecs,
     plan: DynamicRelocationPlan,
@@ -393,7 +389,6 @@ fn configure_dynamic_relocations(
     let relative = configure_relative_relocations(outsecs, plan);
     RelocationSections { dynamic, relative }
 }
-
 fn configure_relative_relocations(
     outsecs: &mut OutSecs,
     plan: DynamicRelocationPlan,

@@ -133,7 +133,7 @@ impl ImageEdits {
                 outsecs,
                 &thunks,
                 (big, merge, layout.target.lld),
-                track,
+                (track, &layout.sections.icf_folded),
             )?;
             *prepared.arm_relocation_offsets.lock().unwrap() = offsets;
         }

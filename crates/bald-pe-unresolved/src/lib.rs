@@ -5,8 +5,8 @@ use bald_coff::CoffObject;
 use bald_coff_archive::{IMPORT_TYPE_CODE, ShortImport};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
+use bald_pe_resolve_target::{DiscardedLocal, RelocTargetContext, resolve_name, resolve_target};
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{RelocTargetContext, resolve_name, resolve_target};
 use bstr::BString;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -194,7 +194,7 @@ fn unresolved<'a>(
                     symbol,
                     reloc.symbol,
                     &context,
-                    bald_pe_write_plan::LocalDiscard::Retarget,
+                    DiscardedLocal::Winner,
                 )
                 .is_err()
                 {

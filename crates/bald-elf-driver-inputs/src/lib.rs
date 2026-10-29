@@ -180,11 +180,8 @@ pub fn check_shlib_undefined<'link>(
     // library on the line defines, or one this link defines itself. Almost
     // every link ends here with nothing left, and then no dependency is
     // opened at all.
-    // A name `-u` keeps undefined is the executable's own reference, which
-    // GNU ld leaves to the loader rather than report against the library
-    // (unless --gc-sections, where it reports every one). LLD merges the
-    // library's reference into the link's weak ones, and checks only a
-    // strong undefined symbol.
+    // GNU may leave explicit forced references to the loader; LLD still
+    // requires a definition for every strong library reference.
     // A collected synthetic marker loses its definition, rather than becoming
     // an optional ordinary weak declaration. A kept DSO's strong demand still
     // needs a definition after GC, as LLD's late shared-symbol check requires.

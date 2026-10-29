@@ -32,6 +32,7 @@
 //! ld64 folds some of it, but that needs proof nothing depends on two
 //! constants having distinct addresses, and a partial object is exactly the
 //! input a later link might take such a difference from.
+use bald_error::implementation::integer_context as int_context;
 use bald_symbol_pattern::bytes::BytePattern;
 mod layout;
 mod reachability;
@@ -186,7 +187,7 @@ pub fn build_reusing(
 }
 
 fn validate_id_capacities(objects: &[MachoObject<'_>]) -> Result<()> {
-    u32::try_from(objects.len()).context("Mach-O object count exceeds u32")?;
+    u32::try_from(objects.len()).map_err(|e| int_context(e, "Mach-O object count exceeds u32"))?;
     let (sections, symbols) =
         objects
             .iter()
@@ -197,8 +198,9 @@ fn validate_id_capacities(objects: &[MachoObject<'_>]) -> Result<()> {
                         .len()
                         .checked_add(object.symbols.len())
                         .context("Mach-O -r split-section bound overflows usize")?;
-                u32::try_from(split_section_bound)
-                    .context("Mach-O -r object section count exceeds u32")?;
+                u32::try_from(split_section_bound).map_err(|error| {
+                    int_context(error, "Mach-O -r object section count exceeds u32")
+                })?;
                 Ok::<_, anyhow::Error>((
                     section_total
                         .checked_add(split_section_bound)
@@ -208,7 +210,9 @@ fn validate_id_capacities(objects: &[MachoObject<'_>]) -> Result<()> {
                         .context("aggregate Mach-O -r symbol count overflows usize")?,
                 ))
             })?;
-    u32::try_from(sections).context("aggregate Mach-O -r section count exceeds u32")?;
-    u32::try_from(symbols).context("aggregate Mach-O -r symbol count exceeds u32")?;
+    u32::try_from(sections)
+        .map_err(|e| int_context(e, "aggregate Mach-O -r section count exceeds u32"))?;
+    u32::try_from(symbols)
+        .map_err(|e| int_context(e, "aggregate Mach-O -r symbol count exceeds u32"))?;
     Ok(())
 }

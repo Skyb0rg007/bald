@@ -1,5 +1,6 @@
 //! Per-pass facts the script walker derives without per-section state.
 use bald_elf_types::SHF_ALLOC;
+use bald_error::implementation::{literal, message, missing};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::RelroBounds;
 use bald_script_symbol_types::snapshots::Overlay;
@@ -28,7 +29,7 @@ pub fn relro_bounds(
             })
         }
         (_, Some(_)) if !lld => {
-            return Err(bald_error::implementation::literal(
+            return Err(literal(
                 "linker script: invalid assignment to location counter",
             ));
         }
@@ -99,20 +100,14 @@ pub fn absent_header(
     }
     let rounded = alignment.checked_next_power_of_two();
     if lld && !alignment.is_power_of_two() {
-        return Err(bald_error::implementation::literal(
-            "alignment must be power of 2",
-        ));
+        return Err(literal("alignment must be power of 2"));
     }
     let address = match rounded {
-        Some(alignment) => address.checked_next_multiple_of(alignment).ok_or_else(|| {
-            bald_error::implementation::literal("section alignment exceeds the address space")
-        })?,
+        Some(alignment) => address
+            .checked_next_multiple_of(alignment)
+            .ok_or_else(|| literal("section alignment exceeds the address space"))?,
         None if !lld => address,
-        None => {
-            return Err(bald_error::implementation::literal(
-                "alignment must be power of 2",
-            ));
-        }
+        None => return Err(literal("alignment must be power of 2")),
     };
     if lld && let Some(expression) = &output.at {
         let mut symbols = Vec::new();
@@ -254,7 +249,7 @@ pub fn validate_phdr_names(
         if let Some(description) = bald_layout_script_types::output_description(script, section)
             && let Some(name) = description.phdrs.iter().find(|name| *name != "NONE")
         {
-            return Err(bald_error::implementation::message(format!(
+            return Err(message(format!(
                 "section {} assigned to non-existent phdr {name}",
                 description.name
             )));
@@ -268,28 +263,27 @@ pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
     section
         .addr
         .checked_add(section.size)
-        .ok_or_else(|| bald_error::implementation::missing("TLS bss extent overflows"))
+        .ok_or_else(|| missing("TLS bss extent overflows"))
 }
 
-/// LLD walks raw script addresses before serializing ET_REL addresses as zero.
-/// MEMORY and AT placement are ignored, but output sizes still advance dot.
-pub fn partial_lma(
-    output: &mut OutputSection,
-    (command, inputs): (Option<usize>, &bald_layout_script_state::PassInputs<'_>),
-    (overlay, dot): (&mut Overlay, &mut u64),
-) {
-    output.lma = bald_address_domains::Lma::new(output.addr);
-    let group = command
-        .and_then(|index| inputs.layout.sections.commands().get(index))
-        .and_then(bald_script_sections::Command::output)
-        .and_then(|output| output.overlay);
-    crate::advance_cursor(
-        overlay,
-        dot,
-        group,
-        (output.addr, output.addr, output.size),
-        !crate::is_tbss(output),
-    );
+/// INSERT convergence and emission share one effective RELRO region.
+pub fn insert_relro_region(
+    segments: &[bald_layout_placement::Segment],
+    explicit: Option<RelroBounds>,
+    (start, end): (Option<u64>, u64),
+    page: u64,
+    (enabled, lld): (bool, bool),
+) -> Option<(u64, u64)> {
+    if !enabled {
+        return None;
+    }
+    let (start, end) = explicit
+        .map(|bounds| (bounds.start, bounds.region_end))
+        .or_else(|| start.map(|start| (start, bald_arithmetic::align_up_pow2(end, page))))?;
+    let load = segments.iter().find(|segment| {
+        segment.vaddr <= start && start < segment.vaddr.saturating_add(segment.memsz)
+    })?;
+    (end > start && (lld || load.flags & bald_elf_types::PF_X == 0)).then_some((start, end - start))
 }
 
 /// Stripped backend orphans still establish GNU's previous LMA position.
@@ -375,4 +369,25 @@ pub fn warn_inherited_backwards(
             String::from_utf8_lossy(&section.name)
         ));
     }
+}
+
+/// LLD walks raw script addresses before serializing ET_REL addresses as zero.
+/// MEMORY and AT placement are ignored, but output sizes still advance dot.
+pub fn partial_lma(
+    output: &mut OutputSection,
+    (command, inputs): (Option<usize>, &bald_layout_script_state::PassInputs<'_>),
+    (overlay, dot): (&mut Overlay, &mut u64),
+) {
+    output.lma = bald_address_domains::Lma::new(output.addr);
+    let group = command
+        .and_then(|index| inputs.layout.sections.commands().get(index))
+        .and_then(bald_script_sections::Command::output)
+        .and_then(|output| output.overlay);
+    crate::advance_cursor(
+        overlay,
+        dot,
+        group,
+        (output.addr, output.addr, output.size),
+        !crate::is_tbss(output),
+    );
 }

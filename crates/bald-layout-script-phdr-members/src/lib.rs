@@ -44,7 +44,8 @@ pub fn load_members_with_anchors(
             .iter()
             .rev()
             .copied()
-            .find(|&index| sc.phdrs()[index].p_type == PT_LOAD);
+            .find(|&index| sc.phdrs()[index].p_type == PT_LOAD)
+            .filter(|_| outsecs[section].flags & SHF_ALLOC != 0);
     })?;
     Ok(LoadMembership { members, owners })
 }

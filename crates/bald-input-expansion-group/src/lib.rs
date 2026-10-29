@@ -1,5 +1,6 @@
 //! Inline expansion results and cold GNU script registrations.
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_input_script::ImplicitScript;
 use bald_input_script::registration::Pending;
 use bald_input_storage::LinkStorage;
@@ -83,7 +84,7 @@ impl<'link> RawGroup<'link> {
         scripts: &mut Vec<ImplicitScript>,
     ) -> Result<()> {
         let rank = *slot;
-        *slot = u32::try_from(out.len()).context("too many expanded inputs")?;
+        *slot = u32::try_from(out.len()).map_err(|e| int_context(e, "too many expanded inputs"))?;
         let bias = match &self {
             Self::Script(_, _, scripts, _) => scripts
                 .first()

@@ -1,18 +1,20 @@
 //! An unresolved import cannot resurrect an excluded definition in its own input.
 use anyhow::Result;
 use bald_elf_types::SHF_EXCLUDE;
-use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
+use bald_input_types::{FileId, FileRef, SectionRelocationId};
 use bald_layout_placement::{DROPPED, Placement};
 use bald_resolve_types::{Definition, DynamicSource, Resolution};
 
 #[cold]
 pub fn retain(
-    object: &ObjectFile<'_>,
-    placements: &[Placement],
+    files: &[FileRef<'_>],
+    placements: &[&mut [Placement]],
     file: FileId,
     resolution: &Resolution<'_>,
+    lld: bool,
     sites: &mut Vec<SectionRelocationId>,
 ) -> Result<()> {
+    let object = files[file.index()];
     let mut section = usize::MAX;
     let mut relocations = None;
     let mut written = 0;
@@ -27,15 +29,31 @@ pub fn retain(
             .unwrap()
             .at(site.relocation().index())
             .sym() as usize;
-        if symbol >= object.first_global
-            && object.sym_real_section(symbol).is_some_and(|target| {
-                object.sections[target.index()].sh_flags & SHF_EXCLUDE != 0
-                    && placements[target.index()].out_sec == DROPPED
-            })
-        {
+        if symbol >= object.first_global {
             let id = resolution.file_globals[file.index()][symbol - object.first_global];
-            if matches!(resolution.globals[id.index()].def, Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED)
-            {
+            let target = match resolution.globals[id.index()].def {
+                Definition::Section(reference) => Some((reference.file, reference.sym.index())),
+                Definition::Dynamic { source, .. }
+                    if !lld && source == DynamicSource::UNRESOLVED =>
+                {
+                    Some((file, symbol))
+                }
+                Definition::Dynamic { .. }
+                | Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::DiscardedCommon { .. } => None,
+            };
+            if target.is_some_and(|(file, symbol)| {
+                files[file.index()]
+                    .sym_real_section(symbol)
+                    .is_some_and(|section| {
+                        files[file.index()].sections[section.index()].sh_flags & SHF_EXCLUDE != 0
+                            && placements[file.index()][section.index()].out_sec == DROPPED
+                    })
+            }) {
                 continue;
             }
         }

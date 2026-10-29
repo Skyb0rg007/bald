@@ -11,6 +11,13 @@ impl Definitions {
             .insert(name.to_vec());
     }
 
+    /// Preserve declarations when independently parsed scripts are appended.
+    pub fn append(&mut self, other: Self) {
+        if let Some(names) = other.0 {
+            self.0.get_or_insert_with(Default::default).extend(*names);
+        }
+    }
+
     /// LLD declares all CLI names before evaluating script expressions.
     #[inline]
     pub fn contains(&self, lld: bool, name: &[u8]) -> bool {

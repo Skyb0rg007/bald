@@ -105,6 +105,11 @@ impl ScanOrder {
         self.lld
     }
 
+    /// Original command position survives raw/member table repacking.
+    pub fn precedes(&self, first: usize, second: usize) -> bool {
+        (self.rank[first], first) < (self.rank[second], second)
+    }
+
     pub fn common_backward(&self, provider: usize, referrer: usize) -> bool {
         if self.lld {
             provider < referrer

@@ -4,6 +4,7 @@ use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{
     SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB,
 };
+use bald_error::implementation::integer_context as int_context;
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
@@ -14,7 +15,8 @@ pub fn bytes(keys: &[&[u8]]) -> Result<Vec<u8>> {
         .len()
         .checked_add(5)
         .context("LTO group-owner section count overflow")?;
-    let count32 = u32::try_from(count).context("LTO group-owner section count exceeds u32")?;
+    let count32 = u32::try_from(count)
+        .map_err(|e| int_context(e, "LTO group-owner section count exceeds u32"))?;
     let (strings_index, symbols_index, names_index) = (count32 - 3, count32 - 2, count32 - 1);
     let mut data = vec![0; 64];
     for _ in keys {
@@ -25,7 +27,8 @@ pub fn bytes(keys: &[&[u8]]) -> Result<Vec<u8>> {
     let mut symbols = vec![Sym::zeroed()];
     for key in keys {
         ensure!(!key.contains(&0), "LTO COMDAT key contains NUL");
-        let name = u32::try_from(data.len() - strings_at).context("LTO group names exceed u32")?;
+        let name = u32::try_from(data.len() - strings_at)
+            .map_err(|e| int_context(e, "LTO group names exceed u32"))?;
         data.extend_from_slice(key);
         data.push(0);
         // Local undefined signatures create no references or final symbol records.

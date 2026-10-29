@@ -4,7 +4,6 @@
 use crate::OrphanAnchor;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
-use bald_script_relro_types::ZRelro;
 use bald_script_sections::{Command, SecCommand, Sections};
 
 #[derive(Clone, Copy)]
@@ -134,7 +133,7 @@ fn plan(
     let section_rank = |section: &OutputSection| {
         rank(
             section,
-            sc.z,
+            sc,
             lld && sc.overrides().section(&section.name).is_some(),
         )
     };
@@ -190,7 +189,11 @@ fn plan(
     });
     let output_of = |entry: Entry| match entry {
         Entry::Orphan(oi) => Some(oi),
-        Entry::Command(ci) if !sc.dropped(ci) => by_command.get(ci).copied().flatten(),
+        Entry::Command(ci)
+            if !sc.dropped(ci) && matches!(&sc.commands()[ci], Command::Output(_)) =>
+        {
+            by_command.get(ci).copied().flatten()
+        }
         Entry::Command(_) | Entry::Empty(_, _) => None,
     };
     let common = sc.common_place().and_then(|place| match place {
@@ -252,7 +255,14 @@ fn plan(
                 if !list[at..].iter().any(|&entry| {
                     matches!(entry, Entry::Command(_)) && anchor_rank(entry).is_some()
                 }) {
-                    at = list.len();
+                    at = list
+                        .iter()
+                        .enumerate()
+                        .skip(at)
+                        .find_map(|(index, entry)| {
+                            matches!(entry, Entry::Orphan(_)).then_some(index)
+                        })
+                        .unwrap_or(list.len());
                 } else {
                     // ld.lld has removed the descriptions that came out
                     // empty with nothing to keep them, so the trailing
@@ -283,7 +293,8 @@ fn plan(
 /// has meaning on x86-64; other supported ELF targets do not use it here.
 /// Under `-z norelro` no section ranks as RELRO; under `-z now` `.got.plt`
 /// does.
-fn rank(section: &OutputSection, z: ZRelro, addressed: bool) -> u32 {
+fn rank(section: &OutputSection, script: &Sections, addressed: bool) -> u32 {
+    let z = script.z;
     let mut rank = if addressed { 0 } else { 1 << 27 };
     if section.flags & SHF_ALLOC == 0 {
         return rank | (1 << 26);

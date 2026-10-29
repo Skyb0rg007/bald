@@ -135,6 +135,18 @@ pub fn missing(section: &[u8]) -> Result<()> {
     )))
 }
 
+/// Partial LLD keeps MEMORY expressions but ignores placement memberships.
+pub fn declared_in(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    regions: &[Region],
+    output: &bald_script_sections::OutputSection,
+) -> Result<Option<usize>> {
+    if inputs.relocatable && inputs.lld {
+        return Ok(None);
+    }
+    bald_layout_script_state::declared_region(inputs.layout.sections, regions, output)
+}
+
 /// The first MEMORY filter matching an allocated or memory-eligible output.
 pub fn implicit_region(
     script: &bald_script_sections::Sections,
@@ -320,6 +332,9 @@ pub fn orphan_in(
     regions: &[Region],
     (section, current, implicit): (usize, Option<usize>, Option<usize>),
 ) -> Result<Option<usize>> {
+    if inputs.relocatable && inputs.lld {
+        return Ok(None);
+    }
     orphan_region(
         inputs.layout.sections,
         regions,
@@ -356,6 +371,36 @@ pub fn placement_region(
         Ok(None)
     } else {
         bald_layout_script_state::declared_region(inputs.layout.sections, regions, output)
+    }
+}
+
+/// Capture assignment provenance after the frontend's stripped-output policy.
+#[inline]
+pub fn bind_value(
+    dots: &mut bald_script_symbol_types::offsets::DotSections,
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[bald_layout_merge_types::OutputSection],
+    placed: &[bool],
+    name: &[u8],
+    section: bald_script_expr::eval::SymbolSection,
+    context: Option<&bald_script_env::SectionRef>,
+) -> bald_script_expr::eval::SymbolSection {
+    use bald_script_expr::eval::SymbolSection;
+    match (inputs.stripped_reference(&section, outputs), section) {
+        (Some(index), _) => bind_dot(
+            dots,
+            inputs,
+            outputs,
+            name,
+            Some(&bald_script_env::SectionRef::Output(index as u32)),
+        ),
+        (None, SymbolSection::Dot) => bind_dot(dots, inputs, outputs, name, context),
+        (None, section) => bald_script_symbol_types::offsets::capture(
+            section,
+            outputs,
+            placed,
+            inputs.relocatable && inputs.lld,
+        ),
     }
 }
 

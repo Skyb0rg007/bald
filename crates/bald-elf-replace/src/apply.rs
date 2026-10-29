@@ -71,6 +71,7 @@ pub fn apply(
         lld: options.lld,
         pie: options.pie,
         relax: options.relax,
+        lld: options.lld,
         tls_end: image.tls.map(|tls| tls.end),
     };
     let mut spans = [

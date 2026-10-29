@@ -13,9 +13,10 @@ use bald_pdb_incremental::incremental;
 use bald_pe_comdat::Comdat;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_relocation_routing::relocation_window;
+use bald_pe_resolve_target::{RelocTargetContext, resolve_target};
 use bald_pe_write_plan::{self as plan, Def, OutSec, Placement};
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{RelocInput, RelocTargetContext, apply_reloc, resolve_target};
+use bald_pe_write_reloc::{RelocInput, apply_reloc};
 use bald_pe_write_types::OutputSectionId;
 use rustc_hash::FxHashSet;
 
@@ -434,7 +435,7 @@ pub fn record(
                 // COMDAT twin which the full writer deliberately does not use.
                 if opts.mingw_driver
                     && opts.machine == IMAGE_FILE_MACHINE_I386
-                    && plan::ignored_local(symbol, &p.placements[oi])
+                    && bald_pe_resolve_target::ignored_local(symbol, &p.placements[oi])
                 {
                     return None;
                 }
@@ -443,7 +444,7 @@ pub fn record(
                     symbol,
                     r.symbol,
                     &targets,
-                    bald_pe_write_plan::LocalDiscard::Retarget,
+                    bald_pe_resolve_target::DiscardedLocal::Winner,
                 )
                 .ok()?;
                 let (offset, number) = if let Some(id) = target.out {

@@ -1,17 +1,16 @@
 [package]
-name = "bald-eh-frame-types"
-version = "1.0.0"
+name = "bald-gc-unwind"
 include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description.workspace = true
+version = "1.0.0"
 edition.workspace = true
-
 [dependencies]
-bald-plt-unwind = { path = "../bald-plt-unwind" }
-bald-id = { path = "../bald-id" }
+rayon.workspace = true
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
-bald-eh-frame-rewrite = { path = "../bald-eh-frame-rewrite" }
-
+bald-gc-pre = { path = "../bald-gc-pre" }
+bald-parallel-write = { path = "../bald-parallel-write" }
 [lints]
 workspace = true

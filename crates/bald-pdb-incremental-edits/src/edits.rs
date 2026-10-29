@@ -2,6 +2,7 @@
 //! contributions, and records of a type stream.
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types as types;
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::Contribution;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
@@ -80,7 +81,7 @@ pub fn replace_contributions(
     }
     out.extend_from_slice(&dbi[contribution_end..]);
     *dbi = out;
-    let size = u32::try_from(size + 4).context("DBI contributions overflow")?;
+    let size = u32::try_from(size + 4).map_err(|e| int_context(e, "DBI contributions overflow"))?;
     dbi[28..32].copy_from_slice(&size.to_le_bytes());
     Ok(())
 }

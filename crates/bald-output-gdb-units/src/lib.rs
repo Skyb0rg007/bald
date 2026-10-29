@@ -5,6 +5,7 @@ use bald_dwarf_read::{
     DW_AT_ADDR_BASE, DW_AT_HIGH_PC, DW_AT_LOW_PC, DW_AT_RANGES, DW_AT_RNGLISTS_BASE, Reader, Value,
     parse_abbrevs_traced, read_form, short,
 };
+use bald_error::implementation::integer_context as int_context;
 pub mod reuse;
 /// Everything the builder reads out of the image.
 #[derive(Default)]
@@ -65,8 +66,8 @@ pub fn units(section: &[u8], dwarf4_types: bool, endian: Endian) -> Result<Vec<U
             break;
         }
         let length_field_size = if offset_size == 8 { 12usize } else { 4 };
-        let unit_length_usize =
-            usize::try_from(unit_length).context("DWARF unit length exceeds usize")?;
+        let unit_length_usize = usize::try_from(unit_length)
+            .map_err(|e| int_context(e, "DWARF unit length exceeds usize"))?;
         let total_length = length_field_size
             .checked_add(unit_length_usize)
             .context("DWARF unit length overflows usize")?;
@@ -102,8 +103,10 @@ pub fn units(section: &[u8], dwarf4_types: bool, endian: Endian) -> Result<Vec<U
             bail!("malformed DWARF: unit header exceeds its declared length");
         }
         out.push(Unit {
-            offset: u64::try_from(start).context("DWARF unit offset exceeds u64")?,
-            length: u64::try_from(total_length).context("DWARF unit length exceeds u64")?,
+            offset: u64::try_from(start)
+                .map_err(|e| int_context(e, "DWARF unit offset exceeds u64"))?,
+            length: u64::try_from(total_length)
+                .map_err(|e| int_context(e, "DWARF unit length exceeds u64"))?,
             version,
             addr_size,
             offset_size,
@@ -320,7 +323,8 @@ fn traced_ranges(
     trace: &mut impl FnMut(u8, usize, usize, bool),
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
-    let offset = usize::try_from(offset).context("DWARF ranges offset exceeds usize")?;
+    let offset =
+        usize::try_from(offset).map_err(|e| int_context(e, "DWARF ranges offset exceeds usize"))?;
     let mut r = Reader::at(section, offset)?.with_endian(endian);
     let all_ones = if addr_size == 8 {
         u64::MAX
@@ -377,7 +381,8 @@ fn read_rnglists(
     mut addrx: impl FnMut(u64) -> Option<u64>,
 ) -> Result<(Vec<(u64, u64)>, usize)> {
     let mut out = Vec::new();
-    let offset = usize::try_from(offset).context("DWARF rnglists offset exceeds usize")?;
+    let offset = usize::try_from(offset)
+        .map_err(|e| int_context(e, "DWARF rnglists offset exceeds usize"))?;
     let mut r = Reader::at(sections.rnglists, offset)?.with_endian(sections.endian);
     let addr = |r: &mut Reader<'_>| -> Result<u64> {
         Ok(match addr_size {

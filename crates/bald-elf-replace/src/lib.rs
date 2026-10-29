@@ -27,6 +27,7 @@ pub struct Options {
     pub lld: bool,
     pub gc: bool,
     pub relax: bool,
+    pub lld: bool,
     /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: rustc_hash::FxHashSet<Vec<u8>>,
 }
@@ -78,6 +79,7 @@ pub fn patch(
         gc: options.gc,
         pie: image.pie,
         relax: options.relax,
+        lld: options.lld,
         unused: options.unused.clone(),
     };
     let plan = bald_elf_replace_plan::plan(&image, &objects, &mut areas, &options)?;

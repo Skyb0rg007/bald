@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use bald_error::implementation::{io_context_message, literal, message, missing, missing_message};
 use bald_wasm_binary::build_id;
 use bald_wasm_options::Options;
 use std::path::PathBuf;
-
 fn trim_allowlist(line: &str) -> &str {
     let bytes = line.as_bytes();
     let padding = |b: &u8| *b == b' ' || b.wrapping_sub(b'\t') <= b'\r' - b'\t';
@@ -15,7 +15,6 @@ fn trim_allowlist(line: &str) -> &str {
     // Only single-byte ASCII padding is removed, preserving UTF-8 boundaries.
     &line[start..end]
 }
-
 fn option_key(key: &str) -> &str {
     const GNU: &[&str] = &[
         "--Bsymbolic",
@@ -99,31 +98,32 @@ fn option_key(key: &str) -> &str {
 }
 
 fn integer<T: std::str::FromStr>(text: &str) -> Result<T> {
-    ensure!(
-        !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()),
-        "number expected: {text}"
-    );
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(message(format!("number expected: {text}")));
+    }
     text.parse()
-        .map_err(|_| anyhow::anyhow!("number expected: {text}"))
+        .map_err(|_| message(format!("number expected: {text}")))
 }
-
 fn lto_level(text: &str) -> Result<u8> {
     let level = integer::<u8>(text).context("invalid LTO optimization level")?;
-    ensure!(level <= 3, "LTO optimization level must be 0 through 3");
+    if level > 3 {
+        return Err(literal("LTO optimization level must be 0 through 3"));
+    }
     Ok(level)
 }
 
 fn codegen_level(text: &str) -> Result<u8> {
     let level = integer::<u8>(text)?;
-    ensure!(level <= 3, "LTO code-generation level must be 0 through 3");
+    if level > 3 {
+        return Err(literal("LTO code-generation level must be 0 through 3"));
+    }
     Ok(level)
 }
-
 /// Read a -z value as wasm-ld does, with a C-style radix prefix: 0x, 0b,
 /// 0o or a leading 0.
 fn auto_radix(text: &str) -> Result<u64> {
     bald_args_spelling::numbers::llvm_unsigned(text, 0)
-        .ok_or_else(|| anyhow::anyhow!("invalid number: {text}"))
+        .ok_or_else(|| message(format!("invalid number: {text}")))
 }
 
 fn feature_list(text: &str) -> std::collections::BTreeSet<String> {
@@ -132,7 +132,6 @@ fn feature_list(text: &str) -> std::collections::BTreeSet<String> {
         .map(str::to_owned)
         .collect()
 }
-
 /// The first candidate for `-l name` that exists. Those tried before it go
 /// to `misses`.
 fn library(
@@ -157,9 +156,8 @@ fn library(
         }
         misses.push(candidate);
     }
-    bail!("cannot find library {name}")
+    Err(message(format!("cannot find library {name}")))
 }
-
 pub fn parse(
     args: &[&str],
     process_lifetime: bool,
@@ -310,7 +308,7 @@ pub fn parse(
                     | "-S"
             )
         {
-            bail!("unknown argument: {arg}");
+            return Err(message(format!("unknown argument: {arg}")));
         }
         let mut value = || {
             let joined_only = matches!(
@@ -324,10 +322,12 @@ pub fn parse(
                     | "--why-extract"
                     | "--thinlto-jobs"
             );
-            ensure!(!joined_only || inline.is_some(), "unknown argument: {arg}");
+            if joined_only && inline.is_none() {
+                return Err(message(format!("unknown argument: {arg}")));
+            }
             inline
                 .or_else(|| args.next())
-                .with_context(|| format!("missing value for {key}"))
+                .ok_or_else(|| missing_message(format!("missing value for {key}")))
         };
         match key {
             "--reproduce" => opts.reproduce = Some(value()?.into()),
@@ -502,7 +502,7 @@ pub fn parse(
                 opts.memory64 = Some(match value()? {
                     "wasm32" => false,
                     "wasm64" => true,
-                    _ => bail!("unsupported WebAssembly emulation"),
+                    _ => return Err(literal("unsupported WebAssembly emulation")),
                 })
             }
             "-mwasm32" => opts.memory64 = Some(false),
@@ -519,7 +519,7 @@ pub fn parse(
             "--no-shlib-sigcheck" => opts.check_shared_signatures = false,
             "--error-limit" => {
                 opts.error_limit = bald_args_spelling::numbers::llvm_signed(value()?, 10)
-                    .ok_or_else(|| anyhow::anyhow!("invalid error limit"))?
+                    .ok_or_else(|| literal("invalid error limit"))?
                     as usize
             }
             "--color-diagnostics" => {
@@ -528,7 +528,7 @@ pub fn parse(
                     "always" => true,
                     "never" => false,
                     "auto" => std::io::stderr().is_terminal(),
-                    _ => bail!("invalid diagnostics color mode"),
+                    _ => return Err(literal("invalid diagnostics color mode")),
                 };
             }
             "--no-color-diagnostics" => opts.color_diagnostics = false,
@@ -595,13 +595,17 @@ pub fn parse(
                     opts.ignore_undefined = false;
                     opts.import_dynamic = true;
                 }
-                v => bail!("unsupported unresolved-symbol policy: {v}"),
+                v => {
+                    return Err(message(format!(
+                        "unsupported unresolved-symbol policy: {v}"
+                    )));
+                }
             },
             "--allow-undefined-file" => {
                 let path = value()?;
                 opts.aux_files.push(path.into());
-                let text =
-                    std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+                let text = std::fs::read_to_string(path)
+                    .map_err(|error| io_context_message(error, format!("reading {path}")))?;
                 opts.aux_hash = (text.bytes()).fold(opts.aux_hash.rotate_left(5) ^ 0xff, |h, b| {
                     (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
                 });
@@ -619,7 +623,7 @@ pub fn parse(
                 start_lib = Some(opts.inputs.len());
             }
             "--end-lib" => {
-                let start = start_lib.take().context("stray --end-lib")?;
+                let start = start_lib.take().ok_or_else(|| missing("stray --end-lib"))?;
                 opts.lazy_inputs.extend(start..opts.inputs.len());
             }
             "--whole-archive" => whole = true,
@@ -645,7 +649,7 @@ pub fn parse(
                     continue;
                 }
                 if v == "stack-size" {
-                    bail!("invalid stack-size:");
+                    return Err(literal("invalid stack-size:"));
                 }
                 if let Some(size) = v.strip_prefix("stack-size=") {
                     opts.stack_size = auto_radix(size).context("invalid stack size")?;
@@ -676,12 +680,16 @@ pub fn parse(
                 libraries.push((opts.inputs.len(), arg[2..].to_owned(), static_libraries));
                 opts.inputs.push((Default::default(), whole));
             }
-            _ if arg.starts_with('-') => bail!("unsupported WebAssembly option: {arg}"),
+            _ if arg.starts_with('-') => {
+                return Err(message(format!("unsupported WebAssembly option: {arg}")));
+            }
             _ => opts.inputs.push((arg.into(), whole)),
         }
     }
     if let Some(value) = invalid_thread_jobs.filter(|_| !explicit_lto_jobs) {
-        bail!("--thinlto-jobs: invalid job count: {value}");
+        return Err(message(format!(
+            "--thinlto-jobs: invalid job count: {value}"
+        )));
     }
     // wasm-ld stops after -v unless a file was named; -l does not count.
     if print_version && opts.inputs.len() == libraries.len() {
@@ -892,7 +900,6 @@ mod tests {
             .collect();
         super::parse(&args, lifetime)
     }
-
     fn static_inputs(args: &[&str]) -> Vec<usize> {
         let (opts, _) = parse(args, false).unwrap().unwrap();
         let mut inputs: Vec<_> = opts.static_inputs.into_iter().collect();
@@ -918,7 +925,6 @@ mod tests {
         assert_eq!(static_inputs(&["a.o", "-Bdynamic", "b.o"]), [0]);
         assert!(static_inputs(&["b.o", "--shared"]).is_empty());
     }
-
     #[test]
     fn stack_size_takes_a_radix_prefix_like_wasm_ld() {
         let stack = |value: &str| {
@@ -962,7 +968,6 @@ mod tests {
             assert_eq!(partitions(value), expected, "{value}");
         }
     }
-
     /// Like wasm-ld 23, -v and -V print the version and then link; only
     /// --version, or -v without input files, stops before linking.
     #[test]

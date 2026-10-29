@@ -73,6 +73,16 @@ pub fn dot_in(section: usize) -> SymbolSection {
     SymbolSection::DotIn(SectionRef::Output(section as u32))
 }
 impl DotSections {
+    /// Complete assignments waiting for the last processed section's dot owner.
+    pub fn finish_pending(&mut self, symbols: &mut rustc_hash::FxHashMap<Vec<u8>, SymbolSection>) {
+        if let Some(previous) = self.previous {
+            let owner = dot_in(previous);
+            for name in std::mem::take(&mut self.pending) {
+                symbols.insert(name, owner.clone());
+            }
+        }
+    }
+
     /// Bind pending dot assignments when an ordinary allocated output arrives.
     pub fn note(
         &mut self,

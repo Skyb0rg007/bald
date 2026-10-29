@@ -77,6 +77,7 @@ fn empty_backend_history_preserves_the_dot_but_updates_the_prior_load_position()
                 &mut outputs,
                 &mut [],
                 &PassInputs {
+                    reserved_loads: 0,
                     reuse: None,
                     layout: ScriptLayoutInputs {
                         early_defined: None,

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-resolve-target = { path = "../bald-pe-resolve-target" }
+bald-error = { path = "../bald-error" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-pe-import = { path = "../bald-pe-import" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

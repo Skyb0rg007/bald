@@ -237,6 +237,18 @@ fn expression_reads_do_not_promote_an_existing_weak_undefined() {
     assert_eq!(select_mode(&inputs, 1, true, 2).live, [true, true]);
 }
 #[test]
+fn expression_lookup_does_not_extract_a_duplicate_of_an_already_defined_symbol() {
+    let weak = [LazySym::WeakUndef(b"xa")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    let inputs = [
+        (&weak[..], false),
+        (&definition[..], false),
+        (&definition[..], true),
+    ];
+    assert_eq!(select_mode(&inputs, 2, false, 2).live, [true, true, false]);
+    assert_eq!(select_mode(&inputs, 1, false, 2).live, [true, true, false]);
+}
+#[test]
 fn selected_member_weakness_matters_but_unselected_weakness_does_not() {
     let request = [LazySym::StrongUndef(b"request")];
     let member = [LazySym::StrongDef(b"request"), LazySym::WeakUndef(b"xa")];

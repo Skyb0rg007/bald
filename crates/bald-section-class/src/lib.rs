@@ -54,6 +54,24 @@ impl SectionClass {
         Self(class)
     }
 
+    /// GNU stabs tables are payload. Only objects needing a rewritten view
+    /// call this cold pass; ordinary section classification stays unchanged.
+    #[cold]
+    pub fn mark_stabstr(classes: &mut [Self], headers: &[Shdr], names: &[u8]) -> u64 {
+        let mut bytes = 0u64;
+        for (class, header) in classes.iter_mut().zip(headers) {
+            if header.sh_type == bald_elf_types::SHT_STRTAB
+                && names
+                    .get(header.sh_name as usize..)
+                    .is_some_and(|name| name.starts_with(b".stabstr\0"))
+            {
+                class.0 |= Self::COPIED | Self::NAMED;
+                bytes = bytes.saturating_add(header.sh_size);
+            }
+        }
+        bytes
+    }
+
     /// GNU stabs strings are owned debug payload, unlike linker string tables.
     #[inline]
     pub fn for_input(shdr: &Shdr, names: &[u8], lld: bool) -> Self {
@@ -75,6 +93,16 @@ impl SectionClass {
         self.alloc() || self.0 & (Self::GC_NAMED | Self::GC_PINNED) == Self::GC_PINNED
     }
 
+    /// Header capacity predicate; note roots are filtered per output personality.
+    #[inline]
+    pub fn gc_candidate(self, header: &Shdr) -> bool {
+        self.alloc() || gc_source_header(header)
+    }
+    #[inline]
+    pub fn gc_graph(self) -> bool {
+        self.gc_source()
+    }
+
     /// Contributes file bytes to an output: not NOBITS or linker metadata.
     #[inline]
     pub fn copied(self) -> bool {
@@ -92,7 +120,7 @@ impl SectionClass {
         self.0 & Self::MERGE != 0
     }
 
-    /// Record section GC's name facts for an allocated section.
+    /// Record section GC's name facts for an allocated section or note root.
     #[inline]
     pub fn with_gc_name(self, name: &[u8], shdr: &Shdr) -> Self {
         if !self.alloc() && self.gc_source() {
@@ -165,14 +193,19 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
 /// Whether a link of this flavour keeps a section GC pinned: one pinned by
 /// its name or type if `is_pinned_for` says so, one a CIE pins (the
 /// personality pointer) always.
-pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
+pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool, replacing: bool) -> bool {
+    if replacing && !lld && is_pinned(name, shdr) {
+        return shdr.sh_flags & SHF_GNU_RETAIN != 0
+            || shdr.sh_type == bald_elf_types::SHT_NOTE
+                && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0;
+    }
     !is_pinned(name, shdr) || is_pinned_for(name, shdr, lld)
 }
 
 /// A replacing GNU script supplies its own KEEP roots; flags and notes stay intrinsic.
 pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool) -> bool {
     if lld || builtin {
-        return keeps_pin(name, shdr, lld);
+        return keeps_pin(name, shdr, lld, !builtin);
     }
     !is_pinned(name, shdr)
         || shdr.sh_flags & SHF_GNU_RETAIN != 0
@@ -183,9 +216,16 @@ pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool)
 /// The cached classifier is a personality-independent candidate set. Apply
 /// the selected linker's KEEP rules only to those few candidates at marking.
 pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
-    use bald_elf_types::{SHF_GROUP, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY};
+    if shdr.sh_flags & bald_elf_types::SHF_EXCLUDE != 0 {
+        return false;
+    }
+    use bald_elf_types::{
+        SHF_ALLOC, SHF_GROUP, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY,
+    };
     if shdr.sh_flags & SHF_GNU_RETAIN != 0
-        || (shdr.sh_type == SHT_NOTE && shdr.sh_flags & SHF_GROUP == 0)
+        || (shdr.sh_type == SHT_NOTE
+            && shdr.sh_flags & SHF_GROUP == 0
+            && (!lld || shdr.sh_flags & SHF_ALLOC != 0))
         || (lld
             && matches!(
                 shdr.sh_type,
@@ -201,7 +241,7 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
         || one(b".init_array")
         || one(b".ctors")
         || one(b".dtors")
-        || (!lld && (one(b".fini_array") || name == b".preinit_array"))
+        || (!lld && (one(b".fini_array") || name == b".preinit_array" || name == b".stapsdt.base"))
 }
 
 /// Header counterpart of the compact graph-source classifier.

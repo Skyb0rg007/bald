@@ -67,7 +67,7 @@ pub fn relocation_globals(
     files: &[FileRef],
     placements: &[&mut [Placement]],
     resolution: &Resolution,
-    eh: &bald_eh_frame_types::EhFrames,
+    eh: &bald_layout_script_types::EhFrames,
     candidates: Option<Vec<bool>>,
 ) -> Result<Vec<bool>> {
     let filter = candidates.as_deref();

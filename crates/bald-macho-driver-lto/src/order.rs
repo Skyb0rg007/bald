@@ -1,0 +1,169 @@
+//! Replay archive discovery only when emitting distributed ThinLTO indices.
+use anyhow::Result;
+use bald_llvm_lto::Session;
+use bald_llvm_lto::native::NativeInput;
+use bald_macho_load_types::{LoadedState, macho_archive_symbols};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+struct Node<'a, 'link> {
+    module: Option<&'a NativeInput<'link>>,
+    position: (usize, usize),
+    eager: bool,
+    forced: bool,
+    definitions: Vec<&'a [u8]>,
+    references: Vec<&'a [u8]>,
+}
+
+pub fn indices<'a, 'link>(
+    state: &'a LoadedState<'link>,
+    session: &Session,
+    eager: &FxHashSet<usize>,
+    roots: &[&'a [u8]],
+    objc: bool,
+) -> Result<Vec<&'a NativeInput<'link>>> {
+    let position = |data: &[u8]| {
+        state
+            .input_order
+            .as_ref()
+            .and_then(|order| order.get(&(data.as_ptr() as usize)))
+            .copied()
+            .unwrap_or((usize::MAX, data.as_ptr() as usize))
+    };
+    let mut nodes = Vec::new();
+    for module in &state.bitcode {
+        let mut node = Node {
+            module: Some(module),
+            position: position(module.bytes()),
+            eager: eager.contains(&(module.bytes().as_ptr() as usize)),
+            forced: false,
+            definitions: Vec::new(),
+            references: Vec::new(),
+        };
+        for (name, flags) in &module.metadata(session)?.symbols {
+            if matches!(flags & 0x700, 0x400 | 0x500) {
+                node.references.push(name.as_slice());
+            } else {
+                node.definitions.push(name.as_slice());
+            }
+        }
+        if objc && !node.eager {
+            node.forced = node
+                .definitions
+                .iter()
+                .any(|name| name.starts_with(b"_OBJC_CLASS_$_"))
+                || session.has_objc(module.bytes())?;
+        }
+        nodes.push(node);
+    }
+    for object in &state.objects {
+        let symbols = macho_archive_symbols(object);
+        nodes.push(Node {
+            module: None,
+            position: position(object.data),
+            eager: true,
+            forced: false,
+            definitions: symbols.defined.into_iter().map(|name| name.bytes).collect(),
+            references: symbols
+                .undefined
+                .into_iter()
+                .map(|name| name.bytes)
+                .collect(),
+        });
+    }
+    // Physical archive order is retained within each original input argument.
+    nodes.sort_by_key(|node| node.position);
+    let mut providers = FxHashMap::default();
+    let mut definitions = FxHashSet::default();
+    let mut pending: FxHashSet<&[u8]> = roots.iter().copied().collect();
+    let mut loaded = vec![false; nodes.len()];
+    let mut result = Vec::with_capacity(state.bitcode.len());
+    let mut begin = 0;
+    while begin < nodes.len() {
+        let mut end = begin + 1;
+        while end < nodes.len() && nodes[end].position.0 == nodes[begin].position.0 {
+            end += 1;
+        }
+        for index in begin..end {
+            if !nodes[index].eager {
+                for &name in &nodes[index].definitions {
+                    providers.entry(name).or_insert(index);
+                }
+            }
+            if nodes[index].eager
+                || nodes[index].forced
+                || nodes[index]
+                    .definitions
+                    .iter()
+                    .any(|name| pending.contains(name))
+            {
+                load(
+                    index,
+                    &nodes,
+                    &providers,
+                    &mut definitions,
+                    &mut pending,
+                    &mut loaded,
+                    &mut result,
+                );
+            }
+        }
+        begin = end;
+    }
+    // Keep every selected module even if weak-definition selection removed the
+    // reference that originally brought it in. This is also stable for cycles.
+    for (index, node) in nodes.iter().enumerate() {
+        if !loaded[index]
+            && let Some(module) = node.module
+        {
+            result.push(module);
+        }
+    }
+    Ok(result)
+}
+
+fn load<'a, 'link>(
+    index: usize,
+    nodes: &[Node<'a, 'link>],
+    providers: &FxHashMap<&[u8], usize>,
+    definitions: &mut FxHashSet<&'a [u8]>,
+    pending: &mut FxHashSet<&'a [u8]>,
+    loaded: &mut [bool],
+    result: &mut Vec<&'a NativeInput<'link>>,
+) {
+    enum Task<'a> {
+        Load(usize),
+        Reference(&'a [u8]),
+        Finish(usize),
+    }
+    let mut tasks = vec![Task::Load(index)];
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Finish(index) => {
+                if let Some(module) = nodes[index].module {
+                    result.push(module);
+                }
+            }
+            Task::Reference(name) => {
+                if !definitions.contains(name) {
+                    if let Some(&provider) = providers.get(name) {
+                        tasks.push(Task::Load(provider));
+                    } else {
+                        pending.insert(name);
+                    }
+                }
+            }
+            Task::Load(index) => {
+                if std::mem::replace(&mut loaded[index], true) {
+                    continue;
+                }
+                let node = &nodes[index];
+                tasks.push(Task::Finish(index));
+                for &name in &node.definitions {
+                    definitions.insert(name);
+                    pending.remove(name);
+                }
+                tasks.extend(node.references.iter().rev().copied().map(Task::Reference));
+            }
+        }
+    }
+}

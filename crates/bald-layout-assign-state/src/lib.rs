@@ -1,5 +1,5 @@
 //! State transferred between ELF layout-assignment phases.
-use bald_eh_frame_types::EhFrames;
+use bald_layout_script_types::EhFrames;
 
 use bald_got_types::GotTable;
 use bald_script_expr::eval::SymbolSection;

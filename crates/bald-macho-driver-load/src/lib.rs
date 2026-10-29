@@ -426,9 +426,10 @@ fn load_resolved_inputs<'link>(
                 LoadedInput::Archive(vec![ArchiveMember::Parsed(object)])
             }
             LoadedInput::Bitcode(name, data) => LoadedInput::ArchiveBitcode {
+                source_order: vec![data.as_ptr() as usize],
                 forced: Vec::new(),
                 members: Vec::new(),
-                bitcode: vec![(name, data)],
+                bitcode: vec![(name, None, data)],
                 whole: false,
             },
             other @ (LoadedInput::Dylib(..)
@@ -582,20 +583,9 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
         match &input {
             LoadedInput::Object(object) => note(object.data),
             LoadedInput::Bitcode(_, data) => note(data),
-            LoadedInput::ArchiveBitcode {
-                forced,
-                members,
-                bitcode,
-                ..
-            } => {
-                for object in forced {
-                    note(object.data);
-                }
-                for member in members {
-                    note(member_data(member));
-                }
-                for (_, data) in bitcode {
-                    note(data);
+            LoadedInput::ArchiveBitcode { source_order, .. } => {
+                for (index, &address) in source_order.iter().enumerate() {
+                    order.entry(address).or_insert((position, index));
                 }
             }
             LoadedInput::Archive(members) => {
@@ -630,21 +620,25 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
             members,
             bitcode,
             whole,
+            ..
         } => {
             state.objects.extend(forced);
             state.archive_members.extend(members);
             if whole {
-                state.bitcode.extend(
-                    bitcode
-                        .into_iter()
-                        .map(|(name, data)| NativeInput::named(data, name)),
-                );
+                state
+                    .bitcode
+                    .extend(bitcode.into_iter().map(|(name, identifier, data)| {
+                        NativeInput::named(data, name).with_identifier(identifier)
+                    }));
             } else {
-                state.bitcode_members.extend(
-                    bitcode
-                        .into_iter()
-                        .map(|(name, data)| (name.clone(), NativeInput::named(data, name))),
-                );
+                state.bitcode_members.extend(bitcode.into_iter().map(
+                    |(name, identifier, data)| {
+                        (
+                            name.clone(),
+                            NativeInput::named(data, name).with_identifier(identifier),
+                        )
+                    },
+                ));
             }
         }
         LoadedInput::Archive(members) => state.archive_members.extend(members),

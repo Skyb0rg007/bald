@@ -190,12 +190,12 @@ fn file_far_targets(
                     continue;
                 }
                 let kind = classify_gotpcrel_for(
-                    layout.target.lld,
                     rela.rtype(),
                     bytes,
                     rela.r_offset,
                     rela.r_addend,
                     executable,
+                    layout.target.lld,
                 );
                 let absolute = flags.map_or_else(|| symbol.is_abs(), absolute_global);
                 if kind == GotUse::Slot || absolute && kind != GotUse::RelaxAluToImmediate {

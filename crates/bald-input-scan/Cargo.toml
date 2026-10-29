@@ -28,3 +28,7 @@ workspace = true
 [[bench]]
 name = "gcc_lto"
 harness = false
+
+[dev-dependencies]
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bytemuck.workspace = true

@@ -19,6 +19,7 @@ use bald_layout_relax as relax;
 use bald_layout_retain::{Prepared, Retained};
 use bald_layout_settle::SizeHints as Hints;
 use bald_layout_types::Layout;
+use bald_layout_unwind::attach_eh_frame;
 use bald_layout_veneer as veneer;
 use bald_resolve_types::Resolution;
 #[derive(Clone, Copy)]
@@ -65,7 +66,6 @@ where
         retry: bald_layout_build_options::retry::options(inputs.options),
     }
 }
-/// Layout and settle address-dependent RELR sizes and script symbol types.
 pub fn compute<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -122,26 +122,18 @@ fn compute_impl<'link>(
     mut pre: Option<PreLayout<'link>>,
     far_got: Option<&rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
 ) -> Result<Layout<'link>> {
-    bald_elf_reserved_symbols::headers::settle(
-        resolution,
-        inputs.options.dynamic.lld_exports,
-        inputs.options.image.headerless,
+    bald_script_type_choices::settle(
         inputs.options.script.sections,
-        inputs.options.target.arch,
-        |resolution| {
-            bald_script_type_choices::settle(
-                inputs.options.script.sections,
-                resolution,
+        resolution,
+        inputs.files,
+        |resolution, before| {
+            bald_layout_build_options::binding_policy(inputs.options).script_types_change_scan(
                 inputs.files,
-                |resolution, before| {
-                    bald_layout_build_options::binding_policy(inputs.options)
-                        .script_types_change_scan(inputs.files, resolution, before)
-                },
-                |resolution| {
-                    compute_untyped(diagnostics, cache, inputs, resolution, pre.take(), far_got)
-                },
+                resolution,
+                before,
             )
         },
+        |resolution| compute_untyped(diagnostics, cache, inputs, resolution, pre.take(), far_got),
     )
 }
 fn compute_untyped<'link>(
@@ -162,9 +154,7 @@ fn compute_untyped<'link>(
         && retry.loongarch.is_none()
         && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
     {
-        // Single-pass targets: only `.relr.dyn`'s size differs between the
-        // passes, and nothing before address assignment reads it, so pass 2
-        // reuses pass 1's binning and shape (it re-binned from scratch).
+        // Only RELR size changes before assignment; reuse pass one's binning and shape.
         let (b, o, d) = (&plan.build_inputs, &plan.build_options, Deletions::default);
         let mut prepared = prepare(diagnostics, cache, b, o, resolution, &d(), pre, Hints::NONE)?;
         let relr = (prepared.shape.dyn_info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
@@ -195,7 +185,6 @@ fn compute_untyped<'link>(
     let relr = relr.filter(|_| pack_relative_relocs);
     settle(diagnostics, cache, &plan, resolution, l0, relr)
 }
-/// Size `.relr.dyn` and `.eh_frame_hdr` from `layout`'s addresses, laying
 /// out again (from scratch: pass 1 consumed `pre`) until they fit.
 fn settle<'link>(
     diagnostics: &Diagnostics,
@@ -218,11 +207,6 @@ fn compute_inner<'link>(
     pre: Option<PreLayout<'link>>,
     hints: Hints,
 ) -> Result<Layout<'link>> {
-    let files = plan.build_inputs.files;
-    let retry = plan.retry;
-    // Most links, including every x86-64 link, finish this first pass.
-    // Only it consumes precomputed layout work built beside resolution:
-    // relaxation and thunk retries change those inputs.
     let prepared = prepare(
         diagnostics,
         cache,
@@ -233,7 +217,38 @@ fn compute_inner<'link>(
         pre,
         hints,
     )?;
-    // Thunk retries reuse binning/shape; shorter than half a branch range fits.
+    let retry = plan.retry;
+    if !retry.arch.calls_need_thunks()
+        && !retry.arch.is_riscv()
+        && retry.loongarch.is_none()
+        && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
+    {
+        return finish(
+            diagnostics,
+            cache,
+            &plan.build_inputs,
+            assign_options(plan, false),
+            resolution,
+            prepared,
+            None,
+            Deletions::default(),
+        );
+    }
+    compute_retry(diagnostics, cache, plan, resolution, prepared, hints)
+}
+// Keep retry-only layout copies out of the ordinary link's stack frame.
+#[inline(never)]
+fn compute_retry<'link>(
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
+    plan: &LayoutPlan<'_, 'link>,
+    resolution: &mut Resolution<'link>,
+    prepared: Prepared<'link>,
+    hints: Hints,
+) -> Result<Layout<'link>> {
+    let files = plan.build_inputs.files;
+    let retry = plan.retry;
+    // Reuse binning for thunks; images shorter than half a branch range need none.
     let long = retry.arch.calls_need_thunks()
         && prepared
             .bin
@@ -245,10 +260,7 @@ fn compute_inner<'link>(
             .sum::<u64>()
             .saturating_mul(2)
             >= retry.aarch64_branch_range.unsigned_abs();
-    // Erratum stubs take another build whenever a site exists, and possibly
-    // several, so a long link keeps its copy of the binning and copies it
-    // each time. A short one bins again only once a scan finds a site: most
-    // find none, and copying for them cost more than the scan.
+    // Clone long erratum layouts; short links re-bin only when a site is found.
     let errata = errata::selected(retry.arch, retry.errata, retry.cortex_a8);
     // The relaxed layout re-bins only code, into a copy of this binning.
     let rebin = ((retry.arch.is_riscv() && retry.relax) || retry.loongarch.is_some())
@@ -269,9 +281,7 @@ fn compute_inner<'link>(
         prepared: (long || rebin.is_some()).then(|| prepared.duplicate(plan.build_inputs.storage)),
         keep: errata.any(),
     };
-    // A layout retained for thunk planning only needs addresses; the
-    // thunked (or, without out-of-range calls, repeated) build emits the
-    // symbol tables.
+    // Retained thunk planning only needs addresses; the final build emits symbols.
     let layout = finish(
         diagnostics,
         cache,
@@ -285,8 +295,7 @@ fn compute_inner<'link>(
     if retry.arch == Arch::X86_64 && retry.optimize_bb_jumps {
         return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, hints);
     }
-    // R_RISCV_ALIGN padding shrinks even under --no-relax, as in GNU ld and
-    // lld; only the optional relaxations are off then.
+    // R_RISCV_ALIGN still shrinks under --no-relax, matching GNU ld and lld.
     if retry.arch.is_riscv() {
         return relax_layout(
             diagnostics,
@@ -339,8 +348,7 @@ fn compute_inner<'link>(
     if !retry.arch.calls_need_thunks() {
         return Ok(layout);
     }
-    // Island builds start from the retained binning: size `.relr.dyn` there
-    // from this layout. `settle_relr` grows it if the islands' shift needs.
+    // Seed retained island binning with this RELR size; settle_relr handles growth.
     let relr = layout
         .dynamic
         .info
@@ -371,8 +379,7 @@ fn compute_inner<'link>(
         );
         return Ok(layout);
     }
-    // Stubs move the code after them, which can make new erratum 843419
-    // sequences: lay out again until a scan finds no new site.
+    // Stub shifts can expose erratum 843419; repeat until no new site appears.
     while patches.scan(files, ErrataLayout::of(&layout, resolution), errata)? {
         let prepared = match retained.take(&mut layout, plan.build_inputs.storage) {
             Some(prepared) => prepared,
@@ -423,10 +430,7 @@ fn compute_inner<'link>(
 }
 /// Add range-extension thunks to `planning` (stripped when the flag says
 /// so), whose stubs are `patches`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn thunk_layout<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -446,11 +450,7 @@ fn thunk_layout<'link>(
     } else {
         plan.retry.aarch64_branch_range
     };
-    // Plan every executable output section with a single forward scan. Calls
-    // whose final destination is not known at the scan cursor reserve a slot
-    // pessimistically, making the first thunked build grow-only and safe.
-    // Branches far inside the range are left out; should one still leave it,
-    // routing says so and every branch is planned instead.
+    // Reserve unknown calls, omit proven in-range calls, and retry any escape.
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
         let stub_ends = patches.stub_ends(files, &planning.sections.placements);
@@ -505,8 +505,7 @@ fn thunk_layout<'link>(
         skip_near = false;
     };
     drop(planning);
-    // Now that every address is known, discard pessimistic entries and
-    // recompute layout once. Shrinking cannot make any displacement longer.
+    // Known addresses discard pessimistic entries; shrinkage cannot lengthen displacements.
     if let Some(shrunk) = islands.shrink_to(&route)?
         && !islands.slack_is_negligible(&route, &layout.sections.outsecs)
     {
@@ -549,10 +548,7 @@ struct Stubs<'a> {
 }
 /// Lay out again with `stubs`, from `prepared` binning and shape when
 /// available. `strip` omits the symbol tables of a planning layout.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn island_build<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -635,10 +631,7 @@ fn relax_basic_blocks<'link>(
 }
 /// RISC-V and LoongArch plan deletions once, accounting for drift
 /// (bald-layout-relax-drift), then apply them in one further layout.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn relax_layout<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -687,10 +680,7 @@ fn relax_layout<'link>(
     )
 }
 /// Lay out once: bin, shape, then assign addresses, with no stubs.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn build<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -725,10 +715,7 @@ fn build<'link>(
         deletions,
     )
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn prepare<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -774,11 +761,7 @@ fn prepare<'link>(
         deletions,
         merge_roots,
     };
-    // The relocation scan reads only each placement's `out_sec` and the
-    // output flags; binning's tail changes offsets/sizes and appends sections,
-    // never those fields of existing ones. Snapshot the flags, hand the scan
-    // arena-stable placement views to run both concurrently.
-    // Prepare dynamic symbols with binning; only the relocation walk waits for placements.
+    // Prepare symbols with binning; ordered finish steps below protect placement-kind readers.
     let serial = rayon::current_num_threads() == 1;
     let (core, scan_prepare) = bald_join::join(
         serial,
@@ -811,12 +794,12 @@ fn prepare<'link>(
     );
     let core = core?;
     let mut scan_prepare = scan_prepare?;
-    scan_prepare.check_collected_exports(
-        files,
+    bald_layout_build_options::exports::check(
+        &mut scan_prepare,
+        (files, dsos),
         resolution,
-        discarded,
-        inputs.folds,
-        (bin_finish.gc_sections, scan_options.prepare),
+        (discarded, inputs.folds),
+        (bin_finish.gc_sections, &dynamic_options),
     )?;
     let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
     let views: Vec<(usize, usize)> = core
@@ -824,8 +807,26 @@ fn prepare<'link>(
         .iter()
         .map(|p| (p.as_ptr() as usize, p.len()))
         .collect();
-    let (bin_res, scan_res) = bald_join::join(
+    let scan_order = bald_layout_script_merge::scan_order(
+        bin_finish.script.is_some(),
+        bin_finish.sframe_relocation.is_some()
+            && core.outsecs.by_name.contains_key(&b".sframe"[..]),
+        files
+            .iter()
+            .zip(&core.placements)
+            .flat_map(|(object, places)| {
+                object
+                    .sections
+                    .iter()
+                    .zip(places.iter())
+                    .map(|(header, place)| {
+                        (header.sh_flags, place.out_sec.output_section().is_some())
+                    })
+            }),
+    );
+    let (bin_res, scan_res) = bald_join::ordered(
         serial,
+        scan_order,
         || bald_layout_bin::bin_finish(bin_inputs, core),
         || {
             bald_layout_dyn_scan::scan_pre(
@@ -844,15 +845,20 @@ fn prepare<'link>(
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
-    // Inherited version nodes require exclusive resolution before parallel scans.
+    // Bind version nodes exclusively, then overlap sizing and read-only unwind scans.
     let scans = |state: &Resolution| {
         bald_layout_settle::scans::collect(
             diagnostics,
             files,
             state,
             &bin.placements,
+            bald_eh_frame_policy::Policy {
+                lld: dynamic_options.output.lld,
+                pic: dynamic_options.output.pie || dynamic_options.output.shared,
+                header: eh_frame_hdr,
+            },
             (
-                (options.scan.arch, dynamic_options.output.lld, eh_frame_hdr),
+                options.scan.arch,
                 options.branch_sites,
                 bin.has_eh_frame,
                 serial,
@@ -908,23 +914,25 @@ fn prepare<'link>(
         bald_layout_dyn_inputs::weak::settle(resolution, &shape.global_flags);
     }
     let mut eh = eh?;
-    bald_layout_dyn_plt::attach_unwind(
-        files,
-        &bin.outsecs.secs,
-        shape.dyn_info.as_ref(),
-        &mut eh,
-        (
-            options.ld_generated_unwind_info,
-            !dynamic_options.output.lld
-                && (dynamic_options.output.pie || dynamic_options.output.shared),
-        ),
-    )?;
     eh.wide_hdr = hints.wide_eh_frame_hdr;
-    eh.header_count = hints.eh_header_count;
+    if options.plt_unwind
+        && eh.input == bald_eh_frame_policy::Input::Gnu
+        && let Some(plt) = shape
+            .dyn_info
+            .as_ref()
+            .and_then(|info| info.layout.plt.entries())
+    {
+        bald_plt_unwind::attach(&mut eh, plt, &bin.outsecs.secs, options.scan.arch)?;
+    }
     let jump_sites = jump_sites?;
-    (shape.eh_sec, shape.eh_hdr_sec) =
-        bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr);
-    // GNU x86-64 .sframe describes its PLT, excluding retpolines.
+    (shape.eh_sec, shape.eh_hdr_sec) = attach_eh_frame(
+        &mut bin.outsecs,
+        &mut eh,
+        eh_frame_hdr,
+        resolution,
+        hints.eh_count,
+    );
+    // GNU x86-64 PLTs have SFrame descriptions; retpolines do not.
     let plt = (shape.dyn_info.as_ref())
         .and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
@@ -934,7 +942,7 @@ fn prepare<'link>(
         (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
         bin.outsecs.secs[sframe.section].size = sframe.value.size();
     }
-    // Inputs follow the now-sized linker contents of their output sections.
+    // Place same-name inputs after the now-sized linker-made contents.
     bald_layout_bin::hosted::place_after(&mut bin);
     shape.eh = eh;
     Ok(Prepared {
@@ -943,11 +951,7 @@ fn prepare<'link>(
         jump_sites,
     })
 }
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn finish<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -960,10 +964,13 @@ fn finish<'link>(
 ) -> Result<Layout<'link>> {
     let Prepared {
         mut bin,
-        shape,
+        mut shape,
         jump_sites,
     } = prepared;
     if let Some(stubs) = stubs {
+        if let Some(proof) = &mut shape.eh.header_proof {
+            proof.exact = true;
+        }
         stubs.patches.apply(inputs.files, &mut bin);
         // Before the islands go in: their positions are island-free.
         let mut groups = stubs.islands.groups();
@@ -971,10 +978,7 @@ fn finish<'link>(
         bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups);
         stubs.islands.apply(&mut bin);
     }
-    // Earlier phases discard ICF-folded sections, including copies, demands
-    // and duplicate FDEs. Alias their placements to representatives now so
-    // address assignment and symbol writers need no fold awareness.
-    // Representatives are never folded themselves; order is immaterial.
+    // Install folded inputs' representative placements before address/symbol assignment.
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
     let mut layout = assign_addresses(
         bald_layout_assign::AssignInputs {

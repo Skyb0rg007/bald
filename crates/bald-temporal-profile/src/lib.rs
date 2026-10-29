@@ -4,6 +4,7 @@ mod raw;
 
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::{read_u16_le, read_u64_le};
+use bald_error::implementation::integer_context as int_context;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const INDEXED_MAGIC: u64 = 0x8169666f72706cff;
@@ -23,7 +24,8 @@ fn word(bytes: &[u8], offset: usize) -> Result<u64> {
 }
 
 fn position(value: u64, bytes: &[u8]) -> Result<usize> {
-    let value = usize::try_from(value).context("LLVM profile offset exceeds address space")?;
+    let value = usize::try_from(value)
+        .map_err(|e| int_context(e, "LLVM profile offset exceeds address space"))?;
     ensure!(value <= bytes.len(), "LLVM profile offset exceeds input");
     Ok(value)
 }

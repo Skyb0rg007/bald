@@ -5,6 +5,7 @@ use crate::{
     types::{FIRST, Record, Reference, Space, cstring_end, parse_record, records, u16_at, u32_at},
 };
 use anyhow::{Context, Result, ensure};
+use bald_error::implementation::integer_context as int_context;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
@@ -212,8 +213,9 @@ impl Server {
                     for n in (1..=(4 - rec.len() % 4) % 4).rev() {
                         rec.push(0xf0 + n as u8);
                     }
-                    let length = u16::try_from(rec.len() - 2)
-                        .context("type-server source path is too long")?;
+                    let length = u16::try_from(rec.len() - 2).map_err(|error| {
+                        int_context(error, "type-server source path is too long")
+                    })?;
                     put16(&mut rec, 0, length);
                     let id = FIRST
                         .checked_add(u32::try_from(ids.len())?)

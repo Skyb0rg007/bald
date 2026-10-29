@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-macho-loh = { path = "../bald-macho-loh" }
 anyhow.workspace = true

@@ -310,3 +310,31 @@ fn later_ordered_tables_cannot_erase_an_unordered_table() {
         assert!(!parsed.allocated_ordered);
     }
 }
+
+#[test]
+fn unallocated_ungrouped_note_relocations_have_gc_capacity_in_both_encodings() {
+    for kind in [SHT_RELA, SHT_CREL] {
+        for grouped in [false, true] {
+            let storage = LinkStorage::new();
+            let mut sections = headers(kind, false);
+            sections[1].sh_type = bald_elf_types::SHT_NOTE;
+            sections[1].sh_flags = if grouped {
+                bald_elf_types::SHF_GROUP
+            } else {
+                0
+            };
+            let bytes: &[u8] = if kind == SHT_CREL { &[8, 0] } else { &[0; 24] };
+            sections[3].sh_size = bytes.len() as u64;
+            let parsed = parse(
+                &storage,
+                "note.o",
+                bytes,
+                &sections,
+                (1, Some(&sections[2])),
+                1,
+            )
+            .unwrap();
+            assert_eq!(parsed.alloc_rela_count, usize::from(!grouped));
+        }
+    }
+}

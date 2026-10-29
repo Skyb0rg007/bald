@@ -7,6 +7,7 @@ use anyhow::Result;
 use bald_args_elf::SortCommon;
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STT_OBJECT};
+use bald_error::implementation::integer_context as int_context;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
@@ -265,17 +266,12 @@ fn materialize_owned<'link>(
                 .checked_add(align - 1)
                 .ok_or_else(|| bald_error::implementation::missing("COMMON alignment overflows"))?
                 & !(align - 1);
-            let name_offset = u32::try_from(strtab.len()).map_err(|error| {
-                bald_error::implementation::integer_context(
-                    error,
-                    "COMMON symbol names exceed ELF limits",
-                )
-            })?;
+            let name_offset = u32::try_from(strtab.len())
+                .map_err(|e| int_context(e, "COMMON symbol names exceed ELF limits"))?;
             strtab.extend_from_slice(global.name);
             strtab.push(0);
-            let symbol_index = u32::try_from(symbols.len()).map_err(|error| {
-                bald_error::implementation::integer_context(error, "too many COMMON symbols")
-            })?;
+            let symbol_index = u32::try_from(symbols.len())
+                .map_err(|e| int_context(e, "too many COMMON symbols"))?;
             symbols.push(Sym {
                 st_name: name_offset,
                 st_info: (STB_GLOBAL << 4) | STT_OBJECT,
@@ -312,12 +308,9 @@ fn materialize_owned<'link>(
             storage.retain_borrowed(ObjectFile {
                 cache_record: None,
                 common_storage: std::num::NonZeroU32::new(
-                    u32::try_from(owner_index).map_err(|error| {
-                        bald_error::implementation::integer_context(
-                            error,
-                            "COMMON owner exceeds input limits",
-                        )
-                    })? + 1,
+                    u32::try_from(owner_index)
+                        .map_err(|e| int_context(e, "COMMON owner exceeds input limits"))?
+                        + 1,
                 ),
                 section_features: Default::default(),
                 has_deplibs: false,
@@ -339,7 +332,7 @@ fn materialize_owned<'link>(
                 copied_bytes: 0,
                 merge_bytes: 0,
                 versioned_globals: false,
-                has_ifunc: false,
+                symbol_features: Default::default(),
                 has_merge_symbol: false,
                 may_have_link_order: false,
                 decompressed: None,
@@ -359,12 +352,28 @@ fn materialize_owned<'link>(
 /// COMMON remains a writable input for ONLY_IF tests even when its symbols
 /// lose to strong definitions. Each input's file selector still applies;
 /// section flag filters see GNU's zero COMMON flags.
-pub fn constrained_inputs(script: &Sections, files: &[FileRef]) -> Vec<(bool, Vec<u32>)> {
+pub fn constrained_inputs(
+    script: &Sections,
+    files: &[FileRef],
+    live: Option<&Resolution>,
+) -> Vec<(bool, Vec<u32>)> {
+    if live.is_some_and(|resolution| !resolution.has_common) {
+        return Vec::new();
+    }
+    let live_files = live.map(|resolution| {
+        let mut mask = vec![false; files.len()];
+        for owner in owners(files, resolution).into_values() {
+            mask[owner.file.index()] = true;
+        }
+        mask
+    });
     let mut met = Vec::new();
-    for file in files
-        .iter()
-        .filter(|file| file.symbols.iter().any(|symbol| symbol.is_common()))
-    {
+    for (_, file) in files.iter().enumerate().filter(|(index, file)| {
+        live_files.as_ref().map_or_else(
+            || file.symbols.iter().any(|symbol| symbol.is_common()),
+            |mask| mask[*index],
+        )
+    }) {
         let mut descriptions = Vec::new();
         for (index, command) in script.commands().iter().enumerate() {
             match command {

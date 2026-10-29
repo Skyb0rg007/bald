@@ -7,6 +7,62 @@ from correctness_completion_support import Audit, elf
 
 
 class Layout(Audit):
+    def test_f541_lld_raw_default_layout_packs_natural_alignment(self):
+        targets = ['x86_64-linux-gnu', 'i386-linux-gnu', 'aarch64-linux-gnu',
+                   'aarch64_be-linux-gnu', 'armv7-linux-gnueabihf', 'armeb-linux-gnueabi',
+                   'riscv64-linux-gnu', 'powerpc64le-linux-gnu', 'powerpc64-linux-gnu',
+                   'powerpc-linux-gnu', 's390x-linux-gnu', 'loongarch64-linux-gnu', 'sparc64-linux-gnu']
+        script = self.root / 'raw.ld'
+        script.write_text('OUTPUT_FORMAT(binary)')
+        for target in targets:
+            for power in [0, 3, 5]:
+                obj = self.obj('raw', '.globl _start\n_start: .dc.a _start\n.byte 0xaa\n.data\n'
+                               f'.p2align {power}\n.fill 32,1,0xbb\n', target=target)
+                for declared in [False, True]:
+                    flags = ['-T', script] if declared else ['--oformat=binary']
+                    if target.startswith('armeb'):
+                        flags += ['--be8']
+                    expected = None
+                    for reference in [True, False]:
+                        result, image = self.link('ld.lld', [obj], flags, reference=reference)
+                        self.assertEqual(result.returncode, 0, (target, power, declared, result.stderr))
+                        actual = image.read_bytes()
+                        if reference:
+                            expected = actual
+                        self.assertEqual(actual, expected, (target, power, declared))
+                        pointer = 4 if target.startswith(('i386', 'arm', 'powerpc-linux')) else 8
+                        self.assertEqual(len(actual), ((pointer + 1 + (1 << power) - 1) // (1 << power)) * (1 << power) + 32)
+
+    def test_f541_raw_gnu_spacing_explicit_base_script_addresses_and_page_constant(self):
+        obj = self.obj('raw-controls', '.globl _start\n_start: .quad _start\n.byte 0xaa\n.data\n.fill 32,1,0xbb\n')
+        for flavor in ['bald', 'ld.lld']:
+            for mode in ['default', 'base', 'full-script', 'insert']:
+                if flavor == 'bald' and mode == 'insert':
+                    continue
+                script = self.root / 'raw-controls.ld'
+                flags = ['--oformat=binary']
+                if mode == 'base':
+                    if flavor == 'bald':
+                        flags += ['-Ttext=0x800000']
+                    else:
+                        flags += ['--image-base=0x800000']
+                if mode == 'full-script':
+                    script.write_text('SECTIONS { .text 0x700000 : { *(.text) } .data 0x700100 : { *(.data) } }')
+                    flags += ['-T', script]
+                if mode == 'insert':
+                    script.write_text('SECTIONS { .marker : { QUAD(CONSTANT(MAXPAGESIZE)) } } INSERT AFTER .text;')
+                    flags += ['-T', script]
+                expected = None
+                for reference in [True, False]:
+                    result, image = self.link(flavor, [obj], flags, reference=reference)
+                    self.assertEqual(result.returncode, 0, (flavor, mode, result.stderr))
+                    actual = image.read_bytes()
+                    if reference:
+                        expected = actual
+                    self.assertEqual(actual, expected, (flavor, mode))
+                    if mode == 'default':
+                        self.assertEqual(len(actual), 41 if flavor == 'ld.lld' else 0x1000 + 32)
+
     def test_f538_lld_alignment_operands_require_powers_of_two(self):
         obj = self.obj('operands', '.globl _start\n_start: ret\n.section .tt,"a"\n.byte 1\n')
         for value in [0, 1, 3, 4, 6, 16]:

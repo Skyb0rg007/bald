@@ -8,7 +8,7 @@ use bald_elf_types::{SHF_ALLOC, SHN_UNDEF, STB_WEAK};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution, merge_visibility};
-use bald_script_sections::{Place, Sections};
+use bald_script_sections::{Command, Place, SecCommand, Sections};
 use rustc_hash::FxHashSet;
 
 /// GNU executable defaults replace input definitions before COMMON allocation
@@ -128,10 +128,11 @@ pub fn collect(
                     .is_some()
             });
         let kept = roots.script.is_some_and(|script| {
-            matches!(
-                script.common_place_for(Some(file.origin.source(file.name))),
-                Some(Place::Into { keep: true, .. })
-            )
+            let source = file.origin.source(file.name);
+            let place = script.common_place_for(Some(source));
+            !matches!(place, Some(Place::Discard)) && (matches!(place, Some(Place::Into { keep: true, .. }))
+                || script.commands().iter().any(|c| matches!(c, Command::Output(o) if o.body.iter().any(|c|
+                    matches!(c, SecCommand::Input(s) if s.keep && s.common && s.matches_common_file(source) && s.matches_flags(0))))))
         });
         if exported || kept {
             live[owner.file.index()] = true;
@@ -189,4 +190,32 @@ pub fn collect(
     }
     resolution.has_common = owners.values().any(|owner| live[owner.file.index()]);
     Ok(())
+}
+
+/// Literal -u names stay literal in LLD, except __real_X still names X.
+pub fn force_undefined(
+    roots: &[bald_script_name::Name],
+    wrap: &[String],
+) -> Vec<bald_script_name::Name> {
+    roots
+        .iter()
+        .map(|root| {
+            root.strip_prefix(b"__real_")
+                .filter(|name| wrap.iter().any(|wrapped| wrapped.as_bytes() == *name))
+                .map_or_else(|| root.clone(), Into::into)
+        })
+        .collect()
+}
+
+/// GNU roots dynamic-list names only when a dynamic symbol table can exist.
+pub fn dynamic_list(
+    args: &bald_args_elf::ElfArgs,
+    has_dsos: bool,
+) -> Option<&bald_version_script::DynamicList> {
+    args.dynamic.dynamic_list.as_ref().filter(|_| {
+        args.linking.ld_lld
+            || has_dsos
+            || !matches!(args.output_kind, bald_args_elf::OutputKind::Executable)
+            || args.layout.dynamic_linker.is_empty()
+    })
 }

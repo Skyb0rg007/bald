@@ -78,3 +78,52 @@ fn needed<'link>(
     )?;
     Ok(!used.is_empty())
 }
+
+#[derive(Clone, Copy)]
+pub struct GcOptions<'a> {
+    pub lld: bool,
+    pub relocatable: bool,
+    pub enabled: bool,
+    pub entry: &'a [u8],
+    pub keep_exported: bool,
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub dynamic_exports: Option<&'a bald_layout_options::Options<'a>>,
+    /// `-z start-stop-gc`: no `__start_`/`__stop_` GC roots.
+    pub start_stop_gc: bool,
+    pub print_collected_sections: bool,
+    pub collected_sections_file: Option<&'a std::path::Path>,
+    pub script: Option<&'a bald_script_sections::Sections>,
+    /// Symbols named by DT_INIT/DT_FINI, which must survive collection.
+    pub roots: &'a [&'a str],
+    /// GNU DT_NEEDED closure libraries whose names executables export too.
+    pub needed: &'a [bald_dynamic::SharedObject<'a>],
+}
+#[cfg(target_pointer_width = "64")]
+const _: [(); 96] = [(); std::mem::size_of::<GcOptions<'static>>()];
+
+pub fn mark_inputs<'a, 'link>(
+    options: GcOptions<'a>,
+    files: &'a [FileRef<'link>],
+    resolution: &'a Resolution<'link>,
+    discarded: &'a mut [Option<Vec<bool>>],
+    undefined: &'a [bald_script_name::Name],
+    dynamic_globals: &'a [Option<bald_input_types::GlobalId>],
+    exports: Roots<'a>,
+) -> bald_gc_mark::GcInputs<'a, 'link> {
+    bald_gc_mark::GcInputs {
+        lld: options.lld,
+        relocatable: options.relocatable,
+        files,
+        resolution,
+        discarded,
+        entry: options.entry,
+        undefined,
+        header_roots: options.roots,
+        keep_exported: exports.keep_exported,
+        dynamic_globals,
+        version_script: options.version_script,
+        dynamic_list: exports.dynamic_list,
+        start_stop_gc: options.start_stop_gc,
+        script: options.script,
+    }
+}

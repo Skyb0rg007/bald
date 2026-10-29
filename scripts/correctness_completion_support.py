@@ -109,6 +109,19 @@ def elf(path):
     return {'data': data, 'bits': bits, 'endian': endian, 'flags': flags, 'sections': sections, 'programs': programs}
 
 
+def elf_symbols(parsed):
+    row, data = parsed['sections']['.symtab']
+    strings = list(parsed['sections'].values())[row[6]][1]
+    result = {}
+    for at in range(0, len(data), row[9]):
+        if parsed['bits'] == 64:
+            name, info, other, index, value, size = struct.unpack_from(parsed['endian'] + 'IBBHQQ', data, at)
+        else:
+            name, value, size, info, other, index = struct.unpack_from(parsed['endian'] + 'IIIBBH', data, at)
+        result[strings[name:].split(b'\0', 1)[0].decode()] = (value, index, info >> 4, other & 3, info & 15)
+    return result
+
+
 def macho(path):
     data = path.read_bytes()
     commands, sections, symbols = [], {}, {}

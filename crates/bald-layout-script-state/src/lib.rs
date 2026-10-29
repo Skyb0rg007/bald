@@ -259,7 +259,8 @@ impl LayoutEnv<'_> {
                 })
             },
             &|name| {
-                self.body.contains_key(name)
+                self.sc.cli_defined.contains(self.sc.lld, name)
+                    || self.body.contains_key(name)
                     || self.syms.contains_key(name)
                     || self
                         .objsyms
@@ -536,10 +537,20 @@ impl BaseEnv for LayoutEnv<'_> {
                 Some(align) if o.size == 0 => align.max(o.align),
                 _ => o.align,
             })
-            .or_else(|| self.empty.listed.get(name).map(|&(_, a)| a))
+            .or_else(|| {
+                self.empty
+                    .listed
+                    .contains_key(name)
+                    .then_some(u64::from(self.sc.lld))
+            })
             .or(made)
             // Listed but not reached yet: the next pass has it.
-            .or_else(|| self.sc.names().any(|n| n == name).then_some(1))
+            .or_else(|| {
+                self.sc
+                    .names()
+                    .any(|n| n == name)
+                    .then_some(u64::from(self.sc.lld))
+            })
     }
     fn headers_size(&self) -> u64 {
         self.headers_size
@@ -665,6 +676,9 @@ pub enum Event {
     Section(usize, Option<usize>),
 }
 pub struct PassInputs<'a> {
+    /// Converging LOAD reservation; zero for raw expression-only walks.
+    pub reserved_loads: u64,
+    pub empty_retention: bald_script_empty_policy::Retention,
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub layout: ScriptLayoutInputs<'a>,
     pub plans: &'a [ScriptSecPlan],
@@ -686,85 +700,6 @@ pub struct PassInputs<'a> {
     pub linker_made: &'a [LinkerMade],
 }
 /// Validate page size and section/command identities in anchors, order and plans.
-pub fn validate(
-    outsecs: &[OutputSection],
-    placements: &[&mut [Placement]],
-    inputs: &PassInputs<'_>,
-) -> Result<()> {
-    if !inputs.layout.page.is_power_of_two() {
-        return Err(bald_error::internal(format!(
-            "internal error: script layout page size {} is not a power of two",
-            inputs.layout.page
-        )));
-    }
-    if !inputs.anchors.is_empty() && inputs.anchors.len() != outsecs.len() {
-        return Err(bald_error::internal(format!(
-            "internal error: script layout has {} output sections but {} anchors",
-            outsecs.len(),
-            inputs.anchors.len()
-        )));
-    }
-    let command_count = inputs.layout.sections.commands().len();
-    for (section, &anchor) in inputs.anchors.iter().enumerate() {
-        if anchor < -1 || usize::try_from(anchor).is_ok_and(|anchor| anchor >= command_count) {
-            return Err(bald_error::internal(format!(
-                "internal error: script anchor for output section {section} names command {anchor}, but only {command_count} exist"
-            )));
-        }
-    }
-    let mut ordered = vec![false; outsecs.len()];
-    for output in inputs.layout.order {
-        let section = output.index();
-        let slot = ordered.get_mut(section).ok_or_else(|| {
-            bald_error::internal(format!(
-                "internal error: script order names missing output section {section}"
-            ))
-        })?;
-        if std::mem::replace(slot, true) {
-            return Err(bald_error::internal(format!(
-                "internal error: output section {section} occurs twice in script order"
-            )));
-        }
-    }
-    let mut planned = rustc_hash::FxHashSet::default();
-    for plan in inputs.plans {
-        let output = plan.out_sec.index();
-        if output >= outsecs.len() {
-            return Err(bald_error::internal(format!(
-                "internal error: script plan names missing output section {output}"
-            )));
-        }
-        if !planned.insert(plan.out_sec) {
-            return Err(bald_error::internal(format!(
-                "internal error: output section {output} has multiple script replay plans"
-            )));
-        }
-        for item in &plan.items {
-            let bald_layout_script_types::ScriptItem::Input { section, .. } = item else {
-                continue;
-            };
-            let file = section.file().index();
-            let section_index = section.section().index();
-            if placements
-                .get(file)
-                .is_none_or(|file| section_index >= file.len())
-            {
-                return Err(bald_error::internal(format!(
-                    "internal error: script plan names missing input section {file}:{section_index}"
-                )));
-            }
-        }
-    }
-    for dot in inputs.layout.script_dots {
-        let section = dot.section.index();
-        if section >= outsecs.len() {
-            return Err(bald_error::internal(format!(
-                "internal error: script symbol site names missing output section {section}"
-            )));
-        }
-    }
-    Ok(())
-}
 pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Result<usize> {
     let resolved = sections.region_of(name);
     regions
@@ -908,9 +843,15 @@ impl PassInputs<'_> {
         let flags = outsecs[section].flags & (SHF_WRITE | SHF_EXECINSTR);
         previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
     }
+    pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
+        self.lld
+            && output
+                .script_index()
+                .is_some_and(|command| self.empty_retention.keeps(self.layout.sections, command))
+    }
     pub fn stripped_output(&self, section: usize, output: &OutputSection) -> bool {
         if self.relocatable
-            || self.lld && output.inputs.boundary()
+            || self.retained_empty_output(output)
             || self.lld
                 && output.size == 0
                 && bald_layout_script_types::output_description(self.layout.sections, output)
@@ -932,7 +873,11 @@ impl PassInputs<'_> {
     pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
         if self.relocatable
             || output.size != 0
-            || self.lld && (output.inputs.any() || output.inputs.boundary())
+            || self.lld
+                && (output.inputs.any()
+                    || output.script_index().is_some_and(|command| {
+                        self.empty_retention.keeps(self.layout.sections, command)
+                    }))
         {
             return false;
         }

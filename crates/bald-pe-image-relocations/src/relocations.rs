@@ -1,10 +1,12 @@
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
+use bald_error::implementation::integer_context as int_context;
 use bald_parallel_write::SharedMut;
 use bald_pe_relocation_routing::{maybe_write_range_thunk, target_section};
-use bald_pe_write_plan::{LocalDiscard, Placement};
+use bald_pe_resolve_target::{DiscardedLocal, RelocTargetContext, resolve_target};
+use bald_pe_write_plan::Placement;
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{RelocInput, RelocTargetContext, resolve_target};
+use bald_pe_write_reloc::RelocInput;
 use bald_pe_write_types::RelocationSite;
 use rayon::prelude::*;
 
@@ -165,11 +167,11 @@ fn apply_section(
     let dwarf = object.is_kept_dwarf(job.section);
     let discarded_local = if opts.mingw && opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
     {
-        LocalDiscard::Ignore
+        DiscardedLocal::Ignore
     } else if opts.mingw || dwarf {
-        LocalDiscard::Retarget
+        DiscardedLocal::Winner
     } else {
-        LocalDiscard::Refuse
+        DiscardedLocal::Forbid
     };
     let base_relocations = if dwarf {
         &mut unloaded
@@ -233,10 +235,10 @@ fn apply_section(
                 }
                 target => target?,
             };
-        if discarded_local == LocalDiscard::Ignore
+        if discarded_local == DiscardedLocal::Ignore
             && target.absolute
             && target.rva == 0
-            && bald_pe_write_plan::ignored_local(symbol, placements)
+            && bald_pe_resolve_target::ignored_local(symbol, placements)
         {
             bald_pe_relocation_routing::discarded::field(
                 file,
@@ -460,8 +462,8 @@ fn section_job(
         .file_off
         .checked_add(placement.off)
         .context("PE input-section file offset overflows u64")?;
-    let file_start =
-        usize::try_from(file_start).context("PE input-section file offset exceeds usize")?;
+    let file_start = usize::try_from(file_start)
+        .map_err(|e| int_context(e, "PE input-section file offset exceeds usize"))?;
     let file_end = file_start
         .checked_add(object.section_data(&object.sections[section_index]).len())
         .context("PE input-section file range overflows usize")?;
@@ -559,7 +561,7 @@ pub fn entry_rva(
         import_slot_rvas: &imports.slots,
         thunk_rvas: &imports.thunks,
     };
-    let target = bald_pe_write_reloc::resolve_name(name.as_bytes(), &context, || None).ok()?;
+    let target = bald_pe_resolve_target::resolve_name(name.as_bytes(), &context, || None).ok()?;
     Some(if target.absolute {
         target.rva.wrapping_sub(image_base) & u64::from(u32::MAX)
     } else {

@@ -1,6 +1,7 @@
 //! Archive expansion beside the object and lazy-member constructors.
 use crate::{eager_unit, lazy_unit};
-use anyhow::{Context as _, Result};
+use anyhow::Result;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_archive as archive;
 use bald_input_cache_state as cache;
 use bald_input_expansion_group::RawGroup;
@@ -37,7 +38,8 @@ pub fn expand<'link>(
         data.len(),
         rayon::current_num_threads,
     );
-    let archive_name_len = u32::try_from(path.len()).context("archive path length overflow")?;
+    let archive_name_len =
+        u32::try_from(path.len()).map_err(|e| int_context(e, "archive path length overflow"))?;
     let rlib = path.ends_with(".rlib");
     members
         .into_par_iter()

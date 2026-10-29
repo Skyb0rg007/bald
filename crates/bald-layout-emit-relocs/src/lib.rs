@@ -24,7 +24,7 @@ pub fn plan_sections(
     (deletions, folded, eh): (
         &Deletions,
         &FoldedSections,
-        (Option<OutputSectionId>, &bald_eh_frame_types::EhFrames),
+        (Option<OutputSectionId>, &bald_layout_script_types::EhFrames),
     ),
     plans: &[bald_layout_script_types::ScriptSecPlan],
 ) -> Result<(Vec<OutputRelocationPlan>, Vec<bool>)> {

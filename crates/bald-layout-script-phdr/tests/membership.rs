@@ -686,3 +686,32 @@ fn only_gnu_inherits_load_at_for_overlapping_null_segment() {
         );
     }
 }
+
+#[test]
+fn lld_last_load_owns_bytes_without_discarding_declared_membership() {
+    let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
+    assert_eq!(
+        phdr_members(&sections, &[output(4096)], &ORDER).unwrap(),
+        [vec![0], vec![0], vec![0]]
+    );
+    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
+    let owners = bald_layout_script_phdr_members::load_members_with_anchors(
+        &sections,
+        &[output(4096)],
+        &ORDER,
+        &[],
+    )
+    .unwrap()
+    .owners;
+    assert_eq!(owners, [Some(2)]);
+    let reversed = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":b :meta :a", true);
+    let owners = bald_layout_script_phdr_members::load_members_with_anchors(
+        &reversed,
+        &[output(4096)],
+        &ORDER,
+        &[],
+    )
+    .unwrap()
+    .owners;
+    assert_eq!(owners, [Some(0)]);
+}

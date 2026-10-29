@@ -59,6 +59,8 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
             &mut outputs,
             &mut [],
             &PassInputs {
+                reserved_loads: 0,
+                empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
                     early_defined: None,

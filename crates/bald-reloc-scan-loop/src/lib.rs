@@ -458,11 +458,20 @@ pub fn scan_eh_frame(
     let relas = cx.obj.relas_for(shndx)?;
     // Below this, `r_info` names a local symbol.
     let first_global = (cx.obj.first_global as u64) << 32;
+    let mut relative_fields = None;
     let mut scan = |range: std::ops::Range<usize>| -> Result<()> {
         for index in range {
             if relas.at(index).r_info >= first_global {
                 let field = field(relas.at(index).rtype());
-                eh_frame_relocation(cx, shndx, relas, index, field, name, out)?;
+                eh_frame_relocation(
+                    cx,
+                    shndx,
+                    relas,
+                    index,
+                    (field, &mut relative_fields),
+                    name,
+                    out,
+                )?;
             }
         }
         Ok(())
@@ -489,10 +498,11 @@ pub fn eh_frame_relocation(
     shndx: usize,
     relas: &Relocations<'_>,
     index: usize,
-    field: EhField,
+    field: (EhField, &mut Option<Vec<u64>>),
     name: fn(u32) -> String,
     out: &mut Demands,
 ) -> Result<()> {
+    let (field, relative_fields) = field;
     let site = Site {
         cx,
         shndx,
@@ -500,19 +510,6 @@ pub fn eh_frame_relocation(
         index,
         rela: &relas.at(index),
         alloc: true,
-    };
-    let field = if matches!(field, EhField::Absolute | EhField::Indirect)
-        && cx.common.pic
-        && !cx.common.lld
-        && bald_eh_frame_rewrite::field(
-            cx.obj.section_bytes(shndx)?,
-            site.rela.r_offset as usize,
-            if cx.obj.elf32 { 4 } else { 8 },
-            cx.obj.big_endian,
-        )? {
-        EhField::PcRelative
-    } else {
-        field
     };
     match field {
         EhField::Indirect if site.dso().is_some() => {
@@ -529,7 +526,23 @@ pub fn eh_frame_relocation(
             }
             Ok(())
         }
-        EhField::Absolute | EhField::Indirect => out.absolute_field(&site, cx.common.pic, name),
+        EhField::Absolute | EhField::Indirect => {
+            let mut pic = cx.common.pic;
+            if pic
+                && !cx.common.lld
+                && bald_eh_frame_policy::converted_field(
+                    cx.obj,
+                    shndx,
+                    *site.rela,
+                    cx.common.resolution,
+                    cx.globals,
+                    relative_fields,
+                )?
+            {
+                pic = false;
+            }
+            out.absolute_field(&site, pic, name)
+        }
         EhField::PcRelative => out.pc_relative(&site, name),
         EhField::Other => Ok(()),
     }

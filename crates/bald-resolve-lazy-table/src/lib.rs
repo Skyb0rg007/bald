@@ -337,10 +337,10 @@ pub fn build_lazy_table_query<
     lazy_metadata: &[(&'link [GsymMeta], usize)],
     queries: Option<F>,
 ) -> LazyTable {
-    build_lazy_table_query_for_driver(keys, files, lazy_metadata, queries, false)
+    build_lazy_table_query_for(keys, files, lazy_metadata, (false, queries))
 }
 
-/// GNU COMMON upgrades require data; LLD accepts every strong non-common definition.
+/// Compatibility entry point with explicit personality after the query factory.
 pub fn build_lazy_table_query_for_driver<
     'link,
     T: ExtractionInput<'link>,
@@ -351,6 +351,20 @@ pub fn build_lazy_table_query_for_driver<
     lazy_metadata: &[(&'link [GsymMeta], usize)],
     queries: Option<F>,
     lld: bool,
+) -> LazyTable {
+    build_lazy_table_query_for(keys, files, lazy_metadata, (lld, queries))
+}
+
+/// LLD's COMMON upgrade candidates include global function definitions.
+pub fn build_lazy_table_query_for<
+    'link,
+    T: ExtractionInput<'link>,
+    F: FnOnce() -> Option<NameQueries>,
+>(
+    keys: &NameHashKeys,
+    files: &[T],
+    lazy_metadata: &[(&'link [GsymMeta], usize)],
+    (lld, queries): (bool, Option<F>),
 ) -> LazyTable {
     let mut order = ScanOrder::new(files);
     if lld {

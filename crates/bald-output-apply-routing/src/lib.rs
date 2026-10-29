@@ -1,23 +1,18 @@
-//! Rare per-relocation decisions the applier's hot loop defers to: where a
-//! call to an undefined weak symbol goes, whether an i386 GD/LD sequence
+//! Rare per-relocation decisions the applier's hot loop defers to: where a call to an undefined weak symbol goes, whether an i386 GD/LD sequence
 //! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
-
 use bald_got_types::GotEntry;
 pub mod discarded;
 pub mod ppc64;
 pub mod tls;
 pub mod unapplied;
-
 use bald_elf_types::Arch;
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_layout_placement::DROPPED;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
-
-/// Repeated calls to one global in a shared section use the same PLT entry.
-/// The caller establishes a shared output, a global symbol, and a call type.
+/// Repeated calls to one global in a shared section use the same PLT entry. The caller establishes a shared output, a global symbol, and a call type.
 #[inline(always)]
 pub fn aarch64_call_plt(
     obj: &ObjectFile<'_>,
@@ -41,9 +36,7 @@ pub fn aarch64_call_plt(
     }
     cache.1
 }
-
-/// The PLT entry a call to an undefined weak symbol takes in a dynamic
-/// executable, when layout gave it one. Only call relocations route through
+/// The PLT entry a call to an undefined weak symbol takes in a dynamic executable, when layout gave it one. Only call relocations route through
 /// it: an address reference must still read zero.
 #[cold]
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -99,9 +92,7 @@ pub fn weak_call_plt(
         .plt_addr(layout.outsecs, global)
         .map(|address| address as i64)
 }
-
-/// The global behind `sym_idx` when it is an undefined weak symbol, or a
-/// weak import whose address is left to the loader (value 0).
+/// The global behind `sym_idx` when it is an undefined weak symbol, or a weak import whose address is left to the loader (value 0).
 #[cold]
 pub fn undefined_weak(
     obj: &ObjectFile<'_>,
@@ -114,9 +105,7 @@ pub fn undefined_weak(
     let global_ref = &resolution.globals[global.index()];
     global_ref.is_unbound_weak().then_some(global)
 }
-
-/// A noncanonical PLT entry, including imports whose address value stays zero.
-/// Keep this rare lookup outside the architecture's inlined relocation loop.
+/// A noncanonical PLT entry, including imports whose address value stays zero. Keep this rare lookup outside the architecture's inlined relocation loop.
 #[cold]
 #[inline(never)]
 pub fn plt_address(
@@ -130,11 +119,8 @@ pub fn plt_address(
     let global = *resolution.file_globals[job.section.file().index()].get(index)?;
     Some(layout.dynamic.as_ref()?.plt_addr(layout.outsecs, global)? as i64)
 }
-
-/// Whether the scan relaxed this i386 GD/LD sequence, and how: in an
-/// executable, LD always and GD for this image's own variable to
-/// local-exec; GD for an imported one to initial-exec, with the
-/// `%ebx`-relative offset of the negated-TP-offset slot the scan gave it.
+/// Whether the scan relaxed this i386 GD/LD sequence, and how: in an executable, LD always and GD for this image's own variable to
+/// local-exec; GD for an imported one to initial-exec, with the `%ebx`-relative offset of the negated-TP-offset slot the scan gave it.
 /// Only the psABI sequence's bytes relax.
 #[cold]
 pub fn i386_relaxed_tls(
@@ -176,9 +162,7 @@ pub fn i386_relaxed_tls(
         layout.undefined_weak(obj, resolution, target),
     )))
 }
-
-/// A relocation in an allocated section names a local symbol of a section
-/// the link discarded (a COMDAT group whose kept copy is another file's):
+/// A relocation in an allocated section names a local symbol of a section the link discarded (a COMDAT group whose kept copy is another file's):
 /// it has no address. ld.bfd and lld refuse it rather than write 0. As in
 /// lld, ppc's `.got2` and `.toc` may, and debug info is tombstoned instead.
 #[cold]
@@ -208,16 +192,16 @@ pub fn discarded_target(
         }
         _ => obj.sym_name(sym),
     };
-    anyhow::bail!(
+    let report = format!(
         "relocation refers to a symbol in a discarded section: {}\n>>> defined in {}\n\
          >>> referenced by {}:({}+{offset:#x})",
         String::from_utf8_lossy(what),
         obj.name,
         obj.name,
         String::from_utf8_lossy(section),
-    )
+    );
+    Err(bald_error::implementation::message(report))
 }
-
 /// ELFv1 descriptor tables that could not be split retain zero code words
 /// for losing COMDAT functions, like GNU's OPD editing. Ordinary references
 /// to discarded code remain errors.
@@ -226,7 +210,6 @@ pub fn opd_tombstone(obj: &ObjectFile<'_>, section: usize) -> bool {
         && obj.e_flags & bald_elf_ppc64_abi::EF_PPC64_ABI != 2
         && obj.section_name(&obj.sections[section]) == b".opd"
 }
-
 /// Where a debug reference into a discarded COMDAT copy of a section lands:
 /// the same place in the kept copy, as GNU ld resolves it, rather than the
 /// tombstone, which in `.debug_macro` is the first unit's offset. GNU ld
@@ -265,7 +248,6 @@ pub fn kept_twin(
     let output = &layout.outsecs[placement.out_sec.output_section()?];
     Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
 }
-
 /// A section writer's last discarded-symbol lookup, including a missing twin.
 /// Borrow the context so cached values cannot be reused with another layout.
 pub struct KeptTwinCache<'a, 'data, 'link> {
@@ -275,7 +257,6 @@ pub struct KeptTwinCache<'a, 'data, 'link> {
     symbol: usize,
     value: Option<u64>,
 }
-
 impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
     pub fn new(
         obj: &'a ObjectFile<'link>,
@@ -290,7 +271,6 @@ impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
             value: None,
         }
     }
-
     #[inline]
     pub fn find(&mut self, symbol: usize, offset: u64) -> anyhow::Result<Option<u64>> {
         if self.symbol != symbol {
@@ -307,7 +287,6 @@ impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
         Ok(self.value)
     }
 }
-
 /// The loader-filled address slot of a locally bound IFUNC in a PIC x86
 /// image. Callers try the ordinary GOT-offset cache before this rare path.
 #[cold]
@@ -317,8 +296,12 @@ pub fn ifunc_address_slot(
     layout: &RelocationLayout<'_, '_>,
     target: bald_input_types::InputSymbolId,
 ) -> anyhow::Result<Option<u64>> {
-    let Some(ifunc) = bald_reloc::irelative_site(obj, resolution, layout.global_flags, target)
-    else {
+    let Some(ifunc) = bald_reloc::irelative_site(
+        obj,
+        resolution,
+        (layout.global_flags, Some(&layout.iplt.canonical)),
+        target,
+    ) else {
         return Ok(None);
     };
     if layout.lld && layout.iplt.canonical.contains(&ifunc) {
@@ -331,7 +314,6 @@ pub fn ifunc_address_slot(
         slot.index() as u64 * layout.arch.word_size(),
     )))
 }
-
 /// The ordinary GOT offset, or an IFUNC resolver-result slot in a PIC image.
 #[inline]
 pub fn got_addr_offset(
@@ -354,4 +336,31 @@ pub fn got_addr_offset(
     }
     let got_target = bald_reloc::got_target(obj, resolution, target)?;
     layout.got.offset_of(GotEntry::Addr(got_target))
+}
+
+/// LLD leaves an invalid direct import's field untouched under force output.
+/// Called only on the existing zero-valued target path, after classification
+/// already diagnosed the invalid direct reference and withheld its PLT/copy.
+#[cold]
+pub fn forced_import_field(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    job: &Job,
+    symbol: usize,
+    rtype: u32,
+) -> bool {
+    layout.noinhibit_exec
+        && layout.lld
+        && layout.arch == bald_elf_types::Arch::X86_64
+        && rtype == bald_elf_types::R_X86_64_PC32
+        && symbol
+            .checked_sub(obj.first_global)
+            .and_then(|index| resolution.file_globals[job.section.file().index()].get(index))
+            .is_some_and(|g| {
+                matches!(
+                    resolution.globals[g.index()].def,
+                    bald_resolve_types::Definition::Dynamic { .. }
+                )
+            })
 }

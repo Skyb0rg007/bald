@@ -599,7 +599,7 @@ pub fn scan_prepare(
     // IFUNC references are rare (glibc, a few crypto libraries); most links
     // define none. When there are none, scan_file's per-relocation ifunc probe
     // is pure overhead, so settle it once here and let the scan skip it.
-    let has_ifuncs = files.par_iter().any(|obj| obj.has_ifunc);
+    let has_ifuncs = files.par_iter().any(|obj| obj.symbol_features.has_ifunc());
     // One dense flag byte per global answers every per-relocation predicate
     // below — the scan's hottest loads were the three-deep resolution
     // chains this replaces.
@@ -695,6 +695,8 @@ pub fn scan_pre(
     // Scan relocations per file, then merge GOT demands in input order for
     // deterministic slot assignment. Indexed collect + serial unwrap preserves
     // diagnostic order; see `par_collect_ok`.
+    // SAFETY: scan_pre's placement slices stay valid; only offsets may change concurrently.
+    let eh = unsafe { bald_reloc_scan::EhInputs::new(files, placements) };
     let scan_context = ScanContext {
         diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
@@ -702,6 +704,7 @@ pub fn scan_pre(
         inputs: ScanInputs {
             files,
             common: ScanCommonInputs {
+                eh: Some(&eh),
                 report_errors: opts.prepare.diagnostics.filter(|_| opts.noinhibit_exec),
                 resolution,
                 section_flags: sec_flags,

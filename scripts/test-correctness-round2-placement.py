@@ -31,9 +31,27 @@ class Placement(Audit):
         obj = self.obj('sort', '.text\n.globl _start\n_start: ret\n.section .data.c,"aw"\n.byte 3\n.section .data.a,"aw"\n.byte 1\n.section .data.b,"aw"\n.byte 2\n')
         script = self.root / 'implicit'; script.write_text('extra = 7;')
         for flavor in ['bald', 'ld.lld']:
-            result, output = self.link(flavor, [script, obj], ['--sort-section=name'])
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(elf(output)['sections']['.data'][1], bytes([1, 2, 3]))
+            default = None
+            for implicit in [False, True]:
+                with self.subTest(flavor=flavor, implicit=implicit):
+                    facts = []
+                    for reference in [True, False]:
+                        result, output = self.link(flavor, [*([script] if implicit else []), obj],
+                                                   ['--sort-section=name'], reference=reference)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        facts.append(elf(output)['sections']['.data'][1])
+                    self.assertEqual(*facts)
+                    if default is None:
+                        default = facts[0]
+                    self.assertEqual(facts[0], default)
+            # LLD leaves orphan inputs alone; explicit descriptions take the sort.
+            if flavor == 'ld.lld':
+                script.write_text('extra = 7; SECTIONS { .text : { *(.text) } .data : { *(.data.*) } }')
+                for reference in [True, False]:
+                    result, output = self.link(flavor, [script, obj], ['--sort-section=name'], reference=reference)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(elf(output)['sections']['.data'][1], bytes([1, 2, 3]))
+            script.write_text('extra = 7;')
 
     def test_f944_empty_symbol_donor_contributes_no_symbols(self):
         source = self.root / 'dummy.s'; source.write_text('.section .note.GNU-stack,"",@progbits\n')

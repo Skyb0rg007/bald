@@ -317,13 +317,12 @@ pub struct LayoutArgs {
     /// Emit a .note.gnu.build-id note. `None` disables it; the style selects
     /// the descriptor (a content hash of N bytes, or an explicit value).
     pub build_id: Option<BuildId>,
-    /// Place RELRO sections in a PT_GNU_RELRO segment (read-only after
-    /// relocation). On by default, like modern distro linkers.
+    /// Place RELRO sections in a PT_GNU_RELRO segment, enabled by default.
     pub relro: bool,
     /// Build `.eh_frame_hdr` and its PT_GNU_EH_FRAME program header.
     /// `--no-eh-frame-hdr` suppresses both.
     pub eh_frame_hdr: bool,
-    pub ld_generated_unwind_info: bool,
+    pub no_ld_generated_unwind_info: bool,
     /// Resolve all relocations at load time (BIND_NOW); makes .got.plt RELRO
     /// too (full RELRO).
     pub now: bool,

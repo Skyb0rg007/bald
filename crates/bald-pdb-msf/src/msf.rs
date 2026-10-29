@@ -2,6 +2,7 @@
 use super::{push32, put32};
 use crate::types::u32_at;
 use anyhow::{Context, Result, ensure};
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
 use bald_pdb_msf_write::write::{
@@ -254,7 +255,8 @@ impl<'a> Reader<'a> {
             return Ok(None);
         }
         let old_blocks = self.bytes.len() / bs;
-        let mut next = u32::try_from(old_blocks).context("PDB block count exceeds u32")?;
+        let mut next =
+            u32::try_from(old_blocks).map_err(|e| int_context(e, "PDB block count exceeds u32"))?;
         // The pages the old directory leaves unused, lowest first. They are
         // reused, not the pages it uses: an interrupted write leaves the old
         // directory and what it names intact.
@@ -272,7 +274,8 @@ impl<'a> Reader<'a> {
             let reused = count.min(spare.len());
             let mut pages = spare.split_off(spare.len() - reused);
             pages.reverse();
-            let rest = u32::try_from(count - reused).context("PDB stream too large")?;
+            let rest = u32::try_from(count - reused)
+                .map_err(|e| int_context(e, "PDB stream too large"))?;
             pages.extend(allocate_blocks(next, rest, bs)?);
             Ok(pages)
         };

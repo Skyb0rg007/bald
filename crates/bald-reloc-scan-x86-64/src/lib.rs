@@ -858,12 +858,12 @@ impl X86<'_> {
                     );
                 let form = if relaxable {
                     classify_gotpcrel_for(
-                        s.cx.common.lld,
                         relocation_type,
                         section.bytes,
                         relocation.r_offset,
                         relocation.r_addend,
                         section.executable,
+                        s.cx.common.lld,
                     )
                 } else {
                     GotUse::Slot

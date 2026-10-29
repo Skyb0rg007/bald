@@ -57,7 +57,7 @@ pub fn fold_versions<'link>(
         defsyms,
         tls_candidates,
     } = inputs;
-    let (defaults, compat): (Vec<Versioned<'link>>, Vec<Versioned<'link>>) = globals
+    let (mut defaults, compat): (Vec<Versioned<'link>>, Vec<Versioned<'link>>) = globals
         .par_iter()
         .enumerate()
         .filter_map(|(index, global)| {
@@ -121,17 +121,64 @@ pub fn fold_versions<'link>(
         | Definition::Dynamic { .. }
         | Definition::DiscardedCommon { .. } => None,
     };
+    if !lld_duplicates {
+        defaults.sort_by_key(|entry| (std::cmp::Reverse(entry.5), order(entry.3)));
+    }
+    if lld_duplicates && defaults.len() > 1 {
+        // LLD chooses the last default spelling, independently of the body.
+        // Fold only that spelling so an earlier explicit @VER reference does
+        // not accidentally acquire a definition from a discarded default.
+        let mut occurrences: FxHashMap<GlobalId, (usize, usize)> = FxHashMap::default();
+        for (file_index, file) in files.iter().enumerate() {
+            if !file.versioned_globals {
+                continue;
+            }
+            for (symbol_index, &id) in file_globals[file_index].iter().enumerate() {
+                if !file.symbols[file.first_global + symbol_index].is_undef() {
+                    occurrences.insert(id, (file_index, symbol_index));
+                }
+            }
+        }
+        defaults.sort_by_key(|entry| {
+            occurrences
+                .get(&entry.0)
+                .copied()
+                .or_else(|| order(entry.3))
+        });
+        let mut latest: FxHashMap<&[u8], usize> = FxHashMap::default();
+        let mut merged: Vec<Versioned<'link>> = Vec::with_capacity(defaults.len());
+        for mut entry in defaults {
+            if let Some(&index) = latest.get(&entry.1[..entry.2]) {
+                aliases.merge_definition(
+                    [entry.0, merged[index].0],
+                    globals,
+                    files,
+                    allow_multiple_definitions,
+                    (lld_duplicates, duplicate_warnings),
+                    errors,
+                );
+                let global = &globals[entry.0.index()];
+                (entry.3, entry.4, entry.5) = (global.def, global.value, global.rank);
+                merged[index] = entry;
+            } else {
+                latest.insert(&entry.1[..entry.2], merged.len());
+                merged.push(entry);
+            }
+        }
+        defaults = merged;
+    }
     // A default-version definition also satisfies unversioned references and
     // explicit requests for that same version. Preserve the definition's own
     // spelling for dynamic version metadata.
     for (canonical, name, at, mut def, mut value, mut rank) in defaults {
-        let previous = default_of.entry(&name[..at]).or_insert((name, rank));
-        let other = previous.0;
-        let duplicate = previous.0 != name && previous.1 == RANK_STRONG && rank == RANK_STRONG;
-        if rank > previous.1 {
-            *previous = (name, rank);
+        let prior_default = default_of.get(&name[..at]).copied();
+        if prior_default.is_none_or(|(_, prior_rank)| rank > prior_rank) {
+            default_of.insert(&name[..at], (name, rank));
         }
-        if duplicate && !allow_multiple_definitions {
+        if rank == RANK_STRONG
+            && let Some((other, RANK_STRONG)) = prior_default
+            && !allow_multiple_definitions
+        {
             bald_args_diagnostics::report_duplicate(
                 duplicate_warnings,
                 errors,
@@ -148,6 +195,23 @@ pub fn fold_versions<'link>(
         versioned.remove(at);
         let plain = lookup_gidx(shards, name_hash_keys, &name[..at]);
         let explicit = lookup_gidx(shards, name_hash_keys, &versioned);
+        let earlier_weak_winner = prior_default
+            .filter(|&(_, winner_rank)| {
+                !lld_duplicates && rank != RANK_STRONG && winner_rank == RANK_STRONG
+            })
+            .and_then(|(winner, _)| lookup_gidx(shards, name_hash_keys, winner))
+            .filter(|winner| order(def) < order(globals[winner.index()].def));
+        if let Some(winner) = earlier_weak_winner {
+            aliases.insert(canonical, winner, globals, files);
+            globals[canonical.index()].version_alias = true;
+            if let Some(explicit) = explicit
+                && globals[explicit.index()].rank == RANK_UNDEF
+            {
+                aliases.insert(explicit, winner, globals, files);
+                globals[explicit.index()].version_alias = true;
+            }
+            continue;
+        }
         // Most versions meet only missing names or undefined references.
         // They need no definition-order or competing-body bookkeeping.
         if explicit_names.is_empty()
@@ -210,6 +274,11 @@ pub fn fold_versions<'link>(
             (def, value, rank) = (global.def, global.value, global.rank);
         }
         for alias in [&name[..at], versioned.as_slice()] {
+            // GNU keeps each version's body; only unversioned lookup chooses
+            // the strongest default. LLD folds the losing default into it.
+            if !lld_duplicates && alias.len() == at && prior_default.is_some() {
+                continue;
+            }
             if alias.len() != at && merged_explicit.is_some() {
                 continue;
             }

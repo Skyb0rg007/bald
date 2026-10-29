@@ -6,8 +6,8 @@ use bald_elf_types::SHF_WRITE;
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{GlobalId, SectionRelocationId};
 use bald_layout_types::ImportKind;
+use bald_reloc_scan::import_filter::ImportFilter;
 use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_form};
-use std::mem::MaybeUninit;
 /// One file's demands, in relocation order.
 pub struct Demands {
     pub got: Vec<GotEntry>,
@@ -272,41 +272,5 @@ impl Demands {
         }
         self.import_if(interposable, ImportKind::Tls);
         form
-    }
-}
-
-/// A direct-mapped table of recent `(global, kind)` imports. The 1 KiB table
-/// stays uninitialized unless enabled: most scans never use it.
-struct ImportFilter {
-    on: bool,
-    keys: MaybeUninit<[u64; 128]>,
-}
-
-impl ImportFilter {
-    #[inline(always)]
-    fn off() -> Self {
-        ImportFilter {
-            on: false,
-            keys: MaybeUninit::uninit(),
-        }
-    }
-
-    #[inline(always)]
-    fn enable(&mut self) {
-        self.keys.write([u64::MAX; 128]);
-        self.on = true;
-    }
-
-    #[inline(always)]
-    fn seen_or_insert(&mut self, slot: usize, key: u64) -> bool {
-        debug_assert!(self.on);
-        // SAFETY: `on` is set only by `enable`, after it writes every key.
-        let keys = unsafe { self.keys.assume_init_mut() };
-        if keys[slot] == key {
-            true
-        } else {
-            keys[slot] = key;
-            false
-        }
     }
 }

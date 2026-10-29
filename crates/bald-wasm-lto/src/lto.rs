@@ -1,5 +1,6 @@
 //! Keep bitcode selection lazy and reuse bald's LLVM full/ThinLTO code generator.
 use anyhow::{Context, Result, ensure};
+use bald_error::implementation::anyhow_context_message as context_error;
 use bald_input_archive::display_name as member;
 use bald_llvm_lto::Session;
 use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
@@ -213,7 +214,7 @@ impl<'a> Lto<'a> {
         };
         let metadata = read().map_err(|error| {
             match bald_llvm_lto_adapter::discovery::too_new(&version, bytes) {
-                Some(why) => error.context(why),
+                Some(why) => context_error(error, why),
                 None => error,
             }
         })?;
@@ -449,6 +450,20 @@ impl<'a> Lto<'a> {
             crate::comdat::Selection::empty(self.inputs.len())
         };
         self.winning_comdats = groups.won.clone();
+        let compiler_names: Vec<_> = self
+            .names
+            .iter()
+            .map(|name| {
+                bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf)
+            })
+            .collect();
+        let skipped_names: Vec<_> = skipped
+            .iter()
+            .map(|name| {
+                bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf)
+                    .into_owned()
+            })
+            .collect();
         let mut adapter = opts.lto_adapter.clone();
         adapter.preserve_relocation_model = opts.relocatable;
         adapter
@@ -505,16 +520,7 @@ impl<'a> Lto<'a> {
                     }
                 }
             }
-            let identifiers: Vec<_> = self
-                .names
-                .iter()
-                .map(|name| bald_input_archive::lto_module_name(name, false))
-                .collect();
-            let skipped: Vec<_> = skipped
-                .iter()
-                .map(|name| bald_input_archive::lto_module_name(name, false).into_owned())
-                .collect();
-            let mut worker_modules = Vec::new();
+            let mut worker_modules = Vec::with_capacity(self.inputs.len());
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
                 use bald_llvm_lto_types::Resolutions;
                 let mut resolutions =
@@ -601,7 +607,7 @@ impl<'a> Lto<'a> {
                     resolutions.insert(name, bits);
                 }
                 worker_modules.push(bald_llvm_lto_types::Module {
-                    identifier: &identifiers[i],
+                    identifier: &compiler_names[i],
                     bytes,
                     resolutions,
                 });
@@ -611,7 +617,7 @@ impl<'a> Lto<'a> {
                 bald_llvm_lto_adapter::adapter::Request {
                     options: &adapter,
                     modules: &worker_modules,
-                    skipped: &skipped,
+                    skipped: &skipped_names,
                     output: &opts.output,
                     optimize: opts.lto_optimization.unwrap_or(2),
                     threads: worker_threads(opts, pool_width),

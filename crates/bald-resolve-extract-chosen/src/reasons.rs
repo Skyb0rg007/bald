@@ -127,10 +127,9 @@ where
             }
             std::collections::hash_map::Entry::Vacant(first) => {
                 if members(member).is_some_and(|symbols| {
-                    symbols
-                        .0
-                        .iter()
-                        .any(|symbol| matches!(symbol, LazySym::StrongUndef(_)))
+                    symbols.0.iter().any(|symbol| {
+                        matches!(symbol, LazySym::StrongUndef(_) | LazySym::Common(_))
+                    })
                 }) {
                     return true;
                 }

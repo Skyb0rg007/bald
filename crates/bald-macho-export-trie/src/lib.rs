@@ -1,5 +1,6 @@
 //! Byte-preserving binary Mach-O export trie traversal.
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_types::EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION;
 
 /// An export trie's names, and separately those that are weak definitions.
@@ -105,7 +106,7 @@ pub fn decode(blob: &[u8]) -> Result<TrieNames> {
         }
         let mut pos = node;
         let term_size = usize::try_from(read_uleb(blob, &mut pos)?)
-            .context("export-trie terminal size exceeds memory")?;
+            .map_err(|e| int_context(e, "export-trie terminal size exceeds memory"))?;
         let after_term = pos
             .checked_add(term_size)
             .filter(|&end| end <= blob.len())
@@ -138,7 +139,8 @@ pub fn decode(blob: &[u8]) -> Result<TrieNames> {
             .context("export-trie node is missing its child count")?;
         if child_count != 0 {
             pending.push(Frame {
-                node: u32::try_from(node).context("export-trie node offset exceeds u32")?,
+                node: u32::try_from(node)
+                    .map_err(|e| int_context(e, "export-trie node offset exceeds u32"))?,
                 cursor: after_term + 1,
                 remaining: child_count,
                 prefix_len: prefix.len(),
@@ -161,7 +163,7 @@ pub fn decode(blob: &[u8]) -> Result<TrieNames> {
                 memchr::memchr(0, &blob[start..]).context("unterminated export-trie edge")?;
             frame.cursor += length + 1;
             node = usize::try_from(read_uleb(blob, &mut frame.cursor)?)
-                .context("export-trie child offset exceeds memory")?;
+                .map_err(|e| int_context(e, "export-trie child offset exceeds memory"))?;
             prefix.extend_from_slice(&blob[start..start + length]);
             break;
         }

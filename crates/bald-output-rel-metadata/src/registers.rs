@@ -1,7 +1,8 @@
 //! Register numbers are metadata, not unresolved symbol addresses.
 use crate::SymbolSection;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_elf_abi::Sym;
+use bald_error::implementation::integer_context as integer;
 use bald_input_types::FileRef;
 use bald_resolve_types::Resolution;
 
@@ -27,7 +28,8 @@ pub fn preserve(
             if symbol.sym_type() != 13 {
                 continue;
             }
-            let register = usize::try_from(symbol.st_value).context("invalid SPARC register")?;
+            let register = usize::try_from(symbol.st_value)
+                .map_err(|e| integer(e, "invalid SPARC register"))?;
             anyhow::ensure!(
                 matches!(register, 2 | 3 | 6 | 7),
                 "invalid SPARC register {register}"
@@ -49,14 +51,16 @@ pub fn preserve(
                 if existing == 0
                     && let Some(global) = global
                 {
-                    globals[global.index()] =
-                        u32::try_from(index).context("SPARC symbol index exceeds u32")?;
+                    globals[global.index()] = u32::try_from(index)
+                        .map_err(|e| integer(e, "SPARC symbol index exceeds u32"))?;
                 }
                 index
             };
-            used[register] = u32::try_from(index).context("SPARC symbol index exceeds u32")?;
+            used[register] =
+                u32::try_from(index).map_err(|e| integer(e, "SPARC symbol index exceeds u32"))?;
             let name = object.sym_name(symbol);
-            let offset = u32::try_from(strings.len()).context("SPARC string table exceeds u32")?;
+            let offset = u32::try_from(strings.len())
+                .map_err(|e| integer(e, "SPARC string table exceeds u32"))?;
             strings.extend_from_slice(name);
             strings.push(0);
             syms[index] = Sym {

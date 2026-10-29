@@ -9,8 +9,10 @@ pub fn check(
     discarded: &[Option<Vec<bool>>],
     folds: &[SectionFold],
     implicit_data: Option<&DynamicList>,
+    mut static_output: impl FnMut() -> anyhow::Result<bool>,
 ) -> anyhow::Result<()> {
     let mut error = None;
+    let static_decision = std::cell::OnceCell::new();
     let mut index = 0;
     let mut removed = 0;
     exports.retain(|&id| {
@@ -35,6 +37,7 @@ pub fn check(
         }
         if implicit_data
             .is_some_and(|list| list.matches(g.name, true) && !list.matches(g.name, false))
+            || matches!(static_decision.get_or_init(&mut static_output), Ok(true))
         {
             removed += usize::from(before_libraries);
             return false;
@@ -50,6 +53,9 @@ pub fn check(
         true
     });
     *library_exports -= removed;
+    if let Some(Err(error)) = static_decision.into_inner() {
+        return Err(error);
+    }
     match error {
         Some(error) => Err(error),
         None => Ok(()),

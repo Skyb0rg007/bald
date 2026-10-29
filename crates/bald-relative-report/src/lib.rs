@@ -49,9 +49,9 @@ pub fn report(
             if !bald_reloc::base_relative_site(
                 object,
                 resolution,
-                flags,
+                (flags, Some(&layout.synthetic.iplt.canonical)),
                 target,
-                (arch, layout.target.lld.then_some(&layout.synthetic.iplt)),
+                arch,
                 (relocation.rtype(), relocation.r_addend),
             ) {
                 continue;

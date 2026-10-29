@@ -191,6 +191,9 @@ impl BaseEnv for Phase<'_, '_, '_> {
         )
     }
     fn defined(&self, name: &[u8]) -> bool {
+        if self.script.cli_defined.contains(self.script.lld, name) {
+            return true;
+        }
         if self.values.contains_key(name) {
             self.assigned.contains(name)
         } else {

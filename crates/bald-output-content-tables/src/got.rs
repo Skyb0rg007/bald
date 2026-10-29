@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bald_elf_arch_dynamic::dtv_bias;
 use bald_elf_types::Arch;
+use bald_error::implementation::integer_context as int_context;
 use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -127,11 +128,12 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         }
         .wrapping_sub(dtv_bias(layout.arch)))
     };
-    let word = usize::try_from(layout.arch.word_size()).context("ELF word size exceeds usize")?;
-    let section_start =
-        usize::try_from(output_section.offset).context("GOT output offset exceeds usize")?;
-    let section_size =
-        usize::try_from(output_section.size).context("GOT output size exceeds usize")?;
+    let word = usize::try_from(layout.arch.word_size())
+        .map_err(|e| int_context(e, "ELF word size exceeds usize"))?;
+    let section_start = usize::try_from(output_section.offset)
+        .map_err(|e| int_context(e, "GOT output offset exceeds usize"))?;
+    let section_size = usize::try_from(output_section.size)
+        .map_err(|e| int_context(e, "GOT output size exceeds usize"))?;
     let section_end = section_start
         .checked_add(section_size)
         .context("GOT output range overflows usize")?;
@@ -154,7 +156,8 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             | GotEntry::DtpOffAt(..)
             | GotEntry::AuthAddr(_) => word,
         };
-        let offset = usize::try_from(got_offset).context("GOT entry offset exceeds usize")?;
+        let offset = usize::try_from(got_offset)
+            .map_err(|e| int_context(e, "GOT entry offset exceeds usize"))?;
         let end = offset
             .checked_add(write_size)
             .context("GOT entry range overflows usize")?;

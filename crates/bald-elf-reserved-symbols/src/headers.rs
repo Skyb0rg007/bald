@@ -87,7 +87,7 @@ impl Policy {
         if self.lld || self.address.is_some() || !self.auto(global.name) {
             return Ok(false);
         }
-        if diagnose && global.strong_ref.is_some() && live {
+        if diagnose && global.strong_reference().is_some() && live {
             let message =
                 "undefined symbol: __ehdr_start (ELF headers are not mapped by a PT_LOAD segment)";
             if !self.noinhibit {

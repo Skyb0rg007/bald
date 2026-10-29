@@ -6,14 +6,10 @@ pub fn ranks(
     raw: &[RawInput<'_>],
     deferred: &[(usize, usize)],
     members: &[usize],
-    arrivals: Option<&[usize]>,
+    load_order: Option<&[u32]>,
 ) -> Vec<usize> {
-    if let Some(arrivals) = arrivals {
-        let mut positions = vec![usize::MAX; raw.len()];
-        for (position, &input) in arrivals.iter().enumerate() {
-            positions[input] = position;
-        }
-        return positions;
+    if let Some(ranks) = load_order {
+        return ranks.iter().map(|&rank| rank as usize).collect();
     }
     let scan = ScanOrder::new(raw);
     let mut loaded: Vec<_> = (0..raw.len()).map(|i| scan.archive_start(i)).collect();

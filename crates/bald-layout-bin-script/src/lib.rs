@@ -218,6 +218,7 @@ pub fn apply_script_order(
         common_page_size: sc.common_page_size(),
     };
     validate_script_specs(sc)?;
+    let empty_retention = bald_script_empty_policy::Retention::default();
     bald_layout_script_flags::orphans::add_backend_tables(
         sc,
         outsecs,
@@ -507,6 +508,9 @@ pub fn apply_script_order(
             {
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
             }
+            None if lld && empty_retention.keeps(sc, ci) => outsecs.get_script_sec(
+                os.name.as_bytes(), inherited_flags, bald_elf_types::SHT_PROGBITS, ci,
+            ),
             // Partial links retain assignment/FILL descriptions and relative symbols.
             None if (relocatable || lld && own_orphan.is_none() && claimed.is_empty())
                 && os
@@ -528,6 +532,12 @@ pub fn apply_script_order(
                 outsecs.get_script_sec(os.name.as_bytes(), flags, if relocatable && first == b".note.gnu.property" { bald_elf_types::SHT_NOTE } else { linker_made_type(first) }, ci)
             }
         };
+        if let Some(header) = class_header
+            && !outsecs.secs[idx].backend_metadata.produced()
+        {
+            outsecs.secs[idx].backend_metadata =
+                bald_output_section_bits::BackendMetadata::metadata(header.align, false);
+        }
         outsecs.secs[idx].inputs.set_boundary(
             empty_sets.contains(os.name.as_bytes()) || retained || class_header.is_some(),
         );

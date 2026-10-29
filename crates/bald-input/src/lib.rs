@@ -1,5 +1,6 @@
 //! Input loading and borrowed parsing with mappings retained in [`bald_input_storage::LinkStorage`].
 use anyhow::{Context, Result, bail};
+use bald_args_common::{Input, InputKind};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_elf32 as elf32;
 use bald_input_expansion_group::RawGroup;
@@ -18,9 +19,7 @@ use bald_input_types::{ExpandedInputs, RawInput};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-
-use bald_args_common::{Input, InputKind};
-/// Expand after `preceding`, retaining DSO identities and repeated-needed state.
+/// Expand libraries and archives after `preceding`, keeping its DSO identities. A non-as-needed repeat can make an earlier DSO required by the loader.
 pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],

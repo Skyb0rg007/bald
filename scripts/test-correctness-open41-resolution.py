@@ -226,7 +226,7 @@ class Resolution(Audit):
                     self.compare('ld.lld',[m,*providers],['--wrap=xa',*extra])
 
     def test_f1238_excluded_global_definition_keeps_discarded_provenance(self):
-        obj=self.obj('excluded','.globl _start\n_start: ret\n.data\n.quad hidden\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')
+        obj=self.obj('excluded','.globl _start\n_start: ret\n.data\n.globl pointer\npointer:.quad hidden\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')
         unused=self.obj('unused','.globl _start\n_start: ret\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')
         live=self.obj('live','.data\n.globl hidden\nhidden:.quad 23\n')
         for flavor in ['bald','ld.lld']:
@@ -244,7 +244,22 @@ class Resolution(Audit):
                     else:self.assertTrue(b'hidden' in result.stderr and (b'discard' in result.stderr or b'undefined' in result.stderr),result.stderr)
                 self.compare(flavor,[obj],mode,success=flavor=='ld.lld' and mode==['-shared'])
                 self.compare(flavor,[unused],mode)
-                self.compare(flavor,[obj,live],mode)
+                for providers in [[obj,live],[live,obj]]:
+                    excluded_first=providers[0]==obj
+                    valid=not(flavor=='ld.lld' and excluded_first and mode!=['-shared'])
+                    for reference in [True,False]:
+                        result,path=self.link(flavor,providers,mode,reference=reference,warm=not reference)
+                        self.assertEqual(result.returncode==0,valid,(flavor,providers,mode,reference,result.stderr))
+                        if valid and flavor=='ld.lld' and excluded_first:
+                            self.assertEqual(symbols(path,'.dynsym')['hidden'][:4],(1,0,0,0))
+                    self.compare(flavor,providers,mode,success=valid)
+                    if not valid:
+                        result,path=self.link(flavor,providers,[*mode,'--noinhibit-exec'])
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        image=elf(path);address=symbols(path)['pointer'][4]
+                        self.assertEqual(struct.unpack_from('<Q',image['sections']['.data'][1])[0],0)
+                        for name,(header,data) in image['sections'].items():
+                            if header[1]==4:self.assertNotIn(address,[off for off,info,addend in struct.iter_unpack('<QQq',data)])
                 if mode==['-shared'] and flavor=='bald':
                     result,path=self.link(flavor,[obj],[*mode,'--noinhibit-exec'])
                     self.assertEqual(result.returncode,0,result.stderr);image=elf(path)
@@ -253,6 +268,15 @@ class Resolution(Audit):
                         if name.startswith('.rela'):
                             self.assertNotIn(header[3],[offset for offset,info,addend in struct.iter_unpack('<QQq',records)])
             self.compare(flavor,[obj],['-r'])
+        # GNU undefined globals preserve A under recovery; unlike discarded
+        # LOCAL fields, the global's original nonzero addend is not erased.
+        addend=self.obj('excluded-addend','.globl _start\n_start:ret\n.data\n.globl pointer\npointer:.quad hidden+7\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')
+        for flavor in ['bald','ld.lld']:
+            for mode in [[],['-pie'],*([['-shared']] if flavor=='bald' else [])]:
+                for reference in [True,False]:
+                    result,path=self.link(flavor,[addend],[*mode,'--noinhibit-exec'],reference=reference,warm=not reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(struct.unpack_from('<Q',elf(path)['sections']['.data'][1])[0],7)
         # Preserve F256's deliberate personality split: LLD's shared import
         # is strong and can be interposed, while -z defs still refuses it.
         reader=self.obj('excluded-reader','.globl read_value\n.type read_value,@function\nread_value:mov pointer@GOTPCREL(%rip),%rax\nmov (%rax),%rax\nmov (%rax),%eax\nret\n.data\n.globl pointer\npointer:.quad hidden\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')

@@ -1,9 +1,9 @@
 //! Synthetic ELF unwind inputs shared by collector tests and benchmarks.
 use bald_args_diagnostics::Diagnostics;
-use bald_eh_frame_types::{EhFrames, FragKind};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
+use bald_layout_script_types::{EhFrames, FragKind};
 
 use bald_resolve_types::Resolution;
 use std::collections::BTreeMap;
@@ -146,7 +146,7 @@ impl Fixture {
                 (at, 24, index as u64 * 24)
             );
             let actual_owner = match frag.kind {
-                FragKind::Cie => None,
+                FragKind::Cie { .. } => None,
                 FragKind::Fde { cie, pc_enc } => {
                     assert_eq!(pc_enc, 0x1b);
                     Some(cie.index())

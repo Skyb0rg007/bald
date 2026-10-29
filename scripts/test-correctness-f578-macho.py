@@ -354,6 +354,22 @@ class MachoCases(unittest.TestCase):
         result=self.run_cmd([self.root/'ld64.lld','-arch','arm64','-platform_version','macos','13','13','-dylib',bitcode,'--lto-library=/missing/effective/libLTO','-o',self.root/'bad'],False)
         self.assertIn('/missing/effective/libLTO',result.stderr)
         self.assertNotIn('Coff',result.stderr)
+    def test_f602_boolean_joined_spellings_keep_driver_validation(self):
+        obj=self.obj('int root(void){return 42;}')
+        rejected=['--no-separate-cstring-literal-sections','--separate-cstring-literal-sections',
+                  '--warn-thin-archive-missing-members','--disable_verify','--cs-profile-generate',
+                  '--pgo-warn-mismatch','--no-pgo-warn-mismatch']
+        for flag in rejected:
+            for reference in [False,True]:
+                result=self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld',
+                    '-arch','arm64','-platform_version','macos','13','13','-dylib',obj,
+                    flag+'=value','-o',self.root/'bad'],False)
+                self.assertIn('unknown argument',result.stderr)
+                self.assertIn(flag+'=value',result.stderr)
+        for flag in ['--keep-icf-stabs=value','--cs-profile-path=unused']:
+            for reference in [False,True]:
+                self.assertIn('_root',macho(self.link([obj],['-dylib',flag],reference))['symbols'])
+
     def test_f598_executable_own_weak_slots_coalesce(self):
         for arch in ['arm64','x86_64']:
             obj=self.obj('__attribute__((weak)) int wv=1; __attribute__((weak)) int wf(void){return 2;} int *pw=&wv; int(*pf)(void)=wf; int main(void){return *pw+pf();}',arch)

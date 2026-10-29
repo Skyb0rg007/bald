@@ -2,6 +2,7 @@
 pub mod object;
 
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::FileRef;
 use bald_lto_abi::PluginSym;
@@ -116,7 +117,8 @@ impl Selection {
                 .filter(|(_, s)| s.has_comdat)
             {
                 let name = file.key(symbol);
-                let length = u32::try_from(name.len()).context("LTO COMDAT key exceeds u32")?;
+                let length = u32::try_from(name.len())
+                    .map_err(|e| int_context(e, "LTO COMDAT key exceeds u32"))?;
                 add(
                     (name_confirm(keys, name), length),
                     Owner {

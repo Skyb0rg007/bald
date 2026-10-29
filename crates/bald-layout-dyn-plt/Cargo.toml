@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-eh-frame-types = { path = "../bald-eh-frame-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-plt-unwind = { path = "../bald-plt-unwind" }

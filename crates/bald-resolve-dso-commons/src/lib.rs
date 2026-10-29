@@ -1,21 +1,32 @@
 //! Shared definitions can bind or enlarge regular COMMON storage.
+mod lld;
 mod replay;
 use bald_dynamic::SharedObject;
 use bald_input_types::FileRef;
 use bald_resolve_types::Resolution;
 
+/// Input positions are already normalized by load_order::positions.
+pub struct CommonInputs<'a> {
+    pub file_positions: &'a [usize],
+    pub dso_positions: &'a [usize],
+    pub discarded: &'a [Option<Vec<bool>>],
+}
+
 pub fn bind(
     resolution: &mut Resolution<'_>,
     dsos: &[SharedObject<'_>],
     files: &[FileRef<'_>],
-    (file_positions, dso_positions, arrivals): (&[usize], &[usize], Option<&[u32]>),
+    input: &CommonInputs<'_>,
     lld: bool,
 ) -> anyhow::Result<()> {
-    replay::bind(
-        resolution,
-        dsos,
-        files,
-        (file_positions, dso_positions, arrivals),
-        lld,
-    )
+    if lld {
+        lld::grow(
+            resolution,
+            dsos,
+            files,
+            (input.file_positions, input.dso_positions, None),
+        );
+        return Ok(());
+    }
+    replay::bind(resolution, dsos, files, input)
 }

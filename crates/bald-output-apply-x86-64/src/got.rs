@@ -116,12 +116,12 @@ pub(crate) fn apply<const INSPECT: bool>(
             let use_kind = if gotpcrel_relaxable(global, symbol, pic, !layout.iplt.keys.is_empty())
             {
                 classify_gotpcrel_for(
-                    layout.lld,
                     rtype,
                     src,
                     rela.r_offset,
                     a,
                     obj.sections[job.section.section().index()].sh_flags & SHF_EXECINSTR != 0,
+                    layout.lld,
                 )
             } else {
                 GotUse::Slot

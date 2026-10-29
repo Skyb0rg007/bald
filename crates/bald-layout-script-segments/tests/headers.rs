@@ -55,6 +55,7 @@ fn lld_headers_use_lowest_allocated_vma_instead_of_first_script_output() {
                             0x400000,
                             SegmentPolicy {
                                 anchors: &[],
+                                header_reserve: (0, 0),
                                 physical: &[],
                                 headerless,
                                 page: 4096,
@@ -109,6 +110,59 @@ fn lld_headers_use_lowest_allocated_vma_instead_of_first_script_output() {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn lld_removed_header_load_keeps_initial_file_table_reservation() {
+    for (ehdr, phdr) in [(52, 32), (64, 56)] {
+        for rosegment in [false, true] {
+            for low in [0x80, 0x100, 0x123, 0x160] {
+                // The final replay reserves two LOADs plus PHDR/STACK. LLVM
+                // initially also created an empty R-header LOAD with rosegment.
+                let headers = ehdr + 4 * phdr;
+                let mut outputs = [
+                    output(b".text", 0x500000 + low, 6),
+                    output(b".data", 0x400000, 3),
+                ];
+                let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+                let mut script = bald_script_sections::Sections::default();
+                script.lld = true;
+                let laid = layout(
+                    &mut outputs,
+                    &order,
+                    headers,
+                    0x400000,
+                    SegmentPolicy {
+                        anchors: &[],
+                        header_reserve: (2, phdr),
+                        physical: &[],
+                        headerless: false,
+                        page: 4096,
+                        rules: SegmentRules {
+                            separate_code: false,
+                            lld: LldSegments::when(true, rosegment, None),
+                            paging: Paging::Demand,
+                        },
+                        load_headers: false,
+                        script: &script,
+                        regions: &[],
+                        assigned_regions: &[],
+                        relro_padding: None,
+                    },
+                )
+                .unwrap();
+                let initial = headers + u64::from(rosegment) * phdr;
+                let expected = if low < initial { 4096 + low } else { low };
+                assert_eq!(
+                    outputs[0].offset.get(),
+                    expected,
+                    "ehdr={ehdr} low={low:#x} rosegment={rosegment}"
+                );
+                assert_eq!(laid.segments.len(), 2);
+                assert!(laid.segments.iter().all(|segment| segment.offset != 0));
             }
         }
     }

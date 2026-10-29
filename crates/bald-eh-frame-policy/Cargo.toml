@@ -6,21 +6,20 @@ license-file.workspace = true
 description.workspace = true
 version = "1.0.0"
 edition.workspace = true
-
 [dependencies]
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-rustc-hash.workspace = true
-bald-eh-frame-types = { path = "../bald-eh-frame-types" }
 bald-eh-frame-rewrite = { path = "../bald-eh-frame-rewrite" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-eh-frame-read = { path = "../bald-eh-frame-read" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-got-types = { path = "../bald-got-types" }
 bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-elf-types = { path = "../bald-elf-types" }
-anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-
 [lints]
 workspace = true

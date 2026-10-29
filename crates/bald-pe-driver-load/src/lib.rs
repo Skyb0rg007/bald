@@ -1,32 +1,30 @@
-use bald_pe_driver_directives as directives;
-use bald_pe_driver_entry::{i386_entry, infer_subsystem, main_definitions, mangled_entry};
-use bald_pe_driver_extract::{auto_import, stdcall};
-use bald_pe_driver_lto::lto;
-use bald_pe_driver_types::LinkRequest;
-
 use anyhow::{Context, Result, bail};
 use bald_args_common::InputKind;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
 use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_UNKNOWN};
+use bald_error::implementation::anyhow_context_message as ctx;
 use bald_input_format::is_module_definition_input;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::CompactArena;
 use bald_pe_definition::parse_module_definition;
 use bald_pe_definition_types::ModuleDefinition;
-use std::sync::Arc;
-
+use bald_pe_driver_directives as directives;
+use bald_pe_driver_entry::{i386_entry, infer_subsystem, main_definitions, mangled_entry};
 use bald_pe_driver_extract::extract_coff_inputs;
+use bald_pe_driver_extract::{auto_import, stdcall};
+use bald_pe_driver_lto::lto;
+use bald_pe_driver_paths::inputs::{self, InputMode};
+use bald_pe_driver_paths::machine::{library_data_machine, library_file_machine};
+use bald_pe_driver_paths::{DefaultLibraryCache, load_unique_inputs, next_pe_default_library};
+use bald_pe_driver_types::LinkRequest;
+use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem, subsystem_id};
 use bald_pe_extract_types::{
     COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExportRoots,
     ExtractionCache, MemberRewrite,
 };
-
-use bald_pe_driver_paths::inputs::{self, InputMode};
-use bald_pe_driver_paths::machine::{library_data_machine, library_file_machine};
-use bald_pe_driver_paths::{DefaultLibraryCache, load_unique_inputs, next_pe_default_library};
-use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem, subsystem_id};
 use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
+use std::sync::Arc;
 pub fn load<'link>(
     input_context: &InputContext<'link>,
     request: &LinkRequest<'_, '_>,
@@ -123,7 +121,6 @@ pub fn load<'link>(
     } else {
         requested_entry.to_string()
     };
-
     // Resolve inputs and search `-l<name>` as `<name>.lib` / `lib<name>.a`.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut modes = Vec::new();
@@ -179,8 +176,9 @@ pub fn load<'link>(
                     if module_definition.is_some() {
                         bail!("a PE link accepts only one module-definition (.def) file");
                     }
-                    let data = mmap_input(input_context, &path).with_context(|| {
-                        format!("cannot read module-definition file {}", path.display())
+                    let data = mmap_input(input_context, &path).map_err(|e| {
+                        let path = path.display();
+                        ctx(e, format!("cannot read module-definition file {path}"))
                     })?;
                     module_definition = Some(parse_module_definition(
                         &path.display().to_string(),
@@ -266,7 +264,6 @@ pub fn load<'link>(
             }
         }
     }
-
     // A worker's ordinary arena starts with a 2 MiB huge-page block. Parallel
     // loading would fault one such block per worker even when each worker only
     // stages a handful of tiny object files. Seed wide PE links with compact
@@ -281,7 +278,6 @@ pub fn load<'link>(
             )
         })
         .flatten();
-
     // Stage every input through the shared link-owned loader. It reads small
     // files into per-worker arenas and maps large files, so these zero-copy
     // CoffObject views remain valid for the whole link. Indexed collection
@@ -299,8 +295,7 @@ pub fn load<'link>(
         {
             mmap_input(input_context, path)?;
         }
-        // A `/PDBSTREAM` or `/NATVIS` file that cannot be read is skipped
-        // with a warning.
+        // A `/PDBSTREAM` or `/NATVIS` file that cannot be read is skipped with a warning.
         for path in (pe_args.pdb_streams.iter().map(|(_, path)| path)).chain(&pe_args.natvis) {
             let _ = mmap_input(input_context, path);
         }
@@ -343,7 +338,7 @@ pub fn load<'link>(
             // a DLL whose export directory names a DLL already linked adds
             // nothing (`pe_implied_import_dll`).
             let imports = bald_pe_dll_import::import_library(data)
-                .with_context(|| format!("cannot import from {}", path.display()))?;
+                .map_err(|e| ctx(e, format!("cannot import from {}", path.display())))?;
             if let Some(imports) = imports
                 && !dlls.iter().any(|(name, _, _)| *name == imports.name)
             {
@@ -422,8 +417,12 @@ pub fn load<'link>(
     }
     let (mut lazy, mut whole_imports) =
         inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, |path| {
-            mmap_input(input_context, path)
-                .with_context(|| format!("cannot read thin archive member {}", path.display()))
+            mmap_input(input_context, path).map_err(|e| {
+                ctx(
+                    e,
+                    format!("cannot read thin archive member {}", path.display()),
+                )
+            })
         })?;
     let eager_exports =
         bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
@@ -896,10 +895,11 @@ pub fn load<'link>(
             objects,
             imports,
         });
-        let data = mmap_input(input_context, &path).with_context(|| {
-            format!(
-                "cannot read default library {} requested by {source}",
-                path.display()
+        let data = mmap_input(input_context, &path).map_err(|e| {
+            let path = path.display();
+            ctx(
+                e,
+                format!("cannot read default library {path} requested by {source}"),
             )
         })?;
         default_libraries.mark_loaded(&path);

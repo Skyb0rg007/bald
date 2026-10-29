@@ -2,6 +2,7 @@
 //! phase receives. Binning, the dynamic scan and address assignment never
 //! see the unrelated configuration.
 
+pub mod exports;
 pub mod retry;
 
 use bald_layout_options::Options;
@@ -164,6 +165,11 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             arm: opts.target.arm,
             no_section_headers: opts.image.no_section_headers,
             paged: opts.image.magic == bald_args_elf::Magic::Normal,
+            max_page_size_explicit: opts.target.max_page_size_explicit,
+            bare_page_default: !opts.dynamic.lld_exports
+                && opts.target.arm.bare_metal
+                && opts.script.sections.is_none(),
+            noinhibit_exec: opts.image.noinhibit_exec,
             gnu_stack: opts.image.gnu_stack,
             dead_reloc: opts.image.dead_reloc,
             android_relr_tags: opts.dynamic.android_relr_tags,
@@ -196,7 +202,6 @@ where
             gc_sections: opts.sections.gc_sections,
             order: bald_dso_selection_policy::order::InputOrder {
                 positional: opts.dynamic.positional_input_order,
-                arrivals: opts.dynamic.input_arrivals,
                 file_positions: opts.dynamic.file_input_indices,
                 dso_positions: opts.dynamic.dso_input_indices,
             },
@@ -209,7 +214,6 @@ where
             lld: opts.dynamic.lld_exports,
         },
         info: bald_layout_dyn_info::DynInfoOptions {
-            noinhibit_exec: opts.image.noinhibit_exec,
             no_combreloc: opts.dynamic.no_combreloc,
             ignore_data_address_equality: opts.symbols.ignore_data_address_equality,
             ignore_function_address_equality: opts.symbols.ignore_function_address_equality,
@@ -217,6 +221,7 @@ where
             dso_positions: opts.dynamic.dso_input_indices,
             arch: opts.target.arch,
             lld: opts.dynamic.lld_exports,
+            noinhibit_exec: opts.image.noinhibit_exec,
             shared: opts.image.shared,
             pie: opts.image.pie,
             export_dynamic: opts.dynamic.export_dynamic,
@@ -287,7 +292,7 @@ pub struct BuildOptions<'a> {
     pub dynamic: bald_layout_dyn::DynamicOptions<'a>,
     pub assign: bald_layout_assign::AssignOptions<'a>,
     pub eh_frame_hdr: bool,
-    pub ld_generated_unwind_info: bool,
+    pub plt_unwind: bool,
     pub branch_sites: bool,
 }
 
@@ -366,7 +371,14 @@ where
         dynamic: dynamic_options(opts, scan),
         assign: assign_options(opts),
         eh_frame_hdr: opts.sections.eh_frame_hdr,
-        ld_generated_unwind_info: opts.sections.ld_generated_unwind_info,
+        plt_unwind: !opts.image.relocatable
+            && !opts.dynamic.lld_exports
+            && !opts.sections.no_ld_generated_unwind_info
+            && matches!(
+                opts.target.arch,
+                bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+            )
+            && !bald_layout_bin_names::discarded_note(opts.script.sections, b".eh_frame"),
         branch_sites: opts.target.branch_to_branch && !opts.image.relocatable,
     }
 }

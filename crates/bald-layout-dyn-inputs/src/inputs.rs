@@ -114,6 +114,10 @@ pub fn collect(
         folds,
         files.iter().map(|object| object.sections.len()),
     );
+    let excluded = files.iter().any(|file| {
+        file.section_features
+            .has_excluded(scan_options.prepare.lld_exports)
+    });
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
         crate::eligibility::retain_local_targets(
             files[file],
@@ -122,16 +126,13 @@ pub fn collect(
             &folded,
             &mut scan.absolute_sites,
         )?;
-        if !scan_options.prepare.lld_exports
-            && files[file]
-                .section_features
-                .has_excluded(scan_options.prepare.lld_exports)
-        {
+        if excluded && !scan.absolute_sites.is_empty() {
             bald_reloc_recovery::excluded::retain(
-                files[file],
-                placements[file],
+                files,
+                placements,
                 FileId::from_usize_unchecked(file),
                 resolution,
+                scan_options.prepare.lld_exports,
                 &mut scan.absolute_sites,
             )?;
         }
@@ -163,9 +164,17 @@ pub fn collect(
             if scan_options.prepare.lld_exports
                 && (scan_options.pie || scan_options.prepare.shared)
                 && scan_options.arch == bald_elf_types::Arch::X86_64
-                && let bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::Global(global)) =
-                    key
-                && global_flags[global.index()] & bald_reloc_scan::GF_IFUNC != 0
+                && let bald_got_types::GotEntry::Addr(target) = key
+                && match target {
+                    bald_got_types::GotTarget::Global(global) => {
+                        global_flags[global.index()] & bald_reloc_scan::GF_IFUNC != 0
+                    }
+                    bald_got_types::GotTarget::Local(file, symbol) => {
+                        files[file.index()].symbols[symbol.index()].sym_type()
+                            == bald_elf_types::STT_GNU_IFUNC
+                            && !iplt.canonical.contains(&target)
+                    }
+                }
             {
                 continue;
             }

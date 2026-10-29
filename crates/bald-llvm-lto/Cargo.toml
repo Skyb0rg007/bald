@@ -12,6 +12,7 @@ default = []
 lto = ["bald-lto-built/lto"]
 
 [dependencies]
+bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-lto-built = { path = "../bald-lto-built" }
 bald-llvm-lto-capi = { path = "../bald-llvm-lto-capi" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }

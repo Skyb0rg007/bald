@@ -1,4 +1,5 @@
 //! Conditional expression roots and positional GNU archive references.
+pub mod definitions;
 use anyhow::Result;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::expressions::{Plan, Read};

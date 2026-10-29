@@ -388,7 +388,13 @@ pub fn merge_types(
             continue;
         };
         let kind = if plan.input_policy & 128 == 0 {
-            if first == bald_elf_types::SHT_NOBITS && kinds.any(|kind| kind != first) {
+            if first == bald_elf_types::SHT_NOBITS
+                && (kinds.any(|kind| kind != first)
+                    || plan
+                        .items
+                        .iter()
+                        .any(|item| matches!(item, ScriptItem::Data { .. })))
+            {
                 bald_elf_types::SHT_PROGBITS
             } else {
                 first

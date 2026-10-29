@@ -11,8 +11,8 @@ pub struct Selection<'link> {
     pub script_undefined: Option<Vec<bald_script_name::Name>>,
     pub live: Vec<bool>,
     pub order: Vec<usize>,
+    pub load_order: Option<Vec<u32>>,
     pub load_at: Vec<(usize, usize)>,
-    pub arrivals: Option<Vec<usize>>,
     pub why: Vec<WhyExtract<'link>>,
 }
 pub struct Plan {
@@ -33,7 +33,7 @@ impl Plan {
         }
         let session = Session::open_derived(cache, "elf-archives")?;
         let mut key = Key::default();
-        key.bytes(b"elf-archive-closure-v11");
+        key.bytes(b"elf-archive-closure-v12");
         key.word(args_identity(cache)?.args_hash());
         key.bytes(policy);
         // Root expressions, option files and shared libraries are inputs too.
@@ -69,8 +69,8 @@ impl Plan {
         let record::Decoded {
             live,
             order,
+            load_order,
             load_at,
-            arrivals,
             script_undefined,
             why,
         } = storage
@@ -79,8 +79,8 @@ impl Plan {
         Some(Selection {
             live,
             order,
+            load_order,
             load_at,
-            arrivals,
             script_undefined,
             why,
         })
@@ -90,16 +90,16 @@ impl Plan {
         live: &[bool],
         order: &[usize],
         load_at: &[(usize, usize)],
-        chronology: (Option<&[usize]>, Option<&[bald_script_name::Name]>),
+        proofs: (Option<&[u32]>, Option<&[bald_script_name::Name]>),
         why: &[WhyExtract<'_>],
         stats: bool,
     ) {
-        let (arrivals, script_undefined) = chronology;
+        let (load_order, script_undefined) = proofs;
         // A retained plan was accepted as is; re-encoding it changes nothing.
         if self.session.recorded(self.key).is_none() {
             self.session.record(
                 self.key,
-                &record::encode(live, order, load_at, arrivals, script_undefined, why),
+                &record::encode(live, order, load_order, load_at, script_undefined, why),
             );
         }
         self.session.save();

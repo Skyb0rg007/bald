@@ -199,19 +199,17 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
 fn parse_pipelines<'link>(
     units: usize,
     lazy_bytes: usize,
-    chronology: bool,
     options: PipelineOptions,
 ) -> (
     Option<PreParsed<'link>>,
     Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,
     Option<bald_gc_pre::GcPipeline<'link>>,
 ) {
-    let pipelined = lazy_bytes >= (8 << 20);
-    let pre = (pipelined || chronology).then(|| PreParsed::new(units));
-    let merge = (pipelined && options.merge).then(|| {
+    let pre = (lazy_bytes >= (8 << 20)).then(|| PreParsed::new(units));
+    let merge = (pre.is_some() && options.merge).then(|| {
         bald_layout_bin_merge_scan::MergePipeline::new(units, options.debug, lazy_bytes as u64)
     });
-    let gc = (pipelined && options.gc && rayon::current_num_threads() >= 8)
+    let gc = (pre.is_some() && options.gc && rayon::current_num_threads() >= 8)
         .then(|| bald_gc_pre::GcPipeline::new(units));
     (pre, merge, gc)
 }
@@ -235,13 +233,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
     let lazy_bytes = population.units().iter().map(P::lazy_bytes).sum();
-    let chronology = lazy_bytes != 0 && bald_resolve_load_order::may_need(population.units());
-    let (pre, merge_pipeline, gc_pipeline) = parse_pipelines(
-        population.units().len(),
-        lazy_bytes,
-        chronology,
-        options.pipelines,
-    );
+    let (pre, merge_pipeline, gc_pipeline) =
+        parse_pipelines(population.units().len(), lazy_bytes, options.pipelines);
     let analyze = |idx: usize, object: &'link ObjectFile<'link>| {
         if let Some(pipeline) = merge_pipeline.as_ref() {
             pipeline.fill(storage, cache.read(), idx, object);
@@ -317,16 +310,16 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let resolve::Selection {
         live,
         order,
+        load_order,
         load_at,
-        arrivals,
         script_undefined,
     } = if let Some(retained) = retained {
         why_records = retained.why;
         resolve::Selection {
             live: retained.live,
             order: retained.order,
+            load_order: retained.load_order,
             load_at: retained.load_at,
-            arrivals: retained.arrivals,
             script_undefined: retained.script_undefined,
         }
     } else if let Some(pipeline) = gc_pipeline.as_ref() {
@@ -350,7 +343,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             &live,
             &order,
             &load_at,
-            (arrivals.as_deref(), script_undefined.as_deref()),
+            (load_order.as_deref(), script_undefined.as_deref()),
             &why_records,
             timer.prints_stats(),
         );
@@ -461,7 +454,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let mut loaded_at: Vec<usize> = Vec::new();
     // A monotone forward closure already has population order. Only actual
     // reordering or backward loads need archive identities and placement keys.
-    if arrivals.is_none() && (!load_at.is_empty() || !order.is_sorted()) {
+    if !load_at.is_empty() || !order.is_sorted() {
         loaded_at.reserve(live.len());
         let mut previous = None;
         for (input, unit) in population.units().iter().enumerate() {
@@ -492,35 +485,16 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         dso_indices,
     } = population.materialize(storage, &live, pre.as_ref())?;
     bald_elf_archive_patch::record_members(storage, cache, &mut files);
+    anyhow::ensure!(order.len() < 0x8000_0000, "too many archive extractions");
     let mut extracted = vec![0u32; live.len()];
     for (member, at) in load_at {
-        if let Some(position) = loaded_at.get_mut(member) {
-            *position = (*position).max(at);
-        }
+        loaded_at[member] = loaded_at[member].max(at);
     }
     for (position, member) in order.into_iter().enumerate() {
         extracted[member] = position as u32 + 1;
     }
-    let arrival_positions = arrivals.map(|order| {
-        let mut positions = vec![0u32; live.len()];
-        for (ordinal, input) in order.into_iter().enumerate() {
-            positions[input] = ordinal as u32 + 1;
-        }
-        positions
-    });
-    anyhow::ensure!(
-        arrival_positions
-            .as_ref()
-            .is_none_or(|positions| positions.len() < 0x8000_0000),
-        "native input arrival count exceeds 31 bits"
-    );
-    let load_key = |input: usize| {
-        arrival_positions.as_ref().map_or_else(
-            || (loaded_at[input], extracted[input]),
-            |positions| (positions[input] as usize, 0),
-        )
-    };
-    if (arrival_positions.is_some() || !loaded_at.is_empty())
+    let load_key = |input: usize| (loaded_at[input], extracted[input]);
+    if !loaded_at.is_empty()
         && file_indices
             .windows(2)
             .any(|pair| load_key(pair[0]) > load_key(pair[1]))
@@ -530,21 +504,20 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         (files, file_indices) = indexed.into_iter().unzip();
     }
     for (position, (object, &input)) in files.iter_mut().zip(&file_indices).enumerate() {
-        if extracted[input] != 0 || arrival_positions.is_some() {
+        if extracted[input] != 0 || load_order.is_some() {
+            let extraction_order = if options.roots.ld_lld {
+                position as u32 + 1
+            } else {
+                extracted[input]
+            };
             // SAFETY: metadata teardown drops owned containers without reading borrowed input.
             *object = unsafe {
                 storage.retain_borrowed(bald_input_types::ObjectFile {
-                    origin: match &arrival_positions {
-                        Some(positions) => object
+                    origin: match &load_order {
+                        Some(ranks) => object
                             .origin
-                            .with_load_order(positions[input], extracted[input] != 0),
-                        None => object
-                            .origin
-                            .with_extraction_order(if options.roots.ld_lld {
-                                position as u32 + 1
-                            } else {
-                                extracted[input]
-                            }),
+                            .with_load_order(ranks[input], extracted[input] != 0),
+                        None => object.origin.with_extraction_order(extraction_order),
                     },
                     ..(**object).clone()
                 })
@@ -564,9 +537,9 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         excluded_lto_symbols,
         files,
         file_indices,
-        native_arrivals: arrival_positions,
         dsos,
         dso_indices,
+        load_order,
         needed: Default::default(),
         merge_pipeline,
         gc_pipeline,

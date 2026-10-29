@@ -2,6 +2,7 @@
 use super::{Emission, write_payloads};
 use anyhow::{Context as _, Result};
 use bald_address_domains::FileOffset;
+use bald_error::implementation::integer_context as int_context;
 use bald_layout_merge_types::OutputSection;
 
 /// Keep addresses for relocation evaluation while redirecting omitted streams
@@ -48,7 +49,9 @@ pub(super) fn write(
             .max()
             .unwrap_or(0);
         let capacity = usize::try_from(required.max(if backed { streams[i].size } else { 0 }))
-            .context("synthetic PLT stream exceeds host address space")?;
+            .map_err(|error| {
+                int_context(error, "synthetic PLT stream exceeds host address space")
+            })?;
         copies[i].offset = FileOffset::new(end as u64);
         spans[i] = (end, capacity);
         end = end

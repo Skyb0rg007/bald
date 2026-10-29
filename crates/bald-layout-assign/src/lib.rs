@@ -310,6 +310,7 @@ pub fn assign_addresses<'link>(
             shared: options.sections.shared,
             lld: options.sections.lld,
             gc_sections: options.sections.gc_sections,
+            headerless: options.sections.headerless,
             relocation_needed: &relocation_needed,
             script: options.sections.script,
             gnu_unique: options.finish.gnu_unique,
@@ -415,6 +416,13 @@ pub fn assign_addresses<'link>(
     if !resolution.script_symbols.is_empty() {
         script_symbol_records(&mut global_records, resolution, &resolve_context);
     }
+    if !resolve_context.layout().synthetic.iplt.canonical.is_empty() {
+        bald_layout_assign_records::canonical_ifunc_records(
+            &mut global_records,
+            resolution,
+            &resolve_context,
+        );
+    }
     if let Some(copies) = &bulk_copies {
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }
@@ -498,6 +506,7 @@ pub fn assign_addresses<'link>(
                 continue;
             }
             let section = match global.name {
+                b"__GNU_EH_FRAME_HDR" => layout.synthetic.eh_hdr_sec,
                 b"_end" | b"end" => prep.crossref_bounds[0],
                 b"_edata" | b"edata" => prep.crossref_bounds[1],
                 b"__bss_start" => prep.crossref_bounds[2],

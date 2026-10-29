@@ -1,6 +1,7 @@
 use super::{Attr, Index};
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
+use bald_error::implementation::integer_context as int_context;
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
@@ -33,13 +34,15 @@ fn field_size(attr: &Attr) -> Result<usize> {
 }
 fn field(out: &mut Vec<u8>, attr: &Attr, value: u64, endian: Endian) -> Result<()> {
     match attr.form {
-        0x0b | 0x11 => out.push(u8::try_from(value).context(".debug_names value exceeds u8")?),
-        0x05 | 0x12 => out.extend_from_slice(
-            &endian.bytes16(u16::try_from(value).context(".debug_names value exceeds u16")?),
+        0x0b | 0x11 => out.push(
+            u8::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u8"))?,
         ),
-        0x06 | 0x13 => out.extend_from_slice(
-            &endian.bytes32(u32::try_from(value).context(".debug_names value exceeds u32")?),
-        ),
+        0x05 | 0x12 => out.extend_from_slice(&endian.bytes16(
+            u16::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u16"))?,
+        )),
+        0x06 | 0x13 => out.extend_from_slice(&endian.bytes32(
+            u32::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u32"))?,
+        )),
         0x07 | 0x14 => out.extend_from_slice(&endian.bytes64(value)),
         0x0f => leb(out, value),
         0x19 => {}
@@ -55,8 +58,8 @@ fn shape_hash(shape: &Schema) -> u64 {
 }
 
 pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
-    let cu_count =
-        u32::try_from(index.units.len()).context("too many .debug_names compilation units")?;
+    let cu_count = u32::try_from(index.units.len())
+        .map_err(|e| int_context(e, "too many .debug_names compilation units"))?;
     let cu_form = if cu_count > 65535 {
         0x06
     } else if cu_count > 255 {
@@ -106,7 +109,8 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
         abbreviations.extend_from_slice(&[0, 0]);
     }
     abbreviations.push(0);
-    let name_count = u32::try_from(index.names.len()).context("too many .debug_names names")?;
+    let name_count = u32::try_from(index.names.len())
+        .map_err(|e| int_context(e, "too many .debug_names names"))?;
     let buckets = name_count
         .checked_next_power_of_two()
         .context("too many .debug_names buckets")?;
@@ -123,10 +127,15 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     let mut offsets = vec![None; index.entries.len()];
     let mut lists = Vec::with_capacity(index.names.len());
     for &name in &order {
-        lists.push(u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?);
+        lists.push(
+            u32::try_from(size)
+                .map_err(|e| int_context(e, ".debug_names entry pool exceeds DWARF32"))?,
+        );
         for &id in &index.names[name].entries {
             offsets[id].get_or_insert(
-                u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?,
+                u32::try_from(size).map_err(|error| {
+                    int_context(error, ".debug_names entry pool exceeds DWARF32")
+                })?,
             );
             size = size
                 .checked_add(leb_size(codes[id]))
@@ -141,7 +150,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
             .checked_add(1)
             .context(".debug_names entry pool overflows")?;
     }
-    u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?;
+    u32::try_from(size).map_err(|e| int_context(e, ".debug_names entry pool exceeds DWARF32"))?;
     // The entry preflight gives the final pool size. Allocate the complete
     // contribution once and emit entries there, avoiding a separate pool
     // allocation, its copy, and growth copies of the header/table buffer.
@@ -166,8 +175,9 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
         buckets,
         name_count,
         u32::try_from(abbreviations.len())
-            .context(".debug_names abbreviation table exceeds u32")?,
-        u32::try_from(index.augmentation.len()).context(".debug_names augmentation exceeds u32")?,
+            .map_err(|e| int_context(e, ".debug_names abbreviation table exceeds u32"))?,
+        u32::try_from(index.augmentation.len())
+            .map_err(|e| int_context(e, ".debug_names augmentation exceeds u32"))?,
     ] {
         out.extend_from_slice(&endian.bytes32(word));
     }
@@ -213,7 +223,8 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     }
     out.resize(out.len().next_multiple_of(4), 0);
     debug_assert_eq!(out.len(), capacity);
-    let length = u32::try_from(out.len() - 4).context("merged .debug_names exceeds DWARF32")?;
+    let length = u32::try_from(out.len() - 4)
+        .map_err(|e| int_context(e, "merged .debug_names exceeds DWARF32"))?;
     out[..4].copy_from_slice(&endian.bytes32(length));
     Ok(out)
 }

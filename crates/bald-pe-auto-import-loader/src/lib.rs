@@ -1,6 +1,7 @@
 //! GNU zero-addend auto-imports without a CRT pseudo-relocator. Each pointer
 //! becomes an extra IAT entry, filled by the Windows loader from its own ILT.
 use anyhow::{Context, Result, ensure};
+use bald_error::implementation::integer_context as int_context;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
@@ -71,7 +72,7 @@ impl<'a> Plan<'a> {
                 .find(|s| s.has_raw && rva >= s.rva && rva - s.rva < s.size)
                 .context("auto-import RVA outside initialized sections")?;
             usize::try_from(section.file_off + rva - section.rva)
-                .context("auto-import file offset overflow")
+                .map_err(|e| int_context(e, "auto-import file offset overflow"))
         };
         let start = file_offset(original[0])?;
         let size = usize::try_from(original[1])?;

@@ -97,6 +97,8 @@ fn unchanged_numeric(
 }
 
 pub struct OrderedCommands {
+    // Newly synthesized assignments-only INSERTs have no source coordinates.
+    source_layout: bool,
     commands: Vec<Command>,
     cli_defined: bald_script_assignments::cli::Definitions,
     /// New command ends for each old boundary in the selected layout.
@@ -171,6 +173,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         |index| scripts[index].sections.as_ref().unwrap().commands().len(),
     );
     let mut ordered = OrderedCommands {
+        source_layout: source.is_some() || order.original_sections.is_some(),
         commands: Vec::new(),
         cli_defined: Default::default(),
         lld: elf.linking.ld_lld,
@@ -343,7 +346,10 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
     });
     let sections = std::sync::Arc::make_mut(sections);
     for insert in &mut sections.inserts {
-        if !synthetic && let Some(&start) = ordered.boundaries.get(insert.start) {
+        if !synthetic
+            && ordered.source_layout
+            && let Some(&start) = ordered.boundaries.get(insert.start)
+        {
             insert.start = start;
         }
         if insert.section.is_empty() {
