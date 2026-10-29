@@ -108,7 +108,7 @@ fn only_discarded_real_local_targets_leave_the_dynamic_site_list() {
     let file = FileId::from_u32(0);
     let folded = FoldedSections::default();
     let mut sites = original.clone();
-    retain_local_targets(&object, &placements, file, &folded, &mut sites).unwrap();
+    retain_local_targets(object, &placements, file, &folded, &mut sites).unwrap();
     assert_eq!(sites, [0, 2, 3, 5, 6, 7].map(|index| original[index]));
     // Folded locals still use the representative after final placement aliasing.
     let aliases = FoldedSections::new(
@@ -119,12 +119,12 @@ fn only_discarded_real_local_targets_leave_the_dynamic_site_list() {
         [object.sections.len()],
     );
     let mut sites = original.clone();
-    retain_local_targets(&object, &placements, file, &aliases, &mut sites).unwrap();
+    retain_local_targets(object, &placements, file, &aliases, &mut sites).unwrap();
     assert_eq!(sites, original);
     // A retained definition, even in an SHF_EXCLUDE input, remains eligible.
     placements[2].out_sec = OutputSectionId::from_u32(2).into();
     let mut sites = original.clone();
-    retain_local_targets(&object, &placements, file, &folded, &mut sites).unwrap();
+    retain_local_targets(object, &placements, file, &folded, &mut sites).unwrap();
     assert_eq!(sites, original);
-    retain_local_targets(&object, &[], file, &folded, &mut Vec::new()).unwrap();
+    retain_local_targets(object, &[], file, &folded, &mut Vec::new()).unwrap();
 }
