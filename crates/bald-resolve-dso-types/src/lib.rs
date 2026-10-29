@@ -127,10 +127,7 @@ fn apply(
             .globals
             .iter()
             .any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0);
-    if shared
-        && !native_tls
-        && !libraries.iter().any(|library| library.has_tls_definitions)
-    {
+    if shared && !native_tls && !libraries.iter().any(|library| library.has_tls_definitions) {
         return Ok(());
     }
     let history: FxHashSet<_> = resolution
