@@ -129,5 +129,97 @@ class Layout(Audit):
                     self.replay('ld.lld', [obj], flags)
 
 
+    def lmas(self, image):
+        rows = {}
+        for line in self.checked(['objdump', '-h', image]).decode().splitlines():
+            columns = line.split()
+            if len(columns) >= 7 and columns[0].isdigit():
+                rows[columns[1]] = (int(columns[3], 16), int(columns[4], 16))
+        return rows
+
+    def binary_bytes(self, image, name):
+        path = self.root / name
+        self.checked(['objcopy', '-O', 'binary', image, path])
+        return path.read_bytes()
+
+    def test_f1242_empty_backend_orphans_participate_in_gnu_lma_history(self):
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            data = self.obj('data', '.data\n.byte 7\n.section .tail,"aw"\n.byte 3\n',
+                            target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+            for flavor in ['bald', 'ld.lld']:
+                for memory in [False, True]:
+                    for fixed in ['', '0x404000']:
+                        prefix = 'MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x10000 }' if memory else ''
+                        region = '>ram' if memory else ''
+                        script = self.script(prefix + 'SECTIONS { .text 0x400000 : AT(0x500000) '
+                                             '{ *(.text) } ' + region + ' .data ' + fixed +
+                                             ' : { *(.data) } ' + region +
+                                             ' .tail : { *(.tail) } ' + region + ' }')
+                        expected = raw = None
+                        for reference in self.arms():
+                            image = self.good(flavor, [code, data], ['-T', script], reference)
+                            facts = self.lmas(image)
+                            facts = {name: facts[name] for name in ['.text', '.data', '.tail']}
+                            if flavor == 'bald':
+                                self.assertEqual(facts['.tail'][0], facts['.tail'][1])
+                            if reference:
+                                expected = facts
+                                raw = self.binary_bytes(image, 'reference.bin')
+                            else:
+                                self.assertEqual(facts, expected, (bits, flavor, memory, fixed))
+                                self.assertEqual(self.binary_bytes(image, 'candidate.bin'), raw)
+                            # Adjacent ROM sections can share a virtual page
+                            # across LOADs with different permissions. Execute
+                            # the separately paged control, as well as checking
+                            # every case's physical bytes independently.
+                            if fixed:
+                                self.assertEqual(self.tool([image]).returncode, 7,
+                                                 (bits, flavor, memory, fixed))
+                        self.replay(flavor, [code, data], ['-T', script])
+            # Read-only/code output order must keep the inherited delta (F1002).
+            for power in [2, 3]:
+                obj = self.obj('readonly', '.section .bbb,"a"\n.byte 2\n.section .ccc,"ax"\n'
+                               '.p2align ' + str(power) + '\n.globl _start\n_start: .byte 4\n',
+                               target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+                script = self.script('SECTIONS { . = 0x400000; .bbb : AT(0x500000) { *(.bbb) } '
+                                     '.ccc : { *(.ccc) } }')
+                for reference in self.arms():
+                    image = self.good('bald', [obj], ['-T', script], reference)
+                    self.assertEqual(self.lmas(image)['.ccc'][1], 0x500000 + (1 << power))
+                self.replay('bald', [obj], ['-T', script])
+
+    def test_f1270_lld_inherits_exact_lma_delta_without_realignment(self):
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            for power in [3, 6]:
+                data = self.obj('data', '.data\n.byte 1,2,3\n.section .data2,"aw"\n'
+                                '.p2align ' + str(power) + '\n.quad 0x11223344\n',
+                                target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+                for fixed, padding, explicit_at in [('', '', ''), ('', '. = ALIGN(0x100);', ''),
+                                                     ('0x409000', '', ''), ('', '', 'AT(0x600000)')]:
+                    script = self.script('SECTIONS { .text 0x400000 : { *(.text) } '
+                                         '.data 0x408000 : AT(ADDR(.text) + SIZEOF(.text)) '
+                                         '{ *(.data) } ' + padding + ' .data2 ' + fixed + ' : ' +
+                                         explicit_at + ' { *(.data2) } l2 = LOADADDR(.data2); }')
+                    for flavor in ['bald', 'ld.lld']:
+                        expected = None
+                        for reference in self.arms():
+                            image = self.good(flavor, [code, data], ['-T', script], reference)
+                            facts = self.lmas(image)
+                            if explicit_at:
+                                self.assertEqual(facts['.data2'][1], 0x600000)
+                            elif flavor == 'ld.lld':
+                                self.assertEqual(facts['.data2'][1] - facts['.data2'][0],
+                                                 facts['.data'][1] - facts['.data'][0])
+                            actual = (facts['.data'], facts['.data2'], Elf(image).symbols()['l2'][0])
+                            if reference:
+                                expected = actual
+                            else:
+                                self.assertEqual(actual, expected)
+                            self.assertEqual(self.tool([image]).returncode, 7)
+                        self.replay(flavor, [code, data], ['-T', script])
+
+
 if __name__ == '__main__':
     unittest.main()

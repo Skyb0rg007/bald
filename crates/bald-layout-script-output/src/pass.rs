@@ -193,10 +193,15 @@ pub fn load_address(
             )
         }
     } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
-        if address < last_vma && size != 0 && address + size <= last_vma {
+        if !lld && address < last_vma && size != 0 && address + size <= last_vma {
             address
         } else {
-            align_up(address.wrapping_add(last_lma.wrapping_sub(last_vma)), align)
+            let inherited = address.wrapping_add(last_lma.wrapping_sub(last_vma));
+            if lld {
+                inherited
+            } else {
+                align_up(inherited, align)
+            }
         }
     } else {
         address
@@ -284,4 +289,35 @@ pub fn partial_lma(
         (output.addr, output.addr, output.size),
         !crate::is_tbss(output),
     );
+}
+
+/// Stripped backend orphans still establish GNU's previous LMA position.
+/// Raw-output cursor handling remains separate from ELF load history.
+pub fn finish_empty_load(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    section: &OutputSection,
+    description: Option<&bald_script_sections::OutputSection>,
+    (loads, dot): (
+        &mut bald_script_symbol_types::snapshots::LoadTracking,
+        &mut u64,
+    ),
+    regions: (Option<usize>, Option<usize>, Option<usize>),
+) -> bool {
+    let backend = inputs.empty_backend_orphan(section);
+    if inputs.layout.headerless
+        && !inputs.lld
+        && (backend || description.is_some_and(|output| output.noload || output.nonalloc))
+    {
+        *dot = section.addr;
+        return true;
+    }
+    if backend {
+        note_load(
+            loads,
+            regions,
+            (section.addr, section.lma.get()),
+            !crate::is_tbss(section),
+        );
+    }
+    backend
 }

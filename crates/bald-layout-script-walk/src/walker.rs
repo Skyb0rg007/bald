@@ -805,15 +805,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = address;
             return Ok(());
         }
-        if self.inputs.layout.headerless
-            && !self.inputs.lld
-            && (output.is_some_and(|output| output.noload || output.nonalloc)
-                || self.inputs.empty_backend_orphan(&self.outsecs[section]))
-        {
-            self.dot = address;
-            return Ok(());
-        }
-        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
+        if pass::finish_empty_load(
+            self.inputs,
+            &self.outsecs[section],
+            output,
+            (&mut self.loads, &mut self.dot),
+            (vma_region, tracking_region, lma_region),
+        ) {
             return Ok(());
         }
         let tracked = allocated
