@@ -1771,6 +1771,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-object-values",
  "bald-script-page-types",
+ "bald-script-wrap",
  "bald-timing",
 ]
 

@@ -1,5 +1,5 @@
-use bald_elf_driver_inputs::{literal_wrap_roots, wrap_roots};
 use bald_script_name::Name;
+use bald_script_wrap::roots::{literal_wrap_roots, wrap_roots};
 
 #[test]
 fn extraction_and_liveness_have_distinct_wrap_root_policies() {

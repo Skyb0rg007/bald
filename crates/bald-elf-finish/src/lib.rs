@@ -193,8 +193,8 @@ pub fn finish_link_expanded<'link>(
         rpath: rpath_joined.as_deref(),
     })?;
     let force_undefined = (args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty())
-        .then(|| bald_elf_driver_inputs::literal_wrap_roots(&undefined, &args.elf.dynamic.wrap));
-    let undefined = bald_elf_driver_inputs::wrap_roots(
+        .then(|| bald_script_wrap::roots::literal_wrap_roots(&undefined, &args.elf.dynamic.wrap));
+    let undefined = bald_script_wrap::roots::wrap_roots(
         undefined,
         &args.elf.dynamic.wrap,
         args.elf.linking.ld_lld,
