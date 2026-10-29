@@ -299,6 +299,7 @@ dependencies = [
  "bald-args-values",
  "bald-input-script",
  "bald-script",
+ "bald-script-assignments",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-linker-made",
