@@ -207,9 +207,6 @@ fn compute_inner<'link>(
     pre: Option<PreLayout<'link>>,
     hints: Hints,
 ) -> Result<Layout<'link>> {
-    let files = plan.build_inputs.files;
-    let retry = plan.retry;
-    // Only the first pass can consume precomputed work; retries change its inputs.
     let prepared = prepare(
         diagnostics,
         cache,
@@ -220,6 +217,37 @@ fn compute_inner<'link>(
         pre,
         hints,
     )?;
+    let retry = plan.retry;
+    if !retry.arch.calls_need_thunks()
+        && !retry.arch.is_riscv()
+        && retry.loongarch.is_none()
+        && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
+    {
+        return finish(
+            diagnostics,
+            cache,
+            &plan.build_inputs,
+            assign_options(plan, false),
+            resolution,
+            prepared,
+            None,
+            Deletions::default(),
+        );
+    }
+    compute_retry(diagnostics, cache, plan, resolution, prepared, hints)
+}
+// Keep retry-only layout copies out of the ordinary link's stack frame.
+#[inline(never)]
+fn compute_retry<'link>(
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
+    plan: &LayoutPlan<'_, 'link>,
+    resolution: &mut Resolution<'link>,
+    prepared: Prepared<'link>,
+    hints: Hints,
+) -> Result<Layout<'link>> {
+    let files = plan.build_inputs.files;
+    let retry = plan.retry;
     // Reuse binning for thunks; images shorter than half a branch range need none.
     let long = retry.arch.calls_need_thunks()
         && prepared
@@ -402,10 +430,7 @@ fn compute_inner<'link>(
 }
 /// Add range-extension thunks to `planning` (stripped when the flag says
 /// so), whose stubs are `patches`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn thunk_layout<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -523,10 +548,7 @@ struct Stubs<'a> {
 }
 /// Lay out again with `stubs`, from `prepared` binning and shape when
 /// available. `strip` omits the symbol tables of a planning layout.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn island_build<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -609,10 +631,7 @@ fn relax_basic_blocks<'link>(
 }
 /// RISC-V and LoongArch plan deletions once, accounting for drift
 /// (bald-layout-relax-drift), then apply them in one further layout.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn relax_layout<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -661,10 +680,7 @@ fn relax_layout<'link>(
     )
 }
 /// Lay out once: bin, shape, then assign addresses, with no stubs.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn build<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -699,10 +715,7 @@ fn build<'link>(
         deletions,
     )
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn prepare<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -938,10 +951,7 @@ fn prepare<'link>(
         jump_sites,
     })
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn finish<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
