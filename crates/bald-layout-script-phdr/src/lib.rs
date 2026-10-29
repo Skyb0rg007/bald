@@ -1,4 +1,5 @@
 //! Script-declared program headers and their membership.
+pub mod bases;
 mod padding;
 use bald_address_domains::Lma;
 use bald_layout_script_phdr_expr as phdr_expr;
@@ -9,7 +10,9 @@ use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, ehdr_size};
 use bald_layout_script_output::congruent;
-use bald_layout_script_phdr_members::{phdr_members, phdr_members_with_anchors};
+use bald_layout_script_phdr_members::{
+    load_members_with_anchors, phdr_members, phdr_members_with_anchors,
+};
 use bald_layout_script_state::{
     EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
 };
@@ -66,23 +69,7 @@ impl LldLoadLmas {
         if !active && !anchor {
             return Ok(None);
         }
-        let members = if has_load {
-            phdr_members(sc, outputs, order)?
-        } else {
-            Vec::new()
-        };
-        let mut groups = if has_load {
-            vec![None; outputs.len()]
-        } else {
-            Vec::new()
-        };
-        for (index, sections) in members.into_iter().enumerate() {
-            if sc.phdrs()[index].p_type == PT_LOAD {
-                for section in sections {
-                    groups[section] = Some(index);
-                }
-            }
-        }
+        let mut groups = load_members_with_anchors(sc, outputs, order, &[])?.owners;
         for &section in order {
             let output = &outputs[section];
             if output.size == 0
@@ -130,14 +117,34 @@ pub type LoadGroup = (usize, Vec<(usize, usize)>);
 
 /// File-layout groups, retaining declaration identity even for duplicate names.
 /// GNU allocates a file range for every selected LOAD; the last range holds
-/// shared section bytes. LLD has only one selected LOAD per section.
+/// shared section bytes. For LLD, only the last named LOAD places a section;
+/// every named LOAD still retains its full header membership.
 pub fn load_groups(
     sc: &Sections,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     anchors: &[i64],
 ) -> Result<Vec<LoadGroup>> {
-    let members = phdr_members_with_anchors(sc, outsecs, order, anchors)?;
+    load_groups_at(sc, outsecs, order, anchors, &[])
+}
+
+/// File-placement order after GNU PHDRS physical addresses have been evaluated.
+pub fn load_groups_at(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+    physical: &[Option<u64>],
+) -> Result<Vec<LoadGroup>> {
+    let (members, owners) = if sc.lld {
+        let membership = load_members_with_anchors(sc, outsecs, order, anchors)?;
+        (membership.members, membership.owners)
+    } else {
+        (
+            phdr_members_with_anchors(sc, outsecs, order, anchors)?,
+            Vec::new(),
+        )
+    };
     let mut position = vec![usize::MAX; outsecs.len()];
     for (at, section) in order.iter().enumerate() {
         position[section.index()] = at;
@@ -149,12 +156,33 @@ pub fn load_groups(
         }
         let mut group: Vec<_> = members
             .into_iter()
+            .filter(|&section| !sc.lld || owners[section] == Some(index))
             .map(|section| (position[section], section))
             .collect();
-        group.sort_by_key(|&(at, section)| (outsecs[section].lma, at));
+        if group.is_empty() {
+            continue;
+        }
+        if sc.lld {
+            group.sort_by_key(|&(at, _)| at);
+        } else {
+            group.sort_by_key(|&(at, section)| (outsecs[section].lma, at));
+        }
         groups.push((index, group));
     }
-    groups.sort_by_key(|(index, group)| (!sc.phdrs()[*index].filehdr, outsecs[group[0].1].lma));
+    groups.sort_by_key(|(index, group)| {
+        (
+            !sc.phdrs()[*index].filehdr,
+            if sc.lld {
+                group[0].0 as u64
+            } else {
+                physical
+                    .get(*index)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(outsecs[group[0].1].lma.get())
+            },
+        )
+    });
     Ok(groups)
 }
 
@@ -237,7 +265,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     } = inputs;
     let decls = sc.phdrs();
     let members = phdr_members_with_anchors(sc, outsecs, order, anchors)?;
-    let groups = load_groups(sc, outsecs, order, anchors)?;
+    let physical = bases::load_addresses(sc, outsecs, syms, objsyms, headers_size, page, arch)?;
+    let groups = load_groups_at(sc, outsecs, order, anchors, &physical)?;
     let first = load_segments
         .len()
         .checked_sub(groups.len())
@@ -246,7 +275,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         })?;
     let mut loads = vec![None; decls.len()];
     for ((index, _), segment) in groups.iter().zip(&load_segments[first..]) {
-        loads[*index] = Some(segment);
+        if !lld {
+            loads[*index] = Some(segment);
+        }
     }
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();

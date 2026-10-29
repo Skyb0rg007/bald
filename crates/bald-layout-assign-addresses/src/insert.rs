@@ -183,6 +183,18 @@ pub(super) fn assign(
                 cursor: region.origin.saturating_add(region.used),
             })
             .collect();
+        let physical = bald_layout_script_phdr::bases::load_addresses(
+            script,
+            outputs,
+            bald_layout_script_state::ScriptSymbols {
+                values: &settled.symbols.0,
+                sections: &settled.symbols.1,
+            },
+            input.script_objsyms,
+            headers,
+            input.page,
+            input.arch,
+        )?;
         let laid = bald_layout_script_segments::layout(
             outputs,
             input.order,
@@ -190,6 +202,7 @@ pub(super) fn assign(
             base,
             bald_layout_script_segments::SegmentPolicy {
                 anchors: &[],
+                physical: &physical,
                 headerless: input.headerless,
                 page: input.page,
                 rules,

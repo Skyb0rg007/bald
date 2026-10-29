@@ -20,7 +20,7 @@ use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_assignment;
 use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
-use bald_script_symbol_types::offsets::{DotSections, capture, dot_in};
+use bald_script_symbol_types::offsets::{DotSections, dot_in};
 use bald_script_symbol_types::snapshots::{LoadTracking, Overlay, Region};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
@@ -119,7 +119,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn plan(&self, section: usize) -> Option<&'script ScriptSecPlan> {
         self.inputs.plans.get(self.plan_indices[section])
     }
-    pub fn run(mut self, defer_regions: bool) -> Result<PassResult> {
+    pub fn run(mut self, defer_regions: bool, arch: bald_elf_types::Arch) -> Result<PassResult> {
         let events = events(
             self.inputs.layout.sections,
             self.inputs.layout.order,
@@ -135,7 +135,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.empty.next_section = upcoming.peek().map(|&(_, index)| index);
             self.handle_event(event)?;
         }
-        self.finish(defer_regions)
+        self.finish(defer_regions, arch)
     }
     fn handle_event(&mut self, event: Event) -> Result<()> {
         provide::enter(
@@ -912,32 +912,19 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         (value, section): (u64, SymbolSection),
         context: Option<&SectionRef>,
     ) {
-        let section = match (
-            self.inputs.stripped_reference(&section, self.outsecs),
-            section,
-        ) {
-            (Some(index), _) => self.dot_section(name, Some(&SectionRef::Output(index as u32))),
-            (None, SymbolSection::Dot) => self.dot_section(name, context),
-            (None, section) => capture(
-                section,
-                self.outsecs,
-                &self.placed,
-                self.inputs.relocatable && self.inputs.lld,
-            ),
-        };
-        self.symbols.insert(name.to_vec(), value);
-        self.symbol_sections.insert(name.to_vec(), section);
-    }
-    fn dot_section(&mut self, name: &[u8], context: Option<&SectionRef>) -> SymbolSection {
-        bald_layout_script_regions::bind_dot(
+        let section = bald_layout_script_regions::bind_value(
             &mut self.dot_sections,
             self.inputs,
             self.outsecs,
+            &self.placed,
             name,
+            section,
             context,
-        )
+        );
+        self.symbols.insert(name.to_vec(), value);
+        self.symbol_sections.insert(name.to_vec(), section);
     }
-    fn finish(mut self, defer_regions: bool) -> Result<PassResult> {
+    fn finish(mut self, defer_regions: bool, arch: bald_elf_types::Arch) -> Result<PassResult> {
         pass::validate_phdr_names(self.inputs, self.outsecs)?;
         self.region_checks
             .finish_in(&self.regions, defer_regions, self.inputs.layout.sections)?;
@@ -961,6 +948,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &self.regions,
             &self.loads.assigned,
             (self.data_segment.get(), self.relro_end.get()),
+            bald_layout_script_state::ScriptSymbols {
+                values: &self.symbols,
+                sections: &self.symbol_sections,
+            },
+            arch,
         )?;
         bald_layout_script_output::place_absorbed(self.outsecs, absorbed);
         self.empty.memory_cursor = Some(self.dot);

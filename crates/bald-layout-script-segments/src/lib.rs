@@ -20,7 +20,7 @@ use bald_elf_types::{PF_R, PF_W, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Paging, Segment, SegmentRules};
 use bald_layout_script_output::congruent;
-use bald_layout_script_phdr::load_groups;
+use bald_layout_script_phdr::load_groups_at;
 use bald_script_sections::Sections;
 
 /// How a script's image maps to segments: the page size, and where
@@ -28,6 +28,7 @@ use bald_script_sections::Sections;
 #[derive(Clone, Copy)]
 pub struct SegmentPolicy<'a> {
     pub anchors: &'a [i64],
+    pub physical: &'a [Option<u64>],
     pub headerless: bool,
     pub page: u64,
     pub rules: SegmentRules,
@@ -93,16 +94,18 @@ pub fn layout(
         .collect();
     let to_end = |o: &OutputSection| o.is_nobits() && o.flags & SHF_TLS == 0;
     let load_size = |o: &OutputSection| if o.is_nobits() { 0 } else { o.size };
-    sections.sort_by(|&(pa, a), &(pb, b)| {
-        let (a, b) = (&outsecs[a], &outsecs[b]);
-        (a.lma, a.addr, to_end(a), load_size(a), pa).cmp(&(
-            b.lma,
-            b.addr,
-            to_end(b),
-            load_size(b),
-            pb,
-        ))
-    });
+    if !policy.script.lld {
+        sections.sort_by(|&(pa, a), &(pb, b)| {
+            let (a, b) = (&outsecs[a], &outsecs[b]);
+            (a.lma, a.addr, to_end(a), load_size(a), pa).cmp(&(
+                b.lma,
+                b.addr,
+                to_end(b),
+                load_size(b),
+                pb,
+            ))
+        });
+    }
 
     // Group them into segments.
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
@@ -208,10 +211,16 @@ pub fn layout(
     }
     let declared = !policy.script.phdrs().is_empty();
     if declared {
-        groups = load_groups(policy.script, outsecs, order, policy.anchors)?
-            .into_iter()
-            .map(|(_, group)| group)
-            .collect();
+        groups = load_groups_at(
+            policy.script,
+            outsecs,
+            order,
+            policy.anchors,
+            policy.physical,
+        )?
+        .into_iter()
+        .map(|(_, group)| group)
+        .collect();
     }
     // No segment for a lone `.tbss` at the end.
     if !declared
@@ -478,6 +487,8 @@ pub fn finish(
     regions: &[bald_script_symbol_types::snapshots::Region],
     assigned_regions: &[Option<usize>],
     relro: RelroInput,
+    symbols: bald_layout_script_state::ScriptSymbols<'_>,
+    arch: bald_elf_types::Arch,
 ) -> Result<Laid> {
     if !inputs.assign_addresses || inputs.relocatable {
         return Ok(Laid {
@@ -488,6 +499,15 @@ pub fn finish(
             relro: None,
         });
     }
+    let physical = bald_layout_script_phdr::bases::load_addresses(
+        inputs.layout.sections,
+        outsecs,
+        symbols,
+        inputs.layout.object_symbols,
+        inputs.headers_size,
+        inputs.layout.page,
+        arch,
+    )?;
     let mut laid = layout(
         outsecs,
         inputs.layout.order,
@@ -495,6 +515,7 @@ pub fn finish(
         inputs.layout.base,
         SegmentPolicy {
             anchors: inputs.anchors,
+            physical: &physical,
             headerless: inputs.layout.headerless,
             page: inputs.layout.page,
             rules: inputs.layout.segments,

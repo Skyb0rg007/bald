@@ -132,13 +132,49 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
 }
 
 #[test]
-fn lld_last_load_tag_wins_without_discarding_nonload_membership() {
+fn lld_last_load_controls_placement_without_discarding_any_membership() {
     let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
     assert_eq!(
         phdr_members(&sections, &[output(4096)], &ORDER).unwrap(),
-        [vec![], vec![0], vec![0]]
+        [vec![0], vec![0], vec![0]]
     );
-    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 2);
+    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
+    for (tags, owner) in [(":a :meta :b", 2), (":b :meta :a", 0)] {
+        let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", tags, true);
+        let groups =
+            bald_layout_script_phdr::load_groups(&sections, &[output(4096)], &ORDER, &[]).unwrap();
+        assert_eq!(groups, [(owner, vec![(0, 0)])]);
+        let phdrs = declared_phdrs(&DeclaredPhdrInputs {
+            anchors: &[],
+            sections: &sections,
+            output_sections: &[output(4096)],
+            order: &ORDER,
+            load_segments: &[load(4096)],
+            symbols: ScriptSymbols {
+                values: &Default::default(),
+                sections: &Default::default(),
+            },
+            object_symbols: &Default::default(),
+            headers_size: 232,
+            page_size: 4096,
+            arch: bald_elf_types::Arch::X86_64,
+            lld: true,
+            relro: None,
+        })
+        .unwrap()
+        .0;
+        assert_eq!(phdrs.len(), 3);
+        for index in [0, 2] {
+            assert_eq!(
+                (
+                    phdrs[index].p_offset,
+                    phdrs[index].p_vaddr,
+                    phdrs[index].p_filesz
+                ),
+                (4096, 0x400000, 12)
+            );
+        }
+    }
 }
 
 #[test]
@@ -502,5 +538,41 @@ fn phdr_and_ordinary_missing_region_warnings_share_one_canonical_key() {
         .unwrap();
         sections.lazy_warnings.missing_region(b"missing");
         assert_eq!(messages.len() + sections.lazy_warnings.take().len(), 1);
+    }
+}
+
+#[test]
+fn physical_sort_uses_final_at_expressions_and_target_width() {
+    use bald_elf_types::Arch;
+    use bald_layout_script_phdr::{bases::load_addresses, load_groups_at};
+    let sections = script(
+        "a PT_LOAD AT(base + SIZEOF(.text)); b PT_LOAD AT(0x100400000);",
+        ":a :b",
+        false,
+    );
+    let values = [(b"base".to_vec(), 0x900000)].into_iter().collect();
+    let symbols = ScriptSymbols {
+        values: &values,
+        sections: &Default::default(),
+    };
+    for (arch, addresses, first) in [
+        (Arch::X86_64, [Some(0x90000c), Some(0x100400000)], 0),
+        (Arch::X86, [Some(0x90000c), Some(0x400000)], 1),
+    ] {
+        let physical = load_addresses(
+            &sections,
+            &[output(4096)],
+            symbols,
+            &Default::default(),
+            176,
+            4096,
+            arch,
+        )
+        .unwrap();
+        assert_eq!(physical, addresses);
+        assert_eq!(
+            load_groups_at(&sections, &[output(4096)], &ORDER, &[], &physical).unwrap()[0].0,
+            first
+        );
     }
 }

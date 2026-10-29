@@ -334,5 +334,130 @@ class Layout(Audit):
                         self.replay('bald', [code, obj], [*mode, '-T', script])
 
 
+    def test_f1268_lld_multiple_load_memberships_keep_shared_file_bytes(self):
+        import itertools
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            dataobj = self.obj('multi-load-data' + str(bits), '.data\n.long 0x11223344\n', target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+            for declarations in itertools.permutations('ab'):
+                for tags in itertools.permutations('ab'):
+                    for at in [False, True]:
+                        extra = ' '.join(name + ' PT_LOAD ' +
+                            ('AT(' + str(0x900000 + (name == 'b') * 0x100000) + ')' if at else '') +
+                            ';' for name in declarations)
+                        script = self.script('PHDRS { text PT_LOAD FILEHDR PHDRS; ' + extra +
+                            ' meta PT_NULL; } SECTIONS { . = 0x400000 + SIZEOF_HEADERS; '
+                            '.text : { *(.text) } :text .data 0x401000 : { *(.data) } :' +
+                            tags[0] + ' :meta :' + tags[1] + ' }')
+                        expected = None
+                        for reference in self.arms():
+                            path = self.good('ld.lld', [code, dataobj], ['-T', script], reference)
+                            image = Elf(path)
+                            section = image.sections['.data']
+                            loads = [p for p in image.segments if p[0] == 1 and p[3] == section[3]]
+                            self.assertEqual(len(loads), 2)
+                            self.assertTrue(all(p[1] == 6 for p in loads))
+                            self.assertEqual({p[2] for p in loads}, {section[4]})
+                            self.assertEqual(image.section_bytes(section), bytes.fromhex('44332211'))
+                            for load in loads:
+                                self.assertEqual(image.data[load[2]:load[2] + 4], bytes.fromhex('44332211'))
+                            self.assertTrue(any(p[0] == 0 and p[3] == section[3] for p in image.segments))
+                            actual = [(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]) for p in image.segments]
+                            if reference:
+                                expected = actual
+                            else:
+                                self.assertEqual(actual, expected, (bits, declarations, tags, at))
+                            self.assertEqual(self.tool([path]).returncode, 7)
+                        self.replay('ld.lld', [code, dataobj], ['-T', script])
+
+
+    def test_f1273_lld_backwards_outputs_keep_script_file_order_and_permissions(self):
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            dataobj = self.obj('backwards-data' + str(bits), '.data\n.long 0x11223344\n', target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+            for flavor in ['bald', 'ld.lld']:
+                for address in [0x500000, 0x500123]:
+                    for phdrs in [False, True]:
+                        header = 'PHDRS { text PT_LOAD FLAGS(5); data PT_LOAD FLAGS(6); }' if phdrs else ''
+                        script = self.script(header + ' SECTIONS { .text ' + hex(address) +
+                            ' : { *(.text) } ' + (':text' if phdrs else '') +
+                            ' .data 0x400000 : { *(.data) } ' + (':data' if phdrs else '') + ' }')
+                        expected = None
+                        for reference in self.arms():
+                            path = self.good(flavor, [code, dataobj], ['-T', script], reference)
+                            image = Elf(path)
+                            text, data = image.sections['.text'], image.sections['.data']
+                            self.assertEqual(text[4] < data[4], flavor == 'ld.lld')
+                            self.assertEqual(image.section_bytes(data), bytes.fromhex('44332211'))
+                            loads = [p for p in image.segments if p[0] == 1]
+                            self.assertTrue(any(p[3] <= text[3] and text[3] + text[5] <= p[3] + p[6] and p[1] == 5 for p in loads))
+                            self.assertTrue(any(p[3] <= data[3] and data[3] + data[5] <= p[3] + p[6] and p[1] == 6 for p in loads))
+                            actual = [(p[1], *p[2:7]) for p in loads]
+                            if reference:
+                                expected = actual
+                            else:
+                                self.assertEqual(actual, expected, (bits, flavor, address, phdrs))
+                            self.assertEqual(self.tool([path]).returncode, 7)
+                        self.replay(flavor, [code, dataobj], ['-T', script])
+
+
+
+        # A backwards dot also exposes the independent read-only header LOAD.
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            dataobj = self.obj('backwards-dot-data' + str(bits), '.data\n.long 0x11223344\n', target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+            script = self.script('SECTIONS { . = 0x500000; .text : { *(.text) } . = . - 0x100; .data : { *(.data) } }')
+            expected = None
+            for reference in self.arms():
+                path = self.good('ld.lld', [code, dataobj], ['-T', script], reference)
+                image = Elf(path)
+                headers = [p for p in image.segments if p[0] == 1 and p[2] == 0]
+                self.assertEqual(len(headers), 1)
+                self.assertEqual(headers[0][1], 4)
+                self.assertEqual(image.sections['.data'][4] > image.sections['.text'][4], True)
+                actual = [(p[1], *p[2:7]) for p in image.segments if p[0] == 1]
+                if reference:
+                    expected = actual
+                else:
+                    self.assertEqual(actual, expected)
+                self.assertEqual(self.tool([path]).returncode, 7)
+            self.replay('ld.lld', [code, dataobj], ['-T', script])
+
+    def test_f1269_gnu_duplicate_loads_place_payload_by_physical_address(self):
+        import itertools
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            dataobj = self.obj('duplicate-data' + str(bits), '.data\n.long 0x11223344\n', target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+            for declarations in itertools.permutations('ab'):
+                for tags in itertools.permutations('ab'):
+                    for second_at in [False, True]:
+                        for expression in ['0x900000', 'physical_base + SIZEOF(.data) - 4']:
+                            decl = {'a': 'a PT_LOAD AT(' + expression + ');',
+                                    'b': 'b PT_LOAD ' + ('AT(0xa00000)' if second_at else '') + ';'}
+                            script = self.script('physical_base = 0x900000; PHDRS { text PT_LOAD FILEHDR PHDRS; ' +
+                                ' '.join(decl[n] for n in declarations) +
+                                ' } SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text '
+                                '.data 0x401000 : { *(.data) } :' + tags[0] + ' :' + tags[1] + ' }')
+                            expected = None
+                            for reference in self.arms():
+                                path = self.good('bald', [code, dataobj], ['-T', script], reference)
+                                image = Elf(path)
+                                section = image.sections['.data']
+                                loads = [p for p in image.segments if p[0] == 1 and p[3] == section[3]]
+                                self.assertEqual(len(loads), 2)
+                                physical = sorted(loads, key=lambda p: p[4])
+                                self.assertLess(physical[0][2], physical[1][2])
+                                self.assertEqual(section[4], physical[1][2])
+                                self.assertEqual(image.data[physical[0][2]:physical[0][2] + 4], bytes(4))
+                                self.assertEqual(image.data[physical[1][2]:physical[1][2] + 4], bytes.fromhex('44332211'))
+                                actual = (section[4], [(p[1], *p[2:7]) for p in image.segments if p[0] == 1])
+                                if reference:
+                                    expected = actual
+                                else:
+                                    self.assertEqual(actual, expected, (bits, declarations, tags, second_at, expression))
+                                self.assertEqual(self.tool([path]).returncode, 7)
+                            self.replay('bald', [code, dataobj], ['-T', script])
+
+
 if __name__ == '__main__':
     unittest.main()

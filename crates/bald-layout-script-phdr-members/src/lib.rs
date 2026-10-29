@@ -22,6 +22,40 @@ pub fn phdr_members_with_anchors(
     order: &[OutputSectionId],
     anchors: &[i64],
 ) -> Result<Vec<Vec<usize>>> {
+    collect(sc, outsecs, order, anchors, |_, _| {})
+}
+
+/// Complete header membership and the separate LLD placement owner.
+pub struct LoadMembership {
+    pub members: Vec<Vec<usize>>,
+    pub owners: Vec<Option<usize>>,
+}
+
+/// Complete memberships and the last named LOAD controlling each LLD section.
+pub fn load_members_with_anchors(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+) -> Result<LoadMembership> {
+    let mut owners = vec![None; outsecs.len()];
+    let members = collect(sc, outsecs, order, anchors, |section, assigned| {
+        owners[section] = assigned
+            .iter()
+            .rev()
+            .copied()
+            .find(|&index| sc.phdrs()[index].p_type == PT_LOAD);
+    })?;
+    Ok(LoadMembership { members, owners })
+}
+
+fn collect(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+    mut selected: impl FnMut(usize, &[usize]),
+) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
     let assigned = |os: &bald_script_sections::OutputSection| -> Result<Option<Vec<usize>>> {
@@ -47,13 +81,6 @@ pub fn phdr_members_with_anchors(
                     "linker script: no PHDRS segment `{name}`"
                 )));
             }
-        }
-        // LLD puts each section in its last selected LOAD; non-LOAD
-        // memberships still describe that section too.
-        if sc.lld
-            && let Some(&load) = assigned.iter().rfind(|&&i| decls[i].p_type == PT_LOAD)
-        {
-            assigned.retain(|&i| i == load || decls[i].p_type != PT_LOAD);
         }
         Ok(Some(assigned))
     };
@@ -146,6 +173,7 @@ pub fn phdr_members_with_anchors(
         if output.size == 0 || unassigned_noload {
             continue;
         }
+        selected(si, &current);
         for &d in &current {
             if output.flags & SHF_ALLOC == 0 && sc.phdrs()[d].p_type == PT_LOAD {
                 continue;
