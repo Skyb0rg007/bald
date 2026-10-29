@@ -33,14 +33,18 @@ class ExportGc(Audit):
         result, path = self.link(flavor, objects, flags, reference=True, output='reference')
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         image = Elf(path)
-        facts = ('gc' in image.symbols(), 'gc' in image.symbols(True), '.dynamic' in image.sections)
+        facts = ('gc' in image.symbols(), 'gc' in image.symbols(True), '.dynamic' in image.sections,
+                 image.section_bytes(image.sections['.interp']) if '.interp' in image.sections else None,
+                 sum(segment[0] == 3 for segment in image.segments))
         return facts
 
     def verify(self, flavor, objects, flags, expected, executable=True):
         result, path = self.link(flavor, objects, flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         image = Elf(path)
-        actual = ('gc' in image.symbols(), 'gc' in image.symbols(True), '.dynamic' in image.sections)
+        actual = ('gc' in image.symbols(), 'gc' in image.symbols(True), '.dynamic' in image.sections,
+                  image.section_bytes(image.sections['.interp']) if '.interp' in image.sections else None,
+                  sum(segment[0] == 3 for segment in image.segments))
         self.assertEqual(actual, expected, (flavor, flags))
         if executable:
             self.assertEqual(self.tool([path]).returncode, 7)

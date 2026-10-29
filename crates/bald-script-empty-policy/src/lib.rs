@@ -16,9 +16,7 @@ impl Retention {
 }
 fn retained(script: &Sections) -> Vec<bool> {
     let names: FxHashSet<_> = script
-        .refs(|expr, names| {
-            section_refs(expr, names);
-        })
+        .refs(Expr::section_address_refs)
         .into_iter()
         .collect();
     script
@@ -39,14 +37,4 @@ fn retained(script: &Sections) -> Vec<bool> {
                     })
         })
         .collect()
-}
-fn section_refs<'a>(expression: &'a Expr, out: &mut Vec<&'a [u8]>) {
-    // `any` also visits nested operators and flat expression chains.
-    let names = std::cell::RefCell::new(out);
-    expression.any(&|expr| {
-        if let Expr::Addr(name) | Expr::LoadAddr(name) = expr {
-            names.borrow_mut().push(name);
-        }
-        false
-    });
 }

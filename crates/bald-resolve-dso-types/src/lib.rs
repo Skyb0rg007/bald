@@ -416,6 +416,12 @@ fn apply(
                         regular_file = file;
                     } else if !matches!(state, State::Regular { rank: old, dynamic_common, .. } if rank <= old && !(incoming != 0 && dynamic_common))
                     {
+                        // GNU preserves a concrete earlier native type when
+                        // a stronger NOTYPE definition takes its binding.
+                        let kind = match state {
+                            State::Regular { kind: previous, .. } if kind == STT_NOTYPE => previous,
+                            _ => kind,
+                        };
                         state = State::Regular {
                             kind,
                             rank,

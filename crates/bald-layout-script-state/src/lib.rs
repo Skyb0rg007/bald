@@ -844,7 +844,8 @@ impl PassInputs<'_> {
         previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
     }
     pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
-        self.lld
+        output.size == 0
+            && self.lld
             && output
                 .script_index()
                 .is_some_and(|command| self.empty_retention.keeps(self.layout.sections, command))
