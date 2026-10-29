@@ -2,7 +2,7 @@
 //! need no export nominations: visit only TLS candidates on that path.
 use anyhow::Result;
 use bald_dynamic::SharedObject;
-use bald_elf_types::{SHF_TLS, STT_NOTYPE, STT_TLS};
+use bald_elf_types::{STT_NOTYPE, STT_TLS};
 use bald_input_types::{DsoId, FileRef};
 use bald_resolve_types::{Definition, Global, Resolution, TLS_REFERENCE};
 use rustc_hash::FxHashSet;
@@ -20,11 +20,9 @@ pub(super) fn check(
     };
     let file = files[reference.file.index()];
     let kind = file.symbols[reference.sym.index()].sym_type();
-    let regular_tls = kind == STT_TLS
-        || kind == STT_NOTYPE
-            && file
-                .sym_real_section(reference.sym.index())
-                .is_some_and(|section| file.sections[section.index()].sh_flags & SHF_TLS != 0);
+    // GNU compares ELF symbol types here. A raw NOTYPE label stays non-TLS,
+    // including when its section carries SHF_TLS.
+    let regular_tls = kind == STT_TLS;
     if regular_tls != (shared_kind == STT_TLS) && (before >= at || kind == STT_NOTYPE) {
         anyhow::bail!(
             "{}: TLS definition in {} mismatches non-TLS definition in {}",
