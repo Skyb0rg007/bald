@@ -59,6 +59,20 @@ class Round7(Audit):
                 result, _ = self.link('bald', ['@' + str(response)])
                 self.assertNotEqual(result.returncode, 0)
 
+    def test_f1337_gdb_index_skips_dead_dwarf5_ranges(self):
+        (self.root / 'dead.c').write_text('int dead1(int x){return x*7;}\nint dead2(int x){return x*9;}\n')
+        (self.root / 'live.c').write_text('__attribute__((noinline)) int live(int x){return x+1;}\nint main(int c,char**v){return live(c);}\n')
+        for compiler in ['gcc', 'clang']:
+            for name in ['dead', 'live']:
+                self.checked([compiler, '-g', '-gdwarf-5', '-ggnu-pubnames', '-O1',
+                              '-ffunction-sections', '-c', name + '.c', '-o', name + '.o'])
+            for dead in ['0xffffffffffffffff', '0xfffffffffffffffe']:
+                table = '.debug_addr' if compiler == 'clang' else '.debug_rnglists'
+                self.checked([compiler, '-B' + str(self.root), '-fuse-ld=lld', 'dead.o', 'live.o',
+                              '-Wl,--threads=1,--gdb-index,--gc-sections',
+                              '-Wl,-z,dead-reloc-in-nonalloc=' + table + '=' + dead, '-o', 'program'])
+                self.assertGreater(Elf(self.root / 'program').sections['.gdb_index'][5], 0)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

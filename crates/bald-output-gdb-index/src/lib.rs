@@ -551,8 +551,8 @@ mod tests {
     fn rejects_overflowing_range_addresses() {
         let mut ranges = Vec::new();
         ranges.extend_from_slice(&1u64.to_le_bytes());
-        ranges.extend_from_slice(&2u64.to_le_bytes());
-        assert!(read_ranges(&ranges, 0, u64::MAX, 8, Endian::Little).is_err());
+        ranges.extend_from_slice(&8u64.to_le_bytes());
+        assert!(read_ranges(&ranges, 0, u64::MAX - 4, 8, Endian::Little).is_err());
     }
 
     #[test]
