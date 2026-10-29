@@ -34,11 +34,12 @@ class MergeRoots(Audit):
                                   output='image-' + str(self.sequence))
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         code = self.tool([image]).returncode
-        self.assertEqual(code, expected, (flavor, reference, result.stderr))
         parsed = Elf(image)
-        self.record(kind='execution', flavor=flavor, reference=reference, code=code,
+        self.record(kind='execution', flavor=flavor, reference=reference,
+                    effective_reference=reference or self.reference_only, code=code, expected=expected,
                     image=str(image), sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
                     rodata=parsed.section_bytes(parsed.sections['.rodata']).hex())
+        self.assertEqual(code, expected, (flavor, reference, result.stderr))
         return parsed
 
     def test_default_versioned_merge_roots_follow_plain_and_weak_overrides(self):

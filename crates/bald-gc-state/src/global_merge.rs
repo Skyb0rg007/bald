@@ -11,15 +11,11 @@ pub fn collect(
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
     discarded: &[Option<Vec<bool>>],
-    target: impl Fn(usize, usize) -> Option<InputSectionId> + Sync,
+    merge_slots: &[Vec<(usize, usize)>],
 ) -> Vec<MergeRoot> {
-    if !files.iter().any(|file| file.has_merge_symbol) {
+    if merge_slots.is_empty() {
         return Vec::new();
     }
-    let merge_files: Vec<bool> = files
-        .iter()
-        .map(|file| file.sec_class.iter().any(|class| class.merge()))
-        .collect();
     let per_file: Vec<Vec<MergeRoot>> = files
         .par_iter()
         .enumerate()
@@ -41,17 +37,9 @@ pub fn collect(
                     owner.symbols[origin.sym.index()].sym_type() == STT_SECTION,
                 ))
             };
-            // Most dense targets live in ordinary files. Decode their cached
-            // section once; invert the referenced rank only for actual merges.
             let count = *pre.rank[file].last().unwrap_or(&0) as usize;
-            for dense in 0..count {
-                if target(file, dense).is_some_and(|section| {
-                    merge_files[section.file().index()]
-                        && files[section.file().index()].sec_class[section.section().index()]
-                            .merge()
-                }) && let Some(input) = input_symbol(pre.referenced[file], pre.rank[file], dense)
-                    && let Some((global, section_symbol)) = global_merge(input)
-                {
+            for &(dense, input) in &merge_slots[file] {
+                if let Some((global, section_symbol)) = global_merge(input) {
                     if section_symbol {
                         raw_fallback = true;
                     } else {
@@ -128,39 +116,4 @@ pub fn collect(
         })
         .collect();
     bald_parallel_write::par_flatten(per_file)
-}
-
-/// Invert the compact referenced-symbol rank without walking unrelated bits.
-fn input_symbol(referenced: &[u64], rank: &[u32], dense: usize) -> Option<usize> {
-    if dense >= *rank.last()? as usize {
-        return None;
-    }
-    let word = rank
-        .partition_point(|&prefix| prefix as usize <= dense)
-        .checked_sub(1)?;
-    let mut remaining = *referenced.get(word)?;
-    let skip = dense.checked_sub(rank[word] as usize)?;
-    if skip >= 64 {
-        return None;
-    }
-    for _ in 0..skip {
-        remaining &= remaining.checked_sub(1)?;
-    }
-    (remaining != 0).then(|| word * 64 + remaining.trailing_zeros() as usize)
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn sparse_rank_inverse_crosses_empty_words_and_boundary_bits() {
-        let bits = [0x8000_0000_0000_0021, 0, 1, 0];
-        let rank = [0, 3, 3, 4, 4];
-        for (dense, symbol) in [0, 5, 63, 128].into_iter().enumerate() {
-            assert_eq!(input_symbol(&bits, &rank, dense), Some(symbol));
-        }
-        assert_eq!(input_symbol(&bits, &rank, 4), None);
-        assert_eq!(input_symbol(&bits, &rank, 6), None);
-        assert_eq!(input_symbol(&[], &[], 0), None);
-        assert_eq!(input_symbol(&[1], &[0, 3], 2), None);
-    }
 }

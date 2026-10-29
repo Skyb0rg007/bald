@@ -87,6 +87,8 @@ def main():
                               'strict_limit_percent': 1, 'maximum_change_percent': audit['maximum_change_percent'],
                               'counter_audit': {'path': str(audit_path.relative_to(root)), 'sha256': digest(audit_path)}},
               'checks': {'path': checks.name, 'sha256': digest(checks)},
+              'new_inherited_findings': [{'id': 'F1406', 'status': 'open; outside frozen ten',
+                  'proof': 'elf/inherited-global-section-root-gap.json'}],
               'ci_dispatched_or_rerun': False,
               'source_equivalence': {'qualified_production_source': source, 'command': command, 'exit_status': 0}}
     (root / 'qualification.json').write_text(json.dumps(result, indent=2) + '\n')

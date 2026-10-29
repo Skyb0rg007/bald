@@ -10,6 +10,7 @@ use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, Sym
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bald_gc_state::{Live, definition_section, group_ring, merge_roots_from_pre, sweep_pre};
@@ -57,6 +58,7 @@ pub struct GcEarly<'link> {
     live: Live,
     worklist: Vec<InputSectionId>,
     targets: Vec<&'link [GcTarget]>,
+    merge_slots: Vec<Vec<(usize, usize)>>,
     rings: Vec<Vec<u32>>,
     fdes: ArmedFdes,
     lld: bool,
@@ -244,6 +246,19 @@ where
     let live = Live::new(files);
     let mut worklist = Vec::new();
     let cache = TargetCache::new(keys);
+    let merge_files: Vec<bool> = if files.iter().any(|file| file.has_merge_symbol) {
+        files
+            .iter()
+            .map(|file| file.sec_class.iter().any(|class| class.merge()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let merge_slots = (!merge_files.is_empty()).then(|| {
+        (0..files.len())
+            .map(|_| OnceLock::new())
+            .collect::<Vec<_>>()
+    });
     // DENSE packed table (one slot per referenced global, in bit order —
     // matching the dense indices the edge words carry). A couple of MB total,
     // so the drain's random lookups stay cache-resident.
@@ -294,17 +309,46 @@ where
                 *slot = ahead.next().and_then(lookup);
             }
             let mut di = 0usize;
-            for _ in referenced() {
-                let next = ahead.next().and_then(lookup);
-                if let Some((key, def)) = std::mem::replace(&mut ring[di % AHEAD], next) {
-                    t[di] = cache.get(key, || definition_section(files, *def));
+            if let Some(merge_slots) = &merge_slots {
+                let mut found = Vec::new();
+                for input in referenced() {
+                    let next = ahead.next().and_then(lookup);
+                    if let Some((key, def)) = std::mem::replace(&mut ring[di % AHEAD], next) {
+                        t[di] = cache.get(key, || definition_section(files, *def));
+                        if t[di].section().is_some_and(|section| {
+                            merge_files[section.file().index()]
+                                && files[section.file().index()].sec_class
+                                    [section.section().index()]
+                                .merge()
+                        }) {
+                            found.push((di, input));
+                        }
+                    }
+                    di += 1;
                 }
-                di += 1;
+                merge_slots[fi]
+                    .set(found)
+                    .expect("one GC target worker per input");
+            } else {
+                // Keep ordinary links' original symbol loop unchanged.
+                for _ in referenced() {
+                    let next = ahead.next().and_then(lookup);
+                    if let Some((key, def)) = std::mem::replace(&mut ring[di % AHEAD], next) {
+                        t[di] = cache.get(key, || definition_section(files, *def));
+                    }
+                    di += 1;
+                }
             }
             debug_assert_eq!(di, nref);
             &*t
         })
         .collect();
+    let merge_slots = merge_slots.map_or_else(Vec::new, |slots| {
+        slots
+            .into_iter()
+            .map(|slot| slot.into_inner().unwrap_or_default())
+            .collect()
+    });
     if !lld {
         bald_gc_state::gnu_frame_roots(&pre, files, &live, &mut worklist, |file, index| {
             targets[file].get(index).and_then(|target| target.section())
@@ -328,6 +372,7 @@ where
         live,
         worklist,
         targets,
+        merge_slots,
         rings,
         fdes: ArmedFdes::default(),
         lld,
@@ -513,6 +558,7 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
         live,
         worklist,
         targets,
+        merge_slots: _,
         rings,
         fdes,
         lld,
@@ -768,6 +814,7 @@ pub fn gc_finish<'link>(
         live,
         mut worklist,
         mut targets,
+        mut merge_slots,
         rings,
         mut fdes,
         lld: _,
@@ -792,12 +839,23 @@ pub fn gc_finish<'link>(
                     bits &= bits - 1;
                     if let Some(&target) = alias_edges.get(file.sym_name(&file.symbols[symbol])) {
                         let table = rewritten.get_or_insert_with(|| targets[fi].to_vec());
-                        table[dense_idx(pre.referenced[fi], pre.rank[fi], symbol) as usize] =
-                            GcTarget::resolved(target);
+                        let index = dense_idx(pre.referenced[fi], pre.rank[fi], symbol) as usize;
+                        table[index] = GcTarget::resolved(target);
+                        if files[target.file().index()].sec_class[target.section().index()].merge()
+                        {
+                            if merge_slots.is_empty() {
+                                merge_slots.resize_with(files.len(), Vec::new);
+                            }
+                            merge_slots[fi].push((index, symbol));
+                        }
                     }
                 }
             }
             if let Some(table) = rewritten {
+                if let Some(slots) = merge_slots.get_mut(fi) {
+                    slots.sort_unstable();
+                    slots.dedup();
+                }
                 targets[fi] = storage.with_arena(|arena| &*arena.copy_slice(&table));
                 for si in 0..file.sections.len() {
                     let section = InputSectionId::from_usize_unchecked(fi, si);
@@ -843,7 +901,7 @@ pub fn gc_finish<'link>(
         files,
         resolution,
         discarded,
-        |file, index| targets[file].get(index).and_then(|target| target.section()),
+        &merge_slots,
     ));
     roots.extend(explicit_merge_roots);
     if let Some(markers) = &start_stop {
