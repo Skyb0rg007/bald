@@ -298,6 +298,7 @@ pub fn finish<'link>(
     // A MinGW link auto-imports where a reference needed it.
     let auto_import = pe_args.auto_import || !auto_import_names.is_empty();
     let mut opts = PeOptions {
+        section_starts: request.section_starts.to_vec(),
         command_absolute_values: bald_pe_command_symbols::absolute::wide_values(request.defsyms),
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "pe"),
         auto_import,

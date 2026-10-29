@@ -84,6 +84,7 @@ impl Prepared<'_> {
         objects: &[CoffObject<'_>],
     ) -> bool {
         opts.incremental
+        && opts.section_starts.is_empty()
         && opts.incremental_record
         // Private ABS and section defaults publish an exact owner/election
         // forest. The recorder still requires that forest before saving state.
@@ -100,7 +101,6 @@ impl Prepared<'_> {
                         .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
                 })))
     }
-
     pub fn original_size(&self, out: OutputSectionId) -> u64 {
         self.original_sizes
             .get(out.index())

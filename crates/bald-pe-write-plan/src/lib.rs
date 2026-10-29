@@ -291,6 +291,8 @@ pub struct PeOptions {
     pub dos_stub: Option<Vec<u8>>,
     /// lld-link's `/SECTIONLAYOUT`: output section names to place first.
     pub section_layout: Vec<Vec<u8>>,
+    /// GNU PE absolute section addresses, converted to RVAs during image layout.
+    pub section_starts: Vec<(String, u64)>,
     /// lld-link's duplicate weak definitions (see `PrepareOptions`).
     pub duplicate_weak: Option<bool>,
     /// GNU `-x`: that table without the inputs' local symbols.
@@ -435,6 +437,7 @@ impl Default for PeOptions {
             short_section_names: None,
             dos_stub: None,
             section_layout: Vec::new(),
+            section_starts: Vec::new(),
             duplicate_weak: None,
             discard_local_symbols: false,
             retain_symbols: None,

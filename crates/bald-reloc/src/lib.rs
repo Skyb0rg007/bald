@@ -77,78 +77,78 @@ pub fn build_global_flags(
     local_weak_tls: bool,
 ) -> Vec<u8> {
     let ahead_on = bald_parallel_write::prefetch_ahead();
-    resolution
-        .globals
-        .par_iter()
-        .enumerate()
-        .map(|(g, glob)| {
-            if ahead_on {
-                prefetch_definition(files, &resolution.globals, g);
+    let globals = &resolution.globals;
+    let classify = |(g, glob): (usize, &bald_resolve_types::Global)| {
+        if ahead_on {
+            prefetch_definition(files, &resolution.globals, g);
+        }
+        let preempt = preemptible.contains(&GlobalId::from_usize_unchecked(g));
+        let mut f = 0u8;
+        match glob.def {
+            Definition::Dynamic { .. } => f |= GF_DYNAMIC,
+            Definition::Section(r) => {
+                let s = &files[r.file.index()].symbols[r.sym.index()];
+                if !s.is_abs() {
+                    f |= GF_BASE_REL;
+                }
+                // A preemptible IFUNC is reached through the GOT like any
+                // interposable function; only one bound here gets a stub.
+                if s.sym_type() == STT_GNU_IFUNC && !preempt {
+                    f |= GF_IFUNC;
+                }
+                if !preempt {
+                    f |= GF_RELAXABLE;
+                }
             }
-            let preempt = preemptible.contains(&GlobalId::from_usize_unchecked(g));
-            let mut f = 0u8;
-            match glob.def {
-                Definition::Dynamic { .. } => f |= GF_DYNAMIC,
-                Definition::Section(r) => {
-                    let s = &files[r.file.index()].symbols[r.sym.index()];
-                    if !s.is_abs() {
-                        f |= GF_BASE_REL;
-                    }
-                    // A preemptible IFUNC is reached through the GOT like any
-                    // interposable function; only one bound here gets a stub.
-                    if s.sym_type() == STT_GNU_IFUNC && !preempt {
+            // A script's fixed value is fixed like --defsym's.
+            Definition::LinkerDefined
+                if absolute_assigned(resolution, g)
+                    && resolution
+                        .moving_absolute_assigned
+                        .binary_search(&GlobalId::from_usize_unchecked(g))
+                        .is_err() => {}
+            Definition::Common { .. } | Definition::LinkerDefined => {
+                f |= GF_BASE_REL;
+                if !preempt {
+                    f |= GF_RELAXABLE;
+                    if matches!(glob.def, Definition::LinkerDefined)
+                        && resolution
+                            .script_symbol(GlobalId::from_usize_unchecked(g))
+                            .is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC)
+                    {
                         f |= GF_IFUNC;
                     }
-                    if !preempt {
-                        f |= GF_RELAXABLE;
-                    }
                 }
-                // A script's fixed value is fixed like --defsym's.
-                Definition::LinkerDefined
-                    if absolute_assigned(resolution, g)
-                        && resolution
-                            .moving_absolute_assigned
-                            .binary_search(&GlobalId::from_usize_unchecked(g))
-                            .is_err() => {}
-                Definition::Common { .. } | Definition::LinkerDefined => {
-                    f |= GF_BASE_REL;
-                    if !preempt {
-                        f |= GF_RELAXABLE;
-                        if matches!(glob.def, Definition::LinkerDefined)
-                            && resolution
-                                .script_symbol(GlobalId::from_usize_unchecked(g))
-                                .is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC)
-                        {
-                            f |= GF_IFUNC;
-                        }
-                    }
-                }
-                // With a loader in the picture some other object may define
-                // a weak undefined symbol, which is how `__gmon_start__` and
-                // the `_ITM_*` hooks work. Hidden/protected/internal weak
-                // undefineds are locally bound to zero; only a
-                // default-visible weak name can be supplied by the
-                // process-wide dynamic scope.
-                Definition::WeakUndef
-                    if loader_weak != 0
-                        && !(local_weak_tls
-                            && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
-                        && glob.visibility() == 0
-                        && (loader_strong_undefs || glob.strong_ref.is_none()) =>
-                {
-                    f |= loader_weak
-                }
-                Definition::WeakUndef => f |= GF_UNDEFINED_WEAK,
-                Definition::Absolute { .. }
-                | Definition::DeferredUndef
-                | Definition::DiscardedCommon { .. } => {}
             }
-            if f & GF_DYNAMIC != 0 || preempt {
-                f |= GF_INTERPOSABLE;
+            // With a loader in the picture some other object may define
+            // a weak undefined symbol, which is how `__gmon_start__` and
+            // the `_ITM_*` hooks work. Hidden/protected/internal weak
+            // undefineds are locally bound to zero; only a
+            // default-visible weak name can be supplied by the
+            // process-wide dynamic scope.
+            Definition::WeakUndef
+                if loader_weak != 0
+                    && !(local_weak_tls && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
+                    && glob.visibility() == 0
+                    && (loader_strong_undefs || glob.strong_ref.is_none()) =>
+            {
+                f |= loader_weak
             }
-            f
-        })
-        .collect()
+            Definition::WeakUndef => f |= GF_UNDEFINED_WEAK,
+            Definition::Absolute { .. }
+            | Definition::DeferredUndef
+            | Definition::DiscardedCommon { .. } => {}
+        }
+        if f & GF_DYNAMIC != 0 || preempt {
+            f |= GF_INTERPOSABLE;
+        }
+        f
+    };
+    if rayon::current_num_threads() == 1 {
+        globals.iter().enumerate().map(classify).collect()
+    } else {
+        globals.par_iter().enumerate().map(classify).collect()
+    }
 }
 /// A walk over globals reads each section definition's input symbol behind
 /// its object's (scattered) symbol-table field: fetch that field 24 globals

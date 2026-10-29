@@ -20,7 +20,11 @@ pub fn expand<'a>(
     dirs: &[PathBuf],
     context: &InputContext<'a>,
 ) -> Result<()> {
-    if datas.iter().all(|data| binary(data)) {
+    if datas
+        .iter()
+        .zip(modes.iter())
+        .all(|(data, mode)| mode.binary || binary(data))
+    {
         return Ok(());
     }
     let mut expansion = Expansion {
@@ -88,8 +92,8 @@ impl<'a> Expansion<'_, 'a> {
     }
 
     fn file(&mut self, path: PathBuf, data: &'a [u8], mode: InputMode) -> Result<()> {
-        if binary(data) {
-            if bald_coff::is_coff(data) {
+        if mode.binary || binary(data) {
+            if !mode.binary && bald_coff::is_coff(data) {
                 let machine = bald_coff::CoffObject::parse("<script target>", data)?
                     .header
                     .machine;
@@ -138,14 +142,16 @@ impl<'a> Expansion<'_, 'a> {
         self.dirs.extend(script.search_dirs);
         self.stack.push(path.clone());
         for input in script.inputs {
-            ensure!(
-                !input.binary,
-                "{}: TARGET(binary) is not supported in PE scripts",
-                path.display()
-            );
             let found = self.find(&input.path, parent)?;
             let bytes = mmap_input(self.context, &found)?;
-            self.file(found, bytes, mode)?;
+            self.file(
+                found,
+                bytes,
+                InputMode {
+                    binary: input.binary,
+                    ..mode
+                },
+            )?;
         }
         self.stack.pop();
         Ok(())

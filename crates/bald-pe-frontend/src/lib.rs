@@ -61,6 +61,7 @@ impl NativeBackend for Backend {
             ));
         }
         let mut request = bald_pe_driver_types::LinkRequest {
+            section_starts: &args.elf.layout.section_start,
             script_sections: args
                 .elf
                 .script
@@ -122,13 +123,13 @@ impl NativeBackend for Backend {
                 "-r/-i/-Ur (relocatable output) is not supported in a PE link",
             ));
         }
-        if !args.elf.layout.section_start.is_empty() {
+        if lld && !args.elf.layout.section_start.is_empty() {
             return Err(bald_error::message(
                 ErrorKind::UnsupportedFeature,
                 "--section-start, -Ttext, -Tdata and -Tbss are not supported in a PE link",
             ));
         }
-        if let Some(input) = args.common.inputs.iter().find(|input| input.binary) {
+        if let Some(input) = args.common.inputs.iter().find(|input| input.binary && lld) {
             let name = match &input.kind {
                 bald_args_common::InputKind::File(path) => path.to_string(),
                 bald_args_common::InputKind::NativeFile(path) => path.display().to_string(),

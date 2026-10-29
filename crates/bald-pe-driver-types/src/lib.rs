@@ -60,6 +60,7 @@ pub fn subsystem_id(name: &str) -> Option<u16> {
 /// Format-neutral inputs the PE backend shares with the other drivers.
 pub struct LinkRequest<'view, 'arg> {
     pub script_sections: Option<&'view bald_script_sections::Sections>,
+    pub section_starts: &'view [(String, u64)],
     pub script_targets: &'view [String],
     pub script_arch: Option<&'view str>,
     pub ignore_ir_undefined: bool,

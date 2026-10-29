@@ -384,6 +384,12 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         return error.map(|()| None);
     }
 
+    // All occurrences live implies all canonical owners live, even with
+    // duplicates. Root validation above still runs before this proof.
+    if live.all_live() {
+        return Ok(None);
+    }
+
     // Convert occurrence liveness to deduplicated-fragment liveness. The key
     // is (canonical output name, content shard, old shard-local offset): one
     // live duplicate therefore keeps its single shared output copy. Every
