@@ -104,6 +104,29 @@ class Arguments(unittest.TestCase):
                 result=self.tool([*driver,*flags,posix,'-o',self.root/'gnu-negative']);self.assertNotEqual(result.returncode,0)
                 self.assertIn(b'unrecognized option',result.stderr.lower())
 
+    def test_f1256_gnu_partial_link_does_not_extract_backward_archive(self):
+        user=self.obj('user','.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.data\n.quad xa\n.section .note.GNU-stack,"",@progbits\n')
+        member=self.obj('member','.text\n.globl archive_ctor\narchive_ctor:ret\n.data\n.globl xa\nxa:.quad 0x111\n.section .init_array,"aw"\n.quad archive_ctor\n.section .note.GNU-stack,"",@progbits\n')
+        replacement=self.obj('replacement','.data\n.globl xa\nxa:.quad 0x222\n.section .note.GNU-stack,"",@progbits\n')
+        archive=self.root/'libmember.a';self.good(['ar','rcs',archive,member])
+        for flavor in ['ld','ld.lld']:
+            routes=[('reference',['/usr/bin/ld' if flavor=='ld' else ARGS.reference_dir/flavor])]
+            if not ARGS.reference_only:routes.extend((binary,self.driver(flavor,binary)) for binary in ['bald-elf','bald'])
+            for route,driver in routes:
+                for order in ['backward','forward','group']:
+                    inputs=[archive,user] if order=='backward' else [user,archive]
+                    if order=='group':inputs=['--start-group',archive,user,'--end-group']
+                    output=self.root/f'{flavor}-{route}-{order}.o';self.good([*driver,'-r',*inputs,'-o',output])
+                    symbols=self.good(['nm',output]).stdout
+                    extracted=flavor=='ld.lld' or order!='backward'
+                    self.assertEqual(b'archive_ctor' in symbols,extracted)
+                    self.assertEqual(b' U xa' in symbols,not extracted)
+                    final=self.root/f'{flavor}-{route}-{order}.elf'
+                    if not extracted:
+                        self.good([*driver,output,replacement,'-o',final]);self.good([final])
+                    else:
+                        self.assertNotEqual(self.tool([*driver,output,replacement,'-o',final]).returncode,0)
+
     def test_f1275_link_environment_precedes_command_line(self):
         obj=self.obj('entry','.text\n.globl mainCRTStartup\nmainCRTStartup:ret\n','x86_64-pc-windows-msvc')
         routes=[('reference',[ARGS.reference_dir/'lld-link'])]

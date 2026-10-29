@@ -34,7 +34,8 @@ pub fn prepare_link_expanded<'link>(
     let input_positions = shifted_positions.as_ref();
     // No archive member upgrades a common: lld's default, or asked for.
     let linking = &args.elf.linking;
-    let skip_backward = args.elf.linking.undef_action != bald_args_elf::UndefAction::Fail
+    let skip_backward = args.elf.output_kind.is_relocatable()
+        || args.elf.linking.undef_action != bald_args_elf::UndefAction::Fail
         || matches!(
             linking.unresolved,
             bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
