@@ -1,5 +1,6 @@
 //! Keep bitcode selection lazy and reuse bald's LLVM full/ThinLTO code generator.
 use anyhow::{Context, Result, ensure};
+use bald_error::implementation::anyhow_context_message as context_error;
 use bald_input_archive::display_name as member;
 use bald_llvm_lto::Session;
 use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
@@ -213,7 +214,7 @@ impl<'a> Lto<'a> {
         };
         let metadata = read().map_err(|error| {
             match bald_llvm_lto_adapter::discovery::too_new(&version, bytes) {
-                Some(why) => error.context(why),
+                Some(why) => context_error(error, why),
                 None => error,
             }
         })?;

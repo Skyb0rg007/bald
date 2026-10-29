@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 serde = { version = "1", features = ["derive"] }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }

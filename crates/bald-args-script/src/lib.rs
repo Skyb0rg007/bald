@@ -1,3 +1,4 @@
+use bald_error::implementation::anyhow_context_message as context_error;
 pub struct LinkConfiguration<'view, 'arg> {
     pub common: &'view bald_args_common::CommonArgs<'arg>,
     pub elf: &'view mut bald_args_elf::ElfArgs,
@@ -10,7 +11,7 @@ impl<'arg> LinkConfiguration<'_, 'arg> {
         }
     }
 }
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
 use bald_args_values::fnv1a;
@@ -284,7 +285,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     if let Some(new) = script.sections.take() {
         script.sections = Some(match state.sections.take() {
             Some(old) => bald_script_append::combine(old, new, state.lld)
-                .with_context(|| format!("linker script {path}"))?,
+                .map_err(|e| context_error(e, format!("linker script {path}")))?,
             None => new,
         });
     }

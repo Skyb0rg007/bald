@@ -9,6 +9,7 @@ use bald_elf_types::{
     SHT_SYMTAB_SHNDX, STT_SECTION,
 };
 use bald_elf64_view::Elf64View;
+use bald_error::implementation::anyhow_context_message as context_error;
 use bald_error::implementation::{literal, message as msg};
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
@@ -160,7 +161,7 @@ fn parse_headers<'link>(
         shnum,
         "section headers",
     )
-    .with_context(|| format!("{name}: bad section header table"))?;
+    .map_err(|e| context_error(e, format!("{name}: bad section header table")))?;
     if ehdr.e_machine == 0
         && sections
             .iter()
@@ -323,7 +324,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
         symbols =
             aligned_slice::<Sym>(storage, headers.data, shdr.sh_offset, count, "symbol table")
-                .with_context(|| format!("{name}: bad symbol table"))?;
+                .map_err(|e| context_error(e, format!("{name}: bad symbol table")))?;
         first_global = shdr.sh_info as usize;
         if first_global > count {
             return Err(msg(format!(
@@ -348,7 +349,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                 count,
                 "extended section indices",
             )
-            .with_context(|| format!("{name}: bad SHT_SYMTAB_SHNDX"))?;
+            .map_err(|e| context_error(e, format!("{name}: bad SHT_SYMTAB_SHNDX")))?;
             if tab.len() < symbols.len() {
                 return Err(msg(format!(
                     "{name}: SHT_SYMTAB_SHNDX shorter than the symbol table"
@@ -582,7 +583,7 @@ fn parse_comdat_tables<'link>(
             count,
             "section group",
         )
-        .with_context(|| format!("{name}: bad section group"))?;
+        .map_err(|e| context_error(e, format!("{name}: bad section group")))?;
         let Some((&flags, members)) = content.split_first() else {
             continue;
         };
@@ -922,7 +923,7 @@ pub fn parse_object_or_lto<'link>(
         prehashed_globals: None,
     };
     let parsed = object_parse_impl(storage, name, data, options)
-        .with_context(|| format!("failed to parse {name}"))?;
+        .map_err(|e| context_error(e, format!("failed to parse {name}")))?;
     Ok(match parsed {
         ObjectParse::Object(object) => Some(object),
         ObjectParse::Lto => None,
@@ -965,7 +966,7 @@ fn parse_non_lto<'link>(
     };
     object_parse_impl(storage, name, data, options)
         .and_then(require_object)
-        .with_context(|| format!("failed to parse {name}"))
+        .map_err(|e| context_error(e, format!("failed to parse {name}")))
 }
 
 /// Parse the slim LTO object emitted by GCC's plugin for a relocatable link.
@@ -987,9 +988,8 @@ pub fn parse_relocatable_lto_object<'link>(
     };
     object_parse_impl(storage, name, data, options)
         .and_then(require_object)
-        .with_context(|| format!("failed to parse relocatable LTO output {name}"))
+        .map_err(|e| context_error(e, format!("failed to parse relocatable LTO output {name}")))
 }
-
 pub fn parse_object_prehashed<'link>(
     storage: &'link LinkStorage,
     name: &'link str,

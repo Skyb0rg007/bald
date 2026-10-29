@@ -10,11 +10,12 @@
 //!      via PT_GNU_EH_FRAME) requires knowing every FDE's pc_begin anyway.
 //!
 //! Both mold and wild parse and rebuild .eh_frame for the same reasons.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_eh_frame_read::augmentation::parse_cie;
 #[cfg(test)]
 use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
+use bald_error::implementation::anyhow_context_message as context_error;
 use bald_error::implementation::{
     integer_context as integer, literal, message, missing, missing_message,
 };
@@ -130,7 +131,7 @@ pub fn collect_with_policy<'link>(
             } else {
                 parse_section::<false>(files, resolution, placements, section, obj, policy)
             };
-            parsed.with_context(|| format!("{}: bad .eh_frame", obj.name))
+            parsed.map_err(|e| context_error(e, format!("{}: bad .eh_frame", obj.name)))
         })
         .collect();
     let parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
@@ -644,7 +645,6 @@ fn parse_records<'link, const HEADER: bool>(
                     let cie = &out[record as usize];
                     (cie.payload, cie.pc_enc, cie.is_cie & 2 != 0)
                 };
-
             // Drop FDEs whose function landed in a discarded section.
             let pc_start = pos
                 .checked_add(8)

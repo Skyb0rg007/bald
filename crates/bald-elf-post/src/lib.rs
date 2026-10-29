@@ -3,7 +3,9 @@ use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::endian::Endian;
 use bald_elf_section_table::format::Format;
 use bald_elf_types::SHF_COMPRESSED;
-use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
+use bald_error::implementation::{
+    anyhow_context_message as context_error, io_context as io_lit, io_context_message as io_msg,
+};
 use bald_input_storage::LinkStorage;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_inputs::InputPubs;
@@ -65,7 +67,7 @@ fn debug_section<'a>(image: &'a [u8], name: &[u8]) -> Result<Option<Cow<'a, [u8]
         .context("truncated compression header")?;
     Ok(Some(Cow::Owned(
         bald_input_decompress::inflate(ch_type, size, payload)
-            .with_context(|| format!("cannot inflate {}", name.escape_ascii()))?,
+            .map_err(|e| context_error(e, format!("cannot inflate {}", name.escape_ascii())))?,
     )))
 }
 
@@ -472,7 +474,7 @@ pub fn post_process_debug(
                 .unwrap_or_default();
             let (debug_bytes, program) = debug_split::split(&image, &name)?;
             bald_output_io::write_artifact(debug, &debug_bytes, output_transaction)
-                .with_context(|| format!("cannot write {}", debug.display()))?;
+                .map_err(|e| context_error(e, format!("cannot write {}", debug.display())))?;
             std::fs::write(output, &program)
                 .map_err(|error| io_msg(error, format!("cannot rewrite {}", output.display())))?;
         }

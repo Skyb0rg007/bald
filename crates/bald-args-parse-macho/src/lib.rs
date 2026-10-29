@@ -2,6 +2,9 @@
 //! prefix rules can misread them: `-bundle_loader` as `-b undle_loader`,
 //! `-macos_version_min` as an `-m` emulation, `-oso_prefix` as `-o`.
 
+use bald_error::implementation::{
+    anyhow_context as context_error_literal, anyhow_context_message as context_error,
+};
 mod more;
 
 use anyhow::{Context as _, Result, bail};
@@ -79,9 +82,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.ld64_syntax = true;
             // clang's Mach-O driver passes: -platform_version <plat> <min> <sdk>
             let platform = parse_macho_platform(next(arg)?)?;
-            let minos =
-                parse_deployment_version(next(arg)?).context("-platform_version minimum")?;
-            let sdk = parse_deployment_version(next(arg)?).context("-platform_version SDK")?;
+            let minos = parse_deployment_version(next(arg)?)
+                .map_err(|e| context_error_literal(e, "-platform_version minimum"))?;
+            let sdk = parse_deployment_version(next(arg)?)
+                .map_err(|e| context_error_literal(e, "-platform_version SDK"))?;
             state.macho.set_platform_version((platform, minos, sdk))?;
         }
         "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),
@@ -193,12 +197,14 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Dylib versions, recorded in LC_ID_DYLIB. The clang driver passes
         // them on with a -dylib_ prefix.
         "-compatibility_version" | "-dylib_compatibility_version" => {
-            state.macho.compatibility_version =
-                Some(parse_dylib_version(next(arg)?).with_context(|| arg.to_owned())?)
+            state.macho.compatibility_version = Some(
+                parse_dylib_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?,
+            )
         }
         "-current_version" | "-dylib_current_version" => {
-            state.macho.current_version =
-                Some(parse_dylib_version(next(arg)?).with_context(|| arg.to_owned())?)
+            state.macho.current_version = Some(
+                parse_dylib_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?,
+            )
         }
         "-no_exported_symbols" => {
             if state
@@ -336,7 +342,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if version_min_platform(s).is_some() => {
             state.macho.ld64_syntax = true;
             let platform = version_min_platform(s).unwrap_or(1);
-            let minos = parse_deployment_version(next(arg)?).with_context(|| arg.to_owned())?;
+            let minos = parse_deployment_version(next(arg)?)
+                .map_err(|e| context_error(e, arg.to_owned()))?;
             let sdk = state.macho.sdk_version.unwrap_or(minos);
             state.macho.set_platform_version((platform, minos, sdk))?;
             state.macho.legacy_platform_version = true;
@@ -344,7 +351,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ld64 ignores -sdk_version beside -platform_version, which names
         // the SDK itself.
         "-sdk_version" => {
-            let sdk = parse_deployment_version(next(arg)?).with_context(|| arg.to_owned())?;
+            let sdk = parse_deployment_version(next(arg)?)
+                .map_err(|e| context_error(e, arg.to_owned()))?;
             state.macho.sdk_version = Some(sdk);
             if !state.macho.explicit_platform_version || state.macho.legacy_platform_version {
                 state.macho.platform_version.2 = sdk;

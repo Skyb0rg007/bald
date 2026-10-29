@@ -1,9 +1,10 @@
 //! Rebuild and relocate ELF exception-frame sections.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_binary_write::{signed32, unsigned32, write_u32_le as write32, write_u64_le as write64};
 use bald_elf_abi::Rela;
 use bald_elf_types::Arch;
+use bald_error::implementation::anyhow_context_message as context_error;
 use bald_error::implementation::{
     integer_context as integer, literal, message, missing, missing_message,
 };
@@ -539,7 +540,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                 layout.arch.word_size() as usize,
                 BE,
             )
-            .with_context(|| format!("{}: bad FDE", obj.name))?;
+            .map_err(|e| context_error(e, format!("{}: bad FDE", obj.name)))?;
             // LLD indexes the relocated symbol, even if an unsigned two-byte
             // field wraps a negative displacement; GNU indexes decoded bytes.
             if EXTENDED && pc_enc == 0x12 && layout.lld && layout.arch == Arch::X86_64 {
