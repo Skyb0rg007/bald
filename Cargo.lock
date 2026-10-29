@@ -2133,6 +2133,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-elf",
  "bald-elf-types",
+ "bald-error",
  "bald-output-rel-metadata",
  "bald-resolve-types",
  "bald-script-name",
@@ -9922,6 +9923,7 @@ name = "bald-output-rel-policy"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-placement",
