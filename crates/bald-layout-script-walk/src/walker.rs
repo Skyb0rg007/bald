@@ -14,7 +14,7 @@ use bald_layout_script_regions::{
     RegionChecks, declared_in, insert_dot, insert_entry, needs_insert_placement, needs_region,
 };
 use bald_layout_script_state::{
-    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions, region_index,
+    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions,
 };
 use bald_layout_script_types::{ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
 use bald_script_env::SectionRef;
@@ -346,13 +346,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         groups.absent(inputs.layout.sections, index, body_dot, load);
                     }
                 }
-                if !inputs.lld
-                    && let Some(name) = output.lma_region.as_deref()
-                {
-                    self.loads.previous = Some((
-                        region,
-                        Some(region_index(inputs.layout.sections, &self.regions, name)?),
-                    ));
+                if !inputs.lld {
+                    let (_, load) = pass::load_region(
+                        Some(output),
+                        inputs.layout.sections,
+                        &self.regions,
+                        self.loads.previous,
+                        (region, region),
+                        (true, output.overlay.is_some()),
+                    )?;
+                    self.loads.previous = Some((region, load));
                 }
                 let section = SectionRef::Name(output.name.clone());
                 let owner = self
@@ -786,14 +789,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (self.inputs.relocatable, self.inputs.lld),
             (padding, declared_align),
         );
-        let lma = if lma_region.is_none()
-            && (self.overlay.group.is_none() || self.overlay.interrupted)
-            && self.inputs.empty_backend_orphan(&self.outsecs[section])
-        {
-            last.map_or(address, |(v, l)| address.wrapping_add(l.wrapping_sub(v)))
-        } else {
-            lma
-        };
         self.outsecs[section].lma = Lma::new(if self.inputs.lld && self.inputs.layout.headerless {
             address
         } else {

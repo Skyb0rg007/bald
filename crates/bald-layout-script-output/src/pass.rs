@@ -174,7 +174,10 @@ pub fn load_address(
         value
     } else if let Some(index) = lma_region {
         let cursor = regions[index].cursor;
-        if lld && Some(index) != vma_region {
+        if lld && Some(index) == vma_region {
+            // LLD expands the run-time region to dot before reading its LMA.
+            address
+        } else if lld {
             align_up(cursor + padding, section.align.max(1))
         } else if output.is_some_and(|output| output.align_with_input)
             || Some(index) == vma_region && !named_address
@@ -216,7 +219,7 @@ pub fn load_region(
     (allocated, in_overlay): (bool, bool),
 ) -> anyhow::Result<(Option<usize>, Option<usize>)> {
     let effective = if script.lld { declared } else { vma };
-    let load = if !allocated && !script.lld {
+    let load = if !allocated && !script.lld && output.is_none_or(|o| o.lma_region.is_none()) {
         None
     } else {
         match output.and_then(|o| o.lma_region.as_deref()) {
