@@ -848,21 +848,6 @@ pub fn order_link_order_items(
     }
     Ok(())
 }
-#[cfg(test)]
-mod tests {
-    use super::init_priority_of;
-
-    #[test]
-    fn a_zero_priority_is_no_priority() {
-        assert_eq!(init_priority_of(b".init_array.00101"), Some(101));
-        assert_eq!(init_priority_of(b".ctors.00100"), Some(65435));
-        assert_eq!(init_priority_of(b".init_array.0"), None);
-        assert_eq!(init_priority_of(b".ctors.65535"), None);
-        assert_eq!(init_priority_of(b".ctors.70000"), None);
-        assert_eq!(init_priority_of(b".init_array"), None);
-    }
-}
-
 /// Mixed GNU patterns insert every matching pair, rather than choosing one key.
 pub fn sort_gnu_contributions<'link, T: Copy>(
     items: &mut [T],
@@ -888,5 +873,20 @@ pub fn sort_gnu_contributions<'link, T: Copy>(
     let old = items.to_vec();
     for (to, from) in order.into_iter().enumerate() {
         items[to] = old[from];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::init_priority_of;
+
+    #[test]
+    fn a_zero_priority_is_no_priority() {
+        assert_eq!(init_priority_of(b".init_array.00101"), Some(101));
+        assert_eq!(init_priority_of(b".ctors.00100"), Some(65435));
+        assert_eq!(init_priority_of(b".init_array.0"), None);
+        assert_eq!(init_priority_of(b".ctors.65535"), None);
+        assert_eq!(init_priority_of(b".ctors.70000"), None);
+        assert_eq!(init_priority_of(b".init_array"), None);
     }
 }
