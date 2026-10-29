@@ -56,7 +56,7 @@ pub fn check(
             String::from_utf8_lossy(name)
         );
         match elf.linking.undef_action {
-            UndefAction::Fail => anyhow::bail!("{error}"),
+            UndefAction::Fail => return Err(bald_error::implementation::message(error)),
             UndefAction::Warn => diagnostics.warn(format_args!("{error}")),
             UndefAction::ReportOnly => {
                 eprintln!("bald: error: {error} (--noinhibit-exec: writing the output anyway)")

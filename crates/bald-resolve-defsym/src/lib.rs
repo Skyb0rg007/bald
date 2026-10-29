@@ -386,10 +386,10 @@ pub fn check_undefined_alias_target(
             })
     });
     if !weak_input {
-        anyhow::bail!(
+        return Err(bald_error::implementation::message(format!(
             "--defsym target `{}` is undefined",
             String::from_utf8_lossy(global.name)
-        );
+        )));
     }
     Ok(())
 }

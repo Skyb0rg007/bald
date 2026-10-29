@@ -744,6 +744,7 @@ dependencies = [
  "anyhow",
  "bald-binary-write",
  "bald-elf-arm",
+ "bald-error",
  "bald-input-types",
  "bald-layout-bin-attrs",
 ]
@@ -13302,6 +13303,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-types",
+ "bald-error",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
