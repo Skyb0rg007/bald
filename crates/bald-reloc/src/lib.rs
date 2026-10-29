@@ -8,7 +8,7 @@ use bald_elf_types::{
     Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32,
     R_X86_64_SIZE32, R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
-use bald_got_types::{GotEntry, GotTarget};
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{
     DynamicSymbolId, FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile,
     SectionRelocationId, SymbolId, SymbolValue,
@@ -72,9 +72,6 @@ pub fn build_global_flags(
     preemptible: &GlobalSet,
     // The flags of a weak undefined symbol left for a runtime loader to bind
     // (GF_INTERPOSABLE | GF_UNDEFINED_WEAK, and GF_NOTEXT_WORD), 0 for none:
-    // a loader binds them only if there is one — a shared library or an
-    // executable linked against one, not a static link or a static PIE —
-    // and `-z nodynamic-undefined-weak` did not say no.
     loader_weak: u8,
     loader_strong_undefs: bool,
     local_weak_tls: bool,
@@ -262,7 +259,7 @@ pub fn base_relative_site(
     let i = target.sym.index();
     if i >= obj.symbols.len()
         || bald_reloc_scan::tp_word(arch, rtype)
-        || matches!(arch, Arch::X86 | Arch::X86_64)
+        || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1)
             && irelative_site(obj, resolution, (global_flags, canonical), target).is_some()
             && addend == 0
     {
@@ -315,6 +312,34 @@ pub fn irelative_site(
                 .is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym))))
         .then(|| GotTarget::local(target.file, target.sym))
     }
+}
+/// An ELFv1 address slot must hold the descriptor returned by its IFUNC.
+pub fn ifunc_got_target(files: &[FileRef<'_>], flags: &[u8], target: GotTarget) -> bool {
+    match target {
+        GotTarget::Global(id) => {
+            flags[id.index()] & (GF_IFUNC | GF_BASE_REL) == (GF_IFUNC | GF_BASE_REL)
+        }
+        GotTarget::Local(file, symbol) => {
+            files[file.index()].symbols[symbol.index()].sym_type() == STT_GNU_IFUNC
+        }
+    }
+}
+pub fn ppc64_ifunc_got_count(
+    arch: Arch,
+    files: &[FileRef<'_>],
+    flags: &[u8],
+    got: &GotTable,
+) -> u64 {
+    if arch != Arch::Ppc64V1 {
+        return 0;
+    }
+    got.entries
+        .iter()
+        .filter(|&&(entry, _)| {
+            got.address_entry(entry)
+                .is_some_and(|(target, a)| a == 0 && ifunc_got_target(files, flags, target))
+        })
+        .count() as u64
 }
 /// Does a reference to this global bind through the loader: its definition
 /// lives in a DSO, or it is a preemptible export of this shared library?
@@ -765,6 +790,9 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
                 let section = run[0].section();
                 let shndx = section.index();
                 let pl = &layout.placements[fi][shndx];
+                if pl.out_sec == bald_layout_placement::EH_FRAME_SEC {
+                    continue;
+                }
                 let osec = &layout.outsecs[pl.out_sec.output_index()];
                 let relas = obj.relas_for(shndx)?;
                 let align = obj.sections[shndx].sh_addralign;
@@ -829,6 +857,9 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
         let section = site.section();
         let shndx = section.index();
         let pl = &layout.placements[fi][shndx];
+        if pl.out_sec == bald_layout_placement::EH_FRAME_SEC {
+            continue;
+        }
         let output = &layout.outsecs[pl.out_sec.output_index()];
         let rela = &obj.relas_for(shndx)?.at(site.relocation().index());
         let align = obj.sections[shndx].sh_addralign;
@@ -899,6 +930,9 @@ pub fn relr_addresses(
         let GotEntry::Addr(target) = entry else {
             continue;
         };
+        if layout.arch == Arch::Ppc64V1 && ifunc_got_target(files, layout.global_flags, target) {
+            continue;
+        }
         let slot_at = layout.synthetic.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {

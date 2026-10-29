@@ -1,0 +1,17 @@
+[package]
+name = "bald-eh-dynamic"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+anyhow.workspace = true
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-dyn = { path = "../bald-layout-dyn" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+[lints]
+workspace = true

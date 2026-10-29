@@ -188,6 +188,16 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     });
     // A re-export names its dylib by ordinal, and is weak if the dylib's
     // definition is, which makes the image MH_WEAK_DEFINES, as in ld64.
+    let reexport_tlv: FxHashSet<&[u8]> = if context.dynamic.reexports.is_empty() {
+        FxHashSet::default()
+    } else {
+        context
+            .dynamic
+            .dylibs
+            .iter()
+            .flat_map(|d| d.thread_local_exports.iter().map(Vec::as_slice))
+            .collect()
+    };
     for &(name, target) in context.dynamic.reexports {
         let Some(ordinal) = context.dynamic.import_ordinal.get(&target) else {
             continue;
@@ -199,7 +209,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             name: bytes,
             addr: ordinal.raw() as u64,
             weak,
-            thread_local: false,
+            thread_local: reexport_tlv.contains(&context.link.names[target]),
             absolute: false,
             reexport: Some(if name == target {
                 b""

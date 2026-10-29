@@ -98,11 +98,26 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     FileId::from_usize_unchecked(file_idx),
                     SymbolId::from_u32(rela.sym()),
                 );
+                if placed.1[file_idx][site.section().index()].out_sec
+                    == bald_layout_placement::EH_FRAME_SEC
+                {
+                    counts.symbolic += 1;
+                    counts.first_textrel.get_or_insert((file_idx, site));
+                    continue;
+                }
                 // Fixed images only emit symbolic words here. Reject local
                 // and locally bound targets before the base-relative test,
                 // which otherwise repeats symbol/IFUNC classification for
                 // every absolute word. PIC images also need relative words.
                 if !pic
+                    && !(arch == bald_elf_types::Arch::Ppc64V1
+                        && irelative_site(
+                            object,
+                            resolution,
+                            (global_flags, Some(&iplt.canonical)),
+                            target,
+                        )
+                        .is_some())
                     && symbolic_word_gidx(
                         object,
                         resolution,
@@ -173,7 +188,9 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 } else if pic
                     && matches!(
                         arch,
-                        bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+                        bald_elf_types::Arch::X86
+                            | bald_elf_types::Arch::X86_64
+                            | bald_elf_types::Arch::Ppc64V1
                     )
                     && irelative_site(
                         object,

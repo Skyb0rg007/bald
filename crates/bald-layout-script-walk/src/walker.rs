@@ -555,7 +555,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 || (output.overlay.is_some() && self.overlay.group == output.overlay))
         {
             align = match &output.align {
-                Some(_) => declared_align,
+                Some(_) if !self.inputs.lld => declared_align,
+                Some(_) => 1,
                 None => align.min(1u64 << self.dot.trailing_zeros().min(63)),
             };
         } else if start.is_some() {
@@ -749,7 +750,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let in_overlay = overlay_group.is_some() && overlay_group == self.overlay.group;
         let at_value = output
             .and_then(|o| o.at.as_ref())
-            .map(|e| self.eval(e, address))
+            .map(|e| self.eval(e, if self.inputs.lld { address } else { 0 }))
             .transpose()?;
         let declared = match output {
             Some(output) => declared_in(self.inputs, &self.regions, output)?,
@@ -789,6 +790,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else {
             (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma))
         });
+        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
+            return Ok(());
+        }
         pass::note_input_load(
             (script, self.plan(section)),
             &mut self.loads,
@@ -825,9 +829,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if allocated || script.lld {
             self.loads.previous = Some((tracking_region, lma_region));
         }
-        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
-            return Ok(());
-        }
+
         if let Some(index) = lma_region
             && (!self.inputs.lld || lma_region != vma_region)
             && size != 0

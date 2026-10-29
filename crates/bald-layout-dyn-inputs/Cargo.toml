@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-import-flags = { path = "../bald-layout-import-flags" }
 bald-reloc-recovery = { path = "../bald-reloc-recovery" }
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-reloc-recovery-records = { path = "../bald-reloc-recovery-records" }

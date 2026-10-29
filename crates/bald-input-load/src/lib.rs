@@ -354,7 +354,6 @@ impl<'a> InputContext<'a> {
         let chunks = input_discard_chunks(ranges, page);
         (chunks, mapped_bytes)
     }
-
     /// Read-only input ranges for a one-shot process to discard in its exit
     /// pass, together with its arenas, instead of in a pass of their own.
     /// Callers must not read inputs after that exit pass begins.
@@ -362,7 +361,6 @@ impl<'a> InputContext<'a> {
     pub fn exit_input_chunks(&self) -> Vec<(usize, usize)> {
         self.input_page_chunks().0
     }
-
     /// Drop read-only input PTEs after reports and cache persistence finish.
     /// File contents and mappings remain intact, so any later read can refault.
     /// This avoids reclaiming every large input serially during process exit.
@@ -407,7 +405,6 @@ impl<'a> InputContext<'a> {
             }
         }
     }
-
     /// Debug-heavy PE links repeatedly scan archive contents. On Windows,
     /// staging medium inputs in owned buffers reduces mapped-page faults and
     /// address-space teardown cost; very large archives remain lazily mapped.
@@ -415,7 +412,6 @@ impl<'a> InputContext<'a> {
         self.read_medium_windows_inputs
             .store(true, Ordering::Relaxed);
     }
-
     /// Record every file the cached link read as a dependency of this one:
     /// a null link or patch opens none of them, yet depends on them all.
     pub fn record_cached_dependencies(&self) {
@@ -426,7 +422,6 @@ impl<'a> InputContext<'a> {
     pub fn record_dependency_notes(&self, data: &[u8], at: usize) {
         self.dependencies.restore(data, at);
     }
-
     /// Drop `paths` from the dependencies: files a plugin generated during
     /// the link (GCC's `ltrans` objects), which no build provides and which
     /// are gone once it ends. GNU ld leaves them out too.
@@ -435,12 +430,10 @@ impl<'a> InputContext<'a> {
             self.dependencies.forget(paths);
         }
     }
-
     /// Start an ordered batch; a parallel input's index orders its expansions.
     pub fn begin_dependency_batch(&self) -> usize {
         self.dependencies.begin_batch()
     }
-
     #[inline]
     pub fn note_dependency_order(&self, path: &Path, group: (usize, usize)) {
         if self.record_dependencies {
@@ -449,7 +442,6 @@ impl<'a> InputContext<'a> {
                 .note(mapped.as_deref().unwrap_or(path), group);
         }
     }
-
     /// Resolve an archive's native parent without opening it or chaining rules.
     pub fn remap_path<'p>(&self, path: &'p Path) -> Cow<'p, Path> {
         self.remap_path_at(path, 0)
@@ -460,17 +452,14 @@ impl<'a> InputContext<'a> {
             .and_then(|remap| remap(path, position))
             .map_or(Cow::Borrowed(path), Cow::Owned)
     }
-
     /// Every opened path once, in input order followed by other discovered paths.
     pub fn dependencies(&self) -> Vec<PathBuf> {
         self.dependencies.snapshot()
     }
-
     pub fn verbose(&self) -> bool {
         self.verbose
     }
 }
-
 /// Parse-cache identity, including whether timestamps can prove the read.
 #[derive(Clone, Copy)]
 pub struct InputTime {
@@ -496,6 +485,17 @@ pub fn mmap_input_meta_mode<'link>(
     position: usize,
 ) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl::<true>(context, path, prefer_known_len, None, named, position)
+}
+
+/// Load an input whose GNU statement name was already remapped before search.
+pub fn mmap_resolved_input<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    prefer_known_len: bool,
+    named: bool,
+    position: usize,
+) -> Result<(&'link [u8], InputTime)> {
+    mmap_input_meta_impl::<false>(context, path, prefer_known_len, None, named, position)
 }
 
 /// Archive members retain their archive-owned paths under both GNU and LLVM remap rules.

@@ -281,6 +281,17 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         }
     }
 
+    if arch == bald_elf_types::Arch::M68k
+        && opts.e_flags != 0
+        && dyn_info
+            .as_ref()
+            .is_some_and(|d| d.layout.plt.entries().is_some())
+    {
+        anyhow::bail!(
+            "m68k processor variant {:#x} (ColdFire/CPU32/68000) requires an unsupported PLT format",
+            opts.e_flags
+        );
+    }
     Ok(Layout {
         target: TargetLayout {
             arch,

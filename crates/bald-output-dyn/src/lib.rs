@@ -17,6 +17,7 @@ pub struct DynamicLayout<'a, 'link> {
     pub cet: Option<&'a bald_relink_reuse::Session>,
     pub common_sec: Option<OutputSectionId>,
     pub eh_sec: Option<OutputSectionId>,
+    pub eh: &'a bald_layout_script_types::EhFrames,
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
@@ -144,7 +145,7 @@ pub fn write_dynamic<'link>(
                 .map(|_| &metadata.canonical_plts),
         },
     )?;
-    let relocation_layout = relocs::RelocationLayout {
+    let relocation_layout = bald_output_dyn_records::context::RelocationLayout {
         lld: metadata.lld,
         compare_reused: layout.compare_reused,
         cet: layout
@@ -161,6 +162,7 @@ pub fn write_dynamic<'link>(
         iplt: layout.ifuncs.0,
         ifunc_sections: layout.ifunc_sections,
         abs64_sites: layout.abs64_sites,
+        eh: layout.eh_sec.map(|section| (section, layout.eh)),
         auth_data_sites: layout.auth_data_sites,
         global_flags: layout.global_flags,
         merge: layout.merge,
@@ -171,7 +173,7 @@ pub fn write_dynamic<'link>(
         addends: &addends,
         deletions: layout.deletions,
     };
-    let relocation_info = relocs::RelocationInfo {
+    let relocation_info = bald_output_dyn_records::context::RelocationInfo {
         auth_relr: sections
             .auth_relr
             .as_ref()

@@ -7,6 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-dyn-records = { path = "../bald-output-dyn-records" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
 bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-aarch64-pauth-got = { path = "../bald-aarch64-pauth-got" }

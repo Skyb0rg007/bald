@@ -339,7 +339,6 @@ pub fn build_dynamic_shape(
                 mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf_types::Arch::X86_64,
             })?;
         metadata.ppc64_multi_toc = notoc_plt;
-        // GNU's last as-needed library may leave a fully static executable.
         if metadata.needed_off.is_empty()
             && !opts.output.lld
             && !opts.output.shared
@@ -354,7 +353,6 @@ pub fn build_dynamic_shape(
             DynamicMetadataState::Enabled(metadata)
         }
     };
-    // Only canonical PLT addresses slide with the image; ELFv2 uses a TOC-independent twin.
     let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
     let base_relative_dynamic = dynamic
         .metadata()
@@ -460,7 +458,9 @@ pub fn build_dynamic_shape(
         &got,
         pic,
     );
-    // GNU excludes a library's PREINIT_ARRAY; LLD retains it.
+    let ifunc_got = bald_reloc::ppc64_ifunc_got_count(opts.output.arch, files, &global_flags, &got);
+    counts.relative -= if pic { ifunc_got } else { 0 };
+    counts.symbolic += ifunc_got;
     if opts.output.shared
         && !opts.output.lld
         && outsecs

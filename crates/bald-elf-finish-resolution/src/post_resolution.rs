@@ -7,14 +7,12 @@ use bald_resolve_types as resolve;
 use bald_timing::Timer;
 use rayon::prelude::*;
 use std::path::Path;
-
 #[derive(Clone, Copy)]
 pub struct WhyLiveOptions<'a> {
     pub symbols: &'a [String],
     pub gc_sections: bool,
     pub entry: &'a [u8],
 }
-
 #[derive(Clone, Copy)]
 pub struct IcfOptions<'a> {
     pub binding: bald_layout_dyn_common::binding::BindingPolicy<'a>,
@@ -33,7 +31,6 @@ pub struct IcfOptions<'a> {
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     pub script: Option<&'a bald_script_sections::Sections>,
 }
-
 #[derive(Clone, Copy)]
 pub struct PostResolutionOptions<'a> {
     pub no_define_common: bool,
@@ -41,7 +38,6 @@ pub struct PostResolutionOptions<'a> {
     pub symbol_counts: Option<&'a Path>,
     pub icf: IcfOptions<'a>,
 }
-
 pub struct PostResolutionRequest<'a, 'link> {
     pub options: PostResolutionOptions<'a>,
     pub timer: &'a mut Timer,
@@ -232,7 +228,7 @@ fn compute_icf(
             .get_or_insert_with(|| vec![false; files[removed.file().index()].sections.len()])
             [removed.section().index()] = true;
     }
-    discard_link_order_dependents(files, &folds, discarded);
+    discard_link_order_dependents(files, &folds, discarded, arch);
     Ok(folds)
 }
 
@@ -241,6 +237,7 @@ fn discard_link_order_dependents(
     files: &[FileRef<'_>],
     folds: &[SectionFold],
     discarded: &mut [Option<Vec<bool>>],
+    arch: bald_elf_types::Arch,
 ) {
     const SHT_ARM_EXIDX: u32 = 0x7000_0001;
     let mut removed: Vec<InputSectionId> = folds.iter().map(|fold| fold.removed()).collect();
@@ -255,6 +252,11 @@ fn discard_link_order_dependents(
             continue;
         };
         for (index, shdr) in files[file].sections.iter().enumerate() {
+            if arch == bald_elf_types::Arch::Ppc64V1
+                && files[file].section_name(shdr).starts_with(b".opd")
+            {
+                continue;
+            }
             if (shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
                 || shdr.sh_type == SHT_ARM_EXIDX)
                 && folded.get(shdr.sh_link as usize) == Some(&true)
