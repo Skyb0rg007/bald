@@ -5,7 +5,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_pe::PeArgs;
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity};
-use bald_input_cache_state::{CacheHandles, note_input, open_for_output};
+use bald_input_cache_state::{CacheHandles, args_identity, note_input, open_for_output};
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;
 use bald_output_io::OutputTransaction;
@@ -73,13 +73,27 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         let original = std::fs::metadata(&pdb).unwrap();
         let storage = LinkStorage::new();
         let (metadata, identity) = bald_input_cache_io::stat_path(&output).unwrap();
+        let open = || {
+            open_for_output(
+                &storage,
+                &CacheMode::Path(cache_path.clone()),
+                &output,
+                7,
+                8,
+                0,
+                true,
+            )
+            .unwrap()
+        };
+        let initial = open();
+        let arguments = args_identity(CacheHandles::new(Some(&initial)).recorder().read()).unwrap();
         let mut header = vec![0; CacheHeader::data_offset(0).unwrap()];
         CacheHeader {
             code_root: [0; 16],
             generation: [0x19; 16],
             entry_count: 0,
-            args_hash: 7,
-            rename_args_hash: 8,
+            args_hash: arguments.args_hash(),
+            rename_args_hash: arguments.rename_args_hash(),
             output: CacheOutputIdentity::of(&metadata, identity),
             notes_offset: 0,
             notes_len: 0,
@@ -92,16 +106,7 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         }
         .encode_into(storage.name_hash().keys(), &mut header);
         std::fs::write(&cache_path, header).unwrap();
-        let session = open_for_output(
-            &storage,
-            &CacheMode::Path(cache_path.clone()),
-            &output,
-            7,
-            8,
-            0,
-            true,
-        )
-        .unwrap();
+        let session = open();
         let handles = CacheHandles::new(Some(&session));
         note_input(
             handles.recorder(),
@@ -119,7 +124,8 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         let proof_file = proof_path(cache).unwrap();
         let old_proof = output_proof(&paths).unwrap();
         save_bytes(&proof_file, &old_proof).unwrap();
-        let payload = encode(&capture(&paths, &cache_path).unwrap(), 7).unwrap();
+        let captured = capture(&paths, &cache_path).unwrap();
+        let payload = encode(&captured, arguments.args_hash()).unwrap();
         bald_relink_artifact::save_payload(
             &cache_path,
             &output,
@@ -136,6 +142,23 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
             ..Default::default()
         };
         let request = request(&output, &transaction, &options, &diagnostics);
+        // Raw argv identities cannot authorize replay in a bound namespace.
+        let unbound = encode(&captured, 7).unwrap();
+        bald_relink_artifact::save_payload(
+            &cache_path,
+            &output,
+            &unbound,
+            bald_relink_artifact::input_manifest(cache).unwrap(),
+        )
+        .unwrap();
+        assert!(Proof::read(cache, &request).is_none());
+        bald_relink_artifact::save_payload(
+            &cache_path,
+            &output,
+            &payload,
+            bald_relink_artifact::input_manifest(cache).unwrap(),
+        )
+        .unwrap();
         let proof = Proof::read(cache, &request).expect("missing PDB has sealed replay bytes");
         // Model clonefile's result with an ordinary copy, regardless of host.
         std::io::copy(
