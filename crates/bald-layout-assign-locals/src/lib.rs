@@ -168,15 +168,23 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
                 .get(section_index.index())
                 .map(|placement| (section_index, placement))
         });
+    let discarded_merge = symbol_type != STT_SECTION
+        && placed.is_some_and(|(_, placement)| {
+            placement.out_sec == MERGE_SEC
+                && merge[placement.merge_map().index()].is_discarded(symbol.st_value)
+        });
     let flags = (u8::from(
         symbol_type == STT_SECTION
             && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
     ) * MERGE)
-        | (u8::from(placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED)) * DISCARDED)
+        | (u8::from(
+            discarded_merge || placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED),
+        ) * DISCARDED)
         | (u8::from(symbol_type == STT_TLS && !undefined) * TLS);
-    let dropped = placed.is_some_and(|(_, placement)| {
-        placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
-    });
+    let dropped = discarded_merge
+        || placed.is_some_and(|(_, placement)| {
+            placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
+        });
     if !undefined
         && let Some((section, placement)) = placed
         && placement.out_sec == EH_FRAME_SEC
@@ -749,5 +757,10 @@ fn discarded_global(
     object
         .sym_real_section(symbol)
         .and_then(|section| context.layout.sections.placements[file].get(section.index()))
-        .is_some_and(|placement| placement.out_sec == DROPPED)
+        .is_some_and(|placement| {
+            placement.out_sec == DROPPED
+                || (placement.out_sec == MERGE_SEC
+                    && context.layout.sections.merge[placement.merge_map().index()]
+                        .is_discarded(object.symbols[symbol].st_value))
+        })
 }

@@ -337,6 +337,7 @@ pub fn section_sym_value(
             && let Some(f) = fm.first_fragment()
             && f.in_off == 0
             && f.len != 0
+            && !f.discarded
         {
             return Ok(outsecs[fm.outsec].addr + f.out_off as u64);
         }
@@ -351,8 +352,9 @@ pub fn section_sym_value(
                 .find(|f| f.in_off as u64 <= sym.st_value)
         {
             let delta = sym.st_value - f.in_off as u64;
-            if delta < f.len as u64
-                || (delta == f.len as u64 && sym.st_value == obj.sections[shndx].sh_size)
+            if !f.discarded
+                && (delta < f.len as u64
+                    || (delta == f.len as u64 && sym.st_value == obj.sections[shndx].sh_size))
             {
                 return Ok(outsecs[fm.outsec].addr + f.out_off as u64 + delta);
             }

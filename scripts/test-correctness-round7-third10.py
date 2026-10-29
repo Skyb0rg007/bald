@@ -168,7 +168,7 @@ class Round7(Audit):
                             self.assertTrue({'foo', 'foo3'} <= set(elf.symbols()))
                     self.assertEqual(sizes[0], sizes[1], (extra, flavor, objects))
 
-    def test_f1362_start_stop_retains_first_merge_piece(self):
+    def test_f1362_start_stop_matches_pinned_reference(self):
         start = self.obj('start', '.globl _start\n_start: ret\n'
                          '.quad __start_mystr,__stop_mystr,__start_mycst,__stop_mycst\n')
         objects = [start]
@@ -177,13 +177,16 @@ class Round7(Audit):
                                     '"\n.asciz "discard' + name + '"\n.section mycst,"aM",@progbits,4\n.long '
                                     + str(value) + ',99\n'))
         for flavor in ['ld.lld', 'bald']:
-            for warm in [False, True, True]:
-                result, image = self.link(flavor, objects, ['--gc-sections', '-z', 'nostart-stop-gc'], warm=warm)
+            for reference, warm in [(True, False), (False, False), (False, True), (False, True)]:
+                result, image = self.link(flavor, objects, ['--gc-sections', '-z', 'nostart-stop-gc'],
+                                          warm=warm, reference=reference)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 elf = Elf(image)
                 symbols = elf.symbols()
-                self.assertEqual(symbols['__stop_mystr'][0] - symbols['__start_mystr'][0], 4 if flavor == 'ld.lld' else 22)
-                self.assertEqual(symbols['__stop_mycst'][0] - symbols['__start_mycst'][0], 8 if flavor == 'ld.lld' else 12)
+                # GNU's suffix folding shares a/b with discarda/discardb.
+                string_size = 0 if flavor == 'ld.lld' else (18 if reference else 22)
+                self.assertEqual(symbols['__stop_mystr'][0] - symbols['__start_mystr'][0], string_size)
+                self.assertEqual(symbols['__stop_mycst'][0] - symbols['__start_mycst'][0], 0 if flavor == 'ld.lld' else 12)
 
     def test_f1363_mapped_executable_keeps_old_pages(self):
         child = """import ctypes,hashlib,os,sys

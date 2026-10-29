@@ -728,6 +728,14 @@ pub fn gc_finish<'link>(
     }
     let mut start_stop_edges = None;
     let mut whole_marker_targets = Vec::new();
+    let mut explicit_merge_roots: Vec<_> = late_roots
+        .iter()
+        .copied()
+        .filter(|section| {
+            files[section.file().index()].sec_class[section.section().index()].merge()
+        })
+        .map(MergeRoot::whole)
+        .collect();
     let marker_root_start = late_roots.len();
     let mut marker_references = Vec::new();
     if let Some(markers) = &start_stop
@@ -774,6 +782,14 @@ pub fn gc_finish<'link>(
             && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
         {
             late_roots.push(InputSectionId::new(r.file, x));
+            if files[r.file.index()].sec_class[x.index()].merge() {
+                explicit_merge_roots.push(MergeRoot {
+                    file: r.file,
+                    source_section: x,
+                    target_section: x,
+                    offset: files[r.file.index()].symbols[r.sym.index()].st_value as u32,
+                });
+            }
         }
         // A marker named so (`--defsym a=__start_foo`) keeps its sections.
         if let Some(markers) = &start_stop
@@ -870,6 +886,8 @@ pub fn gc_finish<'link>(
     } else {
         merge_roots_from_pre(&pre, discarded)
     };
+    roots.extend(explicit_merge_roots);
+
     if let Some(markers) = &start_stop {
         for section in markers.targets.iter().flatten().copied() {
             if files[section.file().index()].sec_class[section.section().index()].merge()
@@ -896,26 +914,17 @@ pub fn gc_finish<'link>(
     }
     whole_marker_targets.sort_unstable();
     whole_marker_targets.dedup();
+    // Pinned LLD 23 retains the encapsulation bounds but no otherwise-dead
+    // merge pieces. LLD 18 rooted offset zero; GNU retains the whole input.
     roots.extend(
         whole_marker_targets
             .into_iter()
             .filter(|section| {
-                files[section.file().index()].sections[section.section().index()].sh_flags
+                !lld && files[section.file().index()].sections[section.section().index()].sh_flags
                     & bald_elf_types::SHF_MERGE
                     != 0
             })
-            .map(|section| {
-                if lld {
-                    MergeRoot {
-                        file: section.file(),
-                        source_section: section.section(),
-                        target_section: section.section(),
-                        offset: 0,
-                    }
-                } else {
-                    MergeRoot::whole(section)
-                }
-            }),
+            .map(MergeRoot::whole),
     );
     Some(roots)
 }

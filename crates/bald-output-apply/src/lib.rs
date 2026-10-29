@@ -39,13 +39,6 @@ pub fn apply_relocations<'link>(
         None => Ok(()),
     }
 }
-fn merge_layout<'a, 'link>(layout: &RelocationLayout<'a, 'link>) -> merge::MergeLayout<'a, 'link> {
-    merge::MergeLayout {
-        placements: layout.placements,
-        merge: layout.merge,
-        outsecs: layout.outsecs,
-    }
-}
 fn apply_section<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -58,7 +51,7 @@ fn apply_section<'link>(
         return Ok(());
     }
     if layout.arch.is_riscv() {
-        let merge_layout = merge_layout(layout);
+        let merge_layout = merge::MergeLayout::new(layout, job, obj);
         let state = std::cell::OnceCell::new();
         // SAFETY: architecture appliers request only validated merge symbols, in this fixed context.
         let merged = |sym, addend| unsafe {
@@ -78,7 +71,7 @@ fn apply_section<'link>(
         return bald_output_apply_ppc64::apply_section(job, dst, obj, resolution, layout, src);
     }
     if layout.arch == Arch::Ppc32 {
-        let merge_layout = merge_layout(layout);
+        let merge_layout = merge::MergeLayout::new(layout, job, obj);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
         return bald_output_apply_ppc32::apply_section(
             job,
@@ -91,7 +84,7 @@ fn apply_section<'link>(
         );
     }
     if layout.arch.is_loongarch() {
-        let merge_layout = merge_layout(layout);
+        let merge_layout = merge::MergeLayout::new(layout, job, obj);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
         return bald_output_apply_loongarch64::apply_section(
             job,
@@ -105,7 +98,7 @@ fn apply_section<'link>(
         );
     }
     if layout.arch == Arch::Sparc64 {
-        let merge_layout = merge_layout(layout);
+        let merge_layout = merge::MergeLayout::new(layout, job, obj);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
         return bald_output_apply_sparc64::apply_section(
             job,
@@ -318,7 +311,7 @@ fn apply_relocations_loop<
         .filter(|_| obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
         .and_then(|routes| routes.lookup());
     let dtp = layout.tls_vaddr as i64;
-    let merge_layout = merge_layout(layout);
+    let merge_layout = merge::MergeLayout::new(layout, job, obj);
     let mut merge_state = MergeState::<MERGE_FIRST>::new(job, obj, &merge_layout);
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);

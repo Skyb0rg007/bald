@@ -42,8 +42,7 @@ impl Commons {
         if self.definitions.is_empty() {
             return;
         }
-        self.history
-            .seed(keys, files, lazy, &self.definitions, &self.extra);
+        self.history.seed(keys, files, lazy, &self.definitions);
         for (index, file) in files.iter().enumerate() {
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
@@ -153,6 +152,7 @@ impl Commons {
             key,
             order.next_visit(upgrade, from.max(order.read(member))),
             eligible,
+            (order, &self.definitions, &self.extra),
         ) {
             return bound;
         }
@@ -173,7 +173,12 @@ impl Commons {
                 && !self.local.contains(&key)
                 && order.read(provider.file) <= visit
         };
-        if let Some(bound) = self.history.bound(key, visit, eligible) {
+        if let Some(bound) = self.history.bound(
+            key,
+            visit,
+            eligible,
+            (order, &self.definitions, &self.extra),
+        ) {
             return bound;
         }
         self.definitions.get(&key).is_some_and(eligible)

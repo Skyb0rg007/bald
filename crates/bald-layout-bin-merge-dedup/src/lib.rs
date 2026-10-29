@@ -305,6 +305,7 @@ pub fn expand_results<'link, const SHARDS: usize, const OFFSETS: usize>(
         let range = offsets[sh] as usize..offsets[sh + 1] as usize;
         for (fragment, &result) in scan[range.clone()].iter().zip(&results[range]) {
             slots[fragment.fi.index()].write(MergeFrag {
+                discarded: false,
                 in_off: fragment.in_off,
                 out_off: (result & !DEDUP_OWNED) + base,
                 len: fragment.len,
@@ -351,6 +352,7 @@ pub fn expand_ordered<'link, const SHARDS: usize, const OFFSETS: usize>(
         };
         let result = results[pos];
         slot.write(MergeFrag {
+            discarded: false,
             in_off,
             out_off: (result & !DEDUP_OWNED) + bases[sh],
             len,
@@ -375,6 +377,7 @@ pub fn first_result<const SHARDS: usize, const OFFSETS: usize>(
         let at = offsets[sh] as usize;
         let fragment = scan[at..offsets[sh + 1] as usize].first()?;
         (fragment.fi.index() == 0).then(|| MergeFrag {
+            discarded: false,
             in_off: fragment.in_off,
             out_off: (results[at] & !DEDUP_OWNED) + bases[sh],
             len: fragment.len,

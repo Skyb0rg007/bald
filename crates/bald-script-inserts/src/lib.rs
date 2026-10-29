@@ -74,7 +74,7 @@ fn insert_position(commands: &[&Command], insert: &bald_script_decls::Insert) ->
     Ok(commands.len())
 }
 
-/// A GNU INSERT location-counter assignment positions the next description.
+/// A leading GNU INSERT assignment fixes the next description's address.
 /// Stop at the previous output or group boundary so it cannot leak to a
 /// neighboring INSERT group or turn the whole default script into a script layout.
 pub fn dot_owns_address(sections: &Sections, command: usize) -> bool {
@@ -89,7 +89,7 @@ pub fn dot_owns_address(sections: &Sections, command: usize) -> bool {
         })
 }
 
-/// INSERT geometry must converge when a dot assignment moves added sections.
+/// Converge only when INSERT commands can change an output's geometry.
 pub fn needs_reflow(sections: &Sections) -> bool {
     sections.has_output_addresses()
         || !sections.regions().is_empty()
@@ -98,5 +98,10 @@ pub fn needs_reflow(sections: &Sections) -> bool {
             && sections
                 .commands()
                 .iter()
-                .any(|command| matches!(command, Command::Assign(_)))
+                .enumerate()
+                .any(|(index, command)| {
+                    matches!(command, Command::Assign(assign) if assign.is_dot())
+                        || matches!(command, Command::Output(_))
+                            && dot_owns_address(sections, index)
+                })
 }

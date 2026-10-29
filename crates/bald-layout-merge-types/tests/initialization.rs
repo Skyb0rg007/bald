@@ -62,6 +62,7 @@ fn concurrent_lazy_publication_matches_eager_maps_and_duplicates() {
         let storage = LinkStorage::new();
         let fragments: Vec<_> = (0..70_000u32)
             .map(|i| MergeFrag {
+                discarded: false,
                 in_off: i,
                 out_off: i * 3,
                 len: 1,

@@ -6,13 +6,36 @@ use bald_input_types::{ObjectFile, SectionId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_placement::Placement;
 use bald_merge_radix::PreparedOffsetMap;
-use bald_output_apply_types::Job;
+use bald_output_apply_types::{Job, RelocationLayout};
 
 #[derive(Clone, Copy)]
 pub struct MergeLayout<'a, 'link> {
+    pub tombstone: Option<u64>,
     pub placements: &'a [&'link mut [Placement]],
     pub merge: &'a [FragMap<'link>],
     pub outsecs: &'a [OutputSection],
+}
+
+impl<'a, 'link> MergeLayout<'a, 'link> {
+    pub fn new(layout: &RelocationLayout<'a, 'link>, job: &Job, obj: &ObjectFile<'link>) -> Self {
+        let section = job.section.section().index();
+        let tombstone = if obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC == 0 {
+            bald_output_apply_routing::discarded::tombstone(
+                obj,
+                section,
+                layout.dead_reloc,
+                layout.lld,
+            )
+        } else {
+            None
+        };
+        Self {
+            tombstone,
+            placements: layout.placements,
+            merge: layout.merge,
+            outsecs: layout.outsecs,
+        }
+    }
 }
 
 /// Load a relocation's value and merge-section marker in the order selected
@@ -78,7 +101,7 @@ pub unsafe fn symbol_value<const MERGE_FIRST: bool>(
 /// ```compile_fail,E0515
 /// use bald_input_types::ObjectFile;
 /// use bald_output_apply_merge::{MergeLayout, MergeState};
-/// use bald_output_apply_types::Job;
+/// use bald_output_apply_types::{Job, RelocationLayout};
 /// fn escape<'a, 'link>(job: &'a Job, obj: &'a ObjectFile<'link>,
 ///                     layout: &'a MergeLayout<'a, 'link>) -> MergeState<'a, 'link, true> {
 ///     let maps = Vec::new();
@@ -241,7 +264,7 @@ impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
     /// ```compile_fail,E0133
     /// use bald_input_types::ObjectFile;
     /// use bald_output_apply_merge::{MergeLayout, MergeState};
-    /// use bald_output_apply_types::Job;
+    /// use bald_output_apply_types::{Job, RelocationLayout};
     /// fn unchecked<'a, 'link>(state: &mut MergeState<'a, 'link, true>,
     ///     job: &'a Job, obj: &'a ObjectFile<'link>, layout: &'a MergeLayout<'a, 'link>) {
     ///     let _ = state.resolve(job, obj, layout, usize::MAX, 0);
@@ -294,6 +317,12 @@ impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
             (cached.0, cached.1, self.last_sym_value)
         };
         let input_offset = sym_value.wrapping_add(addend as u64);
+        if let Some(value) = layout.tombstone
+            && layout.outsecs[fm.outsec].flags & bald_elf_types::SHF_ALLOC != 0
+            && fm.is_discarded(input_offset)
+        {
+            return Ok(value);
+        }
         let mapped = if PREPARED {
             let prepared = self.prepared.installed_mut();
             let slot = input_offset as usize & (prepared.cache_values.len() - 1);
