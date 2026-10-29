@@ -95,11 +95,7 @@ impl Scope {
         let file = scope.file;
         let object = l.files.get(file)?;
         let mut special = Key::default();
-        let merge_layout = bald_output_apply_merge::MergeLayout {
-            placements: l.placements,
-            merge: l.merge,
-            outsecs: l.outsecs,
-        };
+        let merge_layout = bald_output_apply_merge::MergeLayout::new(&l, job, object);
         let mut merge =
             bald_output_apply_merge::MergeState::<false>::new(job, object, &merge_layout);
         for rela in object.relas_for(job.section.section().index()).ok()? {
