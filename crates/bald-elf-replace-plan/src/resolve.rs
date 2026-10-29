@@ -20,7 +20,6 @@ pub fn resolve(
     plan: &mut Plan,
 ) -> Result<(), String> {
     let context = Context {
-        lld: options.lld,
         pie: options.pie,
         relax: options.relax,
         lld: options.lld,

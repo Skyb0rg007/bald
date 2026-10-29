@@ -93,7 +93,6 @@ pub fn rewrite(
         }
     }
     let context = Context {
-        lld: false,
         pie: image.pie,
         relax: false,
         lld: false,

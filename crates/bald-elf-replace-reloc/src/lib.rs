@@ -38,7 +38,6 @@ pub enum Dynamic {
 }
 
 pub struct Context {
-    pub lld: bool,
     pub pie: bool,
     /// The link relaxes GOT loads of names it defines (`--relax`).
     pub relax: bool,
@@ -360,7 +359,6 @@ mod tests {
             ..Target::default()
         };
         let context = Context {
-            lld: false,
             tls_end: None,
             pie: true,
             relax: true,
@@ -391,7 +389,6 @@ mod tests {
             ..Target::default()
         };
         let context = Context {
-            lld: false,
             tls_end: None,
             pie: true,
             relax: true,

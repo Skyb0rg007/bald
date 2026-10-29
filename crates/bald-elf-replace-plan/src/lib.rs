@@ -81,7 +81,6 @@ pub struct Areas {
 }
 
 pub struct Options {
-    pub lld: bool,
     pub gc: bool,
     pub pie: bool,
     pub relax: bool,
