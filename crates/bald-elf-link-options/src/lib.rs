@@ -304,7 +304,20 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // refuses it anyway).
         let relax = args.elf.linking.z_flags.no_warn_mismatch && !args.elf.linking.ld_lld;
         let ld_lld = args.elf.linking.ld_lld;
-        let mut flags = object_flags.chain(dso_flags.filter(|_| !ld_lld)).peekable();
+        // GNU's only_data_sections exemption applies to regular objects, not
+        // DSOs. Even an empty executable section still selects the object's ABI.
+        let code_flags = files
+            .iter()
+            .filter(|file| file.e_machine == arch.e_machine())
+            .filter(|file| {
+                ld_lld
+                    || file
+                        .sections
+                        .iter()
+                        .any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
+            })
+            .map(|file| file.e_flags);
+        let mut flags = code_flags.chain(dso_flags.filter(|_| !ld_lld)).peekable();
         let first = flags.peek().copied().unwrap_or(0);
         let flags = flags.filter(|&next| !relax || (first ^ next) & RISCV_ABI_SELECTORS == 0);
         bald_input_types::merge_riscv_eflags(arch, flags)?

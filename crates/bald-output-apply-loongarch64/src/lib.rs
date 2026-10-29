@@ -60,7 +60,7 @@ impl Calls<'_, '_, '_> {
         if sym < self.first_global {
             return value;
         }
-        if self.cached.0.wrapping_shl(1) != (sym as u64).wrapping_shl(1) {
+        if self.cached.0 != sym as u64 {
             self.cached = (sym as u64, None);
             if let Some(dynamic) = self.layout.dynamic.as_ref() {
                 let g = self.globals[sym - self.first_global];
@@ -75,13 +75,6 @@ impl Calls<'_, '_, '_> {
                 } else {
                     None
                 };
-            }
-            if value.wrapping_sub_signed(addend) == 0
-                && self.cached.1.is_none()
-                && self.resolution.globals[self.globals[sym - self.first_global].index()]
-                    .is_unbound_weak()
-            {
-                self.cached.0 |= 1 << 63;
             }
         }
         self.cached
@@ -100,11 +93,6 @@ impl Calls<'_, '_, '_> {
         } else {
             sa
         }
-    }
-
-    #[inline(always)]
-    fn undefined_weak(&self, sym: usize) -> bool {
-        sym >= self.first_global && (self.cached.0 as i64) < 0
     }
 }
 
@@ -494,7 +482,13 @@ pub fn apply_section<'link>(
             R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36
         ) {
             let target = calls.address(sym, sa, a);
-            let d = target.wrapping_sub(p) as i64;
+            // GNU leaves an unresolved weak branch at its site. LLD instead
+            // encodes the reference to zero and must check its actual reach.
+            let d = if !layout.lld && target.wrapping_sub_signed(a) == 0 && weak_undef() {
+                0
+            } else {
+                target.wrapping_sub(p) as i64
+            };
             let d = if obj.elf32 { i64::from(d as i32) } else { d };
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),
@@ -504,7 +498,7 @@ pub fn apply_section<'link>(
                 }
                 _ => fits(d, 28),
             };
-            if !calls.undefined_weak(sym) && !in_range {
+            if !in_range {
                 return Err(err("is out of branch range"));
             }
             if d & 3 != 0 {
