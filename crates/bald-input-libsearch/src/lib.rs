@@ -300,11 +300,13 @@ pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) ->
         return None;
     }
     if !input_context.lld()
-        && let Some(arch) = input_context
-            .script_format
-            .get()
-            .0
-            .and_then(bald_script_targets::format_arch)
+        && let Some(arch) = input_context.library_emulation().or_else(|| {
+            input_context
+                .script_format
+                .get()
+                .0
+                .and_then(bald_script_targets::format_arch)
+        })
     {
         let machine = if arch.big_endian() {
             arch.e_machine().to_be_bytes()

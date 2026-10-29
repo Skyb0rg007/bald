@@ -26,7 +26,7 @@ pub struct Parser<'a> {
     pub llvm: bool,
     pub context: bald_itanium_context::Context,
     pub tagging: bool,
-    try_template_args: bool,
+    pub try_template_args: bool,
     is_conversion: bool,
     /// 1 to try `sr`'s current spelling, -1 once tried, 0 for the old one.
     pub unresolved_state: i8,

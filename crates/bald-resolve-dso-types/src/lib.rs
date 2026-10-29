@@ -6,9 +6,8 @@ use bald_resolve_types::{
     Definition, PositionalHistory, RANK_COMMON, RANK_STRONG, RANK_WEAK, Resolution,
     merge_visibility,
 };
-use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+mod lookups;
 
 #[derive(Clone, Copy)]
 enum Event {
@@ -149,29 +148,23 @@ fn apply(
             .then_some(global)
         })
         .collect();
-    let regular = AtomicBool::new(false);
-    let mut cache = if shared {
-        Vec::new()
+    let (mut cache, regular) = if shared {
+        (Vec::new(), false)
     } else {
-        bald_dynamic::export_candidate_names(dsos, needed)
-            .par_iter()
-            .map(|name| {
-                let id = resolution.lookup_idx(name);
-                if id.is_some_and(|id| {
-                    matches!(
-                        resolution.globals[id.index()].def,
-                        Definition::Section(_)
-                            | Definition::Common { .. }
-                            | Definition::Absolute { .. }
-                    )
-                }) {
-                    regular.store(true, Ordering::Relaxed);
-                }
-                id
-            })
-            .collect::<Vec<_>>()
+        lookups::collect(
+            dsos,
+            needed,
+            |name| resolution.lookup_idx(name),
+            |id| {
+                matches!(
+                    resolution.globals[id.index()].def,
+                    Definition::Section(_)
+                        | Definition::Common { .. }
+                        | Definition::Absolute { .. }
+                )
+            },
+        )
     };
-    let regular = regular.into_inner();
     // Most DSO-heavy links only import these names. The lookup already proves
     // there is no regular definition/history to replay, and a single library
     // cannot have the cross-library TLS conflict checked below.

@@ -19,5 +19,7 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-error = { path = "../bald-error" }
+[dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
 [lints]
 workspace = true

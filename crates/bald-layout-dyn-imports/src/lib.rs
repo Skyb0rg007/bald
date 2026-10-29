@@ -72,6 +72,11 @@ pub fn classify(
     import_order: &[GlobalId],
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
 ) -> Result<ClassifiedImports> {
+    // The target and output policy is constant across all imports.
+    let canonical_ifunc_word = !policy.shared
+        && !policy.pie
+        && (!policy.lld && (policy.arch.is_riscv() || policy.arch.is_arm())
+            || policy.arch == Arch::Sparc64);
     // Large shared links import over a million symbols; each needs two hash
     // lookups, so classify them in parallel and keep only the assembly serial.
     let outcomes: Vec<Result<Outcome>> = import_order
@@ -85,10 +90,7 @@ pub fn classify(
                 // but for a protected symbol, whose word stays symbolic.
                 flags.set(RefFlags::DIRECT);
             }
-            if !policy.shared
-                && !policy.pie
-                && (!policy.lld && (policy.arch.is_riscv() || policy.arch.is_arm())
-                    || policy.arch == Arch::Sparc64)
+            if canonical_ifunc_word
                 && flags.0 & (RefFlags::ABS_REF | RefFlags::DIRECT) == RefFlags::ABS_REF
                 && dso_ifunc(dsos, resolution, effective, global_index)
             {

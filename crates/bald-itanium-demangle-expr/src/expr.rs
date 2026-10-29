@@ -122,7 +122,13 @@ fn llvm_unresolved_name(p: &mut Parser<'_>) -> R<Id> {
     let nested = p.check(b'N');
     let mut scope = None;
     if nested || !p.peek().is_ascii_digit() {
-        scope = Some(p.ty()?);
+        let saved = p.try_template_args;
+        if matches!(p.peek(), b'T' | b'S') {
+            p.try_template_args = false;
+        }
+        let ty = p.ty();
+        p.try_template_args = saved;
+        scope = Some(ty?);
         if p.peek() == b'I' {
             let args = p.template_args()?;
             scope = Some(p.add(Kind::Template, scope, Some(args)));

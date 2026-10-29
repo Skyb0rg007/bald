@@ -13660,6 +13660,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-types",
  "bald-error",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-select",
  "bald-rayon",

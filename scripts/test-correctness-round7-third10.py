@@ -42,7 +42,8 @@ class Round7(Audit):
             (self.root / directory).mkdir()
             self.checked(['ar', 'rc', directory + '/libfoo.a', obj])
         self.checked(['ar', 'rc', 'libbar.a', bar])
-        for prefix in [['-m', 'elf_i386'], ['--whole-archive', 'libbar.a', '--no-whole-archive'],
+        (self.root / 'format.ld').write_text('OUTPUT_FORMAT(elf32-little)')
+        for prefix in [['-m', 'elf_i386'], ['-m', 'elf_i386', '--nostdlib', '-T', 'format.ld'], ['--whole-archive', 'libbar.a', '--no-whole-archive'],
                        ['-m', 'elf_i386', '--whole-archive', 'libbar.a', '--no-whole-archive']]:
             flags = ['-shared', *prefix, '-Ld64', '-Ld32', '--whole-archive', '-lfoo']
             for reference in ([True, False] if '-m' in prefix else [False]):
@@ -53,6 +54,7 @@ class Round7(Audit):
 
     def test_f1356_llvm_expression_types_match_version_patterns(self):
         for name, demangled in [
+            ('_Z1qI1XEDTclsrNT_1BIS1_EE1ffp_EES1_', 'decltype(X::B<X>::f(fp)) q<X>(X)'),
             ('_Z2szIiEDTplszfp_atT_ES0_', 'decltype(sizeof (fp) + alignof (int)) sz<int>(int)'),
             ('_Z7newexprIiEDTcmcmnw_T_Ena_A2_S0_EcvPS0_LDnEES0_',
              'decltype(new int, new[] int [2], (int*)(nullptr)) newexpr<int>(int)')]:
@@ -144,12 +146,15 @@ class Round7(Audit):
             self.assertTrue({'a', 'b', '_Z3fooi'} <= set(Elf(image).symbols()))
 
     def test_f1361_linkonce_group_pairing_compares_symbols(self):
-        for extra in ['', 'different', 'local']:
+        for extra in ['', 'different', 'local', 'nonkey', 'binding', 'type', 'visibility']:
+            old_name = 'foo3' if extra == 'nonkey' else 'foo'
             linkonce = self.obj('old', '.section .gnu.linkonce.t.foo,"ax",@progbits\n'
-                                '.weak foo\n.type foo,@function\nfoo: ret\n')
-            group_name = 'foo3' if extra == 'different' else 'foo'
+                                '.weak ' + old_name + '\n.type ' + old_name + ',@function\n' + old_name + ': ret\n')
+            group_name = 'foo3' if extra in ['different', 'nonkey'] else 'foo'
             group = self.obj('new', '.section .text.foo,"axG",@progbits,foo,comdat\n'
-                             '.weak ' + group_name + '\n.type ' + group_name + ',@function\n' + group_name + ': ret\n'
+                             + ('.globl ' if extra == 'binding' else '.weak ') + group_name + '\n.type ' + group_name +
+                             (',@object\n' if extra == 'type' else ',@function\n') + group_name + ': ret\n'
+                             + ('.hidden ' + group_name + '\n' if extra == 'visibility' else '')
                              + ('local: \n' if extra == 'local' else ''))
             for flavor in ['bald', 'ld.lld']:
                 for objects in [[linkonce, group], [group, linkonce]]:
@@ -179,6 +184,46 @@ class Round7(Audit):
                 symbols = elf.symbols()
                 self.assertEqual(symbols['__stop_mystr'][0] - symbols['__start_mystr'][0], 4 if flavor == 'ld.lld' else 22)
                 self.assertEqual(symbols['__stop_mycst'][0] - symbols['__start_mycst'][0], 8 if flavor == 'ld.lld' else 12)
+
+    def test_f1363_mapped_executable_keeps_old_pages(self):
+        child = """import ctypes,hashlib,os,sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.mmap.restype = ctypes.c_void_p
+libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+with open(sys.argv[1], 'rb') as f:
+    size = os.fstat(f.fileno()).st_size
+    address = libc.mmap(None, size, 1, 2, f.fileno(), 0)
+assert address != ctypes.c_void_p(-1).value
+# Only the mapping retains the inode; no descriptor remains open.
+print(hashlib.sha256(ctypes.string_at(address, size)).hexdigest(), flush=True)
+sys.stdin.readline()
+print(hashlib.sha256(ctypes.string_at(address, size)).hexdigest(), flush=True)
+"""
+        for warm in [False, True]:
+            obj = self.obj('mapped', '.globl _start\n_start: ret\n.section .rodata\n.asciz "old"\n')
+            for _ in range(2):
+                result, image = self.link('bald', [obj], warm=warm)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            inode = image.stat().st_ino
+            process = subprocess.Popen([sys.executable, '-c', child, str(image)],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                original = process.stdout.readline()
+                self.assertTrue(original.strip())
+                obj = self.obj('mapped', '.globl _start\n_start: nop; ret\n.section .rodata\n.asciz "new"\n')
+                result, image = self.link('bald', [obj], warm=warm)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotEqual(inode, image.stat().st_ino)
+                process.stdin.write('check\n')
+                process.stdin.flush()
+                self.assertEqual(process.stdout.readline(), original)
+                self.assertEqual(process.wait(timeout=10), 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                process.stdin.close()
+                process.stdout.close()
 
 
 if __name__ == '__main__':

@@ -68,10 +68,9 @@ pub fn link<'arg: 'link, 'link>(
     if !args.elf.output_kind.is_relocatable() && args.common.icf == bald_args_common::IcfArg::None {
         input_context.cache_recorder().enable_copy_hash();
     }
-    // A loaded shared library must not change under its process.
-    if args.elf.output_kind.is_shared() {
-        output_transaction.reuse_in_place_only_when_unused();
-    }
+    // Executables started through ld.so or an emulator are mmap'ed without
+    // execve's ETXTBSY protection, just like shared libraries.
+    output_transaction.reuse_in_place_only_when_unused();
     if input_context.cache_recorder().is_enabled() {
         diagnostics.retain_warnings();
     }

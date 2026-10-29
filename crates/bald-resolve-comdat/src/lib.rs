@@ -22,7 +22,12 @@ pub fn dedup_comdats<'link>(
 ) -> Result<Vec<Option<Vec<bool>>>> {
     // Plain-C links have no COMDAT groups; skip all three passes.
     if files.iter().all(|o| o.comdat_groups.is_empty()) {
-        let masks = dedup_linkonce(files, (0..files.len()).map(|_| None).collect(), lld);
+        let masks = dedup_linkonce(
+            storage,
+            files,
+            (0..files.len()).map(|_| None).collect(),
+            lld,
+        );
         return Ok(drop_link_order_dependents(files, masks));
     }
 
@@ -125,7 +130,7 @@ pub fn dedup_comdats<'link>(
                 Ok(mask)
             }),
     )
-    .map(|masks| drop_link_order_dependents(files, dedup_linkonce(files, masks, lld)))
+    .map(|masks| drop_link_order_dependents(files, dedup_linkonce(storage, files, masks, lld)))
 }
 
 /// A link-order section outside the group it describes (GCC <= 10's
@@ -255,24 +260,16 @@ struct FileLinkonceSections<'link> {
 
 const LINKONCE: &[u8] = b".gnu.linkonce.";
 
-/// Key the sections that define a global named after their key, as ld
-/// keys `.gnu.linkonce.t.thunk` with a group signed `thunk`.
-fn key_linkonce(obj: &FileRef<'_>, hits: &mut [LinkonceSection<'_>]) {
-    let by_section: FxHashMap<usize, usize> = (hits.iter().enumerate())
-        .map(|(hi, hit)| (hit.section.index(), hi))
-        .collect();
-    let metas = obj.gsym_meta_all();
-    for (gi, meta) in metas.iter().enumerate() {
-        let si = obj.first_global + gi;
-        let Some(&hi) = by_section.get(&(obj.sym_shndx(si) as usize)) else {
-            continue;
-        };
-        let rest = &hits[hi].name[LINKONCE.len()..];
-        let Some(dot) = rest.iter().position(|&b| b == b'.') else {
-            continue;
-        };
-        if obj.sym_name(&obj.symbols[si]) == &rest[dot + 1..] {
-            hits[hi].key = Some((meta.c, meta.len));
+/// GNU looks up both constructions by the suffix, then compares their symbols.
+fn key_linkonce(storage: &LinkStorage, hits: &mut [LinkonceSection<'_>]) {
+    for hit in hits {
+        let rest = &hit.name[LINKONCE.len()..];
+        if let Some(dot) = rest.iter().position(|&b| b == b'.') {
+            let name = &rest[dot + 1..];
+            hit.key = Some((
+                bald_resolve_types::name_confirm(storage.name_hash().keys(), name),
+                name.len() as u32,
+            ));
         }
     }
 }
@@ -285,6 +282,7 @@ fn key_linkonce(obj: &FileRef<'_>, hits: &mut [LinkonceSection<'_>]) {
 /// duplicate-symbol error. As in ld, a single-member COMDAT group signed
 /// with a section's key is a copy too, whichever comes first.
 fn dedup_linkonce<'link>(
+    storage: &LinkStorage,
     files: &[FileRef<'link>],
     mut masks: Vec<Option<Vec<bool>>>,
     lld: bool,
@@ -314,7 +312,7 @@ fn dedup_linkonce<'link>(
                 })
                 .collect();
             if !lld {
-                key_linkonce(obj, &mut hits);
+                key_linkonce(storage, &mut hits);
             }
             FileLinkonceSections {
                 file: FileId::from_usize_unchecked(fi),
@@ -328,9 +326,13 @@ fn dedup_linkonce<'link>(
     // Few objects, few sections each: the first occurrence in command-line
     // order owns the name, exactly as with a group signature. A key's owner
     // is a linkonce section (true) or a group (false).
-    let mut seen: FxHashSet<&'link [u8]> = FxHashSet::default();
-    let mut owners = LinkonceOwners::default();
-    let mut symbol_sets = SymbolSets::default();
+    let mut seen: FxHashSet<&'link [u8]> = FxHashSet::with_capacity_and_hasher(
+        found.iter().map(|f| f.sections.len()).sum(),
+        Default::default(),
+    );
+    let mut owners: FxHashMap<(u64, u32), Owners> =
+        FxHashMap::with_capacity_and_hasher(keys.len(), Default::default());
+    let mut symbol_sets = SymbolSets((0..files.len()).map(|_| None).collect());
     let read_order = bald_resolve_load_order::group_files(files);
     if let Some(order) = &read_order {
         let mut ranks = vec![0; files.len()];
@@ -395,13 +397,38 @@ fn dedup_linkonce<'link>(
     masks
 }
 
-/// GNU compares names, binding, type and visibility, excluding section symbols.
-/// Build each candidate once, only when both constructions actually collide.
-type LinkonceOwners = FxHashMap<(u64, u32), Vec<(usize, SectionId, bool)>>;
-type SectionSymbols<'a> = FxHashMap<(usize, SectionId), Vec<(&'a [u8], u8, u8)>>;
-
+type Owner = (usize, SectionId, bool);
 #[derive(Default)]
-struct SymbolSets<'a>(SectionSymbols<'a>);
+struct Owners {
+    first: Option<Owner>,
+    rest: Vec<Owner>,
+}
+impl Owners {
+    fn iter(&self) -> impl Iterator<Item = &Owner> {
+        self.first.iter().chain(&self.rest)
+    }
+    fn push(&mut self, owner: Owner) {
+        if self.first.is_none() {
+            self.first = Some(owner);
+        } else {
+            self.rest.push(owner);
+        }
+    }
+}
+/// GNU compares names, binding, type and visibility, excluding section symbols.
+/// One flat table per file avoids an allocation per candidate section.
+#[derive(Default)]
+struct SymbolSets<'a>(Vec<Option<FileSymbols<'a>>>);
+type SectionSymbol<'a> = (SectionId, (&'a [u8], u8, u8));
+struct FileSymbols<'a> {
+    symbols: Vec<SectionSymbol<'a>>,
+    starts: Vec<usize>,
+}
+impl FileSymbols<'_> {
+    fn section(&self, section: SectionId) -> &[SectionSymbol<'_>] {
+        &self.symbols[self.starts[section.index()]..self.starts[section.index() + 1]]
+    }
+}
 impl<'a> SymbolSets<'a> {
     fn matches(
         &mut self,
@@ -415,22 +442,32 @@ impl<'a> SymbolSets<'a> {
             return false;
         }
         for key in [left, right] {
-            self.0.entry(key).or_insert_with(|| {
+            self.0[key.0].get_or_insert_with(|| {
                 let obj = files[key.0];
-                let mut symbols: Vec<_> = obj
-                    .symbols
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, sym)| {
-                        obj.sym_shndx(*i) == key.1.get()
-                            && sym.sym_type() != bald_elf_types::STT_SECTION
-                    })
-                    .map(|(_, sym)| (obj.sym_name(sym), sym.st_info, sym.st_other))
-                    .collect();
+                let mut symbols = Vec::with_capacity(obj.symbols.len());
+                let mut starts = vec![0; obj.sections.len() + 1];
+                for (i, sym) in obj.symbols.iter().enumerate() {
+                    if sym.sym_type() != bald_elf_types::STT_SECTION
+                        && let Some(section) = obj.sym_real_section(i)
+                    {
+                        starts[section.index() + 1] += 1;
+                        symbols.push((section, (obj.sym_name(sym), sym.st_info, sym.st_other)));
+                    }
+                }
                 symbols.sort_unstable();
-                symbols
+                for i in 1..starts.len() {
+                    starts[i] += starts[i - 1];
+                }
+                FileSymbols { symbols, starts }
             });
         }
-        !self.0[&left].is_empty() && self.0[&left] == self.0[&right]
+        let left = self.0[left.0].as_ref().unwrap().section(left.1);
+        !left.is_empty()
+            && left.iter().map(|(_, s)| s).eq(self.0[right.0]
+                .as_ref()
+                .unwrap()
+                .section(right.1)
+                .iter()
+                .map(|(_, s)| s))
     }
 }
