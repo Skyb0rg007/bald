@@ -530,7 +530,6 @@ pub fn eh_frame_relocation(
             let mut pic = cx.common.pic;
             if pic
                 && !cx.common.lld
-                && matches!(field, EhField::Absolute)
                 && bald_eh_frame_policy::converted_field(
                     cx.obj,
                     shndx,

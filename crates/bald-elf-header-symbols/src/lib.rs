@@ -162,5 +162,13 @@ pub fn rebind_missing<'link>(
     if id.index() < tail && !resolution.undefined.contains(&id) {
         resolution.undefined.push(id);
     }
+    // Bind real providers and diagnose using the input visibility first. Only
+    // an unavailable automatic anchor is omitted from the rebuilt dynamic table.
+    if strict
+        && result.is_ok()
+        && matches!(resolution.globals[id.index()].def, Definition::WeakUndef)
+    {
+        resolution.globals[id.index()].visibility = 2;
+    }
     result
 }

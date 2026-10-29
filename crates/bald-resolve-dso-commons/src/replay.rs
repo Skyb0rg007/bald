@@ -139,7 +139,9 @@ pub fn restore(
 // GNU first keeps the first dynamic provider. A weak/NOBITS provider can be
 // replaced by COMMON, exposing a later initialized provider to that COMMON.
 fn winner(events: impl IntoIterator<Item = Event>) -> Option<Event> {
-    events.into_iter().fold(None, |winner, event| {
+    let mut regular_definition = false;
+    let winner = events.into_iter().fold(None, |winner, event| {
+        regular_definition |= matches!(event, Event::Weak(_));
         Some(match (winner, event) {
             (
                 Some(Event::Common),
@@ -162,12 +164,21 @@ fn winner(events: impl IntoIterator<Item = Event>) -> Option<Event> {
             (Some(previous @ Event::Dynamic { .. }), Event::Dynamic { .. }) => previous,
             (_, event) => event,
         })
-    })
+    });
+    // COMMON alone still takes the late initialized-DSO binding. A regular
+    // weak definition sets GNU's regular-definition history even when COMMON
+    // wins that native merge; that COMMON then keeps its own allocated storage.
+    if matches!(winner, Some(Event::Common)) && !regular_definition {
+        None
+    } else {
+        winner
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Event, winner};
+    use bald_input_types::InputSymbolId;
     #[test]
     fn first_weak_provider_blocks_later_strong_until_common_replaces_it() {
         let weak = Event::Dynamic {
@@ -178,9 +189,15 @@ mod tests {
             provider: 1,
             displaces: true,
         };
+        assert!(winner([weak, strong, Event::Common]).is_none());
+        let native = Event::Weak(InputSymbolId::from_usize_unchecked(0, 0));
         assert!(matches!(
-            winner([weak, strong, Event::Common]),
+            winner([weak, strong, Event::Common, native]),
             Some(Event::Common)
+        ));
+        assert!(matches!(
+            winner([weak, Event::Common, strong, native]),
+            Some(Event::Weak(_))
         ));
         assert!(matches!(
             winner([weak, Event::Common, strong]),
