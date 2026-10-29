@@ -2,6 +2,8 @@
 """Reference-backed policies for the oldest open resolution backlog (2026-10-29)."""
 from pathlib import Path
 import struct
+import os
+import subprocess
 import sys
 import unittest
 from correctness_completion_support import Audit, elf
@@ -235,12 +237,15 @@ class Resolution(Audit):
                     # reference instead of synthesizing an import from it.
                     if reference and flavor=='bald' and mode==['-shared']:continue
                     result,path=self.link(flavor,[obj],mode,reference=reference,warm=not reference)
-                    self.assertNotEqual(result.returncode,0,(flavor,mode,result.stderr))
-                    self.assertTrue(b'hidden' in result.stderr and (b'discard' in result.stderr or b'undefined' in result.stderr),result.stderr)
-                self.compare(flavor,[obj],mode,success=False)
+                    imported=flavor=='ld.lld' and mode==['-shared']
+                    self.assertEqual(result.returncode==0,imported,(flavor,mode,reference,result.stderr))
+                    if imported:
+                        table=symbols(path,'.dynsym');self.assertEqual(table['hidden'][0],1);self.assertEqual(table['hidden'][3],0)
+                    else:self.assertTrue(b'hidden' in result.stderr and (b'discard' in result.stderr or b'undefined' in result.stderr),result.stderr)
+                self.compare(flavor,[obj],mode,success=flavor=='ld.lld' and mode==['-shared'])
                 self.compare(flavor,[unused],mode)
                 self.compare(flavor,[obj,live],mode)
-                if mode==['-shared']:
+                if mode==['-shared'] and flavor=='bald':
                     result,path=self.link(flavor,[obj],[*mode,'--noinhibit-exec'])
                     self.assertEqual(result.returncode,0,result.stderr);image=elf(path)
                     header,data=image['sections']['.data'];self.assertEqual(struct.unpack_from('<Q',data)[0],0)
@@ -248,6 +253,23 @@ class Resolution(Audit):
                         if name.startswith('.rela'):
                             self.assertNotIn(header[3],[offset for offset,info,addend in struct.iter_unpack('<QQq',records)])
             self.compare(flavor,[obj],['-r'])
+        # Preserve F256's deliberate personality split: LLD's shared import
+        # is strong and can be interposed, while -z defs still refuses it.
+        reader=self.obj('excluded-reader','.globl read_value\n.type read_value,@function\nread_value:mov pointer@GOTPCREL(%rip),%rax\nmov (%rax),%rax\nmov (%rax),%eax\nret\n.data\n.globl pointer\npointer:.quad hidden\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')
+        provider=self.shared('excluded-provider','.data\n.globl hidden\nhidden:.quad 42\n')
+        for reference in [True,False]:
+            for extra in [[],['--noinhibit-exec']]:
+                result,path=self.link('ld.lld',[reader],['-shared',*extra],reference=reference,warm=not reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                image=elf(path);table=symbols(path,'.dynsym');self.assertEqual(table['hidden'][:4],(1,0,0,0))
+                at=symbols(path)['pointer'][4]
+                records=[(off,info&0xffffffff) for name,(header,data) in image['sections'].items() if header[1]==4 for off,info,addend in struct.iter_unpack('<QQq',data)]
+                self.assertIn((at,1),records)
+                run=subprocess.run([sys.executable,'-c','import ctypes,sys;assert ctypes.CDLL(sys.argv[1]).read_value()==42',str(path)],env=dict(os.environ,LD_PRELOAD=str(provider)),capture_output=True,timeout=30)
+                self.assertEqual(run.returncode,0,run.stderr)
+            result,_=self.link('ld.lld',[reader],['-shared','-z','defs'],reference=reference,warm=not reference)
+            self.assertNotEqual(result.returncode,0);self.assertIn(b'hidden',result.stderr)
+
 
     def test_f1251_tls_shared_definition_does_not_displace_common(self):
         lib=self.shared('tls','.section .tdata,"awT",@progbits\n.globl xv\n.type xv,@tls_object\n.size xv,8\nxv:.quad 9\n')

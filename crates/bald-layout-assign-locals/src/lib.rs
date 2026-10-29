@@ -701,6 +701,11 @@ fn discarded_global(
         Definition::Dynamic { source, .. }
             if source == bald_resolve_types::DynamicSource::UNRESOLVED =>
         {
+            // LLD shared output permits this ordinary dynamic import; GNU's
+            // deliberate discarded-reference policy diagnoses it instead.
+            if context.prep.lld {
+                return false;
+            }
             (object, file_index, symbol)
         }
         Definition::Common { .. }
