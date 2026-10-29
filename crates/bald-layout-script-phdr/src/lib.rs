@@ -1,7 +1,7 @@
 //! Script-declared program headers and their membership.
+pub mod bases;
 mod padding;
 use bald_address_domains::Lma;
-use bald_error::implementation::integer_context as int_context;
 use bald_layout_script_phdr_expr as phdr_expr;
 
 use anyhow::Result;
@@ -10,7 +10,9 @@ use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, ehdr_size};
 use bald_layout_script_output::congruent;
-use bald_layout_script_phdr_members::{members_and_loads, phdr_members, phdr_members_with_anchors};
+use bald_layout_script_phdr_members::{
+    load_members_with_anchors, phdr_members, phdr_members_with_anchors,
+};
 use bald_layout_script_state::{
     EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
 };
@@ -67,7 +69,7 @@ impl LldLoadLmas {
         if !active && !anchor {
             return Ok(None);
         }
-        let (_, mut groups) = members_and_loads(sc, outputs, order, &[])?;
+        let mut groups = load_members_with_anchors(sc, outputs, order, &[])?.owners;
         for &section in order {
             let output = &outputs[section];
             if output.size == 0
@@ -114,19 +116,29 @@ fn load_binding(sc: &Sections, command: usize) -> Option<usize> {
 pub type LoadGroup = (usize, Vec<(usize, usize)>);
 
 /// File-layout groups, retaining declaration identity even for duplicate names.
-/// GNU allocates every LOAD in physical-address order, including PHDR AT.
-/// LLD's last LOAD tag owns file placement independently of full membership.
+/// GNU allocates a file range for every selected LOAD; the last range holds
+/// shared section bytes. For LLD, only the last named LOAD places a section;
+/// every named LOAD still retains its full header membership.
 pub fn load_groups(
     sc: &Sections,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     anchors: &[i64],
-    syms: ScriptSymbols<'_>,
-    objsyms: &FxHashMap<Vec<u8>, ObjSym>,
-    (headers_size, page): (u64, u64),
+) -> Result<Vec<LoadGroup>> {
+    load_groups_at(sc, outsecs, order, anchors, &[])
+}
+
+/// File-placement order after GNU PHDRS physical addresses have been evaluated.
+pub fn load_groups_at(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+    physical: &[Option<u64>],
 ) -> Result<Vec<LoadGroup>> {
     let (members, owners) = if sc.lld {
-        members_and_loads(sc, outsecs, order, anchors)?
+        let membership = load_members_with_anchors(sc, outsecs, order, anchors)?;
+        (membership.members, membership.owners)
     } else {
         (
             phdr_members_with_anchors(sc, outsecs, order, anchors)?,
@@ -150,62 +162,27 @@ pub fn load_groups(
         if group.is_empty() {
             continue;
         }
-        if !sc.lld {
+        if sc.lld {
+            group.sort_by_key(|&(at, _)| at);
+        } else {
             group.sort_by_key(|&(at, section)| (outsecs[section].lma, at));
         }
         groups.push((index, group));
     }
-    if sc.lld {
-        groups.sort_by_key(|(_, group)| group[0].0);
-    } else {
-        let mut physical = Vec::new();
-        if sc.phdrs().iter().any(|decl| decl.at.is_some()) {
-            physical.resize(sc.phdrs().len(), None);
-            let placed = vec![true; outsecs.len()];
-            let previous = FxHashMap::default();
-            let regions = evaluate_memory_regions(sc, page, objsyms)?;
-            let env = LayoutEnv {
-                relocatable: false,
-                assignment: None,
-                dot_section: None,
-                sc,
-                body: &FxHashMap::default(),
-                asserts: None,
-                dot: 0,
-                syms: syms.values,
-                sym_sections: syms.sections,
-                previous: None,
-                outsecs,
-                placed: &placed,
-                regions: &regions,
-                prev: &previous,
-                objsyms,
-                relro_end: &Cell::new(None),
-                dataseg: &Cell::new(None),
-                prev_relro_len: None,
-                headers_size,
-                page,
-                empty: &EmptySections::default(),
-            };
-            for (index, decl) in sc.phdrs().iter().enumerate() {
-                if let Some(expr) = &decl.at {
-                    // Order the full internal physical addresses before ELF32 narrowing.
-                    physical[index] =
-                        Some(phdr_expr::evaluate(expr, &env, false, 64, Some(sc), None)?);
-                }
-            }
-        }
-        groups.sort_by_key(|(index, group)| {
-            (
-                !sc.phdrs()[*index].filehdr,
+    groups.sort_by_key(|(index, group)| {
+        (
+            !sc.phdrs()[*index].filehdr,
+            if sc.lld {
+                group[0].0 as u64
+            } else {
                 physical
                     .get(*index)
                     .copied()
                     .flatten()
-                    .unwrap_or(outsecs[group[0].1].lma.get()),
-            )
-        });
-    }
+                    .unwrap_or(outsecs[group[0].1].lma.get())
+            },
+        )
+    });
     Ok(groups)
 }
 
@@ -270,7 +247,6 @@ fn implicit_phdrs(
 /// spans the sections assigned to it (`:name`, or the previous section's
 /// assignment), and `FILEHDR`/`PHDRS` pull it down over the ELF header and
 /// the table itself, which is how a PT_LOAD comes to start at file offset 0.
-/// LOAD alignment carries the natural requirement until final page policy is applied.
 pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec<String>)> {
     let warnings = RefCell::new(Vec::new());
     let &DeclaredPhdrInputs {
@@ -289,15 +265,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     } = inputs;
     let decls = sc.phdrs();
     let members = phdr_members_with_anchors(sc, outsecs, order, anchors)?;
-    let groups = load_groups(
-        sc,
-        outsecs,
-        order,
-        anchors,
-        syms,
-        objsyms,
-        (headers_size, page),
-    )?;
+    let physical = bases::load_addresses(sc, outsecs, syms, objsyms, headers_size, page, arch)?;
+    let groups = load_groups_at(sc, outsecs, order, anchors, &physical)?;
     let first = load_segments
         .len()
         .checked_sub(groups.len())
@@ -306,7 +275,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         })?;
     let mut loads = vec![None; decls.len()];
     for ((index, _), segment) in groups.iter().zip(&load_segments[first..]) {
-        loads[*index] = Some(segment);
+        if !lld {
+            loads[*index] = Some(segment);
+        }
     }
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
@@ -343,7 +314,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             flags |= o.perm();
             align = align.max(o.align);
         }
-        if let Some(segment) = loads[di].filter(|_| !lld) {
+        if let Some(segment) = loads[di] {
             offset = secs
                 .iter()
                 .map(|&si| &outsecs[si])
@@ -393,11 +364,12 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         // holding its zeros, as ld lays a segment out (offset = p_offset +
         // lma - p_paddr): p_offset then matches p_vaddr, not the first
         // loaded section's address.
-        if d.p_type == PT_LOAD
+        if !lld
+            && d.p_type == PT_LOAD
             && let Some(start) = (secs.iter().map(|&si| &outsecs[si]))
                 .filter(|o| !o.is_nobits())
                 .map(|o| {
-                    (loads[di].filter(|_| !lld))
+                    (loads[di])
                         .map_or(o.offset.get(), |segment| {
                             segment.offset + (o.lma - Lma::new(segment.paddr))
                         })
@@ -530,9 +502,12 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             p_vaddr: vaddr,
             p_paddr: paddr,
             p_filesz: file_end.saturating_sub(offset),
-            p_memsz: if d.p_type == PT_LOAD {
+            p_memsz: if d.p_type == PT_LOAD && !lld {
                 u64::try_from(lma_end.saturating_sub(u128::from(load_base))).map_err(|error| {
-                    int_context(error, "PHDRS load segment size exceeds the address space")
+                    bald_error::implementation::integer_context(
+                        error,
+                        "PHDRS load segment size exceeds the address space",
+                    )
                 })?
             } else {
                 mem_end.saturating_sub(vaddr)
@@ -559,7 +534,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     // PT_NOTE — takes its p_paddr from the moved LOAD, as in GNU ld: BFD
     // tools derive the sections' load addresses from both.
     for (index, d) in decls.iter().enumerate() {
-        if d.p_type == PT_LOAD || d.at.is_some() || members[index].is_empty() {
+        if lld || d.p_type == PT_LOAD || d.at.is_some() || members[index].is_empty() {
             continue;
         }
         let vaddr = out[index].p_vaddr;

@@ -606,6 +606,7 @@ fn apply_relocations_loop<
                 off,
                 displacement,
                 rtype == bald_elf_types::R_AARCH64_CONDBR19,
+                layout.lld,
                 &|what| reloc_err(obj, rtype, sym_idx, what),
             )?;
             continue;

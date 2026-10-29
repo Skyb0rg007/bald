@@ -476,6 +476,13 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                   ([common,libs['init'],weak],['--as-needed']),
                   ([weak,libs['init'],common],['--as-needed']),
                   ([common,libs['weak'],libs['bss']],['--as-needed'])]
+        # Earlier ignored providers retain possible copy provenance, not a
+        # second load event at COMMON. A later hidden weak may localize that
+        # copy, whereas an ordinary weak must continue to lose to COMMON.
+        hidden=self.obj('context-hidden-weak','.data\n.weak s1\n.hidden s1\n.type s1,@object\n.size s1,8\ns1:.quad 42\n')
+        for first in ['weak','bss']:
+            cases += [([libs[first],libs['init'],common,hidden],[]),
+                      ([libs[first],libs['init'],hidden,common],[])]
         archive=self.root/'context-weak.a';self.checked(['ar','rcs',archive,weak])
         demand=self.obj('context-demand','.data\n.quad X\n')
         late=[libs['init'],'--start-group',archive,common,demand,'--end-group']
@@ -495,6 +502,21 @@ void trace(void){_Unwind_Backtrace(visit,0);}
             fresh,cold=self.link('bald',objects,[*flags,*options,'--incremental'],output='context-fresh')
             self.assertEqual(fresh.returncode,0,fresh.stderr)
             self.assertEqual(path.read_bytes(),cold.read_bytes())
+        # Hidden regular weak definitions localize an inherited COMMON copy
+        # even when its first dynamic provider was itself weak. Ordinary weak
+        # definitions clear that copy provenance while COMMON still wins.
+        for mode in [[],['-pie']]:
+            for native,expected in [(weak,0),(hidden,42)]:
+                objects=[libs['weak'],common,native,start]
+                options=[*mode,'--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)]
+                oracle,reference=self.link('bald',objects,options,reference=True,output='weak-copy-reference')
+                self.assertEqual(oracle.returncode,0,oracle.stderr)
+                self.assertEqual(self.tool([reference]).returncode,expected)
+                path,_=self.compare('bald',objects,options)
+                self.assertEqual((self.tool([path]).returncode,needed(path)),(expected,needed(reference)))
+                path,route=self.compare('bald',objects,options)
+                self.assertIn('null-link:',route)
+                self.assertEqual(self.tool([path]).returncode,expected)
         # LLD deliberately keeps the regular COMMON despite initialized DSOs.
         for reference in [False,True]:
             result,path=self.link('ld.lld',[libs['init'],common,weak,start],flags,reference=reference)

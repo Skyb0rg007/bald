@@ -20,7 +20,7 @@ use bald_elf_types::{PF_R, PF_W, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Paging, Segment, SegmentRules};
 use bald_layout_script_output::congruent;
-use bald_layout_script_phdr::load_groups;
+use bald_layout_script_phdr::load_groups_at;
 use bald_script_sections::Sections;
 
 /// How a script's image maps to segments: the page size, and where
@@ -28,6 +28,9 @@ use bald_script_sections::Sections;
 #[derive(Clone, Copy)]
 pub struct SegmentPolicy<'a> {
     pub anchors: &'a [i64],
+    /// LOAD slots already reserved and target PHDR width for removed LLD headers.
+    pub header_reserve: (u64, u64),
+    pub physical: &'a [Option<u64>],
     pub headerless: bool,
     pub page: u64,
     pub rules: SegmentRules,
@@ -37,8 +40,6 @@ pub struct SegmentPolicy<'a> {
     /// segments: their sections go in the file by load address, as ld
     /// lays out a segment (offset = p_offset + lma - p_paddr).
     pub script: &'a Sections,
-    pub symbols: bald_layout_script_state::ScriptSymbols<'a>,
-    pub object_symbols: &'a rustc_hash::FxHashMap<Vec<u8>, bald_layout_script_state::ObjSym>,
     /// The `MEMORY` regions: ld starts a new segment where the region changes.
     pub regions: &'a [bald_script_symbol_types::snapshots::Region],
     pub assigned_regions: &'a [Option<usize>],
@@ -95,7 +96,7 @@ pub fn layout(
         .collect();
     let to_end = |o: &OutputSection| o.is_nobits() && o.flags & SHF_TLS == 0;
     let load_size = |o: &OutputSection| if o.is_nobits() { 0 } else { o.size };
-    if policy.rules.lld.is_none() {
+    if !policy.script.lld {
         sections.sort_by(|&(pa, a), &(pb, b)| {
             let (a, b) = (&outsecs[a], &outsecs[b]);
             (a.lma, a.addr, to_end(a), load_size(a), pa).cmp(&(
@@ -107,6 +108,7 @@ pub fn layout(
             ))
         });
     }
+
     // Group them into segments.
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
     let (mut writable, mut executable, mut lead_perm) = (false, false, 0);
@@ -211,14 +213,12 @@ pub fn layout(
     }
     let declared = !policy.script.phdrs().is_empty();
     if declared {
-        groups = load_groups(
+        groups = load_groups_at(
             policy.script,
             outsecs,
             order,
             policy.anchors,
-            policy.symbols,
-            policy.object_symbols,
-            (headers_size, policy.page),
+            policy.physical,
         )?
         .into_iter()
         .map(|(_, group)| group)
@@ -259,11 +259,27 @@ pub fn layout(
     } else {
         sections.first().map(|&(_, s)| &outsecs[s])
     };
+    // LLD tests the lowest allocated VMA, including outputs appearing later
+    // in script order, and places headers immediately below that address.
+    let header_address = if policy.rules.lld.is_some() {
+        order
+            .iter()
+            .map(|id| &outsecs[id.index()])
+            .filter(|o| o.flags & SHF_ALLOC != 0)
+            .map(|o| o.addr)
+            .min()
+            .unwrap_or(base)
+    } else {
+        first.map_or(base, |o| o.lma.get())
+    };
     let mut headers_in_first = !policy.headerless
         && policy.rules.paging == Paging::Demand
         && first.is_some_and(|o| {
-            o.lma.get() & (page - 1) >= headers_size
-                || (policy.load_headers && o.lma.get() >= headers_size && o.addr >= headers_size)
+            header_address & (page - 1) >= headers_size
+                || (policy.load_headers
+                    && header_address >= headers_size
+                    && o.lma.get() >= headers_size
+                    && o.addr >= headers_size)
         });
     // lld keeps the headers off code with its read-only segment.
     let headers_off_code = match policy.rules.lld {
@@ -300,29 +316,44 @@ pub fn layout(
         && headers_off_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
     {
-        let mut header_lma = o.lma.get().wrapping_sub(headers_size) & !(page - 1);
+        let mut header_lma = header_address.wrapping_sub(headers_size) & !(page - 1);
         let shares_page =
             (header_lma + headers_size - 1) & !(page - 1) == o.lma.get() & !(page - 1);
-        if !shares_page || header_lma >= page {
-            if shares_page {
+        if policy.rules.lld.is_some() || !shares_page || header_lma >= page {
+            if shares_page && policy.rules.lld.is_none() {
                 header_lma -= page;
             }
             segments.push(Segment {
                 flags: PF_R,
                 first: 0,
                 last: 0,
-                vaddr: o.addr.wrapping_sub(headers_size) & !(page - 1),
-                paddr: if policy.rules.lld.is_some() {
-                    o.addr.wrapping_sub(headers_size) & !(page - 1)
-                } else {
+                vaddr: if policy.rules.lld.is_some() {
                     header_lma
+                } else {
+                    o.addr.wrapping_sub(headers_size) & !(page - 1)
                 },
+                paddr: header_lma,
                 offset: 0,
                 filesz: headers_size,
                 memsz: headers_size,
                 align: 0,
             });
             headers_in_first = false;
+        }
+    }
+    // LLD computes its table before removing an empty R-header LOAD. Its
+    // file extent remains reserved even when that LOAD is no longer emitted.
+    if !declared
+        && !policy.headerless
+        && segments.is_empty()
+        && !headers_in_first
+        && policy.rules.lld.is_some()
+        && policy.rules.paging == Paging::Demand
+        && first.is_some_and(|o| o.perm() != PF_R && (headers_off_code || o.flags & SHF_WRITE != 0))
+    {
+        let (reserved, width) = policy.header_reserve;
+        if reserved != 0 {
+            offset += (groups.len() as u64 + 1).saturating_sub(reserved) * width;
         }
     }
     for group in &groups {
@@ -338,7 +369,11 @@ pub fn layout(
             // The section goes at the first offset past the headers that
             // its address allows, and the segment starts that far below
             // it: ld refuses a segment that would start below address 0.
-            let first = congruent(headers_size, o.addr, alignment);
+            let first = if policy.rules.lld.is_some() {
+                o.addr - (header_address - headers_size) / page * page
+            } else {
+                congruent(headers_size, o.addr, alignment)
+            };
             if o.addr < first || o.lma.get() < first {
                 return Err(bald_error::invalid_invocation(
                     "not enough room for program headers, try linking with -N",
@@ -508,6 +543,7 @@ pub fn finish(
     assigned_regions: &[Option<usize>],
     relro: RelroInput,
     symbols: bald_layout_script_state::ScriptSymbols<'_>,
+    arch: bald_elf_types::Arch,
 ) -> Result<Laid> {
     if !inputs.assign_addresses || inputs.relocatable {
         return Ok(Laid {
@@ -518,6 +554,15 @@ pub fn finish(
             relro: None,
         });
     }
+    let physical = bald_layout_script_phdr::bases::load_addresses(
+        inputs.layout.sections,
+        outsecs,
+        symbols,
+        inputs.layout.object_symbols,
+        inputs.headers_size,
+        inputs.layout.page,
+        arch,
+    )?;
     let mut laid = layout(
         outsecs,
         inputs.layout.order,
@@ -525,13 +570,16 @@ pub fn finish(
         inputs.layout.base,
         SegmentPolicy {
             anchors: inputs.anchors,
+            header_reserve: (
+                inputs.reserved_loads,
+                bald_layout_placement::phdr_size(arch),
+            ),
+            physical: &physical,
             headerless: inputs.layout.headerless,
             page: inputs.layout.page,
             rules: inputs.layout.segments,
             load_headers: inputs.layout.load_headers,
             script: inputs.layout.sections,
-            symbols,
-            object_symbols: inputs.layout.object_symbols,
             regions,
             assigned_regions,
             relro_padding: relro.1.map(|(from, to, _)| (from, to)),

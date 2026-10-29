@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-pe-resolve-target = { path = "../bald-pe-resolve-target" }
+bald-pe-relocation-routing = { path = "../bald-pe-relocation-routing" }
 bald-pe-debug-relocations = { path = "../bald-pe-debug-relocations" }
 bald-pdb-incremental-state = { path = "../bald-pdb-incremental-state" }
 bald-pe-names = { path = "../bald-pe-names" }

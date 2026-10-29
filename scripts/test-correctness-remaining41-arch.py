@@ -5,7 +5,7 @@ import os
 import struct
 import sys
 import unittest
-from correctness_completion_support import Audit, elf_object
+from correctness_completion_support import Audit, elf, elf_object
 from correctness_elf_support import Elf
 from reference_lld import reference_lld
 
@@ -24,14 +24,15 @@ class Architecture(Audit):
         if reference and flavor in ['ld', 'bald']:
             data = objects[0].read_bytes()
             machine = int.from_bytes(data[18:20], 'little')
-            if '--icf=all' in flags or machine == 258:
+            if '--icf=all' in flags:
                 return super().link('ld.lld', objects, flags, output, False, True)
-            if machine in [40, 243]:
+            if machine in [40, 243, 258]:
                 bits = 64 if data[4] == 2 else 32
-                binary = 'aarch64-linux-gnu-ld' if machine == 40 else 'riscv64-linux-gnu-ld'
-                emulation = 'armelf_linux_eabi' if machine == 40 else f'elf{bits}lriscv'
+                binary = {40:'aarch64-linux-gnu-ld',243:'riscv64-linux-gnu-ld',258:'loongarch64-linux-gnu-ld'}[machine]
+                emulation = 'armelf_linux_eabi' if machine == 40 else 'elf64loongarch' if machine == 258 else f'elf{bits}lriscv'
                 path = self.root / output
-                return self.tool([binary, '-m', emulation, *flags, *objects, '-o', path]), path
+                bfd_flags = [flag for flag in flags if machine != 258 or not flag.startswith('--image-base=')]
+                return self.tool([binary, '-m', emulation, *bfd_flags, *objects, '-o', path]), path
         return super().link('bald' if flavor == 'ld' else flavor, objects, flags, output, warm, reference)
 
     def linked(self, flavor, objects, flags=(), *, reference=False, output='out', warm=False):
@@ -278,18 +279,22 @@ class Architecture(Audit):
             self.checked(['llvm-mc', '-triple=loongarch64', '-filetype=obj', source, '-o', obj])
             for flavor in ['ld', 'ld.lld']:
                 for reference in [False, True]:
-                    # LLD range-checks weak zero targets; GNU B16/B21/B26 branch to self (F1374).
-                    mode = 'ld.lld' if reference else flavor
+                    # BFD resolves an unbound weak branch to its own site;
+                    # LLD resolves S=0 and checks the actual displacement.
                     far = '0x3000000010' if 'CALL36' in instruction else '0x30000010'
-                    result, _ = self.link(mode, [obj], ['-static', '--image-base=0x10000', '-Ttext=' + far], reference=reference or REFERENCE_ONLY)
-                    if not (reference or REFERENCE_ONLY) and flavor == 'ld' and 'CALL36' not in instruction:
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                    else:
+                    result, far_output = self.link(flavor, [obj], ['-static', '--image-base=0x10000', '-Ttext=' + far], reference=reference or REFERENCE_ONLY)
+                    if flavor == 'ld.lld':
                         self.assertNotEqual(result.returncode, 0, (instruction, flavor))
                         self.assertIn(b'range', result.stderr)
-                    out, _ = self.linked(mode, [obj], ['-static', '--image-base=0x1000', '-Ttext=0x1000'], reference=reference)
+                    else:
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        far_text=elf(far_output)['sections']['.text'][1]
+                    out, _ = self.linked(flavor, [obj], ['-static', '--image-base=0x1000', '-Ttext=0x1000'], reference=reference)
                     image = Elf(out)
-                    self.assertEqual(image.symbols()['w'][0], 0)
+                    table=image.symbols()
+                    if 'w' in table:self.assertEqual(table['w'],(0,0,0,2,0,0))
+                    else:self.assertEqual(flavor,'ld')
+                    if flavor == 'ld':self.assertEqual(elf(out)['sections']['.text'][1],far_text)
             if not REFERENCE_ONLY:
                 def edit_la():
                     source.write_text(source.read_text().replace('ret', 'nop;ret'))
@@ -302,12 +307,25 @@ class Architecture(Audit):
             self.checked(['llvm-mc', '-triple=loongarch64', '-filetype=obj', source, '-o', obj])
             for flavor in ['ld', 'ld.lld']:
                 for reference in [False, True]:
+<<<<<<< HEAD
+                    result, path = self.link(flavor, [obj], ['-static', '--image-base=0x1000', '-Ttext=0x1000'], reference=reference or REFERENCE_ONLY)
+                    if flavor == 'ld.lld':
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertRegex(result.stderr, b'align')
+                    else:
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        # GNU ignores the weak target/addend; even A=1 keeps
+                        # both branch immediates zero and opcode/register bits.
+                        self.assertEqual(elf(path)['sections']['.text'][1],struct.pack('<I',word)+
+                                         (bytes.fromhex('8101004c') if tail else b''))
+=======
                     result, _ = self.link('ld.lld' if reference else flavor, [obj], ['-static', '--image-base=0x1000', '-Ttext=0x1000'], reference=reference or REFERENCE_ONLY)
                     if not (reference or REFERENCE_ONLY) and flavor == 'ld' and kind != 'CALL36':
                         self.assertEqual(result.returncode, 0, result.stderr)
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertRegex(result.stderr, b'align')
+>>>>>>> origin/main
 
     def tagged(self, tag, relaxable=False, local=False):
         self.tagged_relaxable = relaxable

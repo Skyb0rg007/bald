@@ -481,16 +481,18 @@ pub fn apply_section<'link>(
             rtype,
             R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36
         ) {
-            let target = if s == 0
-                && !layout.lld
-                && matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26)
+            let target = calls.address(sym, sa, a);
+            // GNU leaves an unresolved weak branch at its site. LLD instead
+            // encodes the reference to zero and must check its actual reach.
+            let d = if !layout.lld
+                && s == 0
+                && (rtype != R_LARCH_CALL36 || target.wrapping_sub_signed(a) == 0)
                 && weak_undef()
             {
-                p
+                0
             } else {
-                calls.address(sym, sa, a)
+                target.wrapping_sub(p) as i64
             };
-            let d = target.wrapping_sub(p) as i64;
             let d = if obj.elf32 { i64::from(d as i32) } else { d };
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),

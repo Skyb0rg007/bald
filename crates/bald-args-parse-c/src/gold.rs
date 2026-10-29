@@ -139,6 +139,23 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--warn-backrefs-exclude=") => {
             diagnostics.exclude_backrefs(&s["--warn-backrefs-exclude=".len()..]);
         }
+        "--rsp-quoting" => {
+            if !state.common.lld && !state.common.cross_driver_options {
+                bail!("unrecognized option '{arg}'");
+            }
+            let mode = next(arg)?;
+            if !matches!(mode, "posix" | "windows") {
+                bail!("invalid response-file quoting: {mode}");
+            }
+        }
+        s if s.starts_with("--rsp-quoting=") => {
+            if !state.common.lld && !state.common.cross_driver_options {
+                bail!("unrecognized option '{arg}'");
+            }
+            if !matches!(s.split_once('=').unwrap().1, "posix" | "windows") {
+                bail!("invalid response-file quoting: {arg}");
+            }
+        }
         // ---- refused by name, with the reason
         "--fat-lto-objects" | "--no-fat-lto-objects" => {
             state.elf_link.fat_lto_objects = arg == "--fat-lto-objects";

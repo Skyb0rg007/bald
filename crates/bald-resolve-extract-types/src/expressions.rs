@@ -20,5 +20,7 @@ pub struct Provide {
 pub struct Plan {
     pub lld: bool,
     pub reads: Vec<Read>,
+    pub externs: Vec<Read>,
+    pub openings: Vec<bald_input_script::opening::Position>,
     pub provides: Vec<Provide>,
 }

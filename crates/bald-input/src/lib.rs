@@ -220,6 +220,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 target = None;
             }
             if let Some(binary) = target.filter(|&binary| binary != inputs[index].binary) {
+                input_context.forget_search_dirs(index);
                 *group =
                     resolve((&inputs[index], &ranks[index]), &libraries).and_then(|mut input| {
                         input.binary = binary;
@@ -234,6 +235,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                             &mut { input.rank },
                         )
                     });
+                script_dirs = input_context.script_search_dirs();
             }
             if let Ok(group) = &group {
                 target = group.input_target().or(target);

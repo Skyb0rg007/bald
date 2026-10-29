@@ -1,5 +1,6 @@
 //! COMMON reachability and archive visibility before output allocation.
 
+pub mod gc_exports;
 pub mod warnings;
 
 use anyhow::Result;
@@ -189,21 +190,6 @@ pub fn collect(
     }
     resolution.has_common = owners.values().any(|owner| live[owner.file.index()]);
     Ok(())
-}
-
-/// Literal -u names stay literal in LLD, except __real_X still names X.
-pub fn force_undefined(
-    roots: &[bald_script_name::Name],
-    wrap: &[String],
-) -> Vec<bald_script_name::Name> {
-    roots
-        .iter()
-        .map(|root| {
-            root.strip_prefix(b"__real_")
-                .filter(|name| wrap.iter().any(|wrapped| wrapped.as_bytes() == *name))
-                .map_or_else(|| root.clone(), Into::into)
-        })
-        .collect()
 }
 
 /// GNU roots dynamic-list names only when a dynamic symbol table can exist.

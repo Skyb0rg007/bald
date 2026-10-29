@@ -40,7 +40,7 @@ struct RegularSchedule<'link> {
     scheduled_definitions: FxHashSet<GlobalId>,
     definitions: BinaryHeap<Reverse<(usize, GlobalId)>>,
 }
-pub(super) fn select_needed<'link>(
+pub fn select_needed<'link>(
     files: &[FileRef<'link>],
     dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,

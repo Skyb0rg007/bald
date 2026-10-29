@@ -58,6 +58,18 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
     };
     bald_args_defsym_order::implicit::before_script(state.elf_dynamic);
     let group = state.input.group();
+    let first_assignment = state
+        .script
+        .script_sections
+        .as_ref()
+        .and_then(|script| {
+            script
+                .effective_assignments()
+                .map(|assign| assign.id.get())
+                .max()
+        })
+        .map_or(0, |id| id + 1);
+
     apply_linker_script(
         path,
         LinkerScriptState {
@@ -119,9 +131,16 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
     {
         state.elf_dynamic.extraction_definitions.extend(
             script
-                .symbols()
-                .into_iter()
-                .map(|(name, provide, _)| (name.to_vec(), position, provide, group)),
+                .effective_assignments()
+                .filter(|assign| assign.id.get() >= first_assignment)
+                .map(|assign| {
+                    (
+                        assign.name.as_bytes().to_vec(),
+                        position,
+                        assign.provide,
+                        group,
+                    )
+                }),
         );
     }
     if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()

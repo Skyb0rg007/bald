@@ -18,6 +18,7 @@ type MemberSymbols<'a, 'link, 'table> = (
 
 #[derive(Default)]
 pub struct MapWalk {
+    script: Option<Box<bald_resolve_script_opening::State>>,
     at: Option<(Visit, u32, usize)>,
     skipped: FxHashSet<(usize, usize)>,
     read: usize,
@@ -29,6 +30,67 @@ pub struct MapWalk {
 }
 
 impl MapWalk {
+    pub fn script_providers<
+        'link,
+        'roots,
+        T: ExtractionInput<'link>,
+        R: Fn(&[u8]) -> Option<&'link [u8]>,
+    >(
+        &mut self,
+        keys: &NameHashKeys,
+        files: &[T],
+        lazy: &LazyTable,
+        rename: &R,
+        commands: bald_resolve_script_opening::Commands<'_>,
+        roots: impl Iterator<Item = &'roots bald_script_name::Name>,
+    ) {
+        self.script =
+            bald_resolve_script_opening::State::new(keys, files, lazy, rename, commands, roots);
+    }
+    #[inline]
+    pub fn script_visit(&mut self, lazy: &LazyTable, visit: Visit) -> bool {
+        self.script.as_mut().is_some_and(|script| {
+            script.advance(lazy.order(), visit);
+            script.group_allows(visit)
+        })
+    }
+    #[inline]
+    pub fn script_source(&self, lazy: &LazyTable, cause: &[u8]) -> Option<Visit> {
+        self.script
+            .as_ref()
+            .and_then(|script| script.source(lazy.order(), cause))
+    }
+    #[inline]
+    pub fn script_allows(
+        &mut self,
+        lazy: &LazyTable,
+        entry: &QueueEntry<'_>,
+        cause: Option<&[u8]>,
+    ) -> bool {
+        self.script
+            .as_mut()
+            .is_none_or(|script| script.allows(lazy.order(), entry, cause))
+    }
+    pub fn script_seeds<'table>(
+        &mut self,
+        keys: &NameHashKeys,
+        lazy: &'table LazyTable,
+    ) -> Vec<bald_resolve_script_opening::Seed<'table>> {
+        self.script
+            .as_mut()
+            .map_or_else(Vec::new, |script| script.seeds(keys, lazy))
+    }
+    pub fn script_cause(&mut self, command: usize, cause: &[u8]) {
+        self.script
+            .as_mut()
+            .unwrap()
+            .note_cause(command, cause.as_ptr() as usize);
+    }
+    pub fn finish_script(&mut self, lazy: &LazyTable) -> Option<Vec<bald_script_name::Name>> {
+        self.script
+            .as_mut()
+            .and_then(|script| script.finish(lazy.order()))
+    }
     /// Find every name that can ask whether the archive map skipped its
     /// provider. Include unselected members: extraction can reveal a COMMON
     /// after the map has already passed that name's strong definition.
@@ -39,51 +101,69 @@ impl MapWalk {
         lazy: &LazyTable,
         rename: &R,
     ) {
-        let (commons, archives) = files
-            .par_iter()
-            .fold(
-                || (FxHashSet::default(), FxHashSet::default()),
-                |(mut names, mut archives), file| {
-                    let mut add = |name| {
-                        if let Some(entry) = lazy.entry_by_name(keys, name)
-                            && entry.state_and_members(lazy).2.is_some()
-                            && names.insert(entry.key())
-                        {
-                            // Providers retain the first member of each archive,
-                            // so mark whole archives, including duplicate members.
-                            lazy.for_each_provider(entry, |member| {
-                                archives.insert(lazy.order().archive_start(member));
-                            });
+        let collect = |(names, archives): &mut (FxHashSet<usize>, FxHashSet<usize>), file: &T| {
+            let mut add = |name| {
+                if let Some(entry) = lazy.entry_by_name(keys, name)
+                    && entry.state_and_members(lazy).2.is_some()
+                    && names.insert(entry.key())
+                {
+                    // Providers retain the first member of each archive,
+                    // so mark whole archives, including duplicate members.
+                    lazy.for_each_provider(entry, |member| {
+                        archives.insert(lazy.order().archive_start(member));
+                    });
+                }
+            };
+            match file.extraction_view() {
+                ExtractionView::Object(object) => {
+                    for symbol in &object.symbols[object.first_global..] {
+                        if symbol.is_common() {
+                            add(object.sym_name(symbol));
                         }
-                    };
-                    match file.extraction_view() {
-                        ExtractionView::Object(object) => {
-                            for symbol in &object.symbols[object.first_global..] {
-                                if symbol.is_common() {
-                                    add(object.sym_name(symbol));
-                                }
-                            }
-                        }
-                        ExtractionView::Summary { syms, .. } => {
-                            for symbol in syms {
-                                if let LazySym::Common(name) = symbol {
-                                    add(name);
-                                }
-                            }
-                        }
-                        ExtractionView::Dso(_) => {}
                     }
-                    (names, archives)
-                },
-            )
-            .reduce(
-                || (FxHashSet::default(), FxHashSet::default()),
-                |(mut names, mut archives), (other_names, other_archives)| {
-                    names.extend(other_names);
-                    archives.extend(other_archives);
-                    (names, archives)
-                },
-            );
+                }
+                ExtractionView::Summary { syms, meta, .. } => {
+                    // The scanner certifies that every symbol is strong, never COMMON.
+                    if meta
+                        .first()
+                        .is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0)
+                    {
+                        return;
+                    }
+                    for symbol in syms {
+                        if let LazySym::Common(name) = symbol {
+                            add(name);
+                        }
+                    }
+                }
+                ExtractionView::Dso(_) => {}
+            }
+        };
+        let (commons, archives) = if files.len() < 256 || rayon::current_num_threads() == 1 {
+            let mut sets = (FxHashSet::default(), FxHashSet::default());
+            for file in files {
+                collect(&mut sets, file);
+            }
+            sets
+        } else {
+            files
+                .par_iter()
+                .fold(
+                    || (FxHashSet::default(), FxHashSet::default()),
+                    |mut sets, file| {
+                        collect(&mut sets, file);
+                        sets
+                    },
+                )
+                .reduce(
+                    || (FxHashSet::default(), FxHashSet::default()),
+                    |(mut names, mut archives), (other_names, other_archives)| {
+                        names.extend(other_names);
+                        archives.extend(other_archives);
+                        (names, archives)
+                    },
+                )
+        };
         self.references
             .collect_members(keys, files, lazy, &commons, rename);
         self.commons = Some(commons);
@@ -104,6 +184,7 @@ impl MapWalk {
             self.references.strong_roots(commons, roots);
         }
     }
+    #[inline]
     pub fn extracted(
         &mut self,
         member: usize,
@@ -112,6 +193,9 @@ impl MapWalk {
         entries: &[Option<EntryRef<'_>>],
     ) {
         self.references.extracted(member, visit, symbols, entries);
+        if let Some(script) = &mut self.script {
+            script.extracted(visit, symbols, entries);
+        }
     }
 
     pub fn skipped(&self, key: usize, member: usize) -> bool {

@@ -340,6 +340,21 @@ pub fn build_lazy_table_query<
     build_lazy_table_query_for(keys, files, lazy_metadata, (false, queries))
 }
 
+/// Compatibility entry point with explicit personality after the query factory.
+pub fn build_lazy_table_query_for_driver<
+    'link,
+    T: ExtractionInput<'link>,
+    F: FnOnce() -> Option<NameQueries>,
+>(
+    keys: &NameHashKeys,
+    files: &[T],
+    lazy_metadata: &[(&'link [GsymMeta], usize)],
+    queries: Option<F>,
+    lld: bool,
+) -> LazyTable {
+    build_lazy_table_query_for(keys, files, lazy_metadata, (lld, queries))
+}
+
 /// LLD's COMMON upgrade candidates include global function definitions.
 pub fn build_lazy_table_query_for<
     'link,

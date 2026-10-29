@@ -593,14 +593,11 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     // (file, sym)'s name belongs to this shard alone.
                     unsafe { slots.write(idx, ShardedGlobalId::new(s, gidx)) };
                     let g = &mut globals[gidx.index()];
-                    if excludes
+                    let excluded = excludes
                         && obj.sym_real_section(sym_idx).is_some_and(|section| {
                             obj.sections[section.index()].sh_flags & bald_elf_types::SHF_EXCLUDE
                                 != 0
-                        })
-                    {
-                        continue;
-                    }
+                        });
                     if sym.st_other & 0x80 != 0
                         && matches!(
                             obj.e_machine,
@@ -613,7 +610,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     // Visibility is independent of binding strength. Even a
                     // weak declaration can constrain a strong definition,
                     // regardless of which one appears first.
-                    let discarded_copy = comdat_mask.is_some_and(|mask| {
+                    let discarded_copy = excluded || comdat_mask.is_some_and(|mask| {
                         obj.sym_real_section(sym_idx)
                             .is_some_and(|x| mask[x.index()])
                     });

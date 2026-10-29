@@ -1,7 +1,9 @@
 use anyhow::Result;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_common_policy::default_bounds;
-use bald_input_types::{FileRef, GlobalId};
+use bald_elf_common_policy::gc_exports::GcOptions;
+use bald_elf_lto_diagnostics::check;
+use bald_input_types::FileRef;
 use bald_layout_bin_core::MergePreparation;
 use bald_layout_bin_merge_dedup::prescan_merge_pipelined;
 use bald_layout_bin_merge_scan::MergePipeline;
@@ -34,24 +36,7 @@ pub struct ResolveOptions<'a> {
     pub layout_control: &'a bald_layout_control::LayoutControl,
     pub synthetic: bald_layout_bin_names::SyntheticPolicy,
 }
-#[derive(Clone, Copy)]
-pub struct GcOptions<'a> {
-    pub lld: bool,
-    pub enabled: bool,
-    pub entry: &'a [u8],
-    pub keep_exported: bool,
-    pub version_script: Option<&'a bald_version_script::VersionScript>,
-    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
-    /// `-z start-stop-gc`: no `__start_`/`__stop_` GC roots.
-    pub start_stop_gc: bool,
-    pub print_collected_sections: bool,
-    pub collected_sections_file: Option<&'a std::path::Path>,
-    pub script: Option<&'a bald_script_sections::Sections>,
-    /// Symbols named by DT_INIT/DT_FINI, which must survive collection.
-    pub roots: &'a [&'a str],
-    /// GNU DT_NEEDED closure libraries whose names executables export too.
-    pub needed: &'a [bald_dynamic::SharedObject<'a>],
-}
+
 #[derive(Clone, Copy)]
 pub struct PreLayoutOptions<'a> {
     pub enabled: bool,
@@ -228,18 +213,13 @@ pub fn run<'link>(
             },
         )?;
         default_bounds(resolve.script, &mut result, resolve.relocatable);
-        if !resolve.relocatable {
-            bald_resolve_dso_commons::finish(
+        if !dsos.is_empty() && !resolve.relocatable {
+            bald_resolve_dso_types::finish(
                 &mut result,
-                dsos,
-                files,
-                bald_resolve_dso_commons::CommonInputs {
-                    file_positions: file_indices,
-                    dso_positions: dso_indices,
-                    discarded: &discarded,
-                },
-                (resolve.symbols.ld_lld, resolve.shared, gc.needed),
-                diag,
+                (files, &discarded),
+                (dsos, gc.needed),
+                (file_indices, dso_indices, None),
+                (resolve.symbols.ld_lld, resolve.shared),
             )?;
         }
         if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
@@ -298,10 +278,14 @@ pub fn run<'link>(
                         &mid,
                         gc_pre,
                         gc.entry,
-                        resolve.symbols.ld_lld,
-                        resolve.script.is_some_and(|script| {
-                            script.insert().is_none() && !script.default_precedes
-                        }),
+                        (
+                            resolve.symbols.ld_lld,
+                            resolve.script.is_some_and(|script| {
+                                script.insert().is_none() && !script.default_precedes
+                            }),
+                            resolve.relocatable,
+                        ),
+                        &discarded,
                     );
                     let (resolution, _) =
                         rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
@@ -385,6 +369,10 @@ pub fn run<'link>(
     let pre_core = pre_core?;
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
     let mut with_roots = None;
+    let mut exports = bald_elf_common_policy::gc_exports::Roots {
+        keep_exported: gc.keep_exported,
+        dynamic_list: None,
+    };
     let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::GcOverlapped {
             mut resolution,
@@ -399,6 +387,13 @@ pub fn run<'link>(
             );
             let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
+            exports = bald_elf_common_policy::gc_exports::roots(
+                gc.dynamic_exports,
+                files,
+                dsos,
+                &resolution,
+                gc.keep_exported,
+            )?;
             let dynamic_globals = bald_gc_start_stop::dynamic_globals(
                 &mut resolution,
                 dsos,
@@ -407,13 +402,14 @@ pub fn run<'link>(
             );
             let merge_roots = bald_gc_mark::gc_finish(
                 early,
-                gc_inputs(
+                bald_elf_common_policy::gc_exports::mark_inputs(
                     gc,
                     files,
                     &resolution,
                     &mut discarded,
                     undefined,
                     dynamic_globals.roots(),
+                    exports,
                 ),
             );
             let mut resolution = *resolution;
@@ -431,6 +427,13 @@ pub fn run<'link>(
             );
             let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
+            exports = bald_elf_common_policy::gc_exports::roots(
+                gc.dynamic_exports,
+                files,
+                dsos,
+                &resolution,
+                gc.keep_exported,
+            )?;
             let dynamic_globals = bald_gc_start_stop::dynamic_globals(
                 &mut resolution,
                 dsos,
@@ -440,13 +443,14 @@ pub fn run<'link>(
             let merge_roots = bald_gc_mark::collect_after_resolve(
                 input_context.storage(),
                 gc_pre,
-                gc_inputs(
+                bald_elf_common_policy::gc_exports::mark_inputs(
                     gc,
                     files,
                     &resolution,
                     &mut discarded,
                     undefined,
                     dynamic_globals.roots(),
+                    exports,
                 ),
                 resolve.symbols.ld_lld,
             );
@@ -500,8 +504,8 @@ pub fn run<'link>(
                 entry: gc.entry,
                 undefined,
                 header_roots: gc.roots,
-                keep_exported: gc.keep_exported,
-                dynamic_list: gc.dynamic_list,
+                keep_exported: exports.keep_exported,
+                dynamic_list: exports.dynamic_list,
                 script: gc.script,
                 version_script: gc.version_script,
             },
@@ -564,7 +568,7 @@ pub fn run<'link>(
         no_undefined: resolve.no_undefined,
         ignored: resolve.ignore_unresolved,
     };
-    bald_elf_lto_diagnostics::check(diag, &resolution, files, resolve.lto_undefined, policy)?;
+    check(diag, &resolution, files, resolve.lto_undefined, policy)?;
     let diagnostic_inputs = bald_resolve_run::UndefinedDiagnosticInputs {
         relocatable: resolve.relocatable,
         script: resolve.script,
@@ -618,28 +622,4 @@ pub fn run<'link>(
         merge_roots,
         pre_core,
     })
-}
-fn gc_inputs<'a, 'link>(
-    options: GcOptions<'a>,
-    files: &'a [FileRef<'link>],
-    resolution: &'a Resolution<'link>,
-    discarded: &'a mut [Option<Vec<bool>>],
-    undefined: &'a [bald_script_name::Name],
-    dynamic_globals: &'a [Option<GlobalId>],
-) -> bald_gc_mark::GcInputs<'a, 'link> {
-    bald_gc_mark::GcInputs {
-        lld: options.lld,
-        files,
-        resolution,
-        discarded,
-        entry: options.entry,
-        undefined,
-        header_roots: options.roots,
-        keep_exported: options.keep_exported,
-        dynamic_globals,
-        version_script: options.version_script,
-        dynamic_list: options.dynamic_list,
-        start_stop_gc: options.start_stop_gc,
-        script: options.script,
-    }
 }

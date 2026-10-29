@@ -1,0 +1,342 @@
+use bald_input_name::{name_bytes_hash, name_confirm};
+use bald_input_storage::LinkStorage;
+use bald_input_types::{GsymMeta, LazySym, LtoUnit, RawInput};
+use bald_resolve_extract::{Roots, Selection, select_raw};
+use bald_resolve_extract_types::expressions::{Plan, Read};
+
+fn selected(inputs: &[(&[LazySym<'_>], bool)], at: usize, lld: bool) -> Vec<bool> {
+    select(inputs, at, lld, false).live
+}
+fn select(inputs: &[(&[LazySym<'_>], bool)], at: usize, lld: bool, external: bool) -> Selection {
+    select_mode(inputs, at, lld, usize::from(external))
+}
+fn select_mode(inputs: &[(&[LazySym<'_>], bool)], at: usize, lld: bool, mode: usize) -> Selection {
+    select_scope(inputs, at, lld, mode, false, false, None)
+}
+fn select_scope(
+    inputs: &[(&[LazySym<'_>], bool)],
+    at: usize,
+    lld: bool,
+    mode: usize,
+    grouped: bool,
+    inside: bool,
+    event_order: Option<[u64; 2]>,
+) -> Selection {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let metadata: Vec<Vec<_>> = inputs
+        .iter()
+        .map(|(symbols, _)| {
+            symbols
+                .iter()
+                .map(|symbol| {
+                    let name = match symbol {
+                        LazySym::StrongUndef(name)
+                        | LazySym::WeakUndef(name)
+                        | LazySym::StrongDef(name)
+                        | LazySym::Def(name)
+                        | LazySym::Common(name) => name,
+                    };
+                    GsymMeta {
+                        len: name.len() as u32,
+                        flags: 0,
+                        h: name_bytes_hash(name),
+                        c: name_confirm(keys, name),
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let units: Vec<_> = inputs
+        .iter()
+        .zip(&metadata)
+        .enumerate()
+        .map(|(index, ((syms, lazy), meta))| LtoUnit {
+            grouped: grouped.into(),
+            name: if *lazy { "a.a(member)" } else { "regular.bc" },
+            archive_name_len: if *lazy { 3 } else { 0 },
+            archive_offset: None,
+            rank: if !grouped {
+                0
+            } else if index + 1 < inputs.len() {
+                2
+            } else {
+                4
+            },
+            data: &[],
+            syms: Some(syms),
+            meta,
+            lazy: *lazy,
+        })
+        .collect();
+    let raw: Vec<_> = units.iter().map(RawInput::Lto).collect();
+    let definitions = [(b"xa".to_vec(), at, mode != 3)];
+    let plan = Plan {
+        reads: if mode == 2 {
+            vec![Read {
+                name: "xa".into(),
+                position: at,
+                scan_position: at,
+            }]
+        } else {
+            Vec::new()
+        },
+        externs: if mode == 1 || mode == 4 {
+            vec![Read {
+                name: "xa".into(),
+                position: at,
+                scan_position: at,
+            }]
+        } else {
+            Vec::new()
+        },
+        openings: if grouped || event_order.is_some() {
+            (0..if mode == 4 { 2 } else { 1 })
+                .map(|index| bald_input_script::opening::Position {
+                    index,
+                    start: if inside { 0 } else { at },
+                    order: event_order.map_or(2 * at as u64, |orders| orders[index]),
+                    group: inside,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        ..Default::default()
+    };
+    select_raw(
+        &storage,
+        &raw,
+        Roots {
+            definitions: if mode == 0 || mode == 3 || mode == 4 {
+                &definitions
+            } else {
+                &[]
+            },
+            expressions: Some(&plan),
+            ld_lld: lld,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .unwrap()
+}
+#[test]
+fn providers_see_only_references_before_the_script_boundary() {
+    let reference = [LazySym::StrongUndef(b"xa")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    let inputs = [(&reference[..], false), (&definition[..], true)];
+    assert_eq!(selected(&inputs, 0, false), [true, true]);
+    assert_eq!(selected(&inputs, 1, false), [true, false]);
+    assert_eq!(selected(&inputs, 1, true), [true, true]);
+    assert_eq!(selected(&inputs, 2, false), [true, true]);
+}
+#[test]
+fn only_actually_extracted_prior_members_can_activate_a_provider() {
+    let request = [LazySym::StrongUndef(b"request")];
+    let member = [LazySym::StrongDef(b"request"), LazySym::StrongUndef(b"xa")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    assert_eq!(
+        selected(
+            &[(&request, false), (&member, true), (&definition, true)],
+            2,
+            false
+        ),
+        [true, true, false]
+    );
+    let later = [LazySym::StrongUndef(b"xa")];
+    assert_eq!(
+        selected(
+            &[
+                (&[], false),
+                (&member, true),
+                (&definition, true),
+                (&later, false)
+            ],
+            2,
+            false
+        ),
+        [true, false, true, true]
+    );
+}
+#[test]
+fn a_late_backward_member_reference_is_not_a_prior_reference() {
+    let member = [LazySym::StrongDef(b"request"), LazySym::StrongUndef(b"xa")];
+    let request = [LazySym::StrongUndef(b"request")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    assert_eq!(
+        selected(
+            &[(&member, true), (&request, false), (&definition, true)],
+            1,
+            false
+        ),
+        [true, true, true]
+    );
+}
+
+#[test]
+fn implicit_extern_is_strong_only_when_it_creates_a_new_name() {
+    let weak = [LazySym::WeakUndef(b"xa")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    let inputs = [(&weak[..], false), (&definition[..], true)];
+    let early = select(&inputs, 0, false, true);
+    assert_eq!(early.live, [true, true]);
+    assert_eq!(early.script_undefined.unwrap(), ["xa"]);
+    let late = select(&inputs, 1, false, true);
+    assert_eq!(late.live, [true, false]);
+    assert!(late.script_undefined.unwrap().is_empty());
+    let strong = [LazySym::StrongUndef(b"xa")];
+    let selected = select(&[(&strong, false), (&definition, true)], 1, false, true);
+    assert_eq!(selected.live, [true, true]);
+    assert_eq!(selected.script_undefined.unwrap(), ["xa"]);
+}
+#[test]
+fn extern_after_passed_archive_does_not_create_backward_demand() {
+    let definition = [LazySym::StrongDef(b"xa")];
+    let selected = select(&[(&[], false), (&definition, true)], 2, false, true);
+    assert_eq!(selected.live, [true, false]);
+    assert_eq!(selected.script_undefined.unwrap(), ["xa"]);
+}
+#[test]
+fn extern_without_archive_keeps_binding_separate_from_its_gc_root() {
+    let weak = [LazySym::WeakUndef(b"xa")];
+    let definition = [LazySym::Def(b"xa")];
+    let selected = select(&[(&weak, false), (&definition, false)], 1, false, true);
+    assert!(selected.script_undefined.unwrap().is_empty());
+    let selected = select(&[(&weak, false), (&definition, false)], 2, false, true);
+    assert_eq!(selected.script_undefined.unwrap(), ["xa"]);
+}
+
+#[test]
+fn extern_tags_survive_late_reference_queue_compaction() {
+    let other = [LazySym::StrongDef(b"other")];
+    let weak = [LazySym::WeakUndef(b"xa")];
+    let request = [LazySym::StrongUndef(b"other")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    let selected = select(
+        &[
+            (&other, true),
+            (&weak, false),
+            (&request, false),
+            (&definition, true),
+        ],
+        3,
+        false,
+        true,
+    );
+    assert_eq!(selected.live, [true, true, true, false]);
+    assert!(selected.script_undefined.unwrap().is_empty());
+}
+#[test]
+fn expression_reads_do_not_promote_an_existing_weak_undefined() {
+    let weak = [LazySym::WeakUndef(b"xa")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    let inputs = [(&weak[..], false), (&definition[..], true)];
+    assert_eq!(select_mode(&inputs, 0, false, 2).live, [true, true]);
+    let late = select_mode(&inputs, 1, false, 2);
+    assert_eq!(late.live, [true, false]);
+    assert!(late.script_undefined.is_none());
+    assert_eq!(select_mode(&inputs, 1, true, 2).live, [true, true]);
+}
+#[test]
+fn expression_lookup_does_not_extract_a_duplicate_of_an_already_defined_symbol() {
+    let weak = [LazySym::WeakUndef(b"xa")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    let inputs = [
+        (&weak[..], false),
+        (&definition[..], false),
+        (&definition[..], true),
+    ];
+    assert_eq!(select_mode(&inputs, 2, false, 2).live, [true, true, false]);
+    assert_eq!(select_mode(&inputs, 1, false, 2).live, [true, true, false]);
+}
+#[test]
+fn selected_member_weakness_matters_but_unselected_weakness_does_not() {
+    let request = [LazySym::StrongUndef(b"request")];
+    let member = [LazySym::StrongDef(b"request"), LazySym::WeakUndef(b"xa")];
+    let definition = [LazySym::StrongDef(b"xa")];
+    assert_eq!(
+        select_mode(
+            &[(&request, false), (&member, true), (&definition, true)],
+            2,
+            false,
+            2
+        )
+        .live,
+        [true, true, false]
+    );
+    assert_eq!(
+        select_mode(
+            &[(&[], false), (&member, true), (&definition, true)],
+            2,
+            false,
+            2
+        )
+        .live,
+        [true, false, true]
+    );
+}
+
+#[test]
+fn closing_group_openings_precede_the_rescan_but_outside_openings_follow_it() {
+    let definition = [LazySym::StrongDef(b"xa")];
+    let reference = [LazySym::StrongUndef(b"xa")];
+    let inputs = [
+        (&definition[..], true),
+        (&reference[..], false),
+        (&[][..], false),
+    ];
+    for mode in [0, 3] {
+        assert_eq!(
+            select_scope(&inputs, 2, false, mode, true, true, None).live,
+            [false, true, true]
+        );
+        assert_eq!(
+            select_scope(&inputs, 2, false, mode, true, false, None).live,
+            [true, true, true]
+        );
+    }
+    let no_reference = [(&definition[..], true), (&[][..], false), (&[][..], false)];
+    assert_eq!(
+        select_scope(&no_reference, 2, false, 1, true, true, None).live,
+        [true, true, true]
+    );
+    assert_eq!(
+        select_scope(&no_reference, 2, false, 1, true, false, None).live,
+        [false, true, true]
+    );
+}
+#[test]
+fn late_script_definitions_prevent_only_the_undefined_error_fallback() {
+    let definition = [LazySym::StrongDef(b"xa")];
+    let reference = [LazySym::StrongUndef(b"xa")];
+    for mode in [0, 3] {
+        assert_eq!(
+            select_mode(
+                &[(&definition, true), (&reference, false), (&[], false)],
+                2,
+                false,
+                mode
+            )
+            .live,
+            [false, true, true]
+        );
+        assert_eq!(
+            select_mode(&[(&reference, false), (&definition, true)], 2, false, mode).live,
+            [true, true]
+        );
+    }
+}
+#[test]
+fn consecutive_empty_scripts_keep_original_input_order() {
+    let definition = [LazySym::StrongDef(b"xa")];
+    let inputs = [(&[][..], false), (&definition[..], true)];
+    assert_eq!(
+        select_scope(&inputs, 1, false, 4, false, false, Some([3, 5])).live,
+        [true, true]
+    );
+    assert_eq!(
+        select_scope(&inputs, 1, false, 4, false, false, Some([5, 3])).live,
+        [true, false]
+    );
+}

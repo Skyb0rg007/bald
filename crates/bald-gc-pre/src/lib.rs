@@ -1,9 +1,6 @@
-//! --gc-sections: mark-sweep liveness over input sections.
-//!
-//! Runs after symbol resolution (edges follow the resolved symbol tables)
-//! and before layout (dead sections join the COMDAT discard masks, so
-//! downstream phases — including dead-FDE elimination in the .eh_frame
-//! rebuild — need no extra logic).
+//! --gc-sections: mark-sweep liveness after resolution, before layout.
+//! Edges follow resolved symbols; dead sections share COMDAT discard masks
+//! with downstream phases, including .eh_frame dead-FDE elimination.
 
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
@@ -577,9 +574,12 @@ pub fn precompute<'link>(
                 let mut collectable_bits = PackedBitmapMut::new(collectable, nsec);
                 for si in 0..nsec {
                     offset_writer.begin_section(edge_writer.len());
-                    // Allocated sections and intrinsic note roots carry edges;
-                    // other metadata skips its header/name and relocation walks.
-                    if !obj.sec_class[si].gc_graph() {
+                    // Allocated sections and intrinsic notes supply graph edges;
+                    // only allocated sections are swept. Test the compact flag
+                    // before touching the section-name
+                    // table; debug-heavy links otherwise rebuild a name slice for
+                    // every non-alloc section merely to skip it below.
+                    if !obj.sec_class[si].gc_source() {
                         continue;
                     }
                     // The parse records these name facts for GC links, so
@@ -733,6 +733,9 @@ pub fn precompute<'link>(
                     // needs its own edges, whichever section eventually lives.
                     let mut filter = EdgeFilter::new();
                     for rela in relas {
+                        if !class.alloc() && rela.rtype() == 0 {
+                            continue;
+                        }
                         let sym_idx = SymbolId::from_u32(rela.sym()).index();
                         if obj.symbols.get(sym_idx).is_none() {
                             continue;

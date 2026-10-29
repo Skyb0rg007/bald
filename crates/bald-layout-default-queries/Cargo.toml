@@ -23,3 +23,6 @@ bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }

@@ -166,16 +166,77 @@ fn local_relocation_section_ordinals_are_one_based() {
     assert!(error.to_string().contains("section index 0 out of range"));
 }
 
+/// An external, PC-relative branch with a real symbol table, so width and
+/// extent controls cannot accidentally fail on another relocation attribute.
+fn object_with_branch(address: i32, length: u32) -> Vec<u8> {
+    let mut bytes = object_with_relocation(address, S_REGULAR);
+    let header_end = size_of::<MachHeader64>();
+    let segment_end = header_end + size_of::<SegmentCommand64>();
+    let commands_end = segment_end + size_of::<Section64>();
+    let mut header: MachHeader64 = bytemuck::pod_read_unaligned(&bytes[..header_end]);
+    let mut segment: SegmentCommand64 =
+        bytemuck::pod_read_unaligned(&bytes[header_end..segment_end]);
+    let mut section: Section64 = bytemuck::pod_read_unaligned(&bytes[segment_end..commands_end]);
+    let extra = size_of::<SymtabCommand>() as u32;
+    header.ncmds += 1;
+    header.sizeofcmds += extra;
+    segment.fileoff += u64::from(extra);
+    section.offset += extra;
+    section.reloff += extra;
+    section.sectname = [0; 16];
+    section.sectname[..6].copy_from_slice(b"__text");
+    section.segname = [0; 16];
+    section.segname[..6].copy_from_slice(b"__TEXT");
+    let command = SymtabCommand {
+        cmd: LC_SYMTAB,
+        cmdsize: extra,
+        symoff: bytes.len() as u32 + extra,
+        nsyms: 1,
+        stroff: bytes.len() as u32 + extra + size_of::<Nlist64>() as u32,
+        strsize: 9,
+    };
+    bytes[..header_end].copy_from_slice(bytemuck::bytes_of(&header));
+    bytes[header_end..segment_end].copy_from_slice(bytemuck::bytes_of(&segment));
+    bytes[segment_end..commands_end].copy_from_slice(bytemuck::bytes_of(&section));
+    bytes.splice(
+        commands_end..commands_end,
+        bytemuck::bytes_of(&command).iter().copied(),
+    );
+    edit_relocation_info(&mut bytes, |_| {
+        (1 << 24) | (length << 25) | (1 << 27) | (u32::from(ARM64_RELOC_BRANCH26) << 28)
+    });
+    bytes.extend_from_slice(bytemuck::bytes_of(&symbol(1, N_EXT | N_SECT, 1, 0)));
+    bytes.extend_from_slice(b"\0_target\0");
+    bytes
+}
+
 #[test]
 fn instruction_relocation_width_is_validated() {
-    let mut bytes = object_with_relocation(4, S_REGULAR);
-    set_relocation_type(&mut bytes, ARM64_RELOC_BRANCH26);
+    for length in [0, 1, 3] {
+        let bytes = object_with_branch(0, length);
+        let error = rejection(
+            "wrong-width.o",
+            &bytes,
+            "wrong instruction width must be rejected",
+        );
+        let diagnostic = format!("{error:#}");
+        assert!(diagnostic.contains("requires 4 bytes"), "{diagnostic}");
+        assert!(!diagnostic.contains("must be PC-relative"), "{diagnostic}");
+        assert!(!diagnostic.contains("must be extern"), "{diagnostic}");
+    }
+}
+
+#[test]
+fn four_byte_instruction_may_end_at_section_boundary() {
+    let valid = object_with_branch(4, 2);
+    parse_bytes("valid-branch.o".into(), &valid).unwrap();
+    let crossing = object_with_branch(5, 2);
     let error = rejection(
-        "wide-branch.o",
-        &bytes,
-        "wrong instruction width must be rejected",
+        "crossing-branch.o",
+        &crossing,
+        "instruction must fit in its section",
     );
-    assert!(format!("{error:#}").contains("requires 4 bytes"));
+    assert!(error.to_string().contains("relocation field"), "{error:#}");
 }
 
 #[test]

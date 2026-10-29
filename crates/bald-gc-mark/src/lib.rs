@@ -236,9 +236,9 @@ fn prepare_gc<'link, 'd, F>(
     files: &[FileRef<'link>],
     pre: GcPre<'link>,
     keys: usize,
-    lld: bool,
-    replacing: bool,
+    (lld, replacing, relocatable): (bool, bool, bool),
     key_of: F,
+    discarded: &[Option<Vec<bool>>],
 ) -> GcEarly<'link>
 where
     F: Fn(FileId, SymbolId) -> Option<(usize, &'d Definition)> + Sync,
@@ -357,8 +357,27 @@ where
     rayon::spawn(move || drop(cache));
     let rings = files.par_iter().map(|obj| group_ring(obj)).collect();
     for &section in &pre.pinned {
+        if discarded[section.file().index()]
+            .as_ref()
+            .is_some_and(|mask| mask[section.section().index()])
+        {
+            continue;
+        }
         let object = &files[section.file().index()];
         let header = &object.sections[section.section().index()];
+        if !relocatable && header.sh_flags & bald_elf_types::SHF_EXCLUDE != 0
+            || lld && !object.sec_class[section.section().index()].alloc()
+        {
+            continue;
+        }
+        let mut partial_header;
+        let header = if relocatable && header.sh_flags & bald_elf_types::SHF_EXCLUDE != 0 {
+            partial_header = *header;
+            partial_header.sh_flags &= !bald_elf_types::SHF_EXCLUDE;
+            &partial_header
+        } else {
+            header
+        };
         if !bald_section_class::keeps_pin(object.section_name(header), header, lld, replacing) {
             continue;
         }
@@ -393,8 +412,8 @@ pub fn gc_early<'link>(
     mid: &bald_resolve_shards::ResolveMid<'link>,
     pre: GcPre<'link>,
     entry: &[u8],
-    lld: bool,
-    replacing: bool,
+    policy: (bool, bool, bool),
+    discarded: &[Option<Vec<bool>>],
 ) -> GcEarly<'link> {
     let mut shard_base = Vec::with_capacity(mid.shard_out.len());
     let mut keys = 0usize;
@@ -402,12 +421,20 @@ pub fn gc_early<'link>(
         shard_base.push(keys);
         keys += shard.globals.len();
     }
-    let mut early = prepare_gc(storage, files, pre, keys, lld, replacing, |file, symbol| {
-        let obj = &files[file.index()];
-        let local = symbol.index().checked_sub(obj.first_global)?;
-        let (shard, index) = mid.def_slot(file.index(), local);
-        Some((shard_base[shard] + index, mid.peek_def(file.index(), local)))
-    });
+    let mut early = prepare_gc(
+        storage,
+        files,
+        pre,
+        keys,
+        policy,
+        |file, symbol| {
+            let obj = &files[file.index()];
+            let local = symbol.index().checked_sub(obj.first_global)?;
+            let (shard, index) = mid.def_slot(file.index(), local);
+            Some((shard_base[shard] + index, mid.peek_def(file.index(), local)))
+        },
+        discarded,
+    );
     if let Some(&Definition::Section(r)) = mid.lookup_def(entry)
         && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
         && early.live.mark(InputSectionId::new(r.file, x))
@@ -597,6 +624,7 @@ fn arm(pre: &GcPre<'_>, targets: &[&[GcTarget]], files: &[FileRef<'_>], lld: boo
 /// Inputs used to apply final-resolution roots and sweep the compact mark.
 pub struct GcInputs<'a, 'link> {
     pub lld: bool,
+    pub relocatable: bool,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub discarded: &'a mut [Option<Vec<bool>>],
@@ -646,22 +674,30 @@ fn collect_resolved<'link, const CONDITIONAL: bool>(
     let replacing = inputs
         .script
         .is_some_and(|script| script.insert().is_none() && !script.default_precedes);
-    let mut early = prepare_gc(storage, files, pre, keys, lld, replacing, |file, symbol| {
-        let obj = &files[file.index()];
-        let global = symbol.index().checked_sub(obj.first_global)?;
-        let global_index = *resolution.file_globals.get(file.index())?.get(global)?;
-        let global = resolution.globals.get(global_index.index())?;
-        let def = if CONDITIONAL && matches!(global.def, Definition::LinkerDefined) {
-            resolution
-                .rejected_symbols
-                .get(&global_index)
-                .and_then(|s| s.original.as_ref())
-                .unwrap_or(&global.def)
-        } else {
-            &global.def
-        };
-        Some((global_index.index(), def))
-    });
+    let mut early = prepare_gc(
+        storage,
+        files,
+        pre,
+        keys,
+        (lld, replacing, inputs.relocatable),
+        |file, symbol| {
+            let obj = &files[file.index()];
+            let global = symbol.index().checked_sub(obj.first_global)?;
+            let global_index = *resolution.file_globals.get(file.index())?.get(global)?;
+            let global = resolution.globals.get(global_index.index())?;
+            let def = if CONDITIONAL && matches!(global.def, Definition::LinkerDefined) {
+                resolution
+                    .rejected_symbols
+                    .get(&global_index)
+                    .and_then(|s| s.original.as_ref())
+                    .unwrap_or(&global.def)
+            } else {
+                &global.def
+            };
+            Some((global_index.index(), def))
+        },
+        inputs.discarded,
+    );
     gc_drain(&mut early, files);
     gc_finish(early, inputs)
 }
@@ -677,6 +713,7 @@ pub fn gc_finish<'link>(
 ) -> Option<Vec<MergeRoot>> {
     let GcInputs {
         lld,
+        relocatable: _,
         files,
         resolution,
         discarded,
@@ -895,7 +932,18 @@ pub fn gc_finish<'link>(
     }
     sweep_pre(&pre, &live, files, discarded);
     bald_gc_state::sweep_link_order(files, discarded);
-    let mut roots = merge_roots_from_pre(&pre, discarded);
+    let mut roots = if lld
+        && pre
+            .pinned
+            .iter()
+            .any(|s| !files[s.file().index()].sec_class[s.section().index()].alloc())
+    {
+        bald_gc_state::merge_roots_from_pre_if(&pre, discarded, |fi, section| {
+            files[fi].sec_class[section.index()].alloc()
+        })
+    } else {
+        merge_roots_from_pre(&pre, discarded)
+    };
     roots.extend(bald_gc_state::global_merge::collect(
         &pre,
         files,
@@ -903,7 +951,9 @@ pub fn gc_finish<'link>(
         discarded,
         &merge_slots,
     ));
+
     roots.extend(explicit_merge_roots);
+
     if let Some(markers) = &start_stop {
         for section in markers.targets.iter().flatten().copied() {
             if files[section.file().index()].sec_class[section.section().index()].merge()

@@ -611,6 +611,7 @@ pub fn plan<'link>(
             let content = obj.group_content(storage, gsec.index())?;
             let mut members = Vec::new();
             let mut rela_members = Vec::new();
+            let mut seen = FxHashSet::default();
             for &m in content.members {
                 let p = placements[fi].get(m.index()).with_context(|| {
                     format!(
@@ -623,12 +624,25 @@ pub fn plan<'link>(
                     continue;
                 }
                 let output_index = p.out_sec.output_index();
-                members.push(*shndx_of.get(output_index).with_context(|| {
+                let member = *shndx_of.get(output_index).with_context(|| {
                     format!(
                         "{}: COMDAT group references output section {output_index}",
                         obj.name
                     )
-                })?);
+                })?;
+                if members.len() < 8 {
+                    if members.contains(&member) {
+                        continue;
+                    }
+                } else {
+                    if seen.is_empty() {
+                        seen.extend(members.iter().copied());
+                    }
+                    if !seen.insert(member) {
+                        continue;
+                    }
+                }
+                members.push(member);
                 rela_members.push(output_index);
             }
             bald_output_rel_policy::dedup_group_members(&mut members);

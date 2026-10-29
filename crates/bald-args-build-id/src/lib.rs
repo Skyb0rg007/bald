@@ -33,7 +33,7 @@ pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)>
             } else {
                 hex
             };
-            if (!lld && (hex.is_empty() || hex.len() % 2 != 0))
+            if (!lld && (hex.is_empty() || !hex.len().is_multiple_of(2)))
                 || !hex.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 if !lld {

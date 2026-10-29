@@ -532,8 +532,9 @@ pub struct ObjectFile<'link> {
     pub lazy_relas: &'link [LazyRelocations<'link>],
     /// Storage that receives lazily decoded relocation tables.
     pub storage: &'link LinkStorage,
-    /// GC-edge capacity, including allocated targets and ungrouped notes.
-    /// Accumulated at parse so GC needs no extra sizing section walk.
+    /// Relocations in allocated or ungrouped-note graph sources. Counted while
+    /// the parser installs the per-section relocation slices, so GC can size
+    /// its edge builder without walking every section a second time.
     pub alloc_rela_count: usize,
     /// COMDAT groups decoded at parse. COMDAT dedup consumes this instead of
     /// re-reading scattered group sections and re-hashing long mangled
@@ -945,6 +946,10 @@ pub struct MemberUnit<'link> {
 
 /// Facts computed with symbol values, reused by relocation consumers.
 pub mod symbol_flags {
+    /// Resolved address outside the small positive x86 image envelope. The
+    /// GOT reach check scans this existing byte, avoiding another symbol walk.
+    pub const WIDE_ADDRESS: u8 = 32;
+    pub const SMALL_ADDRESS_LIMIT: u64 = (1 << 31) - (16 << 20);
     pub const MERGE: u8 = 1;
     pub const DISCARDED: u8 = 2;
     /// A diagnosed local discarded reference explicitly permitted by --noinhibit-exec.

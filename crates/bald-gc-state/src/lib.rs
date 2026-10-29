@@ -262,6 +262,15 @@ pub fn sweep_metadata(
 /// Binning later filters the source section against final placements, after
 /// ICF has added its own discard decisions.
 pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
+    merge_roots_from_pre_if(pre, discarded, |_, _| true)
+}
+
+/// Filter exceptional graph sources without adding work to the ordinary loop.
+pub fn merge_roots_from_pre_if(
+    pre: &GcPre,
+    discarded: &[Option<Vec<bool>>],
+    keep_source: impl Fn(usize, SectionId) -> bool + Sync,
+) -> Vec<MergeRoot> {
     // Per file in parallel (a large link has millions), flattened in file
     // order.
     let per_file: Vec<Vec<MergeRoot>> = pre
@@ -271,6 +280,7 @@ pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec
         .map(|(fi, refs)| {
             let mask = discarded[fi].as_deref();
             refs.iter()
+                .filter(|merge_ref| keep_source(fi, merge_ref.source))
                 .filter(|merge_ref| !mask.is_some_and(|mask| mask[merge_ref.source.index()]))
                 .map(|merge_ref| MergeRoot {
                     file: FileId::from_usize_unchecked(fi),

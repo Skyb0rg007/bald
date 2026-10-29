@@ -6,7 +6,6 @@ use bald_elf_types::{
 };
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolId};
 use bald_layout_dyn_select::{ImportFlags, SelectionOptions, UnresolvedPolicy};
-use bald_resolve_dso_exports::position;
 use bald_resolve_types::{
     Definition, DynamicSource, PositionalHistory, RANK_COMMON, RANK_UNDEF, RANK_WEAK, Resolution,
 };
@@ -37,7 +36,15 @@ struct Candidate {
     global: GlobalId,
     events: Vec<(usize, usize, Event)>,
 }
-
+pub(crate) fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
+    arrivals.map_or(index, |order| {
+        order
+            .get(index)
+            .copied()
+            .filter(|&p| p != 0)
+            .map_or(usize::MAX, |p| p as usize)
+    })
+}
 fn alignment(value: u64) -> u64 {
     value.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
 }
@@ -251,6 +258,30 @@ pub fn bind(
                     common_align = common_align.max(align);
                     regular_common = Some((common_size, common_align));
                     if let Binding::Dynamic { binding, .. } = state
+                        && !dsos[binding].displaces_common(dsos[binding].defs[name])
+                        && let Some(provider) = initialized_provider
+                    {
+                        // The later DSO was already ignored before COMMON
+                        // arrived. Retain its possible copy provenance, not
+                        // a new load event: a later regular weak must still
+                        // lose to COMMON (or localize an inherited copy).
+                        let symbol = dsos[binding].defs[name];
+                        let enlarges = dsos[binding].enlarges_common(symbol);
+                        state = Binding::Common {
+                            size: if enlarges {
+                                size.max(symbol.size)
+                            } else {
+                                size
+                            },
+                            align: if enlarges {
+                                align.max(dsos[binding].copy_alignment(symbol))
+                            } else {
+                                align
+                            },
+                            provider: Some(provider),
+                        };
+                    }
+                    if let Binding::Dynamic { binding, .. } = state
                         && !dsos[binding].enlarges_common(dsos[binding].defs[name])
                     {
                         let ignored = dsos[binding].defs[name];
@@ -330,11 +361,7 @@ pub fn bind(
                             state = Binding::Weak(reference)
                         }
                         Binding::Common { provider, .. } => {
-                            if local
-                                && provider.is_some_and(|provider| {
-                                    dsos[provider].enlarges_common(dsos[provider].defs[name])
-                                })
-                            {
+                            if local && provider.is_some() {
                                 state = Binding::Weak(reference);
                             } else {
                                 *provider = None;
@@ -357,16 +384,6 @@ pub fn bind(
                     }
                 }
             }
-        }
-        // A later native weak definition can clear non-displacing DSO
-        // provenance without replacing COMMON. Choose its final fallback only
-        // after those events, retaining COMMON geometry for COPY metadata.
-        if let Binding::Common {
-            provider: Some(source),
-            ..
-        } = &mut state
-        {
-            *source = initialized_provider.unwrap_or(*source);
         }
         let (copy_size, copy_align) = match state {
             Binding::Common { size, align, .. } => (size, align),

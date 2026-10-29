@@ -70,6 +70,7 @@ fn lld_restores_nonalloc_dot_without_restoring_the_current_output_owner() {
                 &mut outputs,
                 &mut [],
                 &PassInputs {
+                    reserved_loads: 0,
                     empty_retention: Default::default(),
                     reuse: None,
                     layout: ScriptLayoutInputs {

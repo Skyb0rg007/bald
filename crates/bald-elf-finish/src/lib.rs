@@ -195,9 +195,14 @@ pub fn finish_link_expanded<'link>(
         has_lto: lto.is_some(),
         rpath: rpath_joined.as_deref(),
     })?;
-    let force_undefined = (args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty())
-        .then(|| bald_elf_common_policy::force_undefined(&undefined, &args.elf.dynamic.wrap));
-    let undefined = bald_elf_driver_inputs::wrap_roots(
+    let (undefined, force_undefined) = bald_input_script::opening::gc_roots(
+        &args.elf.script.cli_script_order,
+        undefined,
+        args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty(),
+    );
+    // Resolution must see literal __real_X until wrapper binding is captured;
+    // roots::real then promotes the original and normalizes that forced alias.
+    let undefined = bald_script_wrap::roots::wrap_roots(
         undefined,
         &args.elf.dynamic.wrap,
         args.elf.linking.ld_lld,
@@ -274,8 +279,9 @@ pub fn finish_link_expanded<'link>(
                 script: args.elf.script.script_sections.as_deref(),
                 layout_control: &args.elf.layout.control,
             },
-            gc: resolution::GcOptions {
+            gc: bald_elf_common_policy::gc_exports::GcOptions {
                 lld: args.elf.linking.ld_lld,
+                relocatable: args.elf.output_kind.is_relocatable(),
                 enabled: args.elf.layout.gc_sections,
                 entry: if args.elf.output_kind.is_relocatable()
                     && !args.common.entry_explicit
@@ -289,7 +295,11 @@ pub fn finish_link_expanded<'link>(
                     || args.elf.exports_dynamic(!dsos.is_empty())
                     || args.elf.linking.gc_keep_exported,
                 version_script: args.elf.dynamic.version_script.as_ref(),
-                dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, !dsos.is_empty()),
+                dynamic_exports: ((args.elf.dynamic.dynamic_list.is_some()
+                    || args.elf.linking.export_dynamic)
+                    && !args.elf.output_kind.is_shared()
+                    && !args.elf.linking.gc_keep_exported)
+                    .then_some(&opts),
                 start_stop_gc: args.elf.linking.z_flags.symbols.start_stop_gc,
                 collected_sections_file: args.elf.linking.print_gc_sections_file.as_deref(),
                 print_collected_sections: args.elf.linking.print_gc_sections
@@ -731,7 +741,7 @@ pub fn finish_link_expanded<'link>(
                 },
                 warn_textrel: args.elf.diagnostics.warn_textrel,
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
-                    // SPARC loader rewrites its RWX PLT; binutils only diagnoses an explicit error.
+                    // SPARC's loader rewrites RWX PLTs; only explicit errors apply.
                     warn: args.elf.diagnostics.warn_rwx_segments
                         && (args.elf.script.script_sections.is_none()
                             || args.elf.script.defsyms_only
@@ -941,7 +951,7 @@ pub fn finish_link_expanded<'link>(
         }
     }
     if args.elf.linking.in_implib.is_some() || args.elf.linking.out_implib.is_some() {
-        cmse_import_library(args, &files, &resolution, &layout)?;
+        bald_elf_post::cmse::import_library(args, &files, &resolution, &layout)?;
     }
     if let Some(plugin) = &mut lto {
         plugin.cleanup()?;
@@ -950,49 +960,6 @@ pub fn finish_link_expanded<'link>(
     // Embedded callers need teardown; one-shot links defer it to avoid delaying the fork parent.
     if input_context.storage().is_one_shot() {
         let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
-    }
-    Ok(())
-}
-/// Finish the ARMv8-M Secure Gateway import library from its generated veneers.
-fn cmse_import_library(
-    args: &LinkArgs<'_, '_>,
-    files: &[bald_input_types::FileRef<'_>],
-    resolution: &bald_resolve_types::Resolution<'_>,
-    layout: &bald_layout_types::Layout<'_>,
-) -> anyhow::Result<()> {
-    let veneers = bald_arm_cmse::linked_entries(
-        files,
-        |file, index| {
-            layout
-                .symbols
-                .values
-                .get(file)?
-                .get(index)?
-                .get(layout.symbols.symbol_flags[file][index])
-        },
-        |name| match resolution.lookup(name).map(|global| global.def) {
-            Some(bald_resolve_types::Definition::Section(id)) => {
-                files[id.file.index()].symbols[id.sym.index()].st_info >> 4
-            }
-            _ => bald_elf_types::STB_GLOBAL,
-        },
-    )?;
-    let linked = bald_arm_cmse::Linked {
-        veneers,
-        section: (layout.sections.outsecs.iter())
-            .find(|section| &*section.name == b".gnu.sgstubs")
-            .map(|section| section.addr),
-        flags: layout.target.e_flags,
-    };
-    let linking = &args.elf.linking;
-    let library = bald_arm_cmse::finish(
-        &linked,
-        linking.in_implib.as_deref(),
-        linking.out_implib.as_deref(),
-    )?;
-    if let (Some(path), Some(library)) = (&linking.out_implib, library) {
-        std::fs::write(path, library)
-            .map_err(|error| anyhow::anyhow!("cannot write {}: {error}", path.display()))?;
     }
     Ok(())
 }

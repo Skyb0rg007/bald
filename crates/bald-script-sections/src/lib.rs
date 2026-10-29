@@ -365,11 +365,11 @@ fn command_bloom(cmd: &Command) -> u64 {
 pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<InputSpec>>;
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    pub cli_defined: bald_script_assignments::cli::Definitions,
     pub type_observations: std::sync::OnceLock<Option<Box<rustc_hash::FxHashSet<AssignId>>>>,
     pub assignment_dependencies: std::sync::OnceLock<bool>,
     pub classes: Option<Box<Classes>>,
     pub check_assignment_arithmetic: bool,
-    pub command_line_definitions: bald_script_decls::CliDefinitions,
     pub lld: bool,
     pub noinhibit_exec: bool,
     has_deferred_types: bool,
@@ -415,6 +415,7 @@ impl Sections {
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let mut sections = Self {
+            cli_defined: Default::default(),
             classes: None,
             type_observations: std::sync::OnceLock::new(),
             assignment_dependencies: std::sync::OnceLock::new(),
@@ -425,7 +426,6 @@ impl Sections {
             default_bounds_provided: false,
             commands: commands.into(),
             check_assignment_arithmetic: false,
-            command_line_definitions: Default::default(),
             spec_flags,
             inserts,
             regions,

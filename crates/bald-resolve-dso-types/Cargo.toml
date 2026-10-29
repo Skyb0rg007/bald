@@ -1,0 +1,25 @@
+[package]
+name = "bald-resolve-dso-types"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+[dependencies]
+bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
+bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
+bald-args-elf = { path = "../bald-args-elf" }
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-resolve-dso-commons = { path = "../bald-resolve-dso-commons" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error = { path = "../bald-error" }
+[dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+[lints]
+workspace = true

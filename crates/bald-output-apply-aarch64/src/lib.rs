@@ -58,13 +58,14 @@ pub fn short_branch(
     off: usize,
     displacement: i64,
     conditional: bool,
+    lld: bool,
     err: &(impl Fn(&str) -> anyhow::Error + ?Sized),
 ) -> Result<()> {
     if off.checked_add(4).is_none_or(|end| end > dst.len()) {
         return Err(err("has out-of-bounds offset"));
     }
     let limit = if conditional { 1 << 20 } else { 1 << 15 };
-    if (conditional && displacement & 3 != 0) || !(-limit..limit).contains(&displacement) {
+    if (lld && conditional && displacement & 3 != 0) || !(-limit..limit).contains(&displacement) {
         return Err(err(if conditional {
             "conditional branch out of ±1MB range"
         } else {
@@ -515,7 +516,7 @@ pub fn apply_with_mode<const BE: bool>(
         // One dispatch path keeps mixed CONDBR19/TSTBR14 streams predictable.
         R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 => {
             let v = sa.wrapping_sub(p);
-            short_branch(dst, off, v, rtype == R_AARCH64_CONDBR19, err)?;
+            short_branch(dst, off, v, rtype == R_AARCH64_CONDBR19, lld, err)?;
         }
         // MOVZ/MOVK: 16-bit slice at bits 20:5. _NC variants skip the range
         // check; the checked forms verify the value fits the slices below.

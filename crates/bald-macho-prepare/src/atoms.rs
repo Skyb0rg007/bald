@@ -189,16 +189,16 @@ pub fn plan(
             None => None,
         },
     );
-    if let Some(live) = &live {
-        if !opts.why_live.is_empty() {
-            eprint!(
-                "{}",
-                bald_macho_why_live::report(objects, live, opts.why_live)
-            );
-        }
-        bald_macho_coalesce::rehome_folds(&mut folds, live, &weak_folds);
+    if let Some(live) = &live
+        && !opts.why_live.is_empty()
+    {
+        eprint!(
+            "{}",
+            bald_macho_why_live::report(objects, live, opts.why_live)
+        );
     }
     if live.is_some() || !weak_folds.is_empty() {
+        bald_macho_coalesce::rehome_folds(&mut folds, live.as_ref(), &weak_folds);
         bald_macho_eh_prune::prune_eh_frame(objects, |atom| {
             live.as_ref()
                 .is_none_or(|live| live.get(atom).unwrap_or(true))

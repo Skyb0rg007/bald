@@ -39,8 +39,7 @@ pub fn apply(
     imports: &ImportAddresses,
     section_numbers: &[u16],
 ) -> Result<Applied> {
-    // Small images have little job-discovery work to eliminate. Keep their
-    // section-level parallelism, including large contributions from one object.
+    // Small images retain section parallelism: discovery is cheap, even for one object.
     if file.len() < 8 * 1024 * 1024 {
         return apply_by_section(
             file,
@@ -78,7 +77,6 @@ pub fn apply(
         .collect();
     concat(results)
 }
-
 fn concat(results: Vec<Result<Applied>>) -> Result<Applied> {
     let mut applied = Applied::default();
     for result in results {
@@ -90,8 +88,7 @@ fn concat(results: Vec<Result<Applied>>) -> Result<Applied> {
     Ok(applied)
 }
 
-/// Run `each` on the relocation job of every retained, file-backed section
-/// of one object.
+/// Run `each` on every retained, file-backed section relocation job in one object.
 fn object_jobs(
     object_index: usize,
     object: &CoffObject<'_>,
@@ -176,6 +173,14 @@ fn apply_section(
     // Debug information is not loaded: its addresses need no base relocation.
     let mut unloaded = Vec::new();
     let dwarf = object.is_kept_dwarf(job.section);
+    let discarded_local = if opts.mingw && opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+    {
+        DiscardedLocal::Ignore
+    } else if opts.mingw || dwarf {
+        DiscardedLocal::Winner
+    } else {
+        DiscardedLocal::Forbid
+    };
     let base_relocations = if dwarf {
         &mut unloaded
     } else {
@@ -201,15 +206,6 @@ fn apply_section(
         thunk_rvas: &imports.thunks,
     };
     let roles = &prepared.comdats[job.object];
-    let discarded_local = if opts.mingw
-        && object.sections[job.section].characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT == 0
-    {
-        DiscardedLocal::Zero
-    } else if opts.mingw || dwarf {
-        DiscardedLocal::Winner
-    } else {
-        DiscardedLocal::Forbid
-    };
     let mut proof = opts.proof(object, job.object, job.section, roles);
     for (reloc_index, reloc) in relocs.enumerate() {
         let site_rva = job
@@ -248,6 +244,21 @@ fn apply_section(
                 }
                 target => target?,
             };
+        if discarded_local == DiscardedLocal::Ignore
+            && target.absolute
+            && target.rva == 0
+            && bald_pe_resolve_target::ignored_local(symbol, placements)
+        {
+            bald_pe_relocation_routing::discarded::field(
+                file,
+                reloc,
+                opts.gnu,
+                dwarf || object.section_name_at(job.section) == b".eh_frame",
+                site_rva,
+                base_relocations,
+            )?;
+            continue;
+        }
         let gnu_unresolved = opts.gnu && target.absolute && {
             let out = placements[job.section].out;
             bald_pe_gnu_reach::bind_unresolved(
@@ -310,10 +321,8 @@ fn apply_section(
             target,
         )?;
         let target_absolute = target_absolute && !gnu_section_relative;
-        // DWARF's references between debug sections are section offsets,
-        // even when COFF encodes them as absolute address relocations. These
-        // sections are not loaded at image_base, as lld-link's debug RVAs
-        // model by cancelling the image base.
+        // DWARF-to-DWARF references are section offsets even for absolute COFF relocs.
+        // lld-link's debug RVAs cancel image_base because debug sections are not loaded.
         let debug_target = dwarf
             && matches!(
                 (opts.machine, reloc.rtype),
@@ -384,7 +393,6 @@ fn apply_section(
     }
     Ok(())
 }
-
 fn apply_by_section(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
@@ -539,8 +547,7 @@ pub fn finish_deferred(
     Ok(())
 }
 
-/// Entry symbols may also name an absolute, the image base or an import.
-/// Keep those uncommon forms on the ordinary relocation name-resolution path.
+/// Resolve absolute/image-base/import entries through ordinary name resolution.
 pub fn entry_rva(
     name: &str,
     image_base: u64,

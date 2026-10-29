@@ -178,6 +178,9 @@ pub fn discarded_target(
     let sym = &obj.symbols[sym_idx];
     if recovered
         || sym_idx >= obj.first_global
+            && !obj.sym_real_section(sym_idx).is_some_and(|target| {
+                obj.sections[target.index()].sh_flags & bald_elf_types::SHF_EXCLUDE != 0
+            })
         || matches!(section, b".got2" | b".toc")
         || opd_tombstone(obj, shndx)
     {

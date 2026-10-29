@@ -268,8 +268,10 @@ pub fn inject<'link>(
         // Apply HIDDEN and PROVIDE_HIDDEN visibility.
         for &(name, provide, hidden) in inputs.script_symbols {
             if hidden
-                && (!provide || taken.contains(name))
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
+                && (!provide
+                    || taken.contains(name)
+                    || !inputs.lld && globals[index.index()].rank != RANK_UNDEF)
             {
                 let visibility = &mut globals[index.index()].visibility;
                 *visibility = if *visibility == 0 {

@@ -162,13 +162,12 @@ pub fn parse<'link>(
                     "{name}: relocation section names invalid target section {target}"
                 )));
             };
+            let graph_source = bald_section_class::gc_source_header(target_header);
             if slots[target] != 0 {
                 return Err(msg(format!(
                     "{name}: multiple relocation sections for target section {target} are not supported"
                 )));
             }
-            let note_root = target_header.sh_type == bald_elf_types::SHT_NOTE
-                && target_header.sh_flags & (SHF_ALLOC | bald_elf_types::SHF_GROUP) == 0;
             let linked = sections.get(shdr.sh_link as usize);
             if !linked.is_some_and(|linked| {
                 linked.sh_type == SHT_SYMTAB
@@ -237,13 +236,10 @@ pub fn parse<'link>(
                         .with_context(|| format!("{name}: bad CREL section"))?;
                     let invalid = || format!("{name}: invalid CREL relocation table");
                     let count = bald_elf_crel::count(bytes).with_context(invalid)?;
-                    if count > 0 && target_header.sh_flags & SHF_ALLOC == 0 {
+                    if count > 0 && !graph_source {
                         // Non-allocated targets skip symbol validation (see
                         // above), so nothing needs the records before use.
                         tables.install(slots, target, Relocations::Full(&[]));
-                        if note_root {
-                            alloc_rela_count += count;
-                        }
                         lazy.push(LazyRelocations::new(target as u32, bytes, count));
                         continue;
                     }
@@ -305,9 +301,8 @@ pub fn parse<'link>(
                         nsyms
                     )));
                 }
-                alloc_rela_count += secrelas.len();
             }
-            if note_root {
+            if graph_source {
                 alloc_rela_count += secrelas.len();
             }
             tables.install(slots, target, secrelas);

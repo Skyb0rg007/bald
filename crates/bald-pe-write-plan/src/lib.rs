@@ -867,6 +867,20 @@ pub struct RelocTarget {
     pub out: Option<OutputSectionId>,
 }
 
+/// Find a loader-visible section for a synthetic address. Hidden merged
+/// ranges share the parent's section number; the earliest RVA is the parent.
+pub fn section_at_rva(sections: &[OutSec], numbers: &[u16], rva: u64) -> Option<OutputSectionId> {
+    sections
+        .iter()
+        .zip(numbers)
+        .enumerate()
+        .filter(|(_, (section, number))| {
+            **number != 0 && section.rva <= rva && rva - section.rva < section.size
+        })
+        .min_by_key(|(_, (section, _))| section.rva)
+        .map(|(index, _)| OutputSectionId::from_usize_unchecked(index))
+}
+
 /// PE uses the same deterministic growth ladder as ELF incremental links.
 pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
     let section = &object.sections[index];

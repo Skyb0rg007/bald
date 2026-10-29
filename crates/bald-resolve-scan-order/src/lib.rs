@@ -196,6 +196,7 @@ impl ScanOrder {
 
     /// When GNU ld's scan reads `input`, an object or shared library: its
     /// group's first pass.
+    #[inline]
     pub fn read(&self, input: usize) -> Visit {
         Visit {
             rank: self.rank[input],
@@ -204,10 +205,30 @@ impl ScanOrder {
         }
     }
 
+    /// A script boundary, including the closing edge of a group and end of input.
+    pub fn boundary(&self, input: usize, group: Option<usize>) -> Visit {
+        if let Some(group) = group.filter(|&group| group < self.inputs()) {
+            Visit {
+                rank: self.rank[group],
+                pass: 0,
+                archive: input as u32,
+            }
+        } else if input < self.inputs() {
+            self.read(input)
+        } else {
+            Visit {
+                rank: u32::MAX,
+                pass: u32::MAX,
+                archive: u32::MAX,
+            }
+        }
+    }
+
     /// When GNU ld's scan, at `from`, next visits `input`'s archive: in
     /// this pass of the group if the archive is at or after the one
     /// scanned, in the next if before it. One it has passed for good only
     /// lld extracts, at once.
+    #[inline]
     pub fn next_visit(&self, input: usize, from: Visit) -> Visit {
         let (rank, archive) = (self.rank[input], self.start[input]);
         match rank.cmp(&from.rank) {
@@ -229,6 +250,7 @@ impl ScanOrder {
     /// the visit `from`, takes up a reference it made to `input`: a member
     /// of the same archive before `extracted` waits for the next sweep of
     /// the archive's map, as GNU ld walks it again until nothing changes.
+    #[inline]
     pub fn next_sweep(
         &self,
         input: usize,

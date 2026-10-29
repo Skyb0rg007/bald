@@ -773,8 +773,12 @@ fn collect_dso_definitions<'link, 'table>(
     commons: &Names,
     seed: &mut FileSeed<'link, 'table>,
 ) {
+    // With no library references, no extraction can observe an intermediate
+    // dynsym state. Publish its definitions at the ordinary input boundary,
+    // avoiding an ordinal vector/sort for definition-only providers.
+    let ordered = lld && !dso.refs.is_empty();
     let mut record = |target: EntryRef<'table>, name: &[u8]| {
-        if lld {
+        if ordered {
             seed.ordered_dso.push(
                 DefinitionSeed::shared(lazy, target, REAL_DEF)
                     .ordered(dso.definition_index(dso.defs[name]), false),

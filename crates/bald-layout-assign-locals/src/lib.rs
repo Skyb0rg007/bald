@@ -12,7 +12,7 @@ use bald_elf_types::{
     SHN_ABS, STT_FILE, STT_FUNC, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding,
 };
 use bald_input_storage::LinkStorage;
-use bald_input_types::symbol_flags::{DISCARDED, MERGE, TLS};
+use bald_input_types::symbol_flags::{DISCARDED, MERGE, SMALL_ADDRESS_LIMIT, TLS, WIDE_ADDRESS};
 use bald_input_types::{
     FileId, FileRef, InputSectionId, InputSymbolId, SectionId, SymbolId, SymbolValue,
 };
@@ -173,17 +173,14 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
             placement.out_sec == MERGE_SEC
                 && merge[placement.merge_map().index()].is_discarded(symbol.st_value)
         });
-    merge_slot.write(
-        (u8::from(
-            symbol_type == STT_SECTION
-                && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
-        ) * MERGE)
-            | (u8::from(
-                discarded_merge
-                    || placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED),
-            ) * DISCARDED)
-            | (u8::from(symbol_type == STT_TLS && !undefined) * TLS),
-    );
+    let flags = (u8::from(
+        symbol_type == STT_SECTION
+            && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
+    ) * MERGE)
+        | (u8::from(
+            discarded_merge || placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED),
+        ) * DISCARDED)
+        | (u8::from(symbol_type == STT_TLS && !undefined) * TLS);
     let dropped = discarded_merge
         || placed.is_some_and(|(_, placement)| {
             placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
@@ -273,6 +270,9 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
             ));
         }
     }
+    merge_slot.write(
+        flags | (u8::from(value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS),
+    );
     if !context.prep.emit_symtab
         || context.discard_locals
         || symbol_type == STT_SECTION
@@ -449,7 +449,12 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>
             });
             return FileSymbols {
                 values,
-                symbol_flags: if file_local { &[0, 0, 0] } else { &[0, 0] },
+                symbol_flags: match (file_local, value.resolved_value() >= SMALL_ADDRESS_LIMIT) {
+                    (true, true) => &[0, 0, WIDE_ADDRESS],
+                    (true, false) => &[0, 0, 0],
+                    (false, true) => &[0, WIDE_ADDRESS],
+                    (false, false) => &[0, 0],
+                },
                 local_symbols: records,
                 local_indices: if context.prep.record_origins && record.is_some() {
                     &[1]
@@ -642,6 +647,7 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>
                 symbol_type == STT_SECTION
                     && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
             ) * MERGE)
+                | (u8::from(global.value.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS)
                 | (u8::from(discarded) * DISCARDED)
                 | (u8::from(symbol_type == STT_TLS) * TLS)
                 | (u8::from(matches!(
@@ -733,6 +739,16 @@ fn discarded_global(
             target.sym.index(),
         ),
         Definition::WeakUndef | Definition::DeferredUndef => (object, file_index, symbol),
+        Definition::Dynamic { source, .. }
+            if source == bald_resolve_types::DynamicSource::UNRESOLVED =>
+        {
+            // LLD shared output permits this ordinary dynamic import; GNU's
+            // deliberate discarded-reference policy diagnoses it instead.
+            if context.prep.lld {
+                return false;
+            }
+            (object, file_index, symbol)
+        }
         Definition::Common { .. }
         | Definition::LinkerDefined
         | Definition::Absolute { .. }

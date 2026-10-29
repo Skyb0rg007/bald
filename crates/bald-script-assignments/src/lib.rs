@@ -1,3 +1,4 @@
+pub mod cli;
 use bald_script_expr::{Assign, AssignId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, OnceLock};

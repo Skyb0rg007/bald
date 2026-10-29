@@ -430,3 +430,29 @@ pub fn write_symbol_counts(
     out.flush()?;
     Ok(())
 }
+
+/// Print newly garbage-collected sections in physical file/section order.
+pub fn collected_sections(
+    files: &[input::FileRef<'_>],
+    before: &[Option<Vec<bool>>],
+    after: &[Option<Vec<bool>>],
+    writer: &mut dyn std::io::Write,
+) -> Result<()> {
+    for (file_index, object) in files.iter().enumerate() {
+        let Some(now) = &after[file_index] else {
+            continue;
+        };
+        let was = before[file_index].as_deref().unwrap_or(&[]);
+        for (shndx, section) in object.sections.iter().enumerate() {
+            if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
+                writeln!(
+                    writer,
+                    "bald: removing unused section '{}' in file '{}'",
+                    String::from_utf8_lossy(object.section_name(section)),
+                    object.name
+                )?;
+            }
+        }
+    }
+    Ok(())
+}

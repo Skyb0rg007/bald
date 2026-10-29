@@ -74,13 +74,14 @@ pub fn absent_overlay_member(
     overlay.end
 }
 
-/// An absent output still diagnoses its VMA header. Its AT clause has no
-/// effect unless it starts an OVERLAY, whose following members use that LMA.
+/// An absent output diagnoses its header. An assignment-owned empty output
+/// retains its AT query value; an OVERLAY also establishes following LMAs.
 pub fn absent_header(
     output: &bald_script_sections::OutputSection,
     start: u64,
     dot: u64,
     lld: bool,
+    at_required: bool,
     mut eval: impl FnMut(&bald_script_expr::Expr, u64, bool) -> anyhow::Result<u64>,
 ) -> anyhow::Result<(u64, u64, Option<u64>)> {
     let address = output
@@ -115,7 +116,7 @@ pub fn absent_header(
             eval(&bald_script_expr::Expr::Sym(name.into()), address, false)?;
         }
     }
-    let at = if output.overlay.is_some() {
+    let at = if output.overlay.is_some() || !lld && at_required {
         output
             .at
             .as_ref()
@@ -285,4 +286,110 @@ pub fn insert_relro_region(
         segment.vaddr <= start && start < segment.vaddr.saturating_add(segment.memsz)
     })?;
     (end > start && (lld || load.flags & bald_elf_types::PF_X == 0)).then_some((start, end - start))
+}
+
+/// Stripped backend orphans still establish GNU's previous LMA position.
+/// Raw-output cursor handling remains separate from ELF load history.
+pub fn finish_empty_load(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    section: &OutputSection,
+    description: Option<&bald_script_sections::OutputSection>,
+    (loads, dot): (
+        &mut bald_script_symbol_types::snapshots::LoadTracking,
+        &mut u64,
+    ),
+    regions: (Option<usize>, Option<usize>, Option<usize>),
+) -> bool {
+    let backend = inputs.empty_backend_orphan(section);
+    if inputs.layout.headerless
+        && !inputs.lld
+        && (backend || description.is_some_and(|output| output.noload))
+    {
+        *dot = section.addr;
+        return true;
+    }
+    if backend
+        && loads.last[bald_layout_script_types::region_slot(regions.0)]
+            .is_none_or(|(previous, _)| section.addr > previous)
+    {
+        note_load(
+            loads,
+            regions,
+            (section.addr, section.lma.get()),
+            !crate::is_tbss(section),
+        );
+    }
+    backend
+}
+
+/// Input descriptions (including zero-sized ones) retain GNU load history.
+pub fn note_input_load(
+    (script, plan): (
+        &bald_script_sections::Sections,
+        Option<&bald_layout_script_types::ScriptSecPlan>,
+    ),
+    loads: &mut bald_script_symbol_types::snapshots::LoadTracking,
+    section: &OutputSection,
+    regions: (Option<usize>, Option<usize>, Option<usize>),
+    addresses: (u64, u64),
+) {
+    if !script.lld
+        && section.flags & SHF_ALLOC != 0
+        && plan.is_some_and(|plan| {
+            plan.items
+                .iter()
+                .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Input { .. }))
+        })
+    {
+        note_load(loads, regions, addresses, !crate::is_tbss(section));
+    }
+}
+
+/// GNU reports a backwards inherited placement even when it can reset its LMA.
+pub fn warn_inherited_backwards(
+    script: &bald_script_sections::Sections,
+    (section, output): (&OutputSection, Option<&bald_script_sections::OutputSection>),
+    overlay: &Overlay,
+    (at, region, last): (Option<u64>, Option<usize>, Option<(u64, u64)>),
+) {
+    if !script.lld
+        && section.flags & SHF_ALLOC != 0
+        && at.is_none()
+        && region.is_none()
+        && !output
+            .and_then(|output| output.overlay)
+            .is_some_and(|group| overlay.group == Some(group))
+        && last.is_some_and(|(previous, physical)| {
+            previous != physical
+                && section.addr < previous
+                && section.size != 0
+                && section.addr + section.size <= previous
+        })
+    {
+        script.lazy_warnings.push_once(format!(
+            "dot moved backwards before `{}'",
+            String::from_utf8_lossy(&section.name)
+        ));
+    }
+}
+
+/// LLD walks raw script addresses before serializing ET_REL addresses as zero.
+/// MEMORY and AT placement are ignored, but output sizes still advance dot.
+pub fn partial_lma(
+    output: &mut OutputSection,
+    (command, inputs): (Option<usize>, &bald_layout_script_state::PassInputs<'_>),
+    (overlay, dot): (&mut Overlay, &mut u64),
+) {
+    output.lma = bald_address_domains::Lma::new(output.addr);
+    let group = command
+        .and_then(|index| inputs.layout.sections.commands().get(index))
+        .and_then(bald_script_sections::Command::output)
+        .and_then(|output| output.overlay);
+    crate::advance_cursor(
+        overlay,
+        dot,
+        group,
+        (output.addr, output.addr, output.size),
+        !crate::is_tbss(output),
+    );
 }

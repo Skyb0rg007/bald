@@ -208,10 +208,7 @@ pub fn check_shlib_undefined<'link>(
                         ..
                     }
             ) || (lld && g.strong_reference().is_none() && !collected_markers.contains(name))
-                || (!gc_sections
-                    && (!lld
-                        && matches!(g.strong_reference(), Some(resolve::StrongReference::Forced))
-                        || (!lld && g.strong_reference().is_some())))
+                || (!lld && !gc_sections && g.strong_reference().is_some())
         }) || providers.iter().any(|d| d.defs.contains_key(name))
             || (lld
                 && resolution
@@ -595,26 +592,6 @@ pub fn expand_inputs<'arg: 'link, 'link>(
         bald_performance_policy::input::PRODUCTION.prefetch_ahead(expanded.object_bytes),
     );
     Ok(expanded)
-}
-
-/// LLD wraps option roots for symbol liveness after archive extraction.
-pub fn wrap_roots(
-    mut roots: Vec<bald_script_name::Name>,
-    wrap: &[String],
-    lld: bool,
-) -> Vec<bald_script_name::Name> {
-    if lld && !wrap.is_empty() {
-        for root in &mut roots {
-            if wrap.iter().any(|name| name.as_bytes() == root.as_bytes()) {
-                *root = format!("__wrap_{root}").into();
-            } else if let Some(name) = root.strip_prefix(b"__real_")
-                && wrap.iter().any(|wrapped| wrapped.as_bytes() == name)
-            {
-                *root = name.into();
-            }
-        }
-    }
-    roots
 }
 
 #[cfg(test)]

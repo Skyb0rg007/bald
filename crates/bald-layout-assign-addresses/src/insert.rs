@@ -139,7 +139,7 @@ pub(super) fn assign(
                             outputs,
                             input.order,
                             input.now,
-                            true,
+                            (true, Some(script)),
                         )
                     } else {
                         bald_layout_builtin_segments::has_insert_relro(
@@ -220,6 +220,18 @@ pub(super) fn assign(
                 cursor: region.origin.saturating_add(region.used),
             })
             .collect();
+        let physical = bald_layout_script_phdr::bases::load_addresses(
+            script,
+            outputs,
+            bald_layout_script_state::ScriptSymbols {
+                values: &settled.symbols.0,
+                sections: &settled.symbols.1,
+            },
+            input.script_objsyms,
+            headers,
+            input.page,
+            input.arch,
+        )?;
         let laid = bald_layout_script_segments::layout(
             outputs,
             input.order,
@@ -227,16 +239,13 @@ pub(super) fn assign(
             base,
             bald_layout_script_segments::SegmentPolicy {
                 anchors: &[],
+                header_reserve: (0, 0),
+                physical: &physical,
                 headerless: input.headerless,
                 page: input.page,
                 rules,
                 load_headers: !input.headerless,
                 script,
-                symbols: ScriptSymbols {
-                    values: &settled.symbols.0,
-                    sections: &settled.symbols.1,
-                },
-                object_symbols: settled.objects.as_ref().unwrap_or(input.script_objsyms),
                 regions: &regions,
                 assigned_regions: &settled.assigned_regions,
                 relro_padding: None,

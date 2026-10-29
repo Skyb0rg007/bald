@@ -1,0 +1,125 @@
+use bald_address_domains::{FileOffset, Lma};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_script_output::pass::load_address;
+use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
+use bald_script_symbol_types::snapshots::Overlay;
+
+#[test]
+fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
+    let mut section = OutputSection {
+        mbind_node: 0,
+        name: b".data2".as_slice().into(),
+        flags: 3,
+        sh_type: 1,
+        script_command: None,
+        align: 8,
+        size: 8,
+        entsize: 0,
+        addr: 0x8008,
+        lma: Lma::new(0),
+        offset: FileOffset::new(0),
+        rank: 0,
+        inputs: HostedInputs::ORDINARY,
+        script_name_primary: true,
+        backend_metadata: BackendMetadata::NONE,
+        script_input_policy: ScriptInputPolicy::NONE,
+    };
+    for (address, gnu, lld) in [(0x8008, 0x1010, 0x1009), (0x7ff8, 0x7ff8, 0xff9)] {
+        section.addr = address;
+        for (flavor, expected) in [(false, gnu), (true, lld)] {
+            assert_eq!(
+                load_address(
+                    (&section, None),
+                    &Overlay::default(),
+                    &[],
+                    (None, None),
+                    (None, Some((0x8000, 0x1001))),
+                    (false, flavor),
+                    (0, 1)
+                ),
+                expected
+            );
+            // Explicit AT retains precedence over both inherited policies.
+            assert_eq!(
+                load_address(
+                    (&section, None),
+                    &Overlay::default(),
+                    &[],
+                    (None, None),
+                    (Some(0x9001), Some((0x8000, 0x1001))),
+                    (false, flavor),
+                    (0, 1)
+                ),
+                0x9001
+            );
+        }
+    }
+}
+
+#[test]
+fn backwards_warning_is_deduplicated_and_requires_inherited_non_overlay_placement() {
+    use bald_layout_script_output::pass::warn_inherited_backwards;
+    let section = OutputSection {
+        mbind_node: 0,
+        name: b".data".as_slice().into(),
+        flags: 3,
+        sh_type: 1,
+        script_command: None,
+        align: 1,
+        size: 1,
+        entsize: 0,
+        addr: 0x20005,
+        lma: Lma::new(0),
+        offset: FileOffset::new(0),
+        rank: 0,
+        inputs: HostedInputs::ORDINARY,
+        script_name_primary: true,
+        backend_metadata: BackendMetadata::NONE,
+        script_input_policy: ScriptInputPolicy::NONE,
+    };
+    let script = bald_script_sections::Sections::default();
+    for _ in 0..3 {
+        warn_inherited_backwards(
+            &script,
+            (&section, None),
+            &Overlay::default(),
+            (None, None, Some((0x20008, 0x1108))),
+        );
+    }
+    assert_eq!(
+        script.lazy_warnings.take(),
+        ["dot moved backwards before `.data'"]
+    );
+    warn_inherited_backwards(
+        &script,
+        (&section, None),
+        &Overlay::default(),
+        (None, None, Some((0x20008, 0x20008))),
+    );
+    warn_inherited_backwards(
+        &script,
+        (&section, None),
+        &Overlay::default(),
+        (Some(0x30000), None, Some((0x20008, 0x1108))),
+    );
+    warn_inherited_backwards(
+        &script,
+        (&section, None),
+        &Overlay::default(),
+        (None, Some(0), Some((0x20008, 0x1108))),
+    );
+    let output = bald_script_sections::OutputSection {
+        overlay: Some(7),
+        ..Default::default()
+    };
+    warn_inherited_backwards(
+        &script,
+        (&section, Some(&output)),
+        &Overlay {
+            group: Some(7),
+            ..Default::default()
+        },
+        (None, None, Some((0x20008, 0x1108))),
+    );
+    assert!(script.lazy_warnings.take().is_empty());
+}

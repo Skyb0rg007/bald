@@ -7,6 +7,8 @@
 //! keeps archive extraction, GC and LTO roots, resolution and layout in
 //! agreement. Assigned names keep their spelling: only references move.
 
+pub mod roots;
+
 use bald_input_script::ImplicitScript;
 use bald_script_expr::Expr;
 use bald_script_sections::{Command, SecCommand, Sections};

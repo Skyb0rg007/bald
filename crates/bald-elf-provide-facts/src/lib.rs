@@ -2,9 +2,9 @@
 pub mod defined;
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
-use bald_input_script::provide::bound;
 use bald_input_script::{PositionalProvide, ProvidePhase};
 use bald_script_early::{DefaultPhase, Defined, FactKind};
+use bald_script_linker_made::gnu_bound as bound;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn record(

@@ -128,12 +128,12 @@ impl ImageEdits {
                 .any(|r| outsecs[r.target].sh_type == 0x7000_0001);
             let offsets = bald_arm_exidx::finish(
                 out,
-                files,
+                (files, &sections.icf_folded),
                 placements,
                 outsecs,
                 &thunks,
                 (big, merge, layout.target.lld),
-                (track, &layout.sections.icf_folded),
+                track,
             )?;
             *prepared.arm_relocation_offsets.lock().unwrap() = offsets;
         }

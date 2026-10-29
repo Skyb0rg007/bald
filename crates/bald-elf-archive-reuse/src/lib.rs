@@ -8,6 +8,7 @@ use rayon::prelude::{IntoParallelRefIterator as _, ParallelIterator as _};
 use std::sync::Arc;
 mod record;
 pub struct Selection<'link> {
+    pub script_undefined: Option<Vec<bald_script_name::Name>>,
     pub live: Vec<bool>,
     pub order: Vec<usize>,
     pub load_order: Option<Vec<u32>>,
@@ -70,6 +71,7 @@ impl Plan {
             order,
             load_order,
             load_at,
+            script_undefined,
             why,
         } = storage
             .with_arena(|arena| record::decode(&bytes, count, |symbol| arena.copy_slice(symbol)))?;
@@ -79,6 +81,7 @@ impl Plan {
             order,
             load_order,
             load_at,
+            script_undefined,
             why,
         })
     }
@@ -86,16 +89,17 @@ impl Plan {
         &self,
         live: &[bool],
         order: &[usize],
-        load_order: Option<&[u32]>,
         load_at: &[(usize, usize)],
+        proofs: (Option<&[u32]>, Option<&[bald_script_name::Name]>),
         why: &[WhyExtract<'_>],
         stats: bool,
     ) {
+        let (load_order, script_undefined) = proofs;
         // A retained plan was accepted as is; re-encoding it changes nothing.
         if self.session.recorded(self.key).is_none() {
             self.session.record(
                 self.key,
-                &record::encode(live, order, load_order, load_at, why),
+                &record::encode(live, order, load_order, load_at, script_undefined, why),
             );
         }
         self.session.save();

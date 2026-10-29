@@ -132,22 +132,54 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
 }
 
 #[test]
-fn lld_last_load_owns_bytes_without_discarding_declared_membership() {
+fn lld_last_load_controls_placement_without_discarding_any_membership() {
     let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
     assert_eq!(
         phdr_members(&sections, &[output(4096)], &ORDER).unwrap(),
         [vec![0], vec![0], vec![0]]
     );
     assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
-    let (_, owners) =
-        bald_layout_script_phdr_members::members_and_loads(&sections, &[output(4096)], &ORDER, &[])
-            .unwrap();
-    assert_eq!(owners, [Some(2)]);
-    let reversed = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":b :meta :a", true);
-    let (_, owners) =
-        bald_layout_script_phdr_members::members_and_loads(&reversed, &[output(4096)], &ORDER, &[])
-            .unwrap();
-    assert_eq!(owners, [Some(0)]);
+    for (tags, owner) in [
+        (":a :meta :b", 2),
+        (":b :meta :a", 0),
+        (":a :b :a", 0),
+        (":b :a :b", 2),
+    ] {
+        let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", tags, true);
+        let groups =
+            bald_layout_script_phdr::load_groups(&sections, &[output(4096)], &ORDER, &[]).unwrap();
+        assert_eq!(groups, [(owner, vec![(0, 0)])]);
+        let phdrs = declared_phdrs(&DeclaredPhdrInputs {
+            anchors: &[],
+            sections: &sections,
+            output_sections: &[output(4096)],
+            order: &ORDER,
+            load_segments: &[load(4096)],
+            symbols: ScriptSymbols {
+                values: &Default::default(),
+                sections: &Default::default(),
+            },
+            object_symbols: &Default::default(),
+            headers_size: 232,
+            page_size: 4096,
+            arch: bald_elf_types::Arch::X86_64,
+            lld: true,
+            relro: None,
+        })
+        .unwrap()
+        .0;
+        assert_eq!(phdrs.len(), 3);
+        for index in [0, 2] {
+            assert_eq!(
+                (
+                    phdrs[index].p_offset,
+                    phdrs[index].p_vaddr,
+                    phdrs[index].p_filesz
+                ),
+                (4096, 0x400000, 12)
+            );
+        }
+    }
 }
 
 #[test]
@@ -512,4 +544,174 @@ fn phdr_and_ordinary_missing_region_warnings_share_one_canonical_key() {
         sections.lazy_warnings.missing_region(b"missing");
         assert_eq!(messages.len() + sections.lazy_warnings.take().len(), 1);
     }
+}
+
+#[test]
+fn physical_sort_uses_final_at_expressions_and_target_width() {
+    use bald_elf_types::Arch;
+    use bald_layout_script_phdr::{bases::load_addresses, load_groups_at};
+    let sections = script(
+        "a PT_LOAD AT(base + SIZEOF(.text)); b PT_LOAD AT(0x100400000);",
+        ":a :b",
+        false,
+    );
+    let values = [(b"base".to_vec(), 0x900000)].into_iter().collect();
+    let symbols = ScriptSymbols {
+        values: &values,
+        sections: &Default::default(),
+    };
+    for (arch, addresses, first) in [
+        (Arch::X86_64, [Some(0x90000c), Some(0x100400000)], 0),
+        (Arch::X86, [Some(0x90000c), Some(0x400000)], 1),
+    ] {
+        let physical = load_addresses(
+            &sections,
+            &[output(4096)],
+            symbols,
+            &Default::default(),
+            176,
+            4096,
+            arch,
+        )
+        .unwrap();
+        assert_eq!(physical, addresses);
+        assert_eq!(
+            load_groups_at(&sections, &[output(4096)], &ORDER, &[], &physical).unwrap()[0].0,
+            first
+        );
+    }
+}
+
+#[test]
+fn lld_memory_extent_uses_all_virtual_members_with_distinct_load_owners() {
+    let sections = bald_script_parse::parse_linking_for(
+        "PHDRS { a PT_LOAD; b PT_LOAD; } SECTIONS {
+            .text : AT(0x900000) { BYTE(1) } :a
+            .data : AT(0xa00000) { LONG(2) } :a :b
+        }",
+        None,
+        false,
+        true,
+    )
+    .unwrap()
+    .sections
+    .unwrap();
+    let mut outputs = [output(4096), output(8192)];
+    outputs[0].lma = Lma::new(0x900000);
+    outputs[1].name = b".data".to_vec().into_boxed_slice();
+    outputs[1].script_command = std::num::NonZeroU32::new(2);
+    outputs[1].addr = 0x401000;
+    outputs[1].lma = Lma::new(0xa00000);
+    outputs[1].size = 4;
+    outputs[1].flags = 3;
+    let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+    let phdrs = declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
+        sections: &sections,
+        output_sections: &outputs,
+        order: &order,
+        load_segments: &[load(4096), load(8192)],
+        symbols: ScriptSymbols {
+            values: &Default::default(),
+            sections: &Default::default(),
+        },
+        object_symbols: &Default::default(),
+        headers_size: 176,
+        page_size: 4096,
+        arch: bald_elf_types::Arch::X86_64,
+        lld: true,
+        relro: None,
+    })
+    .unwrap()
+    .0;
+    assert_eq!(phdrs.len(), 2);
+    assert_eq!(
+        (
+            phdrs[0].p_offset,
+            phdrs[0].p_paddr,
+            phdrs[0].p_filesz,
+            phdrs[0].p_memsz
+        ),
+        (4096, 0x900000, 0x1004, 0x1004)
+    );
+    assert_eq!(
+        (
+            phdrs[1].p_offset,
+            phdrs[1].p_paddr,
+            phdrs[1].p_filesz,
+            phdrs[1].p_memsz
+        ),
+        (8192, 0xa00000, 4, 4)
+    );
+}
+
+#[test]
+fn only_gnu_inherits_load_at_for_overlapping_null_segment() {
+    for lld in [false, true] {
+        let sections = script(
+            "text PT_LOAD AT(0x900000); meta PT_NULL;",
+            ":text :meta",
+            lld,
+        );
+        let mut out = output(4096);
+        out.addr = 0x401000;
+        out.lma = Lma::new(0x401000);
+        let mut mapped = load(4096);
+        mapped.vaddr = 0x401000;
+        mapped.paddr = 0x900000;
+        let phdrs = declared_phdrs(&DeclaredPhdrInputs {
+            anchors: &[],
+            sections: &sections,
+            output_sections: &[out],
+            order: &ORDER,
+            load_segments: &[mapped],
+            symbols: ScriptSymbols {
+                values: &Default::default(),
+                sections: &Default::default(),
+            },
+            object_symbols: &Default::default(),
+            headers_size: 176,
+            page_size: 4096,
+            arch: bald_elf_types::Arch::X86_64,
+            lld,
+            relro: None,
+        })
+        .unwrap()
+        .0;
+        assert_eq!(phdrs[0].p_paddr, 0x900000);
+        assert_eq!(phdrs[1].p_paddr, if lld { 0x401000 } else { 0x900000 });
+        assert_eq!(
+            (phdrs[1].p_vaddr, phdrs[1].p_filesz, phdrs[1].p_memsz),
+            (0x401000, 12, 12)
+        );
+    }
+}
+
+#[test]
+fn lld_last_load_owns_bytes_without_discarding_declared_membership() {
+    let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
+    assert_eq!(
+        phdr_members(&sections, &[output(4096)], &ORDER).unwrap(),
+        [vec![0], vec![0], vec![0]]
+    );
+    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
+    let owners = bald_layout_script_phdr_members::load_members_with_anchors(
+        &sections,
+        &[output(4096)],
+        &ORDER,
+        &[],
+    )
+    .unwrap()
+    .owners;
+    assert_eq!(owners, [Some(2)]);
+    let reversed = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":b :meta :a", true);
+    let owners = bald_layout_script_phdr_members::load_members_with_anchors(
+        &reversed,
+        &[output(4096)],
+        &ORDER,
+        &[],
+    )
+    .unwrap()
+    .owners;
+    assert_eq!(owners, [Some(0)]);
 }

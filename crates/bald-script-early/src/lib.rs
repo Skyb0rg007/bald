@@ -270,7 +270,7 @@ impl BaseEnv for Early<'_> {
         if self.inputs.is_none() {
             self.unavailable.set(true);
         }
-        (self.sections.lld && self.sections.command_line_definitions.contains(name))
+        self.sections.cli_defined.contains(self.lld, name)
             || self.assignments[..self.cursor.get()]
                 .iter()
                 .any(|(assignment, _)| assignment.name == name)

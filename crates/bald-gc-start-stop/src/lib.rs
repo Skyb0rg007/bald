@@ -43,6 +43,7 @@ pub fn dynamic_globals(
         marker_roots: None,
     };
     if !enabled || keep_exported || dsos.is_empty() {
+        result.marker_roots = (!result.cache.is_empty()).then(Vec::new);
         return result;
     }
     if result.cache.is_empty() {

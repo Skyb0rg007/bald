@@ -21,6 +21,77 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def excluded_comparison(path, arm):
+    """Remove only the frozen baseline's256 spurious unused UND WEAK rows."""
+    assert arm in ['baseline', 'candidate']
+    data = path.read_bytes()
+    assert data[:6] == b'\x7fELF\x02\x01'
+    header = struct.unpack_from('<16sHHIQQQIHHHHHH', data)
+    assert header[1:4] == (2, 62, 1) and header[5] == 64
+    assert header[8:10] == (64, 56) and header[11:] == (64, 5, 4)
+    shoff = header[6]
+    sections = [list(struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * 64)) for i in range(5)]
+    assert not any(sections[0]) and len(data) == shoff + 5 * 64
+    text, sym, strings, names = sections[1:]
+    assert text[1:3] == [1, 6] and text[5] == 12
+    assert sym[1:4] == [2, 0, 0] and sym[6:] == [3, 1, 8, 24]
+    assert strings[1:4] == names[1:4] == [3, 0, 0]
+    assert strings[6:] == names[6:] == [0, 0, 1, 0]
+    assert sym[4] == (text[4] + text[5] + 7) & ~7 and sym[5] % 24 == 0
+    assert strings[4] == sym[4] + sym[5] and names[4] == strings[4] + strings[5]
+    assert shoff == (names[4] + names[5] + 7) & ~7
+    assert not any(data[text[4]+text[5]:sym[4]])
+    assert not any(data[names[4]+names[5]:shoff])
+    shstrings = data[names[4]:names[4]+names[5]]
+    assert [shstrings[row[0]:].split(b'\0', 1)[0] for row in sections] == [
+        b'', b'.text', b'.symtab', b'.strtab', b'.shstrtab']
+    rawstrings = data[strings[4]:strings[4]+strings[5]]
+    entries, cursor = {}, 0
+    while cursor < len(rawstrings):
+        end = rawstrings.index(0, cursor) + 1
+        entries[cursor] = rawstrings[cursor:end]
+        cursor = end
+    wanted = {f'excluded{i}'.encode() for i in range(256)}
+    rows, removed, unused = [], set(), set()
+    for offset in range(sym[4], sym[4]+sym[5], 24):
+        raw = data[offset:offset+24]
+        fields = struct.unpack('<IBBHQQ', raw)
+        assert fields[0] in entries, 'symbol name is not a complete string entry'
+        name = entries[fields[0]][:-1]
+        if name in wanted:
+            assert fields[1:] == (32, 0, 0, 0, 0), 'unexpected excluded symbol attributes'
+            assert name not in removed
+            removed.add(name); unused.add(fields[0])
+        else:
+            rows.append((raw, fields[0]))
+    assert removed == (wanted if arm == 'baseline' else set())
+    assert {value[:-1] for at, value in entries.items() if at in unused} == removed
+    offsets, retained_strings = {}, bytearray()
+    for old, value in entries.items():
+        if old not in unused:
+            offsets[old] = len(retained_strings); retained_strings.extend(value)
+    retained_symbols = bytearray()
+    for raw, old in rows:
+        assert old in offsets, 'retained symbol refers into a removed string'
+        retained_symbols.extend(struct.pack('<I', offsets[old]) + raw[4:])
+    out = bytearray(data[:sym[4]])
+    sym[5] = len(retained_symbols); out.extend(retained_symbols)
+    strings[4], strings[5] = len(out), len(retained_strings); out.extend(retained_strings)
+    names[4] = len(out); out.extend(shstrings)
+    out.extend(bytes((-len(out)) % 8))
+    struct.pack_into('<Q', out, 40, len(out))
+    for row in sections:
+        out.extend(struct.pack('<IIQQQQIIQQ', *row))
+    if arm == 'candidate':
+        assert out == data, 'candidate metadata must remain byte-for-byte unchanged'
+    phend = header[5] + header[9] * header[10]
+    return {'sha256': hashlib.sha256(out).hexdigest(), 'removed_weak_undefined': len(removed),
+            'removed_symbol_bytes': 24 * len(removed),
+            'removed_string_bytes': len(rawstrings) - len(retained_strings),
+            'program_headers_sha256': hashlib.sha256(data[header[5]:phend]).hexdigest(),
+            'allocated_text_sha256': hashlib.sha256(data[text[4]:text[4]+text[5]]).hexdigest()}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['baseline', 'candidate', 'baseline-manifest', 'candidate-manifest', 'output']:
@@ -89,7 +160,8 @@ def main():
         manifest = getattr(a, arm + '_manifest').resolve()
         metadata = json.loads(manifest.read_text())
         if not a.oracle_only:
-            assert metadata.get('profile') == 'release' and not metadata.get('development_only')
+            assert metadata.get('profile') in ('release', 'default release ThinLTO')
+            assert metadata.get('default_features') is True and not metadata.get('development_only')
         report['manifests'][arm] = {'path': str(manifest), 'sha256': digest(manifest), 'data': metadata}
         directory = root / arm
         directory.mkdir()
@@ -132,6 +204,16 @@ def main():
                'reference_command': list(map(str, reference_command)), 'environment': extra_env,
                'samples': {'baseline': [], 'candidate': []}, 'facts': {}, 'output_sha256': {},
                'commands': {}, 'expected_baseline_difference': None}
+        if case.endswith('-excluded-unused'):
+            excluded_symbols = {name: value for name, value in Elf(root / 'reference').symbols().items()
+                                if name.startswith('excluded')}
+            expected_symbols = set() if flavor == 'ld' else {f'excluded{i}' for i in range(256)}
+            assert set(excluded_symbols) == expected_symbols
+            assert all(value == (0, 0, 0, 1, 0, 0) for value in excluded_symbols.values())
+            row['reference_excluded_policy'] = {'symbols': len(excluded_symbols),
+                'binding': 'omitted' if flavor == 'ld' else 'GLOBAL UND'}
+            row['expected_baseline_difference'] = ('baseline emits256 spurious UND WEAK symbols; '
+                'candidate omits unused excluded definitions; GNU omits them and LLD retains UND GLOBAL')
         if case == 'rsp-windows':
             rejected = run([drivers['baseline', flavor], '--no-fork', '--threads=1',
                             *flags, *objects, '-o', root / 'baseline-rejected'], arm_env, success=False)
@@ -178,6 +260,14 @@ def main():
                         row.setdefault('replay', {})[arm] = {'pass': True, 'response_sha256': digest(replay)}
         if flavor == 'lld-link':
             assert row['facts']['baseline']['normalized_sha256'] == row['facts']['candidate']['normalized_sha256']
+        elif case.endswith('-excluded-unused'):
+            row['excluded_metadata_comparison'] = {
+                arm: excluded_comparison(root / ('image-' + arm), arm)
+                for arm in ['baseline', 'candidate']}
+            compared = row['excluded_metadata_comparison']
+            assert compared['baseline']['sha256'] == compared['candidate']['sha256']
+            assert compared['baseline']['program_headers_sha256'] == compared['candidate']['program_headers_sha256']
+            assert compared['baseline']['allocated_text_sha256'] == compared['candidate']['allocated_text_sha256']
         else:
             assert row['output_sha256']['baseline'] == row['output_sha256']['candidate']
         row['percent_change'] = None if a.oracle_only else (statistics.median(row['samples']['candidate']) / statistics.median(row['samples']['baseline']) - 1) * 100

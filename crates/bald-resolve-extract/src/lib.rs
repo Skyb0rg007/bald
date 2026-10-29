@@ -5,6 +5,7 @@ use bald_input_materialize::PreParsed;
 use bald_input_types::{LoadedFile, ObjectFile, RawInput};
 use bald_resolve_extract_types::WhyExtract;
 pub struct Selection {
+    pub script_undefined: Option<Vec<bald_script_name::Name>>,
     pub live: Vec<bool>,
     pub order: Vec<usize>,
     pub load_order: Option<Vec<u32>>,

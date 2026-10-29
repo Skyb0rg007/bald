@@ -30,7 +30,8 @@ def main():
     for arm in ['baseline', 'candidate']:
         path = getattr(args, arm + '_manifest').resolve()
         data = json.loads(path.read_text())
-        assert data.get('profile') == 'release' and not data.get('development_only')
+        assert data.get('profile') in ('release', 'default release ThinLTO')
+        assert data.get('default_features') is True and not data.get('development_only')
         for name in ['bald', 'bald-macho', 'bald-wasm']:
             assert digest(getattr(args, arm).resolve() / name) == data['binaries'][name]['sha256']
         manifests[arm] = {'path': str(path), 'sha256': digest(path), 'data': data}

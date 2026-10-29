@@ -104,6 +104,8 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
     let mut current = Plan {
         lld: plan.lld,
         reads: plan.reads.clone(),
+        externs: plan.externs.clone(),
+        openings: plan.openings.clone(),
         provides: Vec::new(),
     };
     let mut active = vec![false; plan.provides.len()];
@@ -144,24 +146,15 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
 
 /// Add expression references to the same per-input queue as ordinary
 /// references, with GNU's command position and backward restriction.
-pub fn seed<'link, 'table, T: ExtractionInput<'link>>(
+pub fn seed<'link, 'table>(
     storage: &'link bald_input_storage::LinkStorage,
     keys: &bald_input_name::NameHashKeys,
     lazy: &'table bald_resolve_lazy_table::LazyTable,
     seeds: &mut [bald_resolve_extract_seeds::FileSeed<'link, 'table>],
     reads: &[Read],
     want_why: bool,
-    files: &[T],
 ) {
     for read in reads {
-        if !lazy.order().is_lld() {
-            let prior = &files[..read.position.min(files.len())];
-            let (reference, defined, _) =
-                definitions::observations(prior, None, read.name.as_bytes());
-            if reference || defined {
-                continue;
-            }
-        }
         if read.scan_position >= seeds.len() {
             continue;
         }

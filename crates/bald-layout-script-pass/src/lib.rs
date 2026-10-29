@@ -272,6 +272,7 @@ pub fn assign(
             outsecs,
             placements,
             &PassInputs {
+                reserved_loads: nseg,
                 empty_retention: Default::default(),
                 reuse,
                 layout: ScriptLayoutInputs {
@@ -556,7 +557,11 @@ pub fn prepare_replay(
             .any(|item| matches!(item, ScriptItem::Synthetic { .. }))
         {
             if !empty_inputs_added {
-                add_empty_inputs(&mut linker_made, arch, outsecs);
+                bald_layout_script_replay::backend::add_empty_inputs(
+                    &mut linker_made,
+                    arch,
+                    outsecs,
+                );
                 empty_inputs_added = true;
             }
             bald_layout_bin_script::apply_backend_inputs(
@@ -632,6 +637,7 @@ pub fn symbols(
             outsecs,
             placements,
             &PassInputs {
+                reserved_loads: 0,
                 empty_retention: Default::default(),
                 reuse,
                 layout: ScriptLayoutInputs {
@@ -709,49 +715,6 @@ pub fn symbols(
     ))
 }
 
-/// Empty backend inputs still contribute alignment and permissions; replay
-/// skips their contents and does not create an otherwise empty output section.
-#[cold]
-fn add_empty_inputs(
-    made: &mut Vec<bald_layout_script_types::LinkerMade>,
-    arch: bald_elf_types::Arch,
-    outsecs: &[OutputSection],
-) {
-    let dynamic = outsecs
-        .iter()
-        .any(|section| section.sh_type == bald_elf_types::SHT_DYNAMIC && section.size != 0);
-    let plt: &[(&[u8], u64)] = if dynamic
-        && matches!(
-            arch,
-            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-        ) {
-        &[(b".plt", 16)]
-    } else {
-        &[]
-    };
-    for &(name, align) in EmptySections::made(arch).iter().chain(plt) {
-        if dynamic && matches!(name, b".igot.plt" | b".iplt") {
-            continue;
-        }
-        if made.iter().any(|input| input.name == name) {
-            continue;
-        }
-        if let Some(&(_, flags)) = bald_script_linker_made::LINKER_MADE
-            .iter()
-            .find(|&&(n, _)| n == name)
-        {
-            made.push(bald_layout_script_types::LinkerMade {
-                name,
-                id: None,
-                sh_type: bald_elf_types::SHT_PROGBITS,
-                size: 0,
-                align,
-                flags,
-            });
-        }
-    }
-}
-
 #[cold]
 pub fn kept_backend_inputs(
     outsecs: &[OutputSection],
@@ -767,7 +730,7 @@ pub fn kept_backend_inputs(
         kept[plan.out_sec.index()] = plan.kept_inputs();
     }
     let mut made = bald_layout_bin_script::linker_made(outsecs);
-    add_empty_inputs(&mut made, arch, outsecs);
+    bald_layout_script_replay::backend::add_empty_inputs(&mut made, arch, outsecs);
     for input in made {
         if let Some(bald_script_sections::Place::Into {
             rank, keep: true, ..

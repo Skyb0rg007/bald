@@ -11,11 +11,25 @@ use bstr::BString;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Policy for a local symbol in a COMDAT copy that did not survive selection.
+#[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DiscardedLocal {
     Forbid,
     Winner,
-    Zero,
+    Ignore,
+}
+
+/// A losing local contribution has no address; collected inputs keep the GC policy.
+pub fn ignored_local(symbol: &bald_coff_types::Symbol, placements: &[Placement]) -> bool {
+    symbol.section_number > 0
+        && !matches!(
+            symbol.storage_class,
+            bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+        )
+        && placements
+            .get(symbol.section_number as usize - 1)
+            .is_some_and(|p| p.dropped && !p.collected)
 }
 
 pub struct RelocTargetContext<'a, 'data> {
@@ -85,8 +99,16 @@ pub fn resolve_target(
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
     {
-        if discarded_local != DiscardedLocal::Forbid
-            && let Some(target) = discarded::resolve(o, sym, context, discarded_local)?
+        if discarded_local == DiscardedLocal::Ignore && ignored_local(sym, context.placements) {
+            return Ok(RelocTarget {
+                unresolved: false,
+                absolute: true,
+                rva: 0,
+                out: None,
+            });
+        }
+        if discarded_local == DiscardedLocal::Winner
+            && let Some(target) = discarded::resolve(o, sym, context)?
         {
             return Ok(target);
         }

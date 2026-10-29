@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-assignments = { path = "../bald-script-assignments" }
 bald-args-defsym-lex = { path = "../bald-args-defsym-lex" }
 bald-script-linker-made = { path = "../bald-script-linker-made" }
 bald-args-elf = { path = "../bald-args-elf" }

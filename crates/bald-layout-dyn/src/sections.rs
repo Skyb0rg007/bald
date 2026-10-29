@@ -412,3 +412,37 @@ fn configure_relative_relocations(
         None
     }
 }
+
+/// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
+pub(super) fn has_inputs(
+    outsecs: &OutSecs,
+    placements: &[&mut [bald_layout_placement::Placement]],
+    name: &[u8],
+) -> bool {
+    let Some(&section) = outsecs.by_name.get(name) else {
+        return false;
+    };
+    outsecs.secs[section].size > 0
+        || placements.iter().any(|file| {
+            file.iter()
+                .any(|p| p.out_sec.output_section() == Some(section))
+        })
+}
+
+/// LLD's explicit interpreter is independent of dynamic symbol/relocation tables.
+pub(super) fn configure_static_interpreter(
+    outsecs: &mut OutSecs,
+    opts: DynamicOutputOptions<'_>,
+    script: Option<&bald_script_sections::Sections>,
+) {
+    if opts.lld
+        && opts.interp_given
+        && !opts.shared
+        && !script.is_some_and(|script| {
+            script.place(script.linker_file(), b".interp", SHF_ALLOC)
+                == Some(bald_script_sections::Place::Discard)
+        })
+    {
+        configure_interpreter(outsecs, true, false, opts.interp);
+    }
+}

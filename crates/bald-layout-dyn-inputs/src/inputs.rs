@@ -1,7 +1,5 @@
 use anyhow::Result;
 use bald_got_types::GotTable;
-use rustc_hash::FxHashMap;
-
 use bald_input_types::{FileId, FileRef, GlobalId, SectionFold, SectionRelocationId};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre, scan_pre};
 use bald_layout_dyn_select::{ImportFlags, RefFlags};
@@ -9,7 +7,7 @@ use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GlobalSet, ImportKind, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
-
+use rustc_hash::FxHashMap;
 pub struct DynamicInputs {
     pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
@@ -32,7 +30,6 @@ pub struct DynamicInputs {
     /// Some file makes a TOC-relative reference (`ScanResult::toc_base`).
     pub toc_base: bool,
 }
-
 pub fn collect(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -94,8 +91,7 @@ pub fn collect(
     if largest_got.len() >= 64 {
         got.reserve(largest_got, resolution.globals.len());
     }
-    // TensorFlow's 8k files name 380k imports 711k times: their flags and
-    // first-reference order are then gathered in parallel.
+    // Gather flags and first-reference order in parallel for repeated large import sets.
     let (import_flags, mut import_order) = dense_imports(&per_file_got, resolution.globals.len())
         .unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
@@ -121,6 +117,10 @@ pub fn collect(
         folds,
         files.iter().map(|object| object.sections.len()),
     );
+    let excluded = files.iter().any(|file| {
+        file.section_features
+            .has_excluded(scan_options.prepare.lld_exports)
+    });
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
         crate::eligibility::retain_local_targets(
             files[file],
@@ -129,6 +129,16 @@ pub fn collect(
             &folded,
             &mut scan.absolute_sites,
         )?;
+        if excluded && !scan.absolute_sites.is_empty() {
+            bald_reloc_recovery::excluded::retain(
+                files,
+                placements,
+                FileId::from_usize_unchecked(file),
+                resolution,
+                scan_options.prepare.lld_exports,
+                &mut scan.absolute_sites,
+            )?;
+        }
         if scan.has_auth_data {
             let mut authenticated = Vec::new();
             let obj = &files[file];
@@ -226,13 +236,11 @@ pub fn collect(
         }
     }
 
-    // Strong undefined symbol-table entries can retain as-needed providers
-    // even when no relocation names them. Keep them separate from imports
-    // carrying concrete reference flags. Under --gc-sections only a live
-    // section's relocation makes an import: a name only collected code
-    // used leaves .dynsym, and needs no library, as in lld (GNU ld drops
-    // the symbol too, but keeps an --as-needed library). A live call a TLS
-    // relaxation dropped still counts, as in lld and GNU ld.
+    // Symbol-table-only strong references retain as-needed providers separately
+    // from relocation imports. Under GC only live relocations import a symbol:
+    // LLD drops both symbol and provider used solely by collected code, whereas
+    // GNU drops the symbol but keeps the provider. Live calls removed by TLS
+    // relaxation still count in both.
     let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {
             let mut seen = rustc_hash::FxHashSet::default();

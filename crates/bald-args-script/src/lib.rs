@@ -635,10 +635,11 @@ fn implicit_script_args_for<'view, 'arg>(
     scripts.retain(bald_input_script::ImplicitScript::has_directives);
     if scripts.is_empty()
         && !elf.script.cli_script_order.as_ref().is_some_and(|order| {
-            order
-                .events
-                .iter()
-                .any(|(_, event)| matches!(event, bald_input_script::CliScriptEvent::Frozen(_)))
+            order.events.iter().any(|(_, event)| {
+                matches!(event, bald_input_script::CliScriptEvent::Frozen(_))
+                    || order.original_sections.is_some()
+                        && matches!(event, bald_input_script::CliScriptEvent::Defsym(_))
+            })
         })
     {
         return Ok(None);
@@ -672,6 +673,7 @@ pub fn apply_implicit_scripts(
     scripts: Vec<bald_input_script::ImplicitScript>,
 ) -> Result<()> {
     let ordered = bald_args_defsym_order::implicit::prepare(elf, &scripts)?;
+    bald_args_implicit_directives::capture_entry(common, elf, &scripts);
     let mut provides = (!elf.linking.ld_lld).then(bald_input_script::provide::Capture::default);
     let mut assigns = Vec::new();
     let mut literal_bindings = None;
@@ -683,7 +685,9 @@ pub fn apply_implicit_scripts(
         }
         bald_args_implicit_directives::apply(common, elf, &mut script, &mut format_selected)?;
         bald_script_wrap::rename_implicit(&mut script, &wrap);
-        bald_args_implicit_directives::extraction(elf, &script);
+        if !elf.linking.ld_lld {
+            bald_input_script::opening::record(&mut elf.script.cli_script_order, &script);
+        }
         if let Some(layout) = script.sections.take() {
             if let Some(capture) = &mut provides {
                 capture.layout(
@@ -706,11 +710,6 @@ pub fn apply_implicit_scripts(
             && !common.entry_explicit
             && (keep == bald_script_clause_policy::Keep::Last || !common.entry_from_script)
         {
-            elf.script
-                .cli_script_order
-                .get_or_insert_default()
-                .implicit_entry
-                .get_or_insert_with(|| (common.entry_name().into(), common.entry_from_script));
             common.set_script_entry(entry.into_bytes());
         }
         if elf.linking.ld_lld {
