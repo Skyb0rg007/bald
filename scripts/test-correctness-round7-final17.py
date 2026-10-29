@@ -198,14 +198,17 @@ class Round7(Audit):
                 if flags: self.assertEqual(*(struct.unpack('>Q',image.bytes_at(p,8))[0] for p in pointers))
 
     def test_f1395_gnu_pie_absolute_eh_frame_runs_exceptions(self):
-        (self.root/'throw.cpp').write_text('int fail(){throw 7;}')
+        (self.root/'throw.cpp').write_text('int fail(){try{throw 7;}catch(int x){throw x;}}')
         (self.root/'main.cpp').write_text('int fail(); int main(){try{fail();}catch(int x){return x+35;} return 3;}')
         self.checked(['g++','-O1','-fno-pic','-mcmodel=large','-c','throw.cpp','-o','throw.o'])
         self.checked(['g++','-O1','-fPIE','-c','main.cpp','-o','main.o'])
+        (self.root/'unused.cpp').write_text('void helper(){try{throw 8;}catch(int x){throw x+1;}}')
+        self.checked(['g++','-O1','-fno-pic','-mcmodel=large','-c','unused.cpp','-o','unused.o'])
         for linker in ['/usr/bin/ld',str(self.root/'bald')]:
-            self.checked(['clang++','--ld-path='+linker,'-pie','main.o','throw.o','-o','exception'])
-            result=self.tool([self.root/'exception']);self.assertEqual(result.returncode,42,result.stderr)
-            dynamic=self.checked(['llvm-readelf','-d','exception']);self.assertIn(b'TEXTREL',dynamic)
+            for extra in [[], ['-Wl,--gc-sections'], ['-Wl,-z,pack-relative-relocs']]:
+                self.checked(['clang++','--ld-path='+linker,'-pie','main.o','throw.o','unused.o',*extra,'-o','exception'])
+                result=self.tool([self.root/'exception']);self.assertEqual(result.returncode,42,result.stderr)
+                dynamic=self.checked(['llvm-readelf','-d','exception']);self.assertIn(b'TEXTREL',dynamic)
         obj=self.obj('absolute-eh', '.globl _start\n.type _start,@function\n_start:\n.cfi_startproc\n.cfi_personality 0,mypers\n.cfi_lsda 0,lsda\nret\n.cfi_endproc\n.globl mypers\n.type mypers,@function\nmypers: ret\n.data\nlsda: .quad 0\n')
         for reference in [True,False]:
             self.linked('bald',[obj],['-pie'],reference)
@@ -225,12 +228,15 @@ class Round7(Audit):
         (self.root/'main.c').write_text('static int fi(void){return 77;} static void *rf(void){return fi;} int f(void) __attribute__((ifunc("rf"))); int (*volatile exe_fptr)(void)=f; void *libaddr(void); int libcall(void); void _start(void){void *mine=(void*)f,*lib=libaddr(); long code=(mine==lib && (void*)exe_fptr==lib && libcall()==77)?42:3; register long r0 __asm__("r0")=1; register long r3 __asm__("r3")=code; __asm__ volatile("sc"::"r"(r0),"r"(r3):"memory"); __builtin_unreachable();}')
         for name in ['lib','main']: self.checked(['clang','--target=powerpc64-linux-gnu','-O1','-fPIC','-c',name+'.c','-o',name+'.o'])
         result,library=self.link('bald',['lib.o'],['-shared','-soname','libifunc.so'],output='libifunc.so');self.assertEqual(result.returncode,0,result.stderr)
-        image=self.linked('bald',['main.o',library],['-pie','--dynamic-linker=/lib64/ld64.so.1','-rpath',str(self.root)])
-        text=self.checked(['llvm-readelf','-r',self.root/'out'])
-        self.assertGreaterEqual(text.count(b'R_PPC64_IRELATIVE'),2,text)
-        self.assertEqual(image.symbols(True)['f'][2],10)
-        if os.environ.get('BALD_QEMU_PPC64'):
-            result=self.tool([os.environ['BALD_QEMU_PPC64'],'-L',os.environ['BALD_PPC64_SYSROOT'],self.root/'out']);self.assertEqual(result.returncode,42,result.stderr)
+        got = self.obj('ifunc-got','.globl got_probe\n.type got_probe,@function\ngot_probe: ld 3,f@got(2)\nblr\n','powerpc64-linux-gnu')
+        for flags in [['-pie'], [], ['-pie','-z','pack-relative-relocs']]:
+            image=self.linked('bald',['main.o',got,library],[*flags,'--dynamic-linker=/lib64/ld64.so.1','-rpath',str(self.root)])
+            text=self.checked(['llvm-readelf','-r',self.root/'out'])
+            self.assertGreaterEqual(text.count(b'R_PPC64_IRELATIVE'),3,text)
+            self.assertEqual(image.symbols(True)['f'][2],10)
+            if os.environ.get('BALD_QEMU_PPC64'):
+                result=self.tool([os.environ['BALD_QEMU_PPC64'],'-L',os.environ['BALD_PPC64_SYSROOT'],self.root/'out']);self.assertEqual(result.returncode,42,result.stderr)
+
 
 
 if __name__ == '__main__':

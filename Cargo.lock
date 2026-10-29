@@ -1246,6 +1246,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-eh-dynamic"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-input-types",
+ "bald-layout-dyn",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+]
+
+[[package]]
 name = "bald-eh-frame"
 version = "1.0.0"
 dependencies = [
@@ -4174,6 +4186,7 @@ dependencies = [
  "bald-bb-jumps",
  "bald-branch-chain",
  "bald-dynamic",
+ "bald-eh-dynamic",
  "bald-eh-frame",
  "bald-eh-frame-policy",
  "bald-elf-arm",
@@ -9510,8 +9523,10 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-dyn-meta",
+ "bald-output-dyn-records",
  "bald-output-dyn-relocs",
  "bald-output-dyn-symbols",
  "bald-output-dyn-tables",
@@ -9542,6 +9557,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-dyn-records"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-pauth",
+ "bald-elf-abi",
+ "bald-elf-arch-dynamic",
+ "bald-elf-types",
+ "bald-error",
+ "bald-got-types",
+ "bald-input-cache-state",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-output-plt",
+ "bald-relink-reuse",
+ "bald-reloc",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-output-dyn-relocs"
 version = "1.0.0"
 dependencies = [
@@ -9564,7 +9602,9 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-layout-types",
+ "bald-output-dyn-records",
  "bald-output-plt",
  "bald-output-record-copy",
  "bald-parallel-write",

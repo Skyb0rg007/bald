@@ -541,6 +541,18 @@ pub fn eh_frame_relocation(
             {
                 pic = false;
             }
+            if pic
+                && !cx.common.lld
+                && cx.obj.e_machine == bald_elf_types::EM_X86_64
+                && site.rtype() == bald_elf_types::R_X86_64_64
+            {
+                if site.moves() || site.interposable().is_some() {
+                    out.absolute
+                        .push(SectionRelocationId::from_usize_unchecked(shndx, index));
+                    out.absolute_word(&site);
+                }
+                return Ok(());
+            }
             out.absolute_field(&site, pic, name)
         }
         EhField::PcRelative => out.pc_relative(&site, name),

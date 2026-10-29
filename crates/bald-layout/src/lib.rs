@@ -79,7 +79,6 @@ pub fn compute<'link>(
     let malformed = ErrorKind::MalformedInput;
     let mut layout =
         compute_impl(diagnostics, cache, inputs, resolution, pre, None).with_kind(malformed)?;
-    // GOT loads relaxed out of reach keep their slots after all.
     let mut far = rustc_hash::FxHashSet::default();
     while bald_got_reach::extend_far_targets(files, resolution, &layout, relax, &mut far)
         .with_kind(malformed)?
@@ -154,7 +153,6 @@ fn compute_untyped<'link>(
         && retry.loongarch.is_none()
         && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
     {
-        // Only RELR size changes before assignment; reuse pass one's binning and shape.
         let (b, o, d) = (&plan.build_inputs, &plan.build_options, Deletions::default);
         let mut prepared = prepare(diagnostics, cache, b, o, resolution, &d(), pre, Hints::NONE)?;
         let relr = (prepared.shape.dyn_info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
@@ -236,7 +234,6 @@ fn compute_inner<'link>(
     }
     compute_retry(diagnostics, cache, plan, resolution, prepared, hints)
 }
-// Keep retry-only layout copies out of the ordinary link's stack frame.
 #[inline(never)]
 fn compute_retry<'link>(
     diagnostics: &Diagnostics,
@@ -248,7 +245,6 @@ fn compute_retry<'link>(
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let retry = plan.retry;
-    // Reuse binning for thunks; images shorter than half a branch range need none.
     let long = retry.arch.calls_need_thunks()
         && prepared
             .bin
@@ -260,9 +256,7 @@ fn compute_retry<'link>(
             .sum::<u64>()
             .saturating_mul(2)
             >= retry.aarch64_branch_range.unsigned_abs();
-    // Clone long erratum layouts; short links re-bin only when a site is found.
     let errata = errata::selected(retry.arch, retry.errata, retry.cortex_a8);
-    // The relaxed layout re-bins only code, into a copy of this binning.
     let rebin = ((retry.arch.is_riscv() && retry.relax) || retry.loongarch.is_some())
         .then(|| {
             let b = &plan.build_inputs;
@@ -281,7 +275,6 @@ fn compute_retry<'link>(
         prepared: (long || rebin.is_some()).then(|| prepared.duplicate(plan.build_inputs.storage)),
         keep: errata.any(),
     };
-    // Retained thunk planning only needs addresses; the final build emits symbols.
     let layout = finish(
         diagnostics,
         cache,
@@ -295,7 +288,6 @@ fn compute_retry<'link>(
     if retry.arch == Arch::X86_64 && retry.optimize_bb_jumps {
         return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, hints);
     }
-    // R_RISCV_ALIGN still shrinks under --no-relax, matching GNU ld and lld.
     if retry.arch.is_riscv() {
         return relax_layout(
             diagnostics,
@@ -932,6 +924,14 @@ fn prepare<'link>(
         resolution,
         hints.eh_count,
     );
+    bald_eh_dynamic::trim(
+        &mut shape,
+        &mut bin.outsecs,
+        &eh,
+        files,
+        &bin.placements,
+        diagnostics,
+    )?;
     // GNU x86-64 PLTs have SFrame descriptions; retpolines do not.
     let plt = (shape.dyn_info.as_ref())
         .and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));

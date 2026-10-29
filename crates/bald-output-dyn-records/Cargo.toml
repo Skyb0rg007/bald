@@ -1,0 +1,28 @@
+[package]
+name = "bald-output-dyn-records"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
+bald-reloc = { path = "../bald-reloc" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error = { path = "../bald-error" }
+bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
+anyhow.workspace = true
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-got-types = { path = "../bald-got-types" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-plt = { path = "../bald-output-plt" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+[lints]
+workspace = true

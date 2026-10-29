@@ -31,7 +31,8 @@ pub fn scan(
                 .fold((0u32, false), |(largest, got), rela| {
                     (
                         largest.max(rela.sym()),
-                        got | (rela.rtype() == R_X86_64_GOTPCREL),
+                        got | (rela.rtype() == R_X86_64_GOTPCREL
+                            || cx.common.pic && !cx.common.lld && rela.rtype() == R_X86_64_64),
                     )
                 });
         if largest < first_global && !got {
@@ -84,7 +85,9 @@ pub fn scan(
                     rela: &rela,
                     alloc: true,
                 });
-            } else if rela.sym() >= first_global {
+            } else if rela.sym() >= first_global
+                || cx.common.pic && !cx.common.lld && rela.rtype() == R_X86_64_64
+            {
                 eh_frame_relocation(
                     cx,
                     shndx,

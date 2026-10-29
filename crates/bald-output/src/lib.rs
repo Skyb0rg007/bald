@@ -230,6 +230,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     .map(|reuse| reuse.session.as_ref()),
                 common_sec: layout.sections.common_sec,
                 eh_sec: layout.synthetic.eh_sec,
+                eh: &layout.synthetic.eh,
                 arch: layout.target.arch,
                 outsecs: &layout.sections.outsecs,
                 order: &layout.sections.order,

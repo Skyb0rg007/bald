@@ -410,6 +410,16 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                         obj.name
                     ))
                 })?;
+            if !layout.lld
+                && layout.pic
+                && layout.arch == Arch::X86_64
+                && matches!(kind, EhReloc::Abs64)
+            {
+                let (value, addend) =
+                    layout.section_target(obj, frag.section.file(), si, s, rela.r_addend)?;
+                write64(out, field, value.wrapping_add_signed(addend));
+                continue;
+            }
             // An import has an address in the image only if the scan asked
             // for one (a canonical PLT entry, a copy); without it the field
             // would point at zero.

@@ -1,7 +1,5 @@
 use anyhow::Result;
 use bald_got_types::GotTable;
-use rustc_hash::FxHashMap;
-
 use bald_input_types::{FileId, FileRef, GlobalId, SectionFold, SectionRelocationId};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre, scan_pre};
 use bald_layout_dyn_select::{ImportFlags, RefFlags};
@@ -9,7 +7,7 @@ use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GlobalSet, ImportKind, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
-
+use rustc_hash::FxHashMap;
 pub struct DynamicInputs {
     pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
@@ -32,7 +30,6 @@ pub struct DynamicInputs {
     /// Some file makes a TOC-relative reference (`ScanResult::toc_base`).
     pub toc_base: bool,
 }
-
 pub fn collect(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -64,9 +61,7 @@ pub fn collect(
         mut global_flags,
         per_file_got,
     } = pre;
-
     let mut got = GotTable::new(scan_options.arch);
-    // ppc64's `.TOC.` word and s390x's three psABI words head the GOT.
     let reserved = if !scan_options.prepare.lld_exports && scan_options.arch.is_arm() {
         3
     } else if !scan_options.prepare.lld_exports && scan_options.arch.is_loongarch() {
@@ -94,8 +89,6 @@ pub fn collect(
     if largest_got.len() >= 64 {
         got.reserve(largest_got, resolution.globals.len());
     }
-    // TensorFlow's 8k files name 380k imports 711k times: their flags and
-    // first-reference order are then gathered in parallel.
     let (import_flags, mut import_order) = dense_imports(&per_file_got, resolution.globals.len())
         .unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
@@ -116,7 +109,6 @@ pub fn collect(
     let mut notoc_plt = false;
     let mut toc_base = false;
     let mut relaxed_imports = Vec::new();
-
     let folded = bald_folded_sections::FoldedSections::new(
         folds,
         files.iter().map(|object| object.sections.len()),
@@ -225,7 +217,6 @@ pub fn collect(
             }
         }
     }
-
     // Strong undefined symbol-table entries can retain as-needed providers
     // even when no relocation names them. Keep them separate from imports
     // carrying concrete reference flags. Under --gc-sections only a live
