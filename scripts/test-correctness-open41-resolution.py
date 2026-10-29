@@ -301,7 +301,15 @@ class Resolution(Audit):
                     for gc in [[],['--gc-sections']]:
                         for reference in [True,False]:
                             result,path=self.link('ld.lld',[root,archive if lazy else original],['--wrap=foo','-u','__real_foo',*gc],reference=reference,warm=not reference)
-                            self.assertEqual(result.returncode,0,result.stderr);table=symbols(path)
+                            # A strong eager original supplies strong binding to
+                            # its wrapper even when the source reference is weak.
+                            # With GC that unrooted data reference disappears.
+                            missing_wrapper=weak_reference and not weak_definition and not lazy and not gc
+                            self.assertEqual(result.returncode==0,not missing_wrapper,(weak_definition,weak_reference,lazy,gc,reference,result.stderr))
+                            if missing_wrapper:
+                                self.assertIn(b'__wrap_foo',result.stderr)
+                                continue
+                            table=symbols(path)
                             kept=not lazy or not weak_reference
                             self.assertEqual('foo' in table,kept,(weak_definition,weak_reference,lazy,gc,reference,table))
                             if kept:self.assertEqual(table['foo'][0],1);self.assertNotEqual(table['foo'][3],0)
