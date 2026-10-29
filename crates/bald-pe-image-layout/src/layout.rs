@@ -88,6 +88,29 @@ pub fn place_sections(
     pe_offset: usize,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<ImageLayout> {
+    place_sections_impl::<false>(prepared, pe_offset, reuse, &[], 0)
+}
+
+pub fn place_sections_at(
+    prepared: &mut Prepared<'_>,
+    pe_offset: usize,
+    reuse: Option<&bald_relink_reuse::Session>,
+    starts: &[(String, u64)],
+    image_base: u64,
+) -> Result<ImageLayout> {
+    if starts.is_empty() {
+        return place_sections(prepared, pe_offset, reuse);
+    }
+    place_sections_impl::<true>(prepared, pe_offset, reuse, starts, image_base)
+}
+
+fn place_sections_impl<const EXPLICIT: bool>(
+    prepared: &mut Prepared<'_>,
+    pe_offset: usize,
+    reuse: Option<&bald_relink_reuse::Session>,
+    starts: &[(String, u64)],
+    image_base: u64,
+) -> Result<ImageLayout> {
     let nsec_hint = prepared
         .order
         .len()
@@ -104,6 +127,7 @@ pub fn place_sections(
     let headers_size = checked_align_up(headers_size, prepared.file_align)?;
     let mut rva = checked_align_up(headers_size, prepared.sect_align)?;
     let mut file_offset = headers_size;
+    let mut image_end = rva;
     for &index in &prepared.order {
         let section = prepared.outsecs.get_mut(index.index()).with_context(|| {
             format!(
@@ -111,14 +135,42 @@ pub fn place_sections(
                 index.index()
             )
         })?;
+        let explicit = if EXPLICIT {
+            starts
+                .iter()
+                .rev()
+                .find(|(name, _)| name.as_bytes() == section.name)
+                .map(|(_, address)| {
+                    address
+                        .checked_sub(image_base)
+                        .context("PE section address is below the image base")
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        if let Some(address) = explicit {
+            anyhow::ensure!(
+                address >= checked_align_up(headers_size, prepared.sect_align)?,
+                "PE section overlaps image headers"
+            );
+            anyhow::ensure!(
+                address % prepared.sect_align.max(section.align) == 0,
+                "PE section address is not a multiple of its alignment"
+            );
+            rva = address;
+        }
         let (end, addresses) = bald_layout_sequence::place(
-            reuse,
+            if explicit.is_some() { None } else { reuse },
             b"pe-virtual",
             rva,
             &[(prepared.sect_align.max(section.align), section.size)],
         )?;
         section.rva = addresses[0];
         rva = end;
+        if EXPLICIT {
+            image_end = image_end.max(end);
+        }
         if section.raw_size() != 0 {
             let size = checked_align_up(section.raw_size(), prepared.file_align)?;
             // Below a page the loader maps the file directly: raw offsets
@@ -141,7 +193,20 @@ pub fn place_sections(
         checked_pe_size(section.size, "section size")?;
         checked_pe_size(section.file_off, "section file offset")?;
     }
-    let image_end = checked_align_up(rva, prepared.sect_align)?;
+    if EXPLICIT {
+        prepared
+            .order
+            .sort_by_key(|id| prepared.outsecs[id.index()].rva);
+        for pair in prepared.order.windows(2) {
+            let first = &prepared.outsecs[pair[0].index()];
+            let second = &prepared.outsecs[pair[1].index()];
+            anyhow::ensure!(
+                first.rva + first.size <= second.rva,
+                "PE output sections overlap"
+            );
+        }
+    }
+    let image_end = checked_align_up(if EXPLICIT { image_end } else { rva }, prepared.sect_align)?;
     checked_pe_size(headers_size, "header size")?;
     checked_pe_size(image_end, "image size")?;
     checked_pe_size(file_offset, "file size")?;

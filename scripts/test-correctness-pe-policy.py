@@ -52,7 +52,7 @@ class Policy(Audit):
         return Pe(image), result
 
     def entry(self, target):
-        return self.obj('entry', '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.byte 1\n',
+        return self.obj('entry', '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.byte 1\n.bss\n.space 8\n',
                         'x86_64-w64-windows-gnu' if target == 'x64' else 'i686-w64-windows-gnu')
 
     def test_binary_bytes_symbols_and_mode_reset(self):
@@ -101,6 +101,51 @@ class Policy(Audit):
         (self.root / 'blob.bin').write_bytes(b'blob')
         result, _ = self.link('ld.lld', [], ['-m', 'i386pep', entry, '-b', 'binary', 'blob.bin'])
         self.assertNotEqual(result.returncode, 0)
+
+    def test_section_starts_and_aliases(self):
+        for target, base in [('x64', 0x140000000), ('x86', 0x400000)]:
+            entry = self.entry(target)
+            for flags in [['-Ttext', hex(base+0x5000)],
+                          ['-Tdata', hex(base+0x8000), '-Tbss', hex(base+0xa000)],
+                          ['--section-start=.data='+hex(base+0x3000), '-Ttext='+hex(base+0x8000)],
+                          ['-Ttext', hex(base+0x3000), '-Ttext', hex(base+0x6000)],
+                          ['--section-start=.absent='+hex(base+0x7000)]]:
+                reference, _ = self.pe_link(target, [entry, *flags], True)
+                candidate, _ = self.pe_link(target, [entry, *flags])
+                for name in [b'.text', b'.data', b'.bss']:
+                    self.assertEqual(candidate.sections[name][1], reference.sections[name][1], (target, flags, name))
+                self.assertEqual(symbols(candidate)[b'mainCRTStartup'][0], symbols(reference)[b'mainCRTStartup'][0])
+
+    def test_section_starts_retained_and_changed_commands(self):
+        entry = self.entry('x64')
+        for address in [0x140005000, 0x140005000, 0x140008000, 0x140008000]:
+            image, stderr = self.compare('bald', [entry], ['-m', 'i386pep', '-e', 'mainCRTStartup', '-Ttext', hex(address)])
+            pe = Pe(image)
+            self.assertEqual(pe.base + pe.sections[b'.text'][1], address)
+        self.assertIn('null-link:', stderr)
+
+    def test_section_addresses_relocations_and_rebasing(self):
+        for target, base, width in [('x64', 0x140000000, 8), ('x86', 0x400000, 4)]:
+            source = '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.globl pointer\npointer: ' + ('.quad' if width == 8 else '.long') + ' mainCRTStartup\n'
+            entry = self.obj('pointers', source, 'x86_64-windows-gnu' if width == 8 else 'i686-windows-gnu')
+            for reference in [True, False]:
+                image, _ = self.pe_link(target, [entry, '-Ttext', hex(base+0x8000), '-Tdata', hex(base+0x3000)], reference)
+                pointer = symbols(image)[b'pointer'][0] - image.base
+                self.assertEqual(image.integer(pointer), base+0x8000)
+                self.assertIn(pointer, image.rebase(0x200000))
+                self.assertEqual(image.integer(pointer), base+0x208000)
+
+    def test_section_overlap_and_below_base_fail_without_publishing_image(self):
+        entry = self.entry('x64')
+        output = self.root / 'out'
+        for flags in [['-Ttext', '0x140005000', '-Tdata', '0x140005000'],
+                      ['-Ttext', '0x140000000'], ['-Ttext', '0x1000'],
+                      ['-Ttext', '0x140005003'],
+                      ['-Ttext', '0x240005000']]:
+            output.write_bytes(b'previous-image')
+            result, _ = self.link('bald', [entry], ['-m', 'i386pep', '-e', 'mainCRTStartup', *flags])
+            self.assertNotEqual(result.returncode, 0, flags)
+            self.assertTrue(not output.exists() or output.read_bytes() == b'previous-image')
 
 
 if __name__ == '__main__':

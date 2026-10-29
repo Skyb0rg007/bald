@@ -20,6 +20,7 @@ fn request<'a>(
     diagnostics: &'a Diagnostics,
 ) -> LinkRequest<'a, 'a> {
     LinkRequest {
+        section_starts: &[],
         script_sections: None,
         script_targets: &[],
         script_arch: None,
