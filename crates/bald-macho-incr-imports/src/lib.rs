@@ -200,7 +200,8 @@ fn parse(
         );
         // Changing library ownership still needs the full link's load-command
         // planning. Hide/add directives only change this provider's exports.
-        if !moved.is_empty()
+        if !dylib.warnings.is_empty()
+            || !moved.is_empty()
             || dylib.install_name != install_name
             || dylib
                 .inlined

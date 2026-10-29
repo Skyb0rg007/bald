@@ -27,6 +27,9 @@ fn patch_blob_header_round_trips_typed_fields() {
     let bytes = header.encode();
     assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);
     assert_eq!(PatchBlobHeader::decode(&bytes), Some(header));
+    let mut legacy = bytes;
+    legacy[24] &= 1;
+    assert_eq!(PatchBlobHeader::decode(&legacy), None);
 
     let mut corrupt = bytes;
     corrupt[25] = 0;

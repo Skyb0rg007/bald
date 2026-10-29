@@ -7082,6 +7082,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-input",
  "bald-macho-types",
+ "bald-output-stage",
  "bald-symbol-pattern",
 ]
 

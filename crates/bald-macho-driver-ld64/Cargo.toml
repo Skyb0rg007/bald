@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-stage = { path = "../bald-output-stage" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

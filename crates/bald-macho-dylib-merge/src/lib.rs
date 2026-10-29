@@ -3,6 +3,8 @@ use bald_macho_dylib::MachoDylib;
 use rustc_hash::FxHashSet;
 
 pub fn merge(into: &mut MachoDylib, other: MachoDylib) {
+    into.app_extension_unsafe |= other.app_extension_unsafe;
+    into.warnings.extend(other.warnings.iter().cloned());
     let own = into.own_exports.min(into.exports.len());
     let incoming_own = other.own_exports.min(other.exports.len());
     let (keep, remove) = {

@@ -1,11 +1,11 @@
 //! ld64 options whose effect depends on the output kind or target, checked
 //! and turned into what the backend takes.
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_macho::MachoArgs;
 use bald_macho_core::{Arch, DylibUse, OutputKind};
-use bald_symbol_pattern::bytes::BytePattern;
+use bald_symbol_pattern::bytes::{BytePattern, PatternSet};
 use std::path::{Path, PathBuf};
 
 /// Select order-file entries after input inference and `-arch` overrides settle.
@@ -101,7 +101,7 @@ pub fn validate_namespace(args: &MachoArgs, shared: bool) -> Result<()> {
     Ok(())
 }
 
-/// Report option warnings before a retained link can return without loading inputs.
+/// Report option warnings on full links; retained links replay their diagnostics.
 pub fn warn_ignored_options(diagnostics: &Diagnostics, args: &MachoArgs, shared: bool) {
     if args.dead_strippable_dylib && (!shared || args.bundle) {
         diagnostics.warn(format_args!(
@@ -112,6 +112,80 @@ pub fn warn_ignored_options(diagnostics: &Diagnostics, args: &MachoArgs, shared:
         diagnostics.warn(format_args!(
             "-why_live has no effect without -dead_strip, ignoring"
         ));
+    }
+}
+
+pub fn warn_dylibs(
+    diagnostics: &Diagnostics,
+    args: &MachoArgs,
+    dylibs: &[bald_macho_dylib::MachoDylib],
+) {
+    for dylib in dylibs {
+        if args.app_extension_safe && dylib.app_extension_unsafe {
+            diagnostics.warn(format_args!(
+                "using '-application_extension' with unsafe dylib: {}",
+                dylib.install_name
+            ));
+        }
+        for warning in &dylib.warnings {
+            diagnostics.warn(format_args!("{warning}"));
+        }
+    }
+}
+
+/// Explicit exports cannot make private-extern definitions visible. A public
+/// weak copy can make a private weak copy visible, so merge visibility first.
+pub fn warn_hidden_exports(
+    diagnostics: &Diagnostics,
+    args: &MachoArgs,
+    objects: &[bald_macho_input::MachoObject<'_>],
+) {
+    let Some(patterns) = args.exported_symbols.as_deref() else {
+        return;
+    };
+    let patterns = PatternSet::new(patterns);
+    let mut definitions = std::collections::BTreeMap::new();
+    for object in objects {
+        for symbol in &object.symbols {
+            if symbol.is_stab()
+                || !symbol.is_ext()
+                || !(symbol.is_defined_sect() || symbol.is_absolute())
+            {
+                continue;
+            }
+            let name = object.sym_name(symbol);
+            if !patterns.matches(name) {
+                continue;
+            }
+            let weak = symbol.is_weak_def();
+            let private = symbol.is_private_ext();
+            let definition = definitions
+                .entry(name)
+                .or_insert((weak, private, &object.name));
+            if definition.0 {
+                if weak {
+                    definition.1 &= private;
+                } else {
+                    *definition = (false, private, &object.name);
+                }
+            }
+        }
+    }
+    let mut count = 0;
+    for (name, (_, private, path)) in definitions {
+        if !private {
+            continue;
+        }
+        if count < 3 {
+            diagnostics.warn(format_args!(
+                "cannot export hidden symbol {}\n>>> defined in {path}",
+                String::from_utf8_lossy(name)
+            ));
+        }
+        count += 1;
+    }
+    if count > 3 {
+        diagnostics.warn(format_args!("<... {} more similar warnings...>", count - 3));
     }
 }
 
@@ -474,5 +548,53 @@ pub fn warn_undefined_roots(
         {
             diagnostics.warn(format_args!("undefined symbol {root}, referenced from -u"));
         }
+    }
+}
+
+#[cfg(unix)]
+pub fn ensure_executable(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = std::fs::metadata(path)
+        .with_context(|| format!("cannot inspect output permissions for {}", path.display()))?;
+    let mut permissions = metadata.permissions();
+    // The execute bits a full link gives it, which the umask may limit.
+    let execute = bald_output_stage::output_mode(true) & 0o111;
+    let mode = permissions.mode();
+    if mode & execute != execute {
+        permissions.set_mode(mode | execute);
+        std::fs::set_permissions(path, permissions)
+            .with_context(|| format!("cannot make linked output {} executable", path.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::ensure_executable;
+    use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn executable_repair_preserves_other_permission_bits() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-macho-permissions-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"output").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        ensure_executable(&path).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640 | (bald_output_stage::output_mode(true) & 0o111)
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn executable_repair_reports_missing_output() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-missing-macho-output-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        assert!(ensure_executable(&path).is_err());
     }
 }

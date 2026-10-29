@@ -3,8 +3,10 @@
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF, RelocationInfo,
-    S_ATTR_PURE_INSTRUCTIONS,
+    ARM64_RELOC_ADDEND, CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF,
+    RelocationInfo, S_4BYTE_LITERALS, S_8BYTE_LITERALS, S_16BYTE_LITERALS,
+    S_ATTR_PURE_INSTRUCTIONS, S_LITERAL_POINTERS, X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED,
+    X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
 };
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -47,9 +49,8 @@ pub fn splittable(sec: &MachoSection) -> bool {
 /// keeps every constant any surviving object contributed, and drags the code
 /// those constants point at back in with them.
 ///
-/// Excluded: literal sections, whose contents are coalesced by value and have
-/// no symbols to cut at; `__eh_frame` and `__compact_unwind`, which are
-/// records the unwinder walks in order.
+/// Literal boundaries come from their type, rather than their symbols.
+/// Unwind records and literal pointer tables remain indivisible here.
 #[doc(hidden)]
 fn can_split(sec: &MachoSection) -> bool {
     if sec.size == 0 || sec.segname == "__LD" {
@@ -58,12 +59,7 @@ fn can_split(sec: &MachoSection) -> bool {
     if matches!(sec.sectname.as_str(), "__compact_unwind" | "__eh_frame") {
         return false;
     }
-    // A C string section splits at its NUL boundaries rather than at
-    // symbols — it has none — which is what lets identical strings from
-    // different objects collapse onto one copy. The fixed-width literal
-    // kinds are left alone: they are coalesced by value elsewhere and have
-    // no terminator to cut at.
-    if matches!(sec.sect_type(), 0x3 | 0x4 | 0x5 | 0xe) {
+    if sec.sect_type() == S_LITERAL_POINTERS {
         return false;
     }
     true
@@ -73,6 +69,32 @@ fn can_split(sec: &MachoSection) -> bool {
 /// plain 8-byte absolute whose field holds the target's in-object address,
 /// which is what makes such a relocation re-targetable at an atom.
 const UNSIGNED_RELOC: u8 = 0;
+
+/// A section-based x86 displacement stores its target in the input object's
+/// address space. The field stays unchanged when we give that target an atom.
+fn x86_pcrel_target(
+    cputype: i32,
+    data: &[u8],
+    source: &MachoSection,
+    relocation: RelocationInfo,
+) -> Option<u64> {
+    if cputype != CPU_TYPE_X86_64 || !relocation.pcrel() || relocation.length() != 2 {
+        return None;
+    }
+    let extra = match relocation.r_type() {
+        X86_64_RELOC_SIGNED | X86_64_RELOC_BRANCH => 0,
+        X86_64_RELOC_SIGNED_1 => 1,
+        X86_64_RELOC_SIGNED_2 => 2,
+        X86_64_RELOC_SIGNED_4 => 4,
+        _ => return None,
+    };
+    let at = usize::try_from(relocation.r_address).ok()?;
+    if at.checked_add(4)? > usize::try_from(source.size).ok()? {
+        return None;
+    }
+    let addend = bald_binary_read::read_i32_le(data, source.offset as usize + at)?;
+    u64::try_from(i128::from(source.addr) + at as i128 + 4 + extra + i128::from(addend)).ok()
+}
 
 /// Piece ranges are disjoint and sorted by start after cut-point deduplication.
 /// Keep single-piece lookups simple; large sections need logarithmic lookup
@@ -202,7 +224,13 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         .sections
         .iter()
         .any(|section| section.is_zerofill() && section.size > i32::MAX as u64);
-    if !subsections && !large_bss {
+    let literals = obj.sections.iter().any(|section| {
+        matches!(
+            section.sect_type(),
+            0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS
+        )
+    });
+    if !subsections && !large_bss && !literals {
         return;
     }
     // An object with no weak function has nothing to cut, and need not
@@ -238,7 +266,12 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         .iter()
         .map(|sec| {
             !can_split(sec)
-                || (!subsections && !(sec.is_zerofill() && sec.size > i32::MAX as u64))
+                || (!subsections
+                    && !(sec.is_zerofill() && sec.size > i32::MAX as u64)
+                    && !matches!(
+                        sec.sect_type(),
+                        0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS
+                    ))
                 || (keep_lsda && sec.segname == "__TEXT" && sec.sectname == "__gcc_except_tab")
         })
         .collect();
@@ -263,7 +296,10 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
                 continue;
             };
             let ts = target_section.index();
-            if ts < old.len() && !(r.r_type() == UNSIGNED_RELOC && r.length() == 3) {
+            if ts < old.len()
+                && !(r.r_type() == UNSIGNED_RELOC && r.length() == 3)
+                && x86_pcrel_target(obj.cputype, obj.data, sec, *r).is_none()
+            {
                 keep_whole[ts] = true;
             }
         }
@@ -276,6 +312,23 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         weak_function_cuts(obj, narrow, &old, &keep_whole, &mut cuts);
     }
     for (si, sec) in old.iter().enumerate() {
+        if !keep_whole[si]
+            && narrow.is_none()
+            && matches!(
+                sec.sect_type(),
+                S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS
+            )
+        {
+            let width = match sec.sect_type() {
+                S_4BYTE_LITERALS => 4,
+                S_8BYTE_LITERALS => 8,
+                _ => 16,
+            };
+            if sec.size.is_multiple_of(width) {
+                cuts[si].extend((width..sec.size).step_by(width as usize));
+            }
+            continue;
+        }
         if sec.sectname == "__cfstring" && !keep_whole[si] && narrow.is_none_or(|n| n.literals) {
             cuts[si].extend((32..sec.size).step_by(32));
             continue;
@@ -306,7 +359,13 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         // C strings are indivisible NUL-terminated fragments. A symbol may
         // name an interior byte; cutting there would let folding or GC detach
         // the suffix from the string whose address the program uses.
-        if keep_whole[si] || sec.sect_type() == 0x2 || sec.sectname == "__cfstring" {
+        if keep_whole[si]
+            || matches!(
+                sec.sect_type(),
+                0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS
+            )
+            || sec.sectname == "__cfstring"
+        {
             continue;
         }
         // Zero is implicit. Only interior symbols can cause a split;
@@ -410,12 +469,16 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             // instruction bits as an address.
             // (clang names the target of such a pair with an EXTERN
             // relocation in every case observed, so this arm is defensive.)
-            let target = match addend {
-                // A negative addend points before the section: its first piece.
-                Some((_, a)) => u64::try_from(a).unwrap_or(0),
-                None => field_at(r.r_address as usize, r.field_width())
-                    .unwrap_or(old[ts].addr)
-                    .saturating_sub(old[ts].addr),
+            let target = if let Some(target) = x86_pcrel_target(obj.cputype, data, &old[si], r) {
+                target.saturating_sub(old[ts].addr)
+            } else {
+                match addend {
+                    // A negative addend points before the section: its first piece.
+                    Some((_, a)) => u64::try_from(a).unwrap_or(0),
+                    None => field_at(r.r_address as usize, r.field_width())
+                        .unwrap_or(old[ts].addr)
+                        .saturating_sub(old[ts].addr),
+                }
             };
             let &(start, _, idx) = find_piece(&pieces[ts], target)
                 .or_else(|| pieces[ts].last())
