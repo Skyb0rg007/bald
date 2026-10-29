@@ -43,6 +43,7 @@ class Round7(Audit):
 
     def test_f1356_llvm_expression_types_match_version_patterns(self):
         for name, demangled in [
+            ('_Z1qI1XEDTclsrNT_1BIS1_EE1ffp_EES1_', 'decltype(X::B<X>::f(fp)) q<X>(X)'),
             ('_Z2szIiEDTplszfp_atT_ES0_', 'decltype(sizeof (fp) + alignof (int)) sz<int>(int)'),
             ('_Z7newexprIiEDTcmcmnw_T_Ena_A2_S0_EcvPS0_LDnEES0_',
              'decltype(new int, new[] int [2], (int*)(nullptr)) newexpr<int>(int)')]:
@@ -134,12 +135,15 @@ class Round7(Audit):
             self.assertTrue({'a', 'b', '_Z3fooi'} <= set(Elf(image).symbols()))
 
     def test_f1361_linkonce_group_pairing_compares_symbols(self):
-        for extra in ['', 'different', 'local']:
+        for extra in ['', 'different', 'local', 'nonkey', 'binding', 'type', 'visibility']:
+            old_name = 'foo3' if extra == 'nonkey' else 'foo'
             linkonce = self.obj('old', '.section .gnu.linkonce.t.foo,"ax",@progbits\n'
-                                '.weak foo\n.type foo,@function\nfoo: ret\n')
-            group_name = 'foo3' if extra == 'different' else 'foo'
+                                '.weak ' + old_name + '\n.type ' + old_name + ',@function\n' + old_name + ': ret\n')
+            group_name = 'foo3' if extra in ['different', 'nonkey'] else 'foo'
             group = self.obj('new', '.section .text.foo,"axG",@progbits,foo,comdat\n'
-                             '.weak ' + group_name + '\n.type ' + group_name + ',@function\n' + group_name + ': ret\n'
+                             + ('.globl ' if extra == 'binding' else '.weak ') + group_name + '\n.type ' + group_name +
+                             (',@object\n' if extra == 'type' else ',@function\n') + group_name + ': ret\n'
+                             + ('.hidden ' + group_name + '\n' if extra == 'visibility' else '')
                              + ('local: \n' if extra == 'local' else ''))
             for flavor in ['bald', 'ld.lld']:
                 for objects in [[linkonce, group], [group, linkonce]]:

@@ -74,6 +74,10 @@ fn llvm_special_names_and_template_spacing() {
 #[test]
 fn expression_types_keep_llvm_substitution_numbers() {
     assert_eq!(
+        bald_itanium_demangle::demangle_llvm(b"_Z1qI1XEDTclsrNT_1BIS1_EE1ffp_EES1_").as_deref(),
+        Some("decltype(X::B<X>::f(fp)) q<X>(X)")
+    );
+    assert_eq!(
         bald_itanium_demangle::demangle_llvm(b"_Z2szIiEDTplszfp_atT_ES0_").as_deref(),
         Some("decltype(sizeof (fp) + alignof (int)) sz<int>(int)")
     );
