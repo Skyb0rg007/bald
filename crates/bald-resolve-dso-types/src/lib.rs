@@ -72,6 +72,9 @@ fn conflict(regular: u8, shared: u8) -> bool {
         && !(matches!(regular, STT_FUNC | STT_GNU_IFUNC)
             && matches!(shared, STT_FUNC | STT_GNU_IFUNC))
 }
+fn version_type_conflict(regular: u8, shared: u8) -> bool {
+    conflict(regular, shared) || ((regular == STT_GNU_IFUNC) != (shared == STT_GNU_IFUNC))
+}
 #[cold]
 fn mismatch(name: &[u8], tls: &str, ordinary: &str) -> anyhow::Error {
     bald_error::implementation::message(format!(
@@ -202,8 +205,13 @@ fn apply(
                 });
             let collision = regular
                 && global.is_some_and(|id| {
-                    kind(files, resolution, id).is_some_and(|kind| conflict(kind, symbol.sym_type))
-                        || history.contains(&id)
+                    kind(files, resolution, id).is_some_and(|kind| {
+                        if symbol.version.is_some() {
+                            version_type_conflict(kind, symbol.sym_type)
+                        } else {
+                            conflict(kind, symbol.sym_type)
+                        }
+                    }) || history.contains(&id)
                 });
             if (collision || tls_collision || native_tls_collision) && !names.contains_key(name) {
                 names.insert(name, candidates.len());
@@ -341,15 +349,79 @@ fn apply(
                 .count();
     }
     candidates.sort_by(|a, b| a.name.cmp(b.name));
+    let mut common_references = None;
     for mut candidate in candidates {
         candidate.events.sort_by_key(|event| (event.0, event.1));
+        let final_native = candidate.global.and_then(|id| {
+            let global = &resolution.globals[id.index()];
+            let at = match global.def {
+                Definition::Section(reference) => position(
+                    file_positions
+                        .get(reference.file.index())
+                        .copied()
+                        .unwrap_or(reference.file.index()),
+                    arrivals,
+                ),
+                Definition::Common { .. } => candidate
+                    .events
+                    .iter()
+                    .filter_map(|&(at, _, event)| {
+                        matches!(
+                            event,
+                            Event::Regular {
+                                rank: RANK_COMMON,
+                                ..
+                            }
+                        )
+                        .then_some(at)
+                    })
+                    .min()?,
+                Definition::Absolute { .. }
+                | Definition::LinkerDefined
+                | Definition::DiscardedCommon { .. }
+                | Definition::Dynamic { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef => return None,
+            };
+            Some((id, kind(files, resolution, id)?, at))
+        });
         let mut state = State::Empty;
         let mut visibility = 0;
         let mut regular_file = 0;
-        for (_, _, event) in candidate.events {
+        for (at, _, event) in candidate.events {
             match event {
                 Event::Shared { library, slot } => {
                     let incoming = libraries[library].defs[candidate.name];
+                    if !shared
+                        && let Some((id, kind, before)) = final_native
+                        && before > at
+                    {
+                        let global = &resolution.globals[id.index()];
+                        let late_common = matches!(global.def, Definition::Common { .. })
+                            && matches!(incoming.sym_type, STT_FUNC | STT_GNU_IFUNC)
+                            && global.strong_reference().is_none()
+                            && !common_references
+                                .get_or_insert_with(|| {
+                                    let mut references = FxHashSet::default();
+                                    for (file, object) in files.iter().enumerate() {
+                                        for (symbol, &id) in object.symbols[object.first_global..]
+                                            .iter()
+                                            .zip(resolution.file_globals[file].iter())
+                                        {
+                                            if symbol.is_undef() {
+                                                references.insert(id);
+                                            }
+                                        }
+                                    }
+                                    references
+                                })
+                                .contains(&id);
+                        let version_conflict = incoming.version.is_some()
+                            && version_type_conflict(kind, incoming.sym_type);
+                        if late_common || version_conflict {
+                            cache[slot] = None;
+                        }
+                    }
                     let previous = match state {
                         State::Regular { kind, .. } => {
                             if conflict(kind, incoming.sym_type) {
@@ -460,7 +532,7 @@ fn apply(
 
 #[cfg(test)]
 mod tests {
-    use super::conflict;
+    use super::{conflict, version_type_conflict};
     use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
     #[test]
     fn gnu_type_rule_keeps_notype_and_function_category_compatibility() {
@@ -474,5 +546,23 @@ mod tests {
         assert!(conflict(STT_OBJECT, STT_FUNC));
         assert!(conflict(STT_TLS, STT_OBJECT));
         assert!(conflict(STT_OBJECT, STT_TLS));
+    }
+
+    #[test]
+    fn versioned_ifunc_identity_is_stricter_than_ordinary_function_compatibility() {
+        for (regular, shared) in [
+            (STT_FUNC, STT_GNU_IFUNC),
+            (STT_GNU_IFUNC, STT_FUNC),
+            (STT_NOTYPE, STT_GNU_IFUNC),
+            (STT_GNU_IFUNC, STT_NOTYPE),
+        ] {
+            assert!(!conflict(regular, shared));
+            assert!(version_type_conflict(regular, shared));
+        }
+        for kind in [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_GNU_IFUNC, STT_TLS] {
+            assert!(!version_type_conflict(kind, kind));
+        }
+        assert!(!version_type_conflict(STT_NOTYPE, STT_FUNC));
+        assert!(version_type_conflict(STT_OBJECT, STT_FUNC));
     }
 }

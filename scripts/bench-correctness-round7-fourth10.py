@@ -16,7 +16,7 @@ import tempfile
 import uuid
 
 
-def main():
+def main(extra_cases=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path)
@@ -138,6 +138,8 @@ def main():
         run(['as', hot.name, '-o', 'hot.o'])
         cases['warm-unchanged'] = ['hot.o']
         cases['warm-content-edit'] = ['hot.o']
+        if extra_cases is not None:
+            extra_cases(root, run, cases)
         for case, options in cases.items():
             if args.case and args.case != case:
                 continue

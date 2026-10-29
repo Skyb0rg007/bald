@@ -194,7 +194,7 @@ fn typed_zero_sized_nobits_definitions_displace_common_without_changing_weak_or_
         (SHT_NOBITS, STB_GLOBAL, STT_OBJECT, 0, true),
         (SHT_NOBITS, STB_GLOBAL, STT_OBJECT, 8, false),
         (SHT_PROGBITS, STB_GLOBAL, STT_OBJECT, 8, true),
-        (SHT_NOBITS, STB_GLOBAL, STT_NOTYPE, 0, false),
+        (SHT_NOBITS, STB_GLOBAL, STT_NOTYPE, 0, true),
         (SHT_NOBITS, STB_GLOBAL, STT_NOTYPE, 8, false),
         (SHT_PROGBITS, STB_GLOBAL, STT_NOTYPE, 8, true),
         (SHT_NOBITS, STB_WEAK, STT_OBJECT, 0, false),

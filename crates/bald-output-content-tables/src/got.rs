@@ -208,7 +208,11 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 >= layout.got.word
             && section_size >= word
     {
-        put(output, section_start, layout.dynamic_addr);
+        let base = section_start + layout.got.ppc32_base as usize;
+        if layout.got.ppc32_base != 0 {
+            put(output, base - word, 0x4e80_0021); // blrl before the GNU anchor.
+        }
+        put(output, base, layout.dynamic_addr);
     }
     // The psABI's reserved `.got[0]`: the TOC pointer, a link-time value.
     if layout.arch.is_ppc64() && section_size >= word {

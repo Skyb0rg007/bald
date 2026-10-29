@@ -484,7 +484,10 @@ pub fn apply_section<'link>(
             let target = calls.address(sym, sa, a);
             // GNU leaves an unresolved weak branch at its site. LLD instead
             // encodes the reference to zero and must check its actual reach.
-            let d = if !layout.lld && target.wrapping_sub_signed(a) == 0 && weak_undef() {
+            let d = if !layout.lld
+                && (rtype != R_LARCH_CALL36 || target.wrapping_sub_signed(a) == 0)
+                && weak_undef()
+            {
                 0
             } else {
                 target.wrapping_sub(p) as i64
