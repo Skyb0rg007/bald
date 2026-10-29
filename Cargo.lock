@@ -1816,7 +1816,7 @@ dependencies = [
  "bald-output-io",
  "bald-rayon",
  "bald-relink-reuse",
- "bald-resolve-dso-commons",
+ "bald-resolve-dso-types",
  "bald-resolve-run",
  "bald-resolve-shards",
  "bald-resolve-types",
@@ -13331,6 +13331,24 @@ dependencies = [
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-dyn-select",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-dso-types"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-dso-selection-policy",
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-dyn-select",
+ "bald-rayon",
+ "bald-resolve-dso-commons",
  "bald-resolve-types",
  "rustc-hash",
 ]

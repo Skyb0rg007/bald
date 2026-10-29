@@ -33,22 +33,25 @@ impl DynamicGlobals {
 /// Reuse the complete name lookup list for exports, while GNU automatic
 /// markers nominated only by DSO definitions do not root their sections.
 pub fn dynamic_globals(
-    resolution: &Resolution<'_>,
+    resolution: &mut Resolution<'_>,
     dsos: &[bald_dynamic::SharedObject<'_>],
     needed: &[bald_dynamic::SharedObject<'_>],
     (lld, enabled, keep_exported): (bool, bool, bool),
 ) -> DynamicGlobals {
     let mut result = DynamicGlobals {
-        cache: Vec::new(),
+        cache: std::mem::take(&mut resolution.dso_name_globals),
         marker_roots: None,
     };
     if !enabled || keep_exported || dsos.is_empty() {
+        result.marker_roots = (!result.cache.is_empty()).then(Vec::new);
         return result;
     }
-    result.cache = bald_dynamic::export_candidate_names(dsos, needed)
-        .par_iter()
-        .map(|name| resolution.lookup_idx(name))
-        .collect();
+    if result.cache.is_empty() {
+        result.cache = bald_dynamic::export_candidate_names(dsos, needed)
+            .par_iter()
+            .map(|name| resolution.lookup_idx(name))
+            .collect();
+    }
     if resolution.start_stop_defined.is_empty() {
         return result;
     }
