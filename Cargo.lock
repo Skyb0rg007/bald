@@ -790,6 +790,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-types",
  "bald-error",
+ "bald-folded-sections",
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
