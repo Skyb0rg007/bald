@@ -364,6 +364,9 @@ where
         if !chosen.group_passes.allows(visit) {
             continue;
         }
+        if live[queue[position].target()] {
+            continue;
+        }
         chosen.map_walk.advance(
             lazy,
             members,

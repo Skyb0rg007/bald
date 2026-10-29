@@ -122,11 +122,12 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
                 eager: eager.clone(),
                 ..Default::default()
             };
-            original.seen.extend(
-                roots
-                    .iter()
-                    .map(|root| Cow::Owned(root.as_bytes().to_vec())),
-            );
+            original.flags.extend(roots.iter().map(|root| {
+                (
+                    Cow::Owned(root.as_bytes().to_vec()),
+                    bald_resolve_group_growing::SEEN,
+                )
+            }));
             let mut names = bald_resolve_group_queries::QueryNames::new();
             for name in [b"a".as_slice(), b"b", b"c", b"d"] {
                 let hash = bald_input_name::name_confirm(context.keys(), name);

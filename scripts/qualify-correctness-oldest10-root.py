@@ -42,6 +42,10 @@ def main():
         report[category].append(row)
         (root / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
         print(name, result.returncode, flush=True)
+        if category == 'correctness' and result.returncode:
+            report['status'] = 'failed'
+            (root / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
+            raise SystemExit(result.returncode)
         return row
     python = sys.executable
     for frontend in ['native', 'universal']:

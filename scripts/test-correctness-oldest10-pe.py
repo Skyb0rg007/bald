@@ -127,6 +127,23 @@ class PE(Audit):
                     _, image = self.good(['address.obj'], ['target=0x140003000'], reference=reference)
                     self.execute(image, 42)
 
+        icf_entry = self.obj('icf-entry', '.text\n.globl entry\nentry:sub $40,%rsp;call f;movabs $a,%rcx;cmp %rcx,%rax;jne fail;call g;movabs $b,%rcx;cmp %rcx,%rax;jne fail;mov $42,%eax;add $40,%rsp;ret\nfail:mov $99,%eax;add $40,%rsp;ret\n', 'x86_64-pc-windows-msvc')
+        bodies = [self.obj('icf-' + name, f'.section .rdata$anchor_{name},"dr",discard,anchor_{name}\n.globl anchor_{name}\nanchor_{name}:.quad 0\n.section .text$body,"xr",associative,anchor_{name}\n.globl {name}\n{name}:movabs ${target},%rax;ret\n', 'x86_64-pc-windows-msvc') for name, target in [('f', 'a'), ('g', 'b')]]
+        for gc in [False, True]:
+            for definitions, folds in [(['a=0x140002000', 'b=0x140002000'], True),
+                    (['a=0x140002000', 'b=0x240002000'], False),
+                    (['a=0x140002000', 'a=0x240002000', 'b=0x140002000'], False)]:
+                for reference in self.references():
+                    with self.subTest(icf=True, gc=gc, definitions=definitions, reference=reference):
+                        flags = ['--undefined=anchor_f', '--undefined=anchor_g', *(['--gc-sections'] if gc else [])]
+                        if not reference:
+                            flags += ['--icf=all']
+                        _, image = self.good([icf_entry, *bodies], definitions, flags, reference, warm=not reference)
+                        if not reference:
+                            symbols = coff_symbols(image)
+                            self.assertEqual(symbols['f'] == symbols['g'], folds)
+                        self.execute(image, 42)
+
     def test_F1302_repeated_numeric_values_and_absolute_alias(self):
         obj = self.obj('repeat', '.text\n.globl entry\nentry:mov $42,%eax;ret\n.data\n.quad target\n', 'x86_64-pc-windows-msvc')
         for definitions, value in [(['target=0x140001000', 'target=0x240001000'], 0x240001000),

@@ -13,6 +13,7 @@ pub fn resolve<'a>(
     shared_definitions: Option<gc::Definitions<'a>>,
     candidates: &mut Candidates<'a>,
     phase: &mut dyn FnMut(&str),
+    command_absolute_values: &[u64],
 ) -> Vec<Target<'a>> {
     let Candidates {
         ids,
@@ -45,7 +46,7 @@ pub fn resolve<'a>(
             Target::Candidate(id, value)
         }
     };
-    let definitions = if let Some(shared) = shared_definitions {
+    let mut definitions = if let Some(shared) = shared_definitions {
         let definitions = shared.into_icf(kept, |definition| match definition {
             gc::Definition::Section(input, value) => section_target(input, value),
             gc::Definition::Absolute(value) => Target::Absolute(value),
@@ -83,7 +84,7 @@ pub fn resolve<'a>(
                                 symbol.value,
                             )
                         } else if symbol.section_number == IMAGE_SYM_ABSOLUTE {
-                            Target::Absolute(symbol.value)
+                            Target::Absolute(u64::from(symbol.value))
                         } else {
                             return None;
                         };
@@ -102,6 +103,26 @@ pub fn resolve<'a>(
         definitions
     };
     phase("pe-icf-definitions");
+    // A command absolute replaces native bindings, and repeated values keep
+    // their last definition. The COFF carrier's low word is never its identity.
+    let mut overrides_inputs = false;
+    if let Some(command) = objects.first().filter(|object| object.name == "<defsym>") {
+        for (index, symbol) in command.symbols.iter().enumerate() {
+            let name = command.symbol_name(symbol);
+            let value = command_absolute_values
+                .get(index)
+                .copied()
+                .unwrap_or(u64::from(symbol.value));
+            let target = Target::Absolute(value);
+            if definitions.get(name) != Some(&target) {
+                overrides_inputs |= matches!(
+                    definitions.get(name),
+                    Some(Target::Section(..) | Target::Candidate(..))
+                );
+                definitions.insert(name, target);
+            }
+        }
+    }
     let mut targets = UninitVec::new(target_count);
     let writer = targets.writer();
     nodes
@@ -118,6 +139,13 @@ pub fn resolve<'a>(
                     return Target::Name(b"");
                 };
                 if symbol.section_number > 0 {
+                    if overrides_inputs
+                        && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && let Some(target @ Target::Absolute(_)) =
+                            definitions.get(object.symbol_name(symbol))
+                    {
+                        return *target;
+                    }
                     let si = symbol.section_number as usize - 1;
                     // Match relocation resolution's object-local definition first.
                     if !(symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
@@ -134,7 +162,7 @@ pub fn resolve<'a>(
                 } else if symbol.section_number == IMAGE_SYM_ABSOLUTE
                     && symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
                 {
-                    return Target::Absolute(symbol.value);
+                    return Target::Absolute(u64::from(symbol.value));
                 }
                 let name = object.symbol_name(symbol);
                 if let Some(&target) = definitions.get(name) {
@@ -147,7 +175,7 @@ pub fn resolve<'a>(
                     .and_then(|id| object.symbols.get(id.index()))
                     && fallback.section_number == IMAGE_SYM_ABSOLUTE
                 {
-                    return Target::Absolute(fallback.value);
+                    return Target::Absolute(u64::from(fallback.value));
                 }
                 Target::Name(name)
             });

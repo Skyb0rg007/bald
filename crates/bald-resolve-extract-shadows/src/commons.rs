@@ -139,6 +139,9 @@ impl Commons {
         upgrade: usize,
         from: Visit,
     ) -> bool {
+        if self.definitions.is_empty() {
+            return false;
+        }
         let eligible = |provider: &Provider| {
             !self.local.contains(&key)
                 && (!provider.conditional

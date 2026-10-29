@@ -3,7 +3,7 @@ use bald_pe_write_types::InputSectionRef;
 pub enum Target<'a> {
     Candidate(u32, u32),
     Section(InputSectionRef, u32),
-    Absolute(u32),
+    Absolute(u64),
     Name(&'a [u8]),
 }
 

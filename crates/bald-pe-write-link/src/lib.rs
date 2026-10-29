@@ -73,6 +73,7 @@ fn link_output<'a>(
         "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
     );
     let prepare_options = PrepareOptions {
+        command_absolute_values: &opts.command_absolute_values,
         reuse: opts.replan.as_deref(),
         one_hop_alternates: !opts.gnu_ld,
         gnu_ld: opts.gnu_ld,
