@@ -44,7 +44,11 @@ pub fn pieces(
     }
     let mut pieces = Vec::new();
     for (section, mut spans) in outsecs.iter().zip(spans) {
-        if section.flags & SHF_ALLOC == 0 || section.is_nobits() || section.size == 0 {
+        if section.flags & SHF_ALLOC == 0
+            || section.is_nobits()
+            || section.size == 0
+            || section.inputs.binary_only()
+        {
             continue;
         }
         spans.sort_unstable();

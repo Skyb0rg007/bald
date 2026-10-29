@@ -1,3 +1,6 @@
+use crate::digest::{EarlyChunks, hash_and_discard_chunks, hash_missing_chunks};
+use crate::validate::{ValidatedOutput, validate_jobs, validate_reused_gaps, validate_spans};
+use crate::{CopyRequest, EarlyDigest};
 use anyhow::Result;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
@@ -14,11 +17,6 @@ use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use std::sync::Mutex;
-
-use crate::digest::{EarlyChunks, hash_and_discard_chunks, hash_missing_chunks};
-use crate::validate::{ValidatedOutput, validate_jobs, validate_reused_gaps, validate_spans};
-use crate::{CopyRequest, EarlyDigest};
-
 struct JobWriter<'a, 'link> {
     reuse: Option<&'a bald_elf_reuse::Reuse>,
     cache: cache::CacheRecorder<'link>,
@@ -30,7 +28,6 @@ struct JobWriter<'a, 'link> {
     output: SharedMut<'a, u8>,
     validated: ValidatedOutput,
 }
-
 impl<'link> JobWriter<'_, 'link> {
     /// # Safety
     /// The job length must equal the section's byte length minus its deletions.
@@ -135,7 +132,6 @@ impl<'link> JobWriter<'_, 'link> {
         }
     }
 }
-
 /// # Safety
 /// Source and destination must have equal lengths.
 unsafe fn copy_section_bytes(
@@ -158,7 +154,6 @@ unsafe fn copy_section_bytes(
         .zip(destination.par_chunks_mut(chunk))
         .for_each(|(source, destination)| destination.copy_from_slice(source));
 }
-
 #[derive(Clone, Copy)]
 struct MergeWriter<'a> {
     groups: &'a [MergeWriteGroup<'a>],
@@ -168,7 +163,6 @@ struct MergeWriter<'a> {
     validated: ValidatedOutput,
     compare_metadata: bool,
 }
-
 impl MergeWriter<'_> {
     fn write(self, split: bool) {
         let split_chunk = split.then_some(4096usize);
@@ -216,14 +210,12 @@ impl MergeWriter<'_> {
         });
     }
 }
-
 struct OrderedCopy<'a, 'writer, 'link> {
     jobs: &'a [Job],
     spans: &'a [JobSpan],
     writer: &'writer JobWriter<'a, 'link>,
     merge: MergeWriter<'a>,
 }
-
 impl OrderedCopy<'_, '_, '_> {
     fn run(self, chunk_bytes: usize, overlap_merge: bool) {
         let mut pieces = Vec::<(usize, usize, usize)>::new();
@@ -268,7 +260,6 @@ impl OrderedCopy<'_, '_, '_> {
             run();
         }
     }
-
     fn digest_piece(
         &self,
         (digest, chunks): (EarlyDigest<'_>, &EarlyChunks),
@@ -318,7 +309,6 @@ impl OrderedCopy<'_, '_, '_> {
         );
     }
 }
-
 #[derive(Clone, Copy)]
 pub(super) struct CopyRun {
     overlap_merge: bool,
@@ -489,6 +479,9 @@ fn run_fresh<'link>(
                     continue;
                 };
                 let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
+                if record && section.sh_size == 0 {
+                    file_jobs.push(SectionCopyRecord::unwritten(section_index));
+                }
                 if section.sh_type == SHT_NOBITS
                     || section.sh_size == 0
                     || (!writer.icf_folded.is_empty() && writer.icf_folded.contains(&section_id))
@@ -502,6 +495,9 @@ fn run_fresh<'link>(
                     .internal_context(
                         "internal error: fresh copy job references missing output section",
                     )?;
+                if record && output_section.is_nobits() {
+                    file_jobs.push(SectionCopyRecord::unwritten(section_index));
+                }
                 if output_section.is_nobits()
                     || output_section.ignores_input_contents()
                     || output_section.flags & SHF_COMPRESSED != 0

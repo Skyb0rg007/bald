@@ -205,6 +205,7 @@ pub struct OutputSection {
     pub type_expression: Option<Box<Expr>>,
     /// INFO, COPY, DSECT and OVERLAY output sections are not allocated.
     pub nonalloc: bool,
+    pub raw_contents: bool,
     /// `> region`: the memory region the section's addresses come from.
     pub region: Option<bald_script_name::Name>,
     /// `AT > region`: the region its LOAD address comes from.
@@ -556,7 +557,6 @@ impl Sections {
             self.claim_impl::<false>(&file, section, flags)
         }
     }
-
     fn claim_impl<const FILE_SENSITIVE: bool>(
         &self,
         file: &Source<'_>,

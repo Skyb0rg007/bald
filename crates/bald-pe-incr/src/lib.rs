@@ -6,7 +6,6 @@ pub mod replay;
 use bald_pe_incr_emit as emit;
 use bald_pe_incr_weak_state::native as weak;
 mod policy;
-
 use bald_pe_incr_cold as cold;
 use bald_pe_incr_directories::{guid, imports};
 use bald_pe_incr_expand as expand;
@@ -18,7 +17,6 @@ use bald_pe_incr_pull as pull;
 use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_tables::headers::Headers;
 use std::collections::BTreeMap;
-
 /// Why a patch cannot apply, and the changed objects the next full link
 /// should record in detail.
 pub struct Miss {
@@ -27,7 +25,6 @@ pub struct Miss {
     pub cold: Vec<String>,
     replay: Option<Vec<bald_pe_incr_live_users::source::Input>>,
 }
-
 impl From<String> for Miss {
     fn from(reason: String) -> Self {
         Miss {
@@ -38,7 +35,6 @@ impl From<String> for Miss {
         }
     }
 }
-
 impl From<expand::Refusal> for Miss {
     fn from(refusal: expand::Refusal) -> Self {
         Miss {
@@ -245,6 +241,9 @@ fn once<D: AsRef<[u8]>>(
     // Members a full link would add now: the changed objects' new needs, and
     // names they gave up that something else still uses.
     let (mut given_up, comdats) = pull::given_up(&state, &objects);
+    if pdb.is_some() && (!comdats.is_empty() || !state.stand_ins.is_empty()) {
+        return Err("a shared COMDAT changed debug ownership; rebuild its PDB in full".into());
+    }
     if let Err(reason) = pull::provide::stand_ins(&mut state, &objects, &comdats) {
         return Err(Miss {
             kind: bald_relink_reason::Kind::Proof,

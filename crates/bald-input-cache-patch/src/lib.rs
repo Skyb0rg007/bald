@@ -418,6 +418,13 @@ pub fn build_patch_file(
             next_size_field += 4;
         }
         let size_drift = sec.body.len as u32 != pb.sizes[i];
+        // A zero-copy marker owns layout space but has no file bytes.
+        if pb.flags[i] & 128 != 0 {
+            if size_drift {
+                return None;
+            }
+            continue;
+        }
         let unchanged = match check {
             // Checked as a whole before this loop, or irrelevant.
             SectionCheck::Aggregate | SectionCheck::Ignored => true,

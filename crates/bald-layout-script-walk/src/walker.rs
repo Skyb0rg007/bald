@@ -409,6 +409,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
     fn place_section(&mut self, section: usize, command: Option<usize>) -> Result<()> {
         let before = self.dot;
+        let raw = self.inputs.layout.headerless && !self.inputs.lld;
+        let description = command.and_then(|c| self.inputs.layout.sections.commands().get(c));
+        let raw_noload = raw && matches!(description, Some(Command::Output(o)) if o.noload);
         let (declared_align, vma_region, padding) = self.place_vma(section, command)?;
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
@@ -419,7 +422,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.loads
             .record(section, vma_region, &self.outsecs[section]);
         let plan = self.plan(section);
-        if self.inputs.empty_backend_orphan(&self.outsecs[section])
+        if raw_noload
+            || self.inputs.empty_backend_orphan(&self.outsecs[section])
             || self
                 .inputs
                 .restore_empty_cursor(section, &self.outsecs[section], |id| {
@@ -770,7 +774,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &self.overlay,
             (at_value, lma_region, last),
         );
-        let mut lma = pass::load_address(
+        let lma = pass::load_address(
             (&self.outsecs[section], output),
             &self.overlay,
             &self.regions,
@@ -779,13 +783,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (self.inputs.relocatable, self.inputs.lld),
             (padding, declared_align),
         );
-        if self.inputs.lld
-            && self.loads.previous == Some((declared, lma_region))
-            && let Some(index) = lma_region
-            && at_value.is_none()
-        {
-            lma = self.regions[index].cursor + padding;
-        }
         self.outsecs[section].lma = Lma::new(if self.inputs.lld && self.inputs.layout.headerless {
             address
         } else {

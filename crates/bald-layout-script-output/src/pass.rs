@@ -174,7 +174,9 @@ pub fn load_address(
         value
     } else if let Some(index) = lma_region {
         let cursor = regions[index].cursor;
-        if output.is_some_and(|output| output.align_with_input)
+        if lld && Some(index) != vma_region {
+            align_up(cursor + padding, section.align.max(1))
+        } else if output.is_some_and(|output| output.align_with_input)
             || Some(index) == vma_region && !named_address
         {
             cursor + padding
@@ -204,7 +206,7 @@ pub fn load_address(
     }
 }
 
-/// GNU inherits AT> from the effective VMA region; LLD uses the declaration.
+/// GNU propagates AT> only through an explicitly declared VMA region.
 pub fn load_region(
     output: Option<&bald_script_sections::OutputSection>,
     script: &bald_script_sections::Sections,
@@ -223,7 +225,7 @@ pub fn load_region(
             )?),
             None if !in_overlay && output.is_none_or(|o| o.addr.is_none() && o.at.is_none()) => {
                 previous
-                    .filter(|&(region, _)| !script.lld && region == effective)
+                    .filter(|&(region, _)| !script.lld && declared.is_some() && region == declared)
                     .and_then(|(_, load)| load)
             }
             None => None,
@@ -301,7 +303,7 @@ pub fn finish_empty_load(
     let backend = inputs.empty_backend_orphan(section);
     if inputs.layout.headerless
         && !inputs.lld
-        && (backend || description.is_some_and(|output| output.noload || output.nonalloc))
+        && (backend || description.is_some_and(|output| output.noload))
     {
         *dot = section.addr;
         return true;

@@ -708,6 +708,9 @@ fn lay_out(
         let at = area.take(section.size, section.align)?;
         address[i] = Some(at);
         for &(value, pinned) in &pinned_in[i] {
+            if pinned.address.wrapping_sub(value) % section.align.max(1) != 0 {
+                return Err("a pinned function's alignment changed".into());
+            }
             let thunk_size = if image.ibt { 9 } else { 5 };
             if !(pinned.function || executable) || pinned.room < thunk_size {
                 return Err("a changed object's data moved, and something may refer to it".into());
