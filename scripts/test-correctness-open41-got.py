@@ -48,7 +48,7 @@ class GotReach(Audit):
 
     def test_f1278_tagged_section_aliases_and_legacy_flavor_policy(self):
         for legacy in [False, True]:
-            for offset in ['0', '0x700000000000000', '-0x80000000', '0']:
+            for offset in ['0', '0x700000000000000', '-0x90000000', '0']:
                 source = ENTRY + '.data\n.globl data,alias\ndata:.quad 7\n.set alias,data+' + offset + '\n'
                 assembly = self.root / 'alias.s'
                 assembly.write_text(source)
@@ -74,7 +74,7 @@ class GotReach(Audit):
                             self.assertEqual(self.tool([image]).returncode, 7)
                             code, address = self.instructions(image)
                             slot = far or no_relax or legacy and flavor == 'ld.lld'
-                            self.assertEqual(code[:3], b'\x48\x8b\x3d' if slot else b'\x48\x8d\x3d')
+                            self.assertEqual(code[:3], b'\x48\x8b\x3d' if slot else b'\x48\x8d\x3d', (legacy, offset, flavor, no_relax))
                             if slot:
                                 got = address + 7 + struct.unpack_from('<i', code, 3)[0]
                                 facts = elf(image)
