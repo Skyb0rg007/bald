@@ -129,26 +129,18 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         }),
         ld_lld,
     );
-    let mut wrapped_roots = Vec::new();
-    if ld_lld && !wrap.is_empty() {
-        wrapped_roots.extend_from_slice(undefined);
-        for name in wrap {
-            let lazy_original = lazy
-                .entry(
-                    name_hash(name.as_bytes()),
-                    name_confirm(name_hash_keys, name.as_bytes()),
-                    name.len(),
-                )
-                .is_some();
-            if bald_resolve_extract_types::wrap::forces_wrapper(
-                files,
-                name.as_bytes(),
-                lazy_original,
-            ) {
-                wrapped_roots.push(format!("__wrap_{name}").into());
-            }
-        }
-    }
+    let wrapped_roots = if ld_lld && !wrap.is_empty() {
+        bald_resolve_extract_types::wrap::roots(files, undefined, wrap, |name| {
+            lazy.entry(
+                name_hash(name),
+                name_confirm(name_hash_keys, name),
+                name.len(),
+            )
+            .is_some()
+        })
+    } else {
+        Vec::new()
+    };
     let undefined = if wrapped_roots.is_empty() {
         undefined
     } else {

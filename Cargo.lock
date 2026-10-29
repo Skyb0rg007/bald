@@ -13832,6 +13832,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-name",
 ]
 
 [[package]]

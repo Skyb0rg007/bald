@@ -31,17 +31,18 @@ class Resolution(Audit):
         path=self.root/(name+'.c');path.write_text(source)
         obj=path.with_suffix('.o');self.checked(['gcc','-c',*flags,path,'-o',obj]);return obj
 
-    def executable(self,flavor,objects,flags=(),reference=False):
+    def executable(self,flavor,objects,flags=(),reference=False,success=True,warm=False,output="program"):
         from reference_lld import reference_lld
         directory=self.root/('reference-'+flavor if reference else 'candidate-'+flavor)
         directory.mkdir(exist_ok=True)
         driver='ld' if flavor=='bald' else 'ld.lld'
         target=Path('/usr/bin/ld') if reference and flavor=='bald' else reference_lld('ld.lld') if reference else self.binary
         if not (directory/driver).exists():(directory/driver).symlink_to(target)
-        path=self.root/'program'
+        path=self.root/output
         result=self.tool(['gcc','-B'+str(directory)+'/',*(['-fuse-ld=lld'] if flavor=='ld.lld' else []),
-                          *([] if reference else ['-Wl,--no-fork,--threads=1']),*flags,*objects,'-o',path])
-        self.assertEqual(result.returncode,0,result.stderr)
+                          *([] if reference else ['-Wl,--no-fork,--threads=1']),*flags,*(['-Wl,--incremental,--stats'] if warm and not reference else []),*objects,'-o',path],cache=warm)
+        self.assertEqual(result.returncode==0,success,result.stderr)
+        self.last_executable_result=result
         return path
 
     def test_f1247_weak_archive_then_shared_strong_reference(self):
@@ -104,6 +105,61 @@ class Resolution(Audit):
                     path=self.executable(flavor,[main,libu,archive],['-Wl,-rpath,'+str(self.root),'-Wl,-rpath-link,'+str(self.root)],reference=reference)
                     run=self.tool([path]);self.assertEqual((run.returncode,run.stdout),(0,str(expected).encode()+b'\n'),(flavor,spelling,run.stderr))
 
+    def test_f1246_gnu_dso_definition_types_obey_read_time_compatibility(self):
+        main=self.cobj('type-main','#include <stdio.h>\nint value(void),lib_call(void); int main(){printf("%d %d\\n",value(),lib_call());}')
+        own_sources={
+            'object':'int status=5; int value(void){return status;}',
+            'weak':'__attribute__((weak)) int status=5; int value(void){return status;}',
+            'function':'int status(void){return 5;} int value(void){return status();}',
+            'ifunc':'static int i(void){return 5;} static void*r(void){return i;} int status(void)__attribute__((ifunc("r"))); int value(void){return status();}',
+            'tls':'__thread int status=5; int value(void){return status;}',
+        }
+        shared_sources={
+            'object':'int status=7; int lib_call(void){return status;}',
+            'function':'int status(void){return 7;} int lib_call(void){return status();}',
+            'ifunc':'static int i(void){return 7;} static void*r(void){return i;} int status(void)__attribute__((ifunc("r"))); int lib_call(void){return status();}',
+            'tls':'__thread int status=7; int lib_call(void){return status;}',
+        }
+        for own_kind,source in own_sources.items():
+            own=self.cobj('own-type',source,['-fPIC'])
+            for shared_kind,definition in shared_sources.items():
+                obj=self.cobj('library-type',definition,['-fPIC']);lib=self.root/'types.so';self.checked(['gcc','-shared',obj,'-o',lib])
+                same=(own_kind.replace('weak','object')==shared_kind or own_kind in ['function','ifunc'] and shared_kind in ['function','ifunc'])
+                for first in [True,False]:
+                    objects=[main,own,lib] if first else [lib,main,own]
+                    valid=first or (own_kind=='tls')==(shared_kind=='tls')
+                    for reference in [True,False]:
+                        path=self.executable('bald',objects,['-Wl,--no-as-needed'],reference=reference,success=valid)
+                        if not valid:self.assertIn(b'TLS',self.last_executable_result.stderr);continue
+                        table=symbols(path,'.dynsym');self.assertEqual('status' in table and table['status'][3]!=0,same or not first,(own_kind,shared_kind,first,reference))
+                        if first:
+                            run=self.tool([path]);self.assertEqual((run.returncode,run.stdout),(0,b'5 5\n' if same else b'5 7\n'),(own_kind,shared_kind,run.stderr))
+                if own_kind=='object' and shared_kind=='function':
+                    # LLD deliberately exports this conflicting regular body.
+                    for reference in [True,False]:
+                        path=self.executable('ld.lld',[main,own,lib],['-Wl,--no-as-needed'],reference=reference)
+                        self.assertNotEqual(symbols(path,'.dynsym')['status'][3],0)
+                    path=self.executable('bald',[main,own,lib],['-Wl,--no-as-needed'],warm=True)
+                    old=path.read_bytes();self.executable('bald',[main,own,lib],['-Wl,--no-as-needed'],warm=True)
+                    fresh=self.executable('bald',[main,own,lib],['-Wl,--no-as-needed','-Wl,--incremental'],output='fresh-types')
+                    self.assertEqual(old,path.read_bytes());self.assertEqual(old,fresh.read_bytes())
+
+    def test_f1263_gnu_checks_losing_shared_tls_definitions(self):
+        main=self.obj('tls-check-main','.globl _start\n_start: ret\n')
+        regular=self.obj('tls-check-regular','.globl _start\n_start: ret\n.data\n.globl xv\n.type xv,@object\nxv:.quad 3\n')
+        tls=self.shared('tls-check','.section .tdata,"awT",@progbits\n.globl xv\n.type xv,@tls_object\nxv:.quad 1\n')
+        ordinary=self.shared('data-check','.data\n.globl xv\n.type xv,@object\nxv:.quad 2\n')
+        for flavor in ['bald','ld.lld']:
+            for root in [main,regular]:
+                for libraries in [[ordinary,tls],[tls,ordinary]]:
+                    for flags in [['--no-as-needed'],['--as-needed']]:
+                        valid=flavor=='ld.lld' or root==regular or flags==['--as-needed']
+                        for reference in [True,False]:
+                            result,path=self.link(flavor,[root,*libraries],flags,reference=reference,warm=not reference)
+                            self.assertEqual(result.returncode==0,valid,(flavor,root,libraries,flags,result.stderr))
+                            if not valid:self.assertIn(b'TLS',result.stderr);self.assertIn(b'xv',result.stderr)
+                        self.compare(flavor,[root,*libraries],flags,success=valid)
+
     def test_f1264_gnu_weak_common_library_chronology_and_hidden_binding(self):
         main=self.cobj('ordered-main','#include <stdio.h>\nextern int xa; int main(){printf("%d\\n",xa);}')
         common=self.cobj('ordered-common','int xa;', ['-fcommon'])
@@ -159,12 +215,12 @@ class Resolution(Audit):
         self.checked(['ar','rcs',a,original]);self.checked(['ar','rcs',w,wrapper])
         for m,expected in [(main,False),(unused,True)]:
             for providers in [[a,w],[w,a],['--start-lib',original,wrapper,'--end-lib']]:
-                for extra in [[],['-u','__wrap_xa']]:
+                for extra in [[],['-u','__wrap_xa'],['-u','xa'],['-u','__real_xa']]:
                     for reference in [True,False]:
                         result,path=self.link('ld.lld',[m,*providers],['--wrap=xa',*extra],reference=reference,warm=not reference)
                         self.assertEqual(result.returncode,0,result.stderr)
                         sym=symbols(path).get('__wrap_xa')
-                        self.assertEqual(sym is not None and sym[3]!=0,expected or bool(extra),(providers,extra,sym))
+                        self.assertEqual(sym is not None and sym[3]!=0,expected or bool(extra) and extra[1]!='__real_xa',(providers,extra,sym))
                     self.compare('ld.lld',[m,*providers],['--wrap=xa',*extra])
 
     def test_f1238_excluded_global_definition_keeps_discarded_provenance(self):
@@ -184,6 +240,13 @@ class Resolution(Audit):
                 self.compare(flavor,[obj],mode,success=False)
                 self.compare(flavor,[unused],mode)
                 self.compare(flavor,[obj,live],mode)
+                if mode==['-shared']:
+                    result,path=self.link(flavor,[obj],[*mode,'--noinhibit-exec'])
+                    self.assertEqual(result.returncode,0,result.stderr);image=elf(path)
+                    header,data=image['sections']['.data'];self.assertEqual(struct.unpack_from('<Q',data)[0],0)
+                    for name,(rel_header,records) in image['sections'].items():
+                        if name.startswith('.rela'):
+                            self.assertNotIn(header[3],[offset for offset,info,addend in struct.iter_unpack('<QQq',records)])
             self.compare(flavor,[obj],['-r'])
 
     def test_f1251_tls_shared_definition_does_not_displace_common(self):
@@ -226,6 +289,22 @@ class Resolution(Audit):
                     self.assertEqual(result.returncode,0,result.stderr)
                     table=symbols(path);self.assertIn(kept,table);self.assertNotEqual(table[kept][3],0)
                 self.compare('ld.lld',[main,archive],['--wrap=foo','-u',root,*gc])
+        # The original's binding is captured before the real alias's force:
+        # eager weak bodies become GLOBAL, but their wrappers remain weak;
+        # an unextracted Lazy reached only weakly remains unextracted.
+        for weak_definition in [False,True]:
+            original=self.obj('real-body','.section .text.foo,"ax",@progbits\n'+('.weak' if weak_definition else '.globl')+' foo\nfoo: ret\n')
+            archive=self.root/'real-body.a';archive.unlink(missing_ok=True);self.checked(['ar','rcs',archive,original])
+            for weak_reference in [False,True]:
+                root=self.obj('real-main','.globl _start\n_start: ret\n'+('.weak foo\n.data\n.quad foo\n' if weak_reference else ''))
+                for lazy in [False,True]:
+                    for gc in [[],['--gc-sections']]:
+                        for reference in [True,False]:
+                            result,path=self.link('ld.lld',[root,archive if lazy else original],['--wrap=foo','-u','__real_foo',*gc],reference=reference,warm=not reference)
+                            self.assertEqual(result.returncode,0,result.stderr);table=symbols(path)
+                            kept=not lazy or not weak_reference
+                            self.assertEqual('foo' in table,kept,(weak_definition,weak_reference,lazy,gc,reference,table))
+                            if kept:self.assertEqual(table['foo'][0],1);self.assertNotEqual(table['foo'][3],0)
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

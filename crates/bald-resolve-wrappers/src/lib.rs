@@ -1,4 +1,5 @@
 //! LLD's defined-symbol wrapping creates the wrapper reference before binding.
+pub mod roots;
 use bald_resolve_types::{
     Definition, Global, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx,
 };

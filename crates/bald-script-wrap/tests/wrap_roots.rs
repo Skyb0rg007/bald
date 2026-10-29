@@ -1,8 +1,8 @@
 use bald_script_name::Name;
-use bald_script_wrap::roots::{literal_wrap_roots, wrap_roots};
+use bald_script_wrap::roots::wrap_roots;
 
 #[test]
-fn extraction_and_liveness_have_distinct_wrap_root_policies() {
+fn gc_roots_apply_lld_wrapping_without_changing_gnu_names() {
     let roots: Vec<Name> = ["foo", "__real_foo", "__wrap_foo", "__real_other"]
         .into_iter()
         .map(Name::from)
@@ -14,15 +14,6 @@ fn extraction_and_liveness_have_distinct_wrap_root_policies() {
             .map(|name| name.as_bytes().to_vec())
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        bytes(literal_wrap_roots(&roots, &wrap)),
-        [
-            b"foo".to_vec(),
-            b"foo".to_vec(),
-            b"__wrap_foo".to_vec(),
-            b"__real_other".to_vec()
-        ]
-    );
     assert_eq!(
         bytes(wrap_roots(roots.clone(), &wrap, true)),
         [
