@@ -6,6 +6,7 @@ import sys
 import unittest
 import zlib
 from correctness_completion_support import Audit, elf, elf_object
+from correctness_elf_support import Elf
 
 Audit.binary=Path(sys.argv.pop(1)).resolve()
 
@@ -63,18 +64,70 @@ class MergeEh(Audit):
             image,route=self.compare('bald',[packed,later],flags)
             self.assertIn('null-link:',route);self.assertEqual(self.frames(image),count)
 
-    def test_gnu_ignored_metadata_is_silent_with_noinhibit_exec(self):
-        first=self.obj('first','.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo:ret\n')
-        for holder,allocated in [('.gcc_except_table',True),('.debug_info',False),('.mymeta',False)]:
-            second=self.obj('second','.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo:ret\nlocal:nop\n.section '+holder+',"'+('a' if allocated else '')+'"\n.quad local\n')
-            for reference in [True,False]:
-                for policy in [[],['--noinhibit-exec'],['--noinhibit-exec','--fatal-warnings']]:
-                    result,_=self.link('bald',[first,second],['-e','foo',*policy],reference=reference)
-                    if holder=='.mymeta':
-                        self.assertEqual(result.returncode==0,bool(policy),result.stderr)
-                    else:
-                        self.assertEqual(result.returncode,0,result.stderr)
-                        self.assertNotIn(b'discarded section',result.stderr)
+    def discarded_objects(self,holder,attributes,addend=7,none=False):
+        # Equal COMDAT bytes make an available twin an explicit negative control.
+        first=self.obj('first','.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo:ret\nnop\n')
+        word=('.quad 0\n.reloc slot,R_X86_64_NONE,local' if none else '.quad local+'+str(addend))
+        second=self.obj('second','.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo:ret\nlocal:nop\n.section '+holder+',"'+attributes+'"\n.globl slot\nslot:'+word+'\n')
+        return [first,second]
+
+    def slot(self,path,expected):
+        image=Elf(path);symbol=image.symbols()['slot'];header=image.headers[symbol[4]]
+        at=header[4]+symbol[0]-header[3]
+        self.assertEqual(int.from_bytes(image.data[at:at+8],'little'),expected)
+        # A zero backing word must also remain zero after the loader runs.
+        for header in image.headers:
+            if header[1]!=4 or not header[2]&2:continue
+            for at in range(header[4],header[4]+header[5],header[9]):
+                offset,info,_=struct.unpack_from('<QQq',image.data,at)
+                self.assertFalse(offset==symbol[0] and info&0xffffffff,
+                                 'a dynamic relocation would replace the recovered null pointer')
+
+    def test_gnu_ignored_metadata_and_recovered_custom_values(self):
+        policies=[[],['--noinhibit-exec'],['--noinhibit-exec','--fatal-warnings'],
+                  ['--noinhibit-exec','--no-warnings']]
+        for holder,attributes,ignored in [('.gcc_except_table','a',True),('.debug_info','',True),
+                ('.mymeta','',False),('.data.slot','aw',False),('.text.slot','ax',False)]:
+            objects=self.discarded_objects(holder,attributes)
+            for pie in [False,True]:
+                flags=['-e','foo',*(['-pie','--no-dynamic-linker','-z','notext'] if pie else [])]
+                for policy in policies:
+                    for reference in [True,False]:
+                        with self.subTest(holder=holder,pie=pie,policy=policy,reference=reference):
+                            result,image=self.link('bald',objects,[*flags,*policy],reference=reference)
+                            success=ignored or bool(policy)
+                            self.assertEqual(result.returncode==0,success,result.stderr)
+                            diagnostic=not ignored and '--no-warnings' not in policy
+                            self.assertEqual(b'discarded section' in result.stderr,diagnostic,result.stderr)
+                            if success:self.slot(image,0)
+
+    def test_gnu_recovery_replays_the_same_error_and_preserves_none(self):
+        for holder,attributes in [('.mymeta',''),('.data.slot','aw'),('.text.slot','ax')]:
+            for pie in [False,True]:
+                for policy in [[],['--fatal-warnings'],['--no-warnings']]:
+                    objects=self.discarded_objects(holder,attributes)
+                    flags=['-e','foo','--noinhibit-exec',*policy,
+                           *(['-pie','--no-dynamic-linker','-z','notext'] if pie else [])]
+                    image,_=self.compare('bald',objects,flags);self.slot(image,0)
+                    image,route=self.compare('bald',objects,flags)
+                    self.assertIn('null-link:',route);self.slot(image,0)
+                    self.assertEqual('discarded section' in route,'--no-warnings' not in policy,route)
+                    objects=self.discarded_objects(holder,attributes,addend=13)
+                    image,_=self.compare('bald',objects,flags);self.slot(image,0)
+                objects=self.discarded_objects(holder,attributes,none=True)
+                for reference in [True,False]:
+                    result,image=self.link('bald',objects,['-e','foo','--noinhibit-exec','--fatal-warnings'],reference=reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertNotIn(b'discarded section',result.stderr);self.slot(image,0)
+
+    def test_lld_nondebug_discarded_locals_keep_plain_symbol_plus_addend(self):
+        for holder in ['.mymeta','.stab']:
+            objects=self.discarded_objects(holder,'')
+            for policy in [[],['--noinhibit-exec'],['--noinhibit-exec','--fatal-warnings']]:
+                for reference in [True,False]:
+                    result,image=self.link('ld.lld',objects,['-e','foo',*policy],reference=reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertNotIn(b'discarded section',result.stderr);self.slot(image,8)
 
 
 if __name__=='__main__':unittest.main()
