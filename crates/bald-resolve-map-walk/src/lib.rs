@@ -98,51 +98,56 @@ impl MapWalk {
         lazy: &LazyTable,
         rename: &R,
     ) {
-        let (commons, archives) = files
-            .par_iter()
-            .fold(
-                || (FxHashSet::default(), FxHashSet::default()),
-                |(mut names, mut archives), file| {
-                    let mut add = |name| {
-                        if let Some(entry) = lazy.entry_by_name(keys, name)
-                            && entry.state_and_members(lazy).2.is_some()
-                            && names.insert(entry.key())
-                        {
-                            // Providers retain the first member of each archive,
-                            // so mark whole archives, including duplicate members.
-                            lazy.for_each_provider(entry, |member| {
-                                archives.insert(lazy.order().archive_start(member));
-                            });
+        let collect = |(mut names, mut archives): (FxHashSet<usize>, FxHashSet<usize>),
+                       file: &T| {
+            let mut add = |name| {
+                if let Some(entry) = lazy.entry_by_name(keys, name)
+                    && entry.state_and_members(lazy).2.is_some()
+                    && names.insert(entry.key())
+                {
+                    // Providers retain the first member of each archive,
+                    // so mark whole archives, including duplicate members.
+                    lazy.for_each_provider(entry, |member| {
+                        archives.insert(lazy.order().archive_start(member));
+                    });
+                }
+            };
+            match file.extraction_view() {
+                ExtractionView::Object(object) => {
+                    for symbol in &object.symbols[object.first_global..] {
+                        if symbol.is_common() {
+                            add(object.sym_name(symbol));
                         }
-                    };
-                    match file.extraction_view() {
-                        ExtractionView::Object(object) => {
-                            for symbol in &object.symbols[object.first_global..] {
-                                if symbol.is_common() {
-                                    add(object.sym_name(symbol));
-                                }
-                            }
-                        }
-                        ExtractionView::Summary { syms, .. } => {
-                            for symbol in syms {
-                                if let LazySym::Common(name) = symbol {
-                                    add(name);
-                                }
-                            }
-                        }
-                        ExtractionView::Dso(_) => {}
                     }
-                    (names, archives)
-                },
-            )
-            .reduce(
-                || (FxHashSet::default(), FxHashSet::default()),
-                |(mut names, mut archives), (other_names, other_archives)| {
-                    names.extend(other_names);
-                    archives.extend(other_archives);
-                    (names, archives)
-                },
-            );
+                }
+                ExtractionView::Summary { syms, .. } => {
+                    for symbol in syms {
+                        if let LazySym::Common(name) = symbol {
+                            add(name);
+                        }
+                    }
+                }
+                ExtractionView::Dso(_) => {}
+            }
+            (names, archives)
+        };
+        let (commons, archives) = if files.len() < 256 || rayon::current_num_threads() == 1 {
+            files
+                .iter()
+                .fold((FxHashSet::default(), FxHashSet::default()), collect)
+        } else {
+            files
+                .par_iter()
+                .fold(|| (FxHashSet::default(), FxHashSet::default()), collect)
+                .reduce(
+                    || (FxHashSet::default(), FxHashSet::default()),
+                    |(mut names, mut archives), (other_names, other_archives)| {
+                        names.extend(other_names);
+                        archives.extend(other_archives);
+                        (names, archives)
+                    },
+                )
+        };
         self.references
             .collect_members(keys, files, lazy, &commons, rename);
         self.commons = Some(commons);
@@ -163,6 +168,7 @@ impl MapWalk {
             self.references.strong_roots(commons, roots);
         }
     }
+    #[inline]
     pub fn extracted(
         &mut self,
         member: usize,

@@ -251,6 +251,7 @@ impl State {
         }
         Some(Box::new(state))
     }
+    #[inline]
     pub fn extracted(
         &mut self,
         visit: Visit,
@@ -370,8 +371,15 @@ impl State {
         let (rank, pass) = visit.group_pass();
         pass != 0 && self.changed.contains(&(rank, pass - 1))
     }
+    #[inline]
     pub fn advance(&mut self, order: &ScanOrder, visit: Visit) {
-        self.process(order, false, visit);
+        if self
+            .providers
+            .get(self.next)
+            .is_some_and(|provider| provider.at <= visit)
+        {
+            self.process(order, false, visit);
+        }
     }
     pub fn note_cause(&mut self, command: usize, cause: usize) {
         let provider = &mut self.providers[command];
@@ -389,6 +397,7 @@ impl State {
             .get(&(cause.as_ptr() as usize))
             .map(|&(position, group)| order.boundary(position, group))
     }
+    #[inline]
     pub fn allows(
         &mut self,
         order: &ScanOrder,
@@ -397,6 +406,9 @@ impl State {
     ) -> bool {
         if entry.after_provider && !entry.in_group {
             self.process(order, true, Visit::default());
+        }
+        if self.active.is_empty() && self.suppressed.is_empty() {
+            return true;
         }
         !cause.is_some_and(|cause| self.suppressed.contains(&(cause.as_ptr() as usize)))
             && !self
@@ -491,3 +503,6 @@ impl<'a> Reads<'a> {
         Self { ordinary, tracked }
     }
 }
+
+#[cfg(test)]
+mod tests;

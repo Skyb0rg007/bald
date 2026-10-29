@@ -56,7 +56,7 @@ impl<'link> GroupTracking<'link> {
             Mode::Growing(growing) => growing.allows(visit),
         }
     }
-    #[inline]
+    #[inline(always)]
     pub fn extracted<R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         lazy: &LazyTable,
