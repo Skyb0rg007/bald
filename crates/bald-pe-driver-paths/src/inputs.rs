@@ -9,6 +9,7 @@ use std::path::PathBuf;
 /// How a command-line input takes part in the link.
 #[derive(Clone, Copy, Default)]
 pub struct InputMode {
+    pub binary: bool,
     /// `/WHOLEARCHIVE`: every member of the library is linked.
     pub whole: bool,
     /// Between `/START-LIB` and `/END-LIB`: an object linked only when it

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-binary-input = { path = "../bald-pe-binary-input" }
 bald-pe-input-policy = { path = "../bald-pe-input-policy" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 bald-input-file-name = { path = "../bald-input-file-name" }
