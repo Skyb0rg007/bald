@@ -103,6 +103,35 @@ def main():
             destination = output / (source.name + '.gz')
             destination.write_bytes(gzip.compress(source.read_bytes(), mtime=0))
         raw.append(archive(Path(f'/tmp/bald-oldest10-pe-{label}-{frontend}-fixtures'), output / f'{label}-{frontend}-fixtures.tar.gz'))
+    prior = []
+    inherited = ['test_debug_name_flag_and_strip_edits_match_fresh', 'test_section_class_symbol_uses_group_start_after_merge']
+    for frontend in ['native', 'universal']:
+        for suite, expected in [('oldest20', 'Ran 8 tests'), ('f574', 'Ran 23 tests'),
+                                ('round2', '54/54 differential pairs passed'), ('f1166', 'Ran 1 test'),
+                                ('f1208', 'Ran 1 test'), ('symbol-audit', 'Ran 21 tests')]:
+            path = Path(f'/tmp/bald-oldest10-pe-{label}-prior-{suite}-{frontend}.log')
+            text = path.read_text()
+            assert expected in text, (suite, frontend)
+            if suite == 'symbol-audit':
+                baseline = Path(f'/tmp/bald-oldest10-pe-baseline-symbol-audit-{frontend}.log').read_text()
+                assert text.count('FAIL: ') == baseline.count('FAIL: ') == 2
+                assert 'FAILED (failures=2)' in text and 'FAILED (failures=2)' in baseline
+                assert all('FAIL: ' + name + ' ' in text and 'FAIL: ' + name + ' ' in baseline for name in inherited)
+            elif suite != 'round2':
+                assert text.rstrip().endswith('OK'), (suite, frontend)
+            destination = output / (path.name + '.gz')
+            destination.write_bytes(gzip.compress(path.read_bytes(), mtime=0))
+            prior.append({'frontend': frontend, 'suite': suite, 'result': 'inherited_two_failures' if suite == 'symbol-audit' else 'passed',
+                          'path': destination.name, 'sha256': digest(destination)})
+    if args.shipping >= 4:
+        for frontend in ['native', 'universal']:
+            path = Path(f'/tmp/bald-oldest10-pe-{label}-prior-insert-leading-{frontend}.log')
+            text = path.read_text()
+            assert 'Ran 2 tests' in text and text.rstrip().endswith('OK')
+            destination = output / (path.name + '.gz')
+            destination.write_bytes(gzip.compress(path.read_bytes(), mtime=0))
+            prior.append({'frontend': frontend, 'suite': 'insert-F1370-F1371', 'result': 'passed',
+                          'path': destination.name, 'sha256': digest(destination)})
     assert len(cells) == 32 and len(observations) == 960
     assert counts == {'cold': 720, 'actual_null': 180, 'actual_patch': 60}
     binaries = {}
@@ -122,7 +151,8 @@ def main():
     save(output / (label + '-qualification.json'), {'status': 'passed' if all(row['strict_1_percent_pass'] for row in cells) else 'failed',
          'ids': ['F1302'], 'performance_cells': cells, 'observations': len(observations),
          'maximum_percent_change': max(row['percent_change'] for row in cells), 'raw_archives': raw,
-         'manifests': binaries, 'functional_method_count_per_frontend': 8})
+         'manifests': binaries, 'functional_method_count_per_frontend': 8, 'prior_regressions': prior,
+         'inherited_symbol_audit_failures': inherited})
     print(label, '32 cells, 960 matched positive unmultiplexed counters; full byte identities and retained routes audited')
 
 
