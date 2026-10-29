@@ -93,8 +93,12 @@ fn expression_2(p: &mut Parser<'_>) -> R<Id> {
 /// the name then fails to parse, as libiberty does.
 fn unresolved_name(p: &mut Parser<'_>) -> R<Id> {
     p.pos += 2;
+    if p.llvm {
+        return llvm_unresolved_name(p);
+    }
     let c = p.peek();
-    let scope = if p.unresolved_state != 0
+    let scope = if !p.llvm
+        && p.unresolved_state != 0
         && (c.is_ascii_digit() || c.is_ascii_lowercase() || matches!(c, b'C' | b'U' | b'L'))
     {
         p.unresolved_state = -1;
@@ -113,12 +117,47 @@ fn unresolved_name(p: &mut Parser<'_>) -> R<Id> {
     Some(name)
 }
 
+// LLVM's unresolved qualifiers are simple-ids, not substitutable types.
+fn llvm_unresolved_name(p: &mut Parser<'_>) -> R<Id> {
+    let nested = p.check(b'N');
+    let mut scope = None;
+    if nested || !p.peek().is_ascii_digit() {
+        scope = Some(p.ty()?);
+        if p.peek() == b'I' {
+            let args = p.template_args()?;
+            scope = Some(p.add(Kind::Template, scope, Some(args)));
+        }
+    }
+    if nested || scope.is_none() {
+        while !p.check(b'E') {
+            let mut part = p.source_name()?;
+            if p.peek() == b'I' {
+                let args = p.template_args()?;
+                part = p.add(Kind::Template, Some(part), Some(args));
+            }
+            scope = Some(match scope {
+                Some(parent) => p.add(Kind::QualName, Some(parent), Some(part)),
+                None => part,
+            });
+        }
+    }
+    if p.peek() == b'o' && p.peek_next() == b'n' {
+        p.pos += 2;
+    }
+    let mut name = p.unqualified_name(None)?;
+    if p.peek() == b'I' {
+        let args = p.template_args()?;
+        name = p.add(Kind::Template, Some(name), Some(args));
+    }
+    Some(p.add(Kind::QualName, scope, Some(name)))
+}
+
 #[expect(clippy::wildcard_enum_match_arm)]
 fn operator_expression(p: &mut Parser<'_>) -> R<Id> {
     let op = p.operator_name()?;
     let node = *p.tree.node(op);
     let code = (node.kind == Kind::Operator).then(|| operator_info(node.num).0);
-    if code == Some("st") {
+    if code == Some("st") || (p.llvm && code == Some("at")) {
         let ty = p.ty()?;
         return Some(p.add(Kind::Unary, Some(op), Some(ty)));
     }

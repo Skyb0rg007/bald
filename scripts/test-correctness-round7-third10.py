@@ -40,6 +40,20 @@ class Round7(Audit):
                 self.assertEqual(path.read_bytes()[4], 1)
                 self.assertIn('foo', Elf(path).symbols())
 
+    def test_f1356_llvm_expression_types_match_version_patterns(self):
+        for name, demangled in [
+            ('_Z2szIiEDTplszfp_atT_ES0_', 'decltype(sizeof (fp) + alignof (int)) sz<int>(int)'),
+            ('_Z7newexprIiEDTcmcmnw_T_Ena_A2_S0_EcvPS0_LDnEES0_',
+             'decltype(new int, new[] int [2], (int*)(nullptr)) newexpr<int>(int)')]:
+            obj = self.obj('expr', '.globl ' + name + '\n' + name + ': ret\n')
+            script = self.root / 'v.map'
+            script.write_text('V1 { global: extern "C++" { "' + demangled + '"; }; local: *; };')
+            for reference in [True, False]:
+                result, image = self.link('ld.lld', [obj], ['-shared', '--no-undefined-version',
+                                                          '--version-script=' + str(script)], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(name, Elf(image).symbols('.dynsym'))
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

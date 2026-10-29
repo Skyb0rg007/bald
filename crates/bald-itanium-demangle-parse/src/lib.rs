@@ -563,7 +563,7 @@ impl<'a> Parser<'a> {
             let hold = self.try_template_args;
             let forward = self.context.forward;
             self.context.forward |= self.llvm && self.is_conversion && self.tagging;
-            if self.llvm && self.is_conversion {
+            if self.llvm {
                 self.try_template_args = false;
             }
             let ty = self.ty();
