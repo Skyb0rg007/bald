@@ -27,6 +27,25 @@ class Resolution(Audit):
         self.assertEqual(result.returncode,0,result.stderr)
         return path
 
+    def test_f1238_excluded_global_definition_keeps_discarded_provenance(self):
+        obj=self.obj('excluded','.globl _start\n_start: ret\n.data\n.quad hidden\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')
+        unused=self.obj('unused','.globl _start\n_start: ret\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')
+        live=self.obj('live','.data\n.globl hidden\nhidden:.quad 23\n')
+        for flavor in ['bald','ld.lld']:
+            for mode in [[],['-pie'],['-shared']]:
+                for reference in [True,False]:
+                    # GNU shared output historically permits this; F256's
+                    # deliberate safety policy rejects a surviving dangling
+                    # reference instead of synthesizing an import from it.
+                    if reference and flavor=='bald' and mode==['-shared']:continue
+                    result,path=self.link(flavor,[obj],mode,reference=reference,warm=not reference)
+                    self.assertNotEqual(result.returncode,0,(flavor,mode,result.stderr))
+                    self.assertTrue(b'hidden' in result.stderr and (b'discard' in result.stderr or b'undefined' in result.stderr),result.stderr)
+                self.compare(flavor,[obj],mode,success=False)
+                self.compare(flavor,[unused],mode)
+                self.compare(flavor,[obj,live],mode)
+            self.compare(flavor,[obj],['-r'])
+
     def test_f1251_tls_shared_definition_does_not_displace_common(self):
         lib=self.shared('tls','.section .tdata,"awT",@progbits\n.globl xv\n.type xv,@tls_object\n.size xv,8\nxv:.quad 9\n')
         main=self.obj('common','.comm xv,4,4\n.globl _start\n_start: movl $5,xv(%rip)\n movl xv(%rip),%edi\n movl $60,%eax\n syscall\n')
