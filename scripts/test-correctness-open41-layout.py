@@ -301,5 +301,38 @@ class Layout(Audit):
                             self.compare('bald', objects, ['-T', script], success=False)
 
 
+    def test_f1262_insert_relro_header_plan_matches_the_emitted_region(self):
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            for name in ['.init_array', '.fini_array', '.data.rel.ro', '.data']:
+                obj = self.obj('relro', '.section .text.callback,"ax"\n.globl callback\n'
+                               '.type callback,@function\ncallback: ret\n.section ' + name +
+                               ',"aw"\n.' + ('quad' if bits == 64 else 'long') + ' callback\n',
+                               target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+                for placement in ['AFTER .text', 'BEFORE .got']:
+                    script = self.script('SECTIONS { ' + name + ' : { *(' + name + ') } } INSERT ' + placement + ';')
+                    for mode in [[], ['-static'], ['-z', 'norelro'], ['-pie'], ['-shared']]:
+                        expected = None
+                        for reference in self.arms():
+                            path = self.good('bald', [code, obj], [*mode, '-T', script], reference)
+                            image = elf(path)
+                            relro = [p for p in image['programs'] if p[0] == 0x6474e552]
+                            section = image['sections'][name][0]
+                            loads = [p for p in image['programs'] if p[0] == 1 and
+                                     p[3] <= section[3] and section[3] + section[5] <= p[3] + p[6]]
+                            self.assertTrue(loads)
+                            if placement == 'AFTER .text' and not mode:
+                                self.assertFalse(relro)
+                                self.assertTrue(any(p[1] & 7 == 7 for p in loads))
+                            actual = bool(relro)
+                            if reference:
+                                expected = actual
+                            else:
+                                self.assertEqual(actual, expected, (bits, name, placement, mode))
+                            if mode in [[], ['-static'], ['-z', 'norelro']]:
+                                self.assertEqual(self.tool([path]).returncode, 7)
+                        self.replay('bald', [code, obj], [*mode, '-T', script])
+
+
 if __name__ == '__main__':
     unittest.main()

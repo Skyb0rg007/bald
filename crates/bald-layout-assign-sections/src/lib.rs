@@ -405,7 +405,12 @@ pub fn prepare<'link>(
     let note_groups = bald_layout_segments::note_groups_for(&outsecs, &order, opts.script);
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
-            || bald_layout_builtin_segments::has_relro(&outsecs, &order, opts.now, opts.lld));
+            || bald_layout_builtin_segments::has_relro(
+                &outsecs,
+                &order,
+                opts.now,
+                (opts.lld, opts.script),
+            ));
     let interp_phdr = bald_layout_script_types::interpreter_section(
         &outsecs,
         &by_name,
