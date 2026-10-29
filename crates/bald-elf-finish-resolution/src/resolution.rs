@@ -144,9 +144,7 @@ pub fn run<'link>(
         && resolve.defsyms.is_empty()
         && resolve.defsym_aliases.is_empty()
         && resolve.just_symbols.is_empty()
-        // ld.lld's --wrap redirects definitions' own references after resolution.
         && (resolve.wrap.is_empty() || !resolve.symbols.ld_lld)
-        // Version folding can redirect even an already-defined weak symbol. The early graph keeps the old (or no) target: build from the finished resolution.
         && !files.iter().any(|file| file.versioned_globals);
     let just_symbols = Vec::new();
     let mut script_symbols = resolve

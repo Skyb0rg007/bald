@@ -94,6 +94,18 @@ pub fn assign_addresses<'link>(
         options.sections,
         (&deletions, &icf_folded),
     )?;
+    if options.sections.lld && options.sections.script.is_some() {
+        for section in &layout.sections.outsecs {
+            if section.addr % section.align.max(1) != 0 {
+                diagnostics.warn(format_args!(
+                    "address ({:#x}) of section {} is not a multiple of alignment ({})",
+                    section.addr,
+                    String::from_utf8_lossy(&section.name),
+                    section.align
+                ));
+            }
+        }
+    }
     // Direct aliases inherit the evaluator's value and section, including
     // ABSOLUTE. Resolution orders targets before their users, so chains
     // need one pass here rather than a chase for every emitted symbol.

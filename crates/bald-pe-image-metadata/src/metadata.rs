@@ -409,7 +409,10 @@ pub fn pdb(
                 // copied: all but those of sections with no bytes in the
                 // file.
                 let data_crc = match data_crcs {
-                    Some(crcs) if prepared.outsecs[placement.out.index()].has_raw => {
+                    Some(crcs)
+                        if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                            && prepared.outsecs[placement.out.index()].has_raw =>
+                    {
                         crcs.get(hidden + module, index)
                     }
                     _ => bald_pdb_model::data_crc(
@@ -689,7 +692,32 @@ fn import_publics(
         );
         publics.push((name.to_vec(), section, offset, function));
     }
+    publics.extend(
+        symbols
+            .definitions
+            .entries()
+            .filter_map(|(name, definition)| {
+                if definition.source().is_some() {
+                    return None;
+                }
+                let section = prepared.outsecs.get(definition.out.index())?;
+                let number = *section_numbers.get(definition.out.index())?;
+                if number == 0
+                    || definition.rva < section.rva
+                    || definition.rva - section.rva > section.size
+                {
+                    return None;
+                }
+                Some((
+                    name.to_vec(),
+                    number,
+                    (definition.rva - section.rva) as u32,
+                    section.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0,
+                ))
+            }),
+    );
     publics.sort_unstable();
+    publics.dedup_by(|a, b| a.0 == b.0);
     publics
 }
 

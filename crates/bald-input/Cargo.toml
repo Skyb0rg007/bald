@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-shared = { path = "../bald-input-shared" }
 bald-input-dedup = { path = "../bald-input-dedup" }
 bald-input-script-depth = { path = "../bald-input-script-depth" }
 bald-stack-work = { path = "../bald-stack-work" }

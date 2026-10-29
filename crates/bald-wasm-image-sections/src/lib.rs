@@ -491,7 +491,9 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 uint(
                     p,
                     if memory64 && !table64 {
-                        table_base32.unwrap_or(1) as u32
+                        table_base32
+                            .context("wasm64 table32 PIC element segment requires __table_base32")?
+                            as u32
                     } else {
                         1
                     },

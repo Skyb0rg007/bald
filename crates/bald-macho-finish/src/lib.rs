@@ -199,7 +199,10 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             name: bytes,
             addr: ordinal.raw() as u64,
             weak,
-            thread_local: false,
+            thread_local: context.dynamic.dylibs.iter().any(|d| {
+                d.thread_local_exports
+                    .contains(&context.link.names[target].to_vec())
+            }),
             absolute: false,
             reexport: Some(if name == target {
                 b""

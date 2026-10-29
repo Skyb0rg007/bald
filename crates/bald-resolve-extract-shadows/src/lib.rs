@@ -42,7 +42,6 @@ pub struct DsoShadows {
     /// GNU ld's scan reaches it before the member the reference picked.
     pub needed: FxHashMap<usize, ConditionalProvider>,
 }
-
 impl DsoShadows {
     pub fn activate(&mut self, input: usize, entries: impl Iterator<Item = usize>) {
         for key in entries {
@@ -52,7 +51,6 @@ impl DsoShadows {
                 .or_insert(input);
         }
     }
-
     pub fn activate_after_group(&mut self, boundary: usize, entries: impl Iterator<Item = usize>) {
         for key in entries {
             self.after_group
@@ -95,19 +93,13 @@ impl DsoShadows {
             .values()
             .any(|provider| match provider.unique_member {
                 None => true,
-                Some(member) => {
-                    selected[member.index()]
-                        && provider
-                            .libraries
-                            .iter()
-                            .any(|&library| library < member.index())
-                }
+                Some(member) => selected[member.index()] && !provider.libraries.is_empty(),
             })
     }
     pub fn shared_before_member(&self, key: usize, member: usize) -> bool {
         self.first
             .get(&key)
-            .is_some_and(|&input| input < member && self.is_active(input))
+            .is_some_and(|&input| self.is_active(input))
             || self.after_group.get(&key).is_some_and(|&end| end < member)
     }
     pub fn regular_definition(&mut self, key: usize, position: usize) {
@@ -159,7 +151,10 @@ impl DsoShadows {
                 libraries
                     .libraries
                     .iter()
-                    .find(|&&library| conditional_first(order, library, entry, file))
+                    .find(|&&library| {
+                        (self.is_active(library) && library < file)
+                            || conditional_first(order, library, entry, file)
+                    })
                     .is_some_and(|&library| read_first(order, library, entry, file))
             })
     }
@@ -221,10 +216,10 @@ impl DsoShadows {
         !entry.local
             && !entry.upgrade_common
             && (self.needed.get(&entry.entry.key())).is_some_and(|libraries| {
-                (libraries
-                    .libraries
-                    .iter()
-                    .find(|&&library| conditional_first(order, library, entry, file)))
+                (libraries.libraries.iter().find(|&&library| {
+                    (self.is_active(library) && library < file)
+                        || conditional_first(order, library, entry, file)
+                }))
                 .is_some_and(|&library| read_first(order, library, entry, file))
             })
     }

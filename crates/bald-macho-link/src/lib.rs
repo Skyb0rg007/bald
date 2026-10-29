@@ -385,7 +385,7 @@ pub fn link<'link>(
         no_unwind_info: opts.no_compact_unwind,
         incremental: opts.header.incremental,
     })?;
-    section_boundaries.complete(&mut out_secs);
+    section_boundaries.complete(&mut out_secs, &opts.header)?;
     // Remapped images cannot place new atoms by their original section names.
     // Synthetic reserves would also collide with explicit rename destinations.
     if opts.header.incremental

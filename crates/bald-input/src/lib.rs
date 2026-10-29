@@ -2,7 +2,6 @@
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_error::{ErrorKind, ResultExt as _};
-use bald_input_elf32 as elf32;
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::opening::GroupEnds;
 use bald_input_expansion_group::path::{FilePath, retain_file_path, searched_library};
@@ -13,6 +12,7 @@ use bald_input_libsearch::{LibrarySearch, library_target, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_scan::scan_member_retained;
 use bald_input_script::ImplicitScript;
+use bald_input_shared::expand_shared_object;
 use bald_input_types::{ExpandedInputs, RawInput};
 use rayon::prelude::*;
 use std::borrow::Cow;
@@ -75,7 +75,6 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     )
     .with_kind(ErrorKind::MalformedInput)
 }
-
 /// ELF's opt-in cold format records; ordinary expansion keeps the empty path.
 pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -96,7 +95,6 @@ pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
     )
     .with_kind(ErrorKind::MalformedInput)
 }
-
 #[derive(Clone, Copy)]
 struct ExpansionPath<'link> {
     path: FilePath<'link>,
@@ -112,8 +110,8 @@ struct ExpansionPath<'link> {
     grouped: bool,
     checks_entries: bool,
     script_applied: bool,
+    remapped: bool,
 }
-
 struct ExpansionContext<'work, 'link> {
     active: Option<&'work bald_input_script_depth::Active>,
     deep_stack: bool,
@@ -130,7 +128,6 @@ struct ExpansionContext<'work, 'link> {
     after_default: bool,
     memory: Option<&'work bald_script_types::memory::Memory>,
 }
-
 fn expand_inputs_mode<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
@@ -142,7 +139,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
 ) -> Result<ExpandedInputs<'link>> {
     let collect_stats = after.is_none();
     let mut ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
-
     let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
     let deferred_floor = std::sync::OnceLock::new();
     let format_fallback = std::sync::OnceLock::new();
@@ -167,10 +163,14 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             .script_memory()
             .and_then(|order| order.initial.as_ref()),
     };
-    let resolve = |input, libraries: &LibrarySearch<'_>| {
-        resolve_input(input_context, static_mode, input, libraries)
+    let resolve = |(input, rank), libraries: &LibrarySearch<'_>, position| {
+        resolve_input(
+            input_context,
+            static_mode,
+            (input, rank, position),
+            libraries,
+        )
     };
-
     let _prefetch = (inputs.len() >= bald_input_prefetch::MIN_INPUTS).then(|| {
         bald_input_prefetch::start(
             inputs
@@ -195,7 +195,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             {
                 return Ok(RawGroup::producer(file, input.0, *input.1));
             }
-            let input = resolve(input, &libraries)?;
+            let input = resolve(input, &libraries, index)?;
             let context = ExpansionContext {
                 dependency_group: (context.dependency_group.0, index),
                 remap_position: index,
@@ -220,8 +220,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 target = None;
             }
             if let Some(binary) = target.filter(|&binary| binary != inputs[index].binary) {
-                *group =
-                    resolve((&inputs[index], &ranks[index]), &libraries).and_then(|mut input| {
+                *group = resolve((&inputs[index], &ranks[index]), &libraries, index).and_then(
+                    |mut input| {
                         input.binary = binary;
                         expand_path(
                             input,
@@ -233,7 +233,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                             0,
                             &mut { input.rank },
                         )
-                    });
+                    },
+                );
             }
             if let Ok(group) = &group {
                 target = group.input_target().or(target);
@@ -272,7 +273,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             ..context
         };
         input_context.forget_search_dirs(index);
-        *group = resolve((&inputs[index], &ranks[index]), &search)
+        *group = resolve((&inputs[index], &ranks[index]), &search, index)
             .and_then(|input| expand_path(input, &searched, 0, &mut { input.rank }));
         if let Ok(group) = group {
             group.observe_memory(&mut memory);
@@ -334,6 +335,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                         grouped: mode.grouped,
                         checks_entries: false,
                         script_applied: false,
+                        remapped: false,
                     },
                     &searched,
                     mode.depth + 1,
@@ -433,7 +435,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
 fn resolve_input<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     static_mode: bool,
-    (input, &rank): (&Input<'arg>, &u32),
+    (input, &rank, position): (&Input<'arg>, &u32, usize),
     libraries: &LibrarySearch<'_>,
 ) -> Result<ExpansionPath<'link>> {
     let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
@@ -447,12 +449,35 @@ fn resolve_input<'arg: 'link, 'link>(
             None,
         ),
         InputKind::Lib(name) => {
+            let mapped = if input_context.lld() {
+                Cow::Borrowed(Path::new(name.as_str()))
+            } else {
+                input_context.remap_path_at(Path::new(name.as_str()), position)
+            };
+            let name = mapped.to_string_lossy();
+            if name == "NUL" && matches!(mapped, Cow::Owned(_)) {
+                return Ok(ExpansionPath {
+                    path: FilePath::Text(""),
+                    dso_name: None,
+                    as_needed: false,
+                    copy_needed: false,
+                    whole_archive: false,
+                    binary: false,
+                    lazy: false,
+                    link_static: false,
+                    rank,
+                    grouped: false,
+                    checks_entries: false,
+                    script_applied: false,
+                    remapped: true,
+                });
+            }
             let resolved = libraries.find(
                 input_context,
-                name,
+                &name,
                 input.link_static || (static_mode && input_context.lld()),
             )?;
-            searched_library(input_context.storage(), name, resolved)
+            searched_library(input_context.storage(), &name, resolved)
         }
         InputKind::ScriptFile(file) => (
             retain_file_path(input_context.storage(), file.path.clone()),
@@ -475,47 +500,8 @@ fn resolve_input<'arg: 'link, 'link>(
         grouped: input.group != 0,
         checks_entries: !input.direct,
         script_applied: input.script_applied,
+        remapped: !input_context.lld() && matches!(input.kind, InputKind::Lib(_)),
     })
-}
-
-fn expand_shared_object<'link>(
-    context: &InputContext<'link>,
-    path: (&'link str, Option<&'link Path>),
-    dso_name: Option<&'link [u8]>,
-    (as_needed, copy_needed): (bool, bool),
-    data: &'link [u8],
-    static_mode: bool,
-    (rank, grouped): (u32, bool),
-) -> Result<RawGroup<'link>> {
-    let (path, native) = path;
-    let storage = context.storage();
-    if static_mode {
-        bail!("attempted static link of dynamic object `{path}`");
-    }
-    let data = if elf32::needs_transcoding(data) {
-        elf32::transcode(storage, path, data)?
-    } else {
-        data
-    };
-    let mut dso = bald_dynamic::SharedObject::parse_with_policy(
-        storage,
-        path.to_string(),
-        dso_name.unwrap_or(path.as_bytes()),
-        data,
-        as_needed,
-        context.lld(),
-    )?;
-    if !context.lld() && dso.is_pie {
-        bail!("cannot use executable file '{path}' as input to a link");
-    }
-    dso.copy_needed = copy_needed;
-    (dso.rank, dso.grouped) = (rank, grouped);
-    if let Some(native) = native {
-        context
-            .native_sources()
-            .note(dso.source_identity(), &dso.name, native);
-    }
-    Ok(RawGroup::One(RawInput::Dso(Box::new(dso)), 0))
 }
 
 /// `cursor` advances each input outside a group.
@@ -708,7 +694,18 @@ fn expand_input_script<'link>(
     }
     // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
-    for (index, entry) in script.inputs.into_iter().enumerate() {
+    for (index, mut entry) in script.inputs.into_iter().enumerate() {
+        if !context.input.lld() && !entry.path.to_str().is_some_and(|s| s.starts_with("-l")) {
+            if let Cow::Owned(mapped) = context
+                .input
+                .remap_path_at(&entry.path, context.remap_position)
+            {
+                if mapped == Path::new("NUL") {
+                    continue;
+                }
+                entry.path = mapped;
+            }
+        }
         groups.enter(entry.group, units.len(), &mut scripts);
         if index == next_directive {
             if index == output_after {
@@ -732,12 +729,23 @@ fn expand_input_script<'link>(
         // Script -l searches inherit the script's -Bstatic policy.
         let (resolved, dso_name) =
             if let Some(lib) = entry.path.to_str().and_then(|path| path.strip_prefix("-l")) {
+                let mapped = if context.input.lld() {
+                    Cow::Borrowed(Path::new(lib))
+                } else {
+                    context
+                        .input
+                        .remap_path_at(Path::new(lib), context.remap_position)
+                };
+                if matches!(mapped, Cow::Owned(_)) && mapped == Path::new("NUL") {
+                    continue;
+                }
+                let lib = mapped.to_string_lossy();
                 let found = (context.libraries).find(
                     context.input,
-                    lib,
+                    &lib,
                     link_static || (context.static_mode && context.input.lld()),
                 )?;
-                let (path, identity) = searched_library(storage, lib, found);
+                let (path, identity) = searched_library(storage, &lib, found);
                 (path, identity)
             } else {
                 let direct = context.input.script_input_path(path.as_path(), &entry.path);
@@ -800,6 +808,7 @@ fn expand_input_script<'link>(
                 grouped: grouped || entry.group != 0,
                 checks_entries: false,
                 script_applied: false,
+                remapped: !context.input.lld(),
             },
             &nested,
             depth + 1,
@@ -891,12 +900,30 @@ fn expand_path<'link>(
             path.as_path().display()
         );
     }
+    if !context.input.lld() {
+        if input.remapped && path.as_path().as_os_str().is_empty() {
+            return Ok(RawGroup::Many(Vec::new(), 0));
+        }
+        if !input.remapped
+            && let Cow::Owned(mapped) = context
+                .input
+                .remap_path_at(path.as_path(), context.remap_position)
+            && mapped == Path::new("NUL")
+        {
+            return Ok(RawGroup::Many(Vec::new(), 0));
+        }
+    }
     if input.binary {
         return binary_input(context.input, path, rank, context.remap_position);
     }
     // Named inputs cannot be the output; -l is exempt and scripts use checks_entries.
     let named = depth == 0 && dso_name.is_none();
-    let (data, time) = mmap_input_meta_mode(
+    let load = if input.remapped {
+        bald_input_load::mmap_resolved_input
+    } else {
+        mmap_input_meta_mode
+    };
+    let (data, time) = load(
         context.input,
         path.as_path(),
         context.prefer_known_len,

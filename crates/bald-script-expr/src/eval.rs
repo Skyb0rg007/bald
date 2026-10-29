@@ -444,9 +444,11 @@ impl<'a> Evaluator<'a> {
             _ => unreachable!("not a leaf: {e:?}"),
         })
     }
-
     #[expect(clippy::wildcard_enum_match_arm)]
     fn eval(&mut self, e: &Expr) -> Result<Val, Error> {
+        self.eval_pending(e, false)
+    }
+    fn eval_pending(&mut self, e: &Expr, discard_alignment: bool) -> Result<Val, Error> {
         let env = self.env;
         Ok(match e {
             Expr::Neg(a) => {
@@ -486,7 +488,7 @@ impl<'a> Evaluator<'a> {
             }
             Expr::Cond(c, a, b) => {
                 let condition = self.scalar_expr(c)? != 0;
-                self.eval(if condition { a } else { b })?
+                self.eval_pending(if condition { a } else { b }, discard_alignment)?
             }
             Expr::Align(None, a) if self.command_line => {
                 self.eval(a)?;
@@ -502,9 +504,14 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Expr::Align(Some(v), a) => {
-                let (v, a) = (self.eval(v)?, self.eval(a)?);
+                let (v, a) = (self.eval_pending(v, self.lld)?, self.eval(a)?);
                 if self.lld {
-                    let value = align_n(v.value, alignment(a.value, self.lld)?);
+                    let align = alignment(a.value, true)?;
+                    let value = if discard_alignment {
+                        v.value
+                    } else {
+                        align_n(v.value, align)
+                    };
                     Val {
                         value,
                         base: v.base,
@@ -535,7 +542,7 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Expr::Absolute(a) => {
-                let v = self.eval(a)?;
+                let v = self.eval_pending(a, self.lld && discard_alignment)?;
                 if self.lld {
                     self.from_dot = false;
                     Val {
@@ -593,7 +600,6 @@ impl<'a> Evaluator<'a> {
         })
     }
 }
-
 fn evaluate(
     e: &Expr,
     env: &dyn Env,
@@ -622,7 +628,6 @@ fn evaluate_with(
     };
     Ok((value, symbol_section))
 }
-
 /// Evaluate an assignment's value and relocation base (`None` outside bodies).
 pub fn eval_in(
     e: &Expr,
@@ -637,7 +642,6 @@ pub fn eval_in(
             .as_ref(),
     )
 }
-
 /// Evaluate in a particular output description, including duplicate names.
 pub fn eval_in_section(
     e: &Expr,
@@ -648,13 +652,11 @@ pub fn eval_in_section(
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
     })
 }
-
 pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
     let mut evaluator = Evaluator::new(env, None);
     let v = evaluator.eval(e)?;
     Ok(evaluator.absolute(&v))
 }
-
 /// LLD data expressions suppress moveAbsRight diagnostics but reject explicit dot.
 pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     let mut evaluator = Evaluator::new(env, None);
@@ -664,7 +666,6 @@ pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
         .map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))?;
     Ok(evaluator.absolute(&v))
 }
-
 /// GNU's VMA processing phase restricts ADDR/LOADADDR only in dot assignments.
 pub fn eval_dot(
     e: &Expr,

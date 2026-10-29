@@ -159,7 +159,7 @@ pub fn load_address(
     let at = output.and_then(|o| o.at.as_ref());
     let named_address = output.is_some_and(|output| output.addr.is_some());
     let (padding, align) = if named_address {
-        (0, 1)
+        (0, if lld { 1 } else { declared_align })
     } else {
         (padding, section.align.max(1))
     };

@@ -20,7 +20,6 @@ use bald_layout_types::{
 use bald_output_plt::{RelAddends, put_reloc};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-
 #[derive(Clone, Copy)]
 pub struct RelocationLayout<'view, 'link> {
     pub compare_reused: bool,
@@ -50,14 +49,12 @@ pub struct RelocationLayout<'view, 'link> {
     pub addends: &'view RelAddends,
     pub deletions: &'view Deletions,
 }
-
 impl RelocationLayout<'_, '_> {
     fn put(&self, out: &mut [u8], offset: &mut usize, relocation: Rela) -> Result<()> {
         let addends = Some((self.outsecs, self.addends));
         Ok(put_reloc(out, self.arch, addends, offset, relocation)?)
     }
 }
-
 #[derive(Clone, Copy)]
 pub struct RelocationInfo<'a> {
     pub auth_relr: bool,
@@ -74,7 +71,6 @@ pub struct RelocationInfo<'a> {
     /// With no loader, static PIE TLS uses module 1.
     pub loader: bool,
 }
-
 pub fn write_iplt(
     out: &mut [u8],
     layout: RelocationLayout<'_, '_>,
@@ -219,7 +215,11 @@ pub fn write_dynamic<'link>(
     for (address, value) in irelative {
         let relocation = Rela {
             r_offset: address,
-            r_info: r_irelative(layout.arch) as u64,
+            r_info: if layout.arch == Arch::Ppc64V1 {
+                bald_elf_ppc64::R_PPC64_IRELATIVE as u64
+            } else {
+                r_irelative(layout.arch) as u64
+            },
             r_addend: value,
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
@@ -700,7 +700,7 @@ fn pie_file_relocations<C: Capture>(
             found
                 .tp_words
                 .push((address, value.wrapping_sub(layout.tls_base) as i64));
-        } else if matches!(layout.arch, Arch::X86 | Arch::X86_64)
+        } else if matches!(layout.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1)
             && let Some(ifunc) = bald_reloc::irelative_site(
                 object,
                 resolution,

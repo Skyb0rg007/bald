@@ -44,11 +44,23 @@ impl Boundaries {
 
     /// Synthetic sections do not exist during symbol resolution. Bind them
     /// after synthesis so boundary references do not create colliding inputs.
-    pub fn complete(&mut self, out_secs: &mut Vec<OutSec>) {
+    pub fn complete(
+        &mut self,
+        out_secs: &mut Vec<OutSec>,
+        header: &bald_macho_core::HeaderOptions,
+    ) -> anyhow::Result<()> {
+        let routing = bald_macho_section_renames::Routing::new(header)?;
         for (name, segment, section, end) in self.deferred.drain(..) {
             let index = out_secs
                 .iter()
-                .position(|out| out.segname == segment && out.sectname == section)
+                .position(|out| {
+                    let (seg, sect) = if routing.active() {
+                        (out.segname.as_str(), out.sectname.as_str())
+                    } else {
+                        routing.input(&out.segname, &out.sectname)
+                    };
+                    seg == segment && sect == section
+                })
                 .unwrap_or_else(|| {
                     out_secs.push(crate::section(&segment, &section, S_REGULAR, 0, 0));
                     out_secs.len() - 1
@@ -59,6 +71,7 @@ impl Boundaries {
                 end,
             });
         }
+        Ok(())
     }
 
     /// The output sections named, which layout must not pad past their
@@ -140,18 +153,20 @@ pub fn plan(
         let Some((segment, section, end)) = parse(bytes) else {
             continue;
         };
-        if matches!(
-            (segment, section),
-            (
-                "__TEXT",
-                "__stubs" | "__unwind_info" | "__objc_stubs" | "__objc_methname"
-            ) | (
-                "__DATA" | "__DATA_CONST",
-                "__got" | "__thread_ptrs" | "__objc_selrefs"
-            )
-        ) && !out_secs
-            .iter()
-            .any(|out| out.segname == segment && out.sectname == section)
+        if (segment == "__DATA_CONST"
+            || matches!(
+                (segment, section),
+                (
+                    "__TEXT",
+                    "__stubs" | "__unwind_info" | "__objc_stubs" | "__objc_methname"
+                ) | (
+                    "__DATA" | "__DATA_CONST",
+                    "__got" | "__thread_ptrs" | "__objc_selrefs"
+                )
+            ))
+            && !out_secs
+                .iter()
+                .any(|out| out.segname == segment && out.sectname == section)
         {
             globals.insert(name, Def::Common { addr: 0 });
             boundaries

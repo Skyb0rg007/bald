@@ -68,7 +68,6 @@ pub struct Imports<'a> {
     pub want_ctors: bool,
     pub weak_functions: Vec<Stub>,
 }
-
 pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let ImportsInputs {
         active,
@@ -101,15 +100,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         })
     };
     let mut imports = Vec::<(Import, u32)>::new();
-    // Like wasm-ld, each undefined symbol has one import module and name,
-    // and symbols share an import only when its module, name and type agree.
     let mut import_ids = HashMap::new();
     let mut symbols = live_symbols.into_sorted_positions();
     let mut import_symbols = bald_wasm_import_identities::FunctionImports::new(&symbols);
     let import_names = import_names(&objects, &active, &defs)?;
-    // As in wasm-ld, cooperative threading reaches each thread's TLS block
-    // through these functions, which the embedder supplies unless an input
-    // defines them. They are imported first, even when nothing calls them.
     let mut tls_base_functions = HashSet::new();
     if let Some(get_type) = get_tls_base_type.filter(|_| !opts.relocatable) {
         for (name, ty) in [
@@ -226,8 +220,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         for (name, mutable) in [
             ("__memory_base", false),
             ("__table_base", false),
+            ("__table_base32", false),
             (opts.stack_pointer_name(), !opts.cooperative_threading),
         ] {
+            if name == "__table_base32" && !(memory64 && !table64) {
+                continue;
+            }
             if name == opts.stack_pointer_name() && !stack_pointer() {
                 continue;
             }
@@ -235,7 +233,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             global_imports.push(Import {
                 module: "env",
                 name,
-                ty: u32::from(pointer_type) | (u32::from(mutable) << 8),
+                ty: u32::from(if name == "__table_base32" {
+                    0x7f
+                } else {
+                    pointer_type
+                }) | (u32::from(mutable) << 8),
             });
         }
     }
