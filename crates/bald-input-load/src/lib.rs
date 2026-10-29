@@ -117,12 +117,18 @@ impl<'a> InputContext<'a> {
     pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
         &self.native_sources
     }
+    pub fn expand_search_dir(&self, path: &Path) -> PathBuf {
+        bald_args_values::expand_sysroot_path(path, self.sysroot.as_deref())
+    }
     pub fn note_search_dirs(&self, rank: u32, position: usize, dirs: &[PathBuf]) {
         if dirs.is_empty() {
             return;
         }
         let mut noted = self.search_dirs.lock_ignoring_poison();
-        noted.extend(dirs.iter().map(|dir| (rank, position, dir.clone())));
+        noted.extend(
+            dirs.iter()
+                .map(|dir| (rank, position, self.expand_search_dir(dir))),
+        );
     }
     pub fn forget_search_dirs(&self, position: usize) {
         let mut noted = self.search_dirs.lock_ignoring_poison();

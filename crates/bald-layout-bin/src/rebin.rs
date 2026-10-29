@@ -78,7 +78,7 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             self.options.naming(),
             false,
         )?;
-        let core = bin_core(
+        let mut core = bin_core(
             self.storage,
             self.cache,
             self.files,
@@ -88,6 +88,15 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             class,
             Some(MergePreparation::Skip),
         )?;
+        if !self.options.mode.lld() && core.gnu_text_groups != 0 {
+            bald_layout_bin_ordering::gnu_text::sort(
+                self.files,
+                deletions,
+                &mut core.outsecs,
+                &mut core.placements,
+                false,
+            );
+        }
         if !bin.graft_code(&core) {
             return Ok(None);
         }

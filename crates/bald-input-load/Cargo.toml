@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-values = { path = "../bald-args-values" }
 bald-error = { path = "../bald-error" }
 bald-cache-path-policy = { path = "../bald-cache-path-policy" }
 bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }

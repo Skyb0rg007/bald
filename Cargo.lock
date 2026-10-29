@@ -3767,6 +3767,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-gnu-defaults",
+ "bald-args-values",
  "bald-cache-path-policy",
  "bald-chroot",
  "bald-elf-types",

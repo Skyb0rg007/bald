@@ -240,7 +240,7 @@ pub fn prepare<'link>(
     let pic = pie || shared;
     let default_base = match opts.arch {
         Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be if opts.lld && opts.headerless => 0x20_0000,
-        Arch::LoongArch64 if opts.lld && opts.headerless => 0x1_0000,
+        Arch::LoongArch64 if opts.lld => 0x1_0000,
         Arch::X86 if opts.lld => BASE_ADDR,
         Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be if opts.lld => 0x20_0000,
         Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
