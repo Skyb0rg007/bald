@@ -84,12 +84,10 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
     pub fn set_whole_archive(&mut self, enabled: bool) {
         self.input.whole_archive = enabled;
     }
-
     /// See `InputState::lld_bracket`.
     pub fn lld_bracket(&mut self, start: bool, lib: bool) {
         self.input.lld_bracket(start, lib);
     }
-
     /// Enter (`true`) or leave a group; the previous state.
     pub fn set_in_group(&mut self, inside: bool) -> bool {
         let previous = self.input.in_group;
@@ -105,7 +103,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
         previous
     }
 }
-
 #[derive(Default)]
 pub struct InputState<'arg> {
     pub native_argv: bald_native_argv::Parse,
@@ -131,7 +128,6 @@ pub struct InputState<'arg> {
     /// Last -Y [P,]DIRS default list, searched after -L.
     pub default_dirlist: Option<String>,
 }
-
 impl InputState<'_> {
     pub fn group(&self) -> u32 {
         if self.in_group { self.groups } else { 0 }

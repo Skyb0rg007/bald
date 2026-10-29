@@ -81,6 +81,21 @@ class Round7(Audit):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(image.read_bytes()[:4], b'\x7fELF')
 
+    def test_f1358_nonrel_elf_archive_members_are_skipped(self):
+        h = self.obj('h', '.globl h\nh: ret\n')
+        g = self.obj('g', '.globl g\ng: ret\n')
+        z = self.obj('z', '.globl z\nz: call h@PLT\ncall g\nret\n')
+        self.checked(['ld', '-shared', h, '-soname', 'libhs.so', '-o', 'libhs_m.so'])
+        self.checked(['ld', h, '-e', 'h', '-o', 'exec'])
+        self.checked(['ar', 'rc', 'mix.a', g, 'libhs_m.so', 'exec'])
+        for flavor in ['bald', 'ld.lld']:
+            for whole in [[], ['--whole-archive']]:
+                result, image = self.link(flavor, [z, *whole, 'mix.a'], ['-shared'])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(b'neither ET_REL nor LLVM bitcode', result.stderr)
+                names = Elf(image).symbols()
+                self.assertIn('g', names)
+                self.assertEqual(names['h'][4], 0)
 
 
 if __name__ == '__main__':
