@@ -44,8 +44,10 @@ class RootRepairs(Audit):
                         else:
                             self.assertIn('branch range', route)
                 provider = self.obj('provider', '.section .far,"ax"\n.globl w\nw:ret\n', 'loongarch64')
-                for address, success in [('0x60000000', False), ('0x30000080', True)]:
-                    flags = ['-static', '-Ttext=0x30000010', '--section-start=.far=' + address]
+                for address, success in [('0x60000000', False), ('0x30010000', True)]:
+                    script = self.root / 'branch.ld'
+                    script.write_text('PHDRS { text PT_LOAD FLAGS(5); far PT_LOAD FLAGS(5); } SECTIONS { .text 0x30000010 : { *(.text) } :text .far ' + address + ' : { *(.far) } :far }\n')
+                    flags = ['-static', '-e', '_start', '-T', script]
                     oracle = self.tool([reference, *flags, obj, provider, '-o', self.root / 'defined-reference'])
                     self.assertEqual(oracle.returncode == 0, success, oracle.stderr.decode())
                     if not REFERENCE_ONLY:
