@@ -26,6 +26,47 @@ impl Names {
     fn initialize(&mut self, bound: usize) {
         self.bits.resize(bound.div_ceil(64), 0);
     }
+    #[inline(always)]
+    fn record(
+        &mut self,
+        keys: &NameHashKeys,
+        lazy: &LazyTable,
+        name: &[u8],
+        metadata: Option<&GsymMeta>,
+        bound: usize,
+    ) {
+        let (entry, versioned) = match metadata {
+            Some(meta) => (
+                lazy.entry(meta.h, meta.c, name.len()),
+                meta.flags & GsymMeta::DEFAULT_VERSION != 0,
+            ),
+            None => (
+                lazy.entry_by_name(keys, name),
+                name.windows(2).any(|part| part == b"@@"),
+            ),
+        };
+        if let Some(entry) = entry {
+            self.insert(entry.key(), bound);
+        }
+        if versioned {
+            self.record_aliases(keys, lazy, name, bound);
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn record_aliases(&mut self, keys: &NameHashKeys, lazy: &LazyTable, name: &[u8], bound: usize) {
+        let Some(at) = name.windows(2).position(|part| part == b"@@") else {
+            return;
+        };
+        if let Some(entry) = lazy.entry_by_name(keys, &name[..at]) {
+            self.insert(entry.key(), bound);
+        }
+        let mut qualified = name.to_vec();
+        qualified.remove(at);
+        if let Some(entry) = lazy.entry_by_name(keys, &qualified) {
+            self.insert(entry.key(), bound);
+        }
+    }
 }
 pub fn potential<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
@@ -42,43 +83,26 @@ pub fn potential<'link, T: ExtractionInput<'link>>(
         return names;
     }
     let bound = lazy.name_key_bound();
-    let mut record = |name: &[u8], metadata: Option<&GsymMeta>| {
-        let entry = match metadata {
-            Some(meta) => lazy.entry(meta.h, meta.c, name.len()),
-            None => lazy.entry_by_name(keys, name),
-        };
-        if let Some(entry) = entry {
-            names.insert(entry.key(), bound);
-        }
-        let versioned = metadata.map_or_else(
-            || name.windows(2).any(|part| part == b"@@"),
-            |meta| meta.flags & GsymMeta::DEFAULT_VERSION != 0,
-        );
-        if versioned && let Some(at) = name.windows(2).position(|part| part == b"@@") {
-            if let Some(entry) = lazy.entry_by_name(keys, &name[..at]) {
-                names.insert(entry.key(), bound);
-            }
-            let mut qualified = name.to_vec();
-            qualified.remove(at);
-            if let Some(entry) = lazy.entry_by_name(keys, &qualified) {
-                names.insert(entry.key(), bound);
-            }
-        }
-    };
     for file in files {
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 let metadata = object.gsym_meta_all();
                 for (index, symbol) in object.symbols[object.first_global..].iter().enumerate() {
                     if symbol.is_common() {
-                        record(object.sym_name(symbol), metadata.get(index));
+                        names.record(
+                            keys,
+                            lazy,
+                            object.sym_name(symbol),
+                            metadata.get(index),
+                            bound,
+                        );
                     }
                 }
             }
             ExtractionView::Summary { syms, meta, .. } => {
                 for (index, symbol) in syms.iter().enumerate() {
                     if let LazySym::Common(name) = symbol {
-                        record(name, meta.get(index));
+                        names.record(keys, lazy, name, meta.get(index), bound);
                     }
                 }
             }

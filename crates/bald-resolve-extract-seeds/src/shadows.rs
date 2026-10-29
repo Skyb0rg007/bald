@@ -26,6 +26,9 @@ where
                 shadows.regular.entry(entry.key()).or_insert(file_index);
             }
         }
+        if !file.codegen_shadows.is_empty() && shadows.needed.is_empty() {
+            shadows.needed.reserve(file.codegen_shadows.len());
+        }
         for entry in &file.codegen_shadows {
             let unaliased = if entry.dup() || entry.multi() {
                 false
