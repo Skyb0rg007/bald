@@ -361,11 +361,7 @@ pub fn bind(
                             state = Binding::Weak(reference)
                         }
                         Binding::Common { provider, .. } => {
-                            if local
-                                && provider.is_some_and(|provider| {
-                                    dsos[provider].enlarges_common(dsos[provider].defs[name])
-                                })
-                            {
+                            if local && provider.is_some() {
                                 state = Binding::Weak(reference);
                             } else {
                                 *provider = None;

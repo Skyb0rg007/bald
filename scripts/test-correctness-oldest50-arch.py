@@ -502,6 +502,21 @@ void trace(void){_Unwind_Backtrace(visit,0);}
             fresh,cold=self.link('bald',objects,[*flags,*options,'--incremental'],output='context-fresh')
             self.assertEqual(fresh.returncode,0,fresh.stderr)
             self.assertEqual(path.read_bytes(),cold.read_bytes())
+        # Hidden regular weak definitions localize an inherited COMMON copy
+        # even when its first dynamic provider was itself weak. Ordinary weak
+        # definitions clear that copy provenance while COMMON still wins.
+        for mode in [[],['-pie']]:
+            for native,expected in [(weak,0),(hidden,42)]:
+                objects=[libs['weak'],common,native,start]
+                options=[*mode,'--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)]
+                oracle,reference=self.link('bald',objects,options,reference=True,output='weak-copy-reference')
+                self.assertEqual(oracle.returncode,0,oracle.stderr)
+                self.assertEqual(self.tool([reference]).returncode,expected)
+                path,_=self.compare('bald',objects,options)
+                self.assertEqual((self.tool([path]).returncode,needed(path)),(expected,needed(reference)))
+                path,route=self.compare('bald',objects,options)
+                self.assertIn('null-link:',route)
+                self.assertEqual(self.tool([path]).returncode,expected)
         # LLD deliberately keeps the regular COMMON despite initialized DSOs.
         for reference in [False,True]:
             result,path=self.link('ld.lld',[libs['init'],common,weak,start],flags,reference=reference)
