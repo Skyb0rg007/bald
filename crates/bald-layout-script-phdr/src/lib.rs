@@ -364,7 +364,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         // holding its zeros, as ld lays a segment out (offset = p_offset +
         // lma - p_paddr): p_offset then matches p_vaddr, not the first
         // loaded section's address.
-        if d.p_type == PT_LOAD
+        if !lld
+            && d.p_type == PT_LOAD
             && let Some(start) = (secs.iter().map(|&si| &outsecs[si]))
                 .filter(|o| !o.is_nobits())
                 .map(|o| {
@@ -501,7 +502,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             p_vaddr: vaddr,
             p_paddr: paddr,
             p_filesz: file_end.saturating_sub(offset),
-            p_memsz: if d.p_type == PT_LOAD {
+            p_memsz: if d.p_type == PT_LOAD && !lld {
                 u64::try_from(lma_end.saturating_sub(u128::from(load_base))).map_err(|error| {
                     bald_error::implementation::integer_context(
                         error,

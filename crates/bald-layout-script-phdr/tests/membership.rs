@@ -576,3 +576,66 @@ fn physical_sort_uses_final_at_expressions_and_target_width() {
         );
     }
 }
+
+#[test]
+fn lld_memory_extent_uses_all_virtual_members_with_distinct_load_owners() {
+    let sections = bald_script_parse::parse_linking_for(
+        "PHDRS { a PT_LOAD; b PT_LOAD; } SECTIONS {
+            .text : AT(0x900000) { BYTE(1) } :a
+            .data : AT(0xa00000) { LONG(2) } :a :b
+        }",
+        None,
+        false,
+        true,
+    )
+    .unwrap()
+    .sections
+    .unwrap();
+    let mut outputs = [output(4096), output(8192)];
+    outputs[0].lma = Lma::new(0x900000);
+    outputs[1].name = b".data".to_vec().into_boxed_slice();
+    outputs[1].script_command = std::num::NonZeroU32::new(2);
+    outputs[1].addr = 0x401000;
+    outputs[1].lma = Lma::new(0xa00000);
+    outputs[1].size = 4;
+    outputs[1].flags = 3;
+    let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+    let phdrs = declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
+        sections: &sections,
+        output_sections: &outputs,
+        order: &order,
+        load_segments: &[load(4096), load(8192)],
+        symbols: ScriptSymbols {
+            values: &Default::default(),
+            sections: &Default::default(),
+        },
+        object_symbols: &Default::default(),
+        headers_size: 176,
+        page_size: 4096,
+        arch: bald_elf_types::Arch::X86_64,
+        lld: true,
+        relro: None,
+    })
+    .unwrap()
+    .0;
+    assert_eq!(phdrs.len(), 2);
+    assert_eq!(
+        (
+            phdrs[0].p_offset,
+            phdrs[0].p_paddr,
+            phdrs[0].p_filesz,
+            phdrs[0].p_memsz
+        ),
+        (4096, 0x900000, 0x1004, 0x1004)
+    );
+    assert_eq!(
+        (
+            phdrs[1].p_offset,
+            phdrs[1].p_paddr,
+            phdrs[1].p_filesz,
+            phdrs[1].p_memsz
+        ),
+        (8192, 0xa00000, 4, 4)
+    );
+}

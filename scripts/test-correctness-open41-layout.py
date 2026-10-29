@@ -371,6 +371,30 @@ class Layout(Audit):
                         self.replay('ld.lld', [code, dataobj], ['-T', script])
 
 
+        # An earlier LOAD spanning outputs owned by different LOADs measures
+        # virtual memory extent, even when those outputs have unrelated LMAs.
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            dataobj = self.obj('multi-lma-data' + str(bits), '.data\n.long 0x11223344\n', target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+            script = self.script('PHDRS { a PT_LOAD; b PT_LOAD; } SECTIONS { '
+                '.text 0x400000 : AT(0x900000) { *(.text) } :a '
+                '.data 0x401000 : AT(0xa00000) { *(.data) } :a :b }')
+            expected = None
+            for reference in self.arms():
+                path = self.good('ld.lld', [code, dataobj], ['-T', script], reference)
+                image = Elf(path)
+                loads = [p for p in image.segments if p[0] == 1]
+                self.assertEqual(len(loads), 2)
+                self.assertEqual(loads[0][6], 0x1004)
+                self.assertEqual(loads[0][5], 0x1004)
+                self.assertEqual(image.sections['.data'][4], 8192)
+                if reference:
+                    expected = loads
+                else:
+                    self.assertEqual(loads, expected)
+                self.assertEqual(self.tool([path]).returncode, 7)
+            self.replay('ld.lld', [code, dataobj], ['-T', script])
+
     def test_f1273_lld_backwards_outputs_keep_script_file_order_and_permissions(self):
         for bits in [32, 64]:
             code = self.entry(bits)
