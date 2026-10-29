@@ -180,6 +180,30 @@ class Layout(Audit):
             self.assertTrue(all(h[3] == 0 for h in Elf(image).headers))
         result, _ = self.link('ld.lld', [obj], flags)
         self.assertNotEqual(result.returncode, 0)
+        # sh_addr is zeroed after raw script evaluation in LLD's -r path.
+        # Ignoring MEMORY must not erase explicit addresses, dot history or
+        # assignment-time ADDR/LOADADDR observations.
+        for address, expected in [('', 0x1000), ('0x400000', 0x400000)]:
+            flags = self.script('MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 1 '
+                                'ram (rw) : ORIGIN = 0x20000000, LENGTH = 1 } '
+                                'SECTIONS { . = 0x1000; prefix = ABSOLUTE(.); .text ' + address +
+                                ' : { *(.text*) } >rom raw_end = ABSOLUTE(.); '
+                                'raw_addr = ABSOLUTE(ADDR(.text)); raw_lma = ABSOLUTE(LOADADDR(.text)); '
+                                '.data : { *(.data*) } >ram AT>rom }')
+            reference = Elf(self.linked('ld.lld', [obj], ['-r', *flags], True, output='ref'))
+            for attempt in range(2):
+                image, route = self.compare('ld.lld', [obj], ['-r', *flags])
+                if attempt:
+                    self.assertIn('null-link:', route)
+                output = Elf(image)
+                self.assertTrue(all(h[3] == 0 for h in output.headers))
+                for name, value in [('prefix', 0x1000), ('raw_end', expected + 1),
+                                    ('raw_addr', expected), ('raw_lma', expected)]:
+                    self.assertEqual(reference.symbols()[name][0], value)
+                    self.assertEqual(output.symbols()[name], reference.symbols()[name])
+            for ref in [True, False]:
+                result, _ = self.link('ld.lld', [obj], flags, reference=ref, output='full')
+                self.assertNotEqual(result.returncode, 0)
 
     def test_retained_partial_symbol_and_region_policies(self):
         obj = self.obj('retained', '.globl root,extra\nroot: ret\nextra: nop\nret\n.data\n.quad root\n')

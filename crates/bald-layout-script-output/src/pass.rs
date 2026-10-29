@@ -264,3 +264,24 @@ pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
         .checked_add(section.size)
         .ok_or_else(|| bald_error::implementation::missing("TLS bss extent overflows"))
 }
+
+/// LLD walks raw script addresses before serializing ET_REL addresses as zero.
+/// MEMORY and AT placement are ignored, but output sizes still advance dot.
+pub fn partial_lma(
+    output: &mut OutputSection,
+    (command, inputs): (Option<usize>, &bald_layout_script_state::PassInputs<'_>),
+    (overlay, dot): (&mut Overlay, &mut u64),
+) {
+    output.lma = bald_address_domains::Lma::new(output.addr);
+    let group = command
+        .and_then(|index| inputs.layout.sections.commands().get(index))
+        .and_then(bald_script_sections::Command::output)
+        .and_then(|output| output.overlay);
+    crate::advance_cursor(
+        overlay,
+        dot,
+        group,
+        (output.addr, output.addr, output.size),
+        !crate::is_tbss(output),
+    );
+}

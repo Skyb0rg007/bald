@@ -9,6 +9,7 @@ use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass};
+use bald_layout_script_regions::placement_region;
 use bald_layout_script_regions::{RegionChecks, insert_dot, needs_insert_placement, needs_region};
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
@@ -455,17 +456,17 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .script_name_primary
             .then(|| script.overrides().section(&self.outsecs[section].name))
             .flatten();
-        if self.inputs.lld
-            && (self.inputs.relocatable || self.outsecs[section].flags & SHF_ALLOC == 0)
-        {
+        let partial_lld = self.inputs.lld && self.inputs.relocatable;
+        if self.inputs.lld && self.outsecs[section].flags & SHF_ALLOC == 0 {
             self.dot = 0;
             vma_region = None;
         } else if let Some(Command::Output(output)) =
             cmd.and_then(|index| script.commands().get(index))
         {
             let fixed_address = output.addr.is_some() || start.is_some();
-            let explicit_region = declared_region(script, &self.regions, output)?;
-            let implicit_region = if explicit_region.is_none()
+            let explicit_region = placement_region(self.inputs, &self.regions, output)?;
+            let implicit_region = if !partial_lld
+                && explicit_region.is_none()
                 && (!fixed_address || self.inputs.lld && start.is_none())
             {
                 self.implicit_region(section)?
@@ -508,7 +509,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = start;
             vma_region = None;
         } else if self.inputs.relocatable {
-            self.dot = 0;
+            if !self.inputs.lld {
+                self.dot = 0;
+            }
             vma_region = None;
         } else if script.default_precedes && self.regions.is_empty() {
             self.dot = self.outsecs[section].addr;
@@ -711,7 +714,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         padding: u64,
     ) -> Result<()> {
         if self.inputs.lld && self.inputs.relocatable {
-            self.outsecs[section].lma = Lma::new(self.outsecs[section].addr);
+            pass::partial_lma(
+                &mut self.outsecs[section],
+                (command, self.inputs),
+                (&mut self.overlay, &mut self.dot),
+            );
             return Ok(());
         }
         let script = self.inputs.layout.sections;

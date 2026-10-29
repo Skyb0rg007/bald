@@ -9,9 +9,19 @@ use std::num::NonZeroU32;
 
 #[test]
 fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
-    for initial in [0, 0x1000] {
+    for (initial, memory) in [(0, false), (0x1000, false), (0, true), (0x1000, true)] {
+        let (regions, placement) = if memory {
+            // The raw script addresses remain observable even when MEMORY is
+            // ignored for -r. A final link cannot fit .text in this region.
+            (
+                "MEMORY { ROM (rx) : ORIGIN = 0x8000, LENGTH = 1 }",
+                ">ROM AT>ROM",
+            )
+        } else {
+            ("", "")
+        };
         let text = format!(
-            "SECTIONS {{ . = {initial}; before = DEFINED(marker); marker = .; alias = marker; PROVIDE(provided = marker); HIDDEN(hidden = marker); absolute = ABSOLUTE(.); prefix_shifted = ABSOLUTE(.) - 4; seen = DEFINED(marker); .text 0x400000 : {{ *(.text) }} later = marker; absolute_later = ABSOLUTE(marker); shifted = marker + 4; forced_shifted = ABSOLUTE(marker) - 4; direct_shifted = ABSOLUTE(.) - 4; }}"
+            "{regions} SECTIONS {{ . = {initial}; before = DEFINED(marker); marker = .; alias = marker; PROVIDE(provided = marker); HIDDEN(hidden = marker); absolute = ABSOLUTE(.); prefix_shifted = ABSOLUTE(.) - 4; seen = DEFINED(marker); .text 0x400000 : {{ *(.text) }} {placement} later = marker; absolute_later = ABSOLUTE(marker); shifted = marker + 4; forced_shifted = ABSOLUTE(marker) - 4; direct_shifted = ABSOLUTE(.) - 4; }}"
         );
         let script = bald_script_parse::parse_linking_for(&text, None, false, true)
             .unwrap()
