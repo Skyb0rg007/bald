@@ -27,6 +27,30 @@ pub fn prepare(
     if lld || dsos.is_empty() {
         return Ok(());
     }
+    // Shared outputs need no export nominations. Preserve that fast path when
+    // neither side can supply TLS; untyped labels in TLS sections count too.
+    // Inspect symbol types as well as the DSO summary so accepted unusual
+    // section/type combinations retain the ordinary diagnostic path.
+    if exports_all
+        && !resolution
+            .globals
+            .iter()
+            .any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0)
+        && !files.iter().any(|file| {
+            file.sections
+                .iter()
+                .any(|section| section.sh_flags & bald_elf_types::SHF_TLS != 0)
+        })
+        && !dsos.iter().chain(needed).any(|dso| {
+            dso.has_tls_definitions
+                || dso
+                    .defs
+                    .values()
+                    .any(|symbol| symbol.sym_type == bald_elf_types::STT_TLS)
+        })
+    {
+        return Ok(());
+    }
     let mut found: Vec<_> = bald_dynamic::export_candidate_names(dsos, needed)
         .par_iter()
         .map(|name| resolution.lookup_idx(name))
