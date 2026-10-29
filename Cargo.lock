@@ -14092,6 +14092,7 @@ dependencies = [
 name = "bald-resolve-map-walk"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
  "bald-rayon",

@@ -193,7 +193,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // The traditional end symbols mark positions in the section order, as
     // GNU ld's default script and lld define them, not address maxima: a
     // `-Ttext` below the base or an "awx" section in the data must not move
-    // them. A `.tbss` takes no room in the image.
+    // them. Empty .data/.bss still mark the writable cursor: a startup
+    // clearing [_edata, _end) must not start inside the read-only segment.
+    // A `.tbss` takes no room in the image.
     let image: Vec<&OutputSection> = order
         .iter()
         .map(|section| &outsecs[*section])
@@ -202,7 +204,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         })
         .collect();
     let end_of = |s: &&OutputSection| s.addr + s.size;
-    let image_end = image.last().map_or(vaddr, end_of);
+    let mut image_end = image.last().map_or(vaddr, end_of);
     // The last initialized section, ahead of the trailing NOBITS run.
     let ordinary = |s: &&OutputSection| arch != Arch::X86_64 || s.flags & (1 << 28) == 0;
     let initialized = |s: &&&OutputSection| {
@@ -216,11 +218,24 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 })
             })
     };
-    let file_backed_end = image.iter().rfind(initialized).map_or(base, end_of);
+    let file = image.iter().rfind(initialized);
+    let mut file_backed_end = file.map_or(base, end_of);
     let bss_start = by_name
         .get(b".bss".as_slice())
         .map(|section| outsecs[*section].addr)
         .unwrap_or(file_backed_end);
+    // An empty data section can be absent from the emitted order, while its
+    // writable cursor still defines edata. Do not borrow a read-only end.
+    let empty_data = file.is_none_or(|section| section.flags & bald_elf_types::SHF_WRITE == 0);
+    if empty_data {
+        file_backed_end = by_name
+            .get(b".data".as_slice())
+            .map_or(bss_start, |section| {
+                let section = &outsecs[*section];
+                section.addr + section.size
+            });
+        image_end = image_end.max(bss_start);
+    }
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
     let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0 && ordinary(s);
@@ -239,14 +254,23 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                     .map(OutputSectionId::from_usize_unchecked)
             })
         };
-        let file = image.iter().rfind(initialized);
-        [
-            owner(image.last()),
-            owner(file),
+        let file_owner = if empty_data {
             by_name
-                .get(b".bss".as_slice())
+                .get(b".data".as_slice())
+                .or_else(|| by_name.get(b".bss".as_slice()))
                 .copied()
-                .or_else(|| owner(file)),
+                .or_else(|| owner(file))
+        } else {
+            owner(file)
+        };
+        [
+            if image_end != image.last().map_or(vaddr, end_of) {
+                by_name.get(b".bss".as_slice()).copied()
+            } else {
+                owner(image.last())
+            },
+            file_owner,
+            by_name.get(b".bss".as_slice()).copied().or(file_owner),
             owner(
                 image
                     .iter()

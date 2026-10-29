@@ -19,6 +19,9 @@ fn note(history: &mut FxHashMap<usize, [Option<Visit>; 2]>, key: usize, visit: V
 }
 
 impl References {
+    pub(super) fn has_history(&self) -> bool {
+        !self.history.is_empty()
+    }
     pub(super) fn collect_members<
         'link,
         T: ExtractionInput<'link>,

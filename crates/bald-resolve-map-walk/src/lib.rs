@@ -1,5 +1,6 @@
 //! Entries GNU ld's archive map has already found defined stay skipped.
 mod references;
+mod revisit;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_queue::{NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
@@ -21,6 +22,8 @@ pub struct MapWalk {
     script: Option<Box<bald_resolve_script_opening::State>>,
     at: Option<(Visit, u32, usize)>,
     skipped: FxHashSet<(usize, usize)>,
+    weak_skipped: FxHashSet<(usize, usize)>,
+    revisit: revisit::Revisit,
     read: usize,
     references: References,
     /// Only COMMON upgrades consult the history. None keeps the full
@@ -170,16 +173,26 @@ impl MapWalk {
         self.common_archives = Some(archives);
     }
 
-    pub fn track_weak<'a, 'table: 'a>(
+    pub fn track_weak<'a, 'link, 'table: 'a, T: ExtractionInput<'link>>(
         &mut self,
+        files: &[T],
         lazy: &LazyTable,
         sources: impl Iterator<Item = (usize, &'a [EntryRef<'table>], &'a [QueueEntry<'table>])> + Clone,
     ) {
         if let Some(commons) = &self.commons {
             self.references.seed(lazy, commons, sources);
+            if self.references.has_history() {
+                self.revisit.collect(files, lazy);
+            }
         }
     }
-    pub fn strong_roots(&mut self, roots: &[QueueEntry<'_>]) {
+    pub fn strong_roots(
+        &mut self,
+        keys: &NameHashKeys,
+        lazy: &LazyTable,
+        roots: &[QueueEntry<'_>],
+    ) {
+        self.revisit.roots(keys, lazy, roots);
         if let Some(commons) = &self.commons {
             self.references.strong_roots(commons, roots);
         }
@@ -193,13 +206,15 @@ impl MapWalk {
         entries: &[Option<EntryRef<'_>>],
     ) {
         self.references.extracted(member, visit, symbols, entries);
+        self.revisit
+            .extracted((visit, self.at.map_or(0, |at| at.1)), symbols);
         if let Some(script) = &mut self.script {
             script.extracted(visit, symbols, entries);
         }
     }
 
     pub fn skipped(&self, key: usize, member: usize) -> bool {
-        self.skipped.contains(&(key, member))
+        self.skipped.contains(&(key, member)) || self.weak_skipped.contains(&(key, member))
     }
 
     pub fn advance<'a, 'link: 'a, 'table: 'a, M>(
@@ -228,6 +243,13 @@ impl MapWalk {
         }
         if self.at.is_some_and(|(old, _, _)| old != visit) {
             self.skipped.clear();
+            self.weak_skipped.clear();
+        } else if !same
+            && self
+                .at
+                .is_some_and(|(old, pass, _)| self.revisit.grew((old, pass)))
+        {
+            self.weak_skipped.clear();
         }
         while let Some(definition) = definitions.get(self.read)
             && order.read(definition.input) <= visit
@@ -275,11 +297,13 @@ impl MapWalk {
                         .commons
                         .as_ref()
                         .is_none_or(|names| names.contains(&entry.key()))
-                    && (matches!(entry.definition_state(lazy), WEAK_DEF | REAL_DEF)
-                        || entry.definition_state(lazy) == NO_DEF
-                            && self.references.weak_at(entry.key(), visit))
                 {
-                    self.skipped.insert((entry.key(), member));
+                    let state = entry.definition_state(lazy);
+                    if matches!(state, WEAK_DEF | REAL_DEF) {
+                        self.skipped.insert((entry.key(), member));
+                    } else if state == NO_DEF && self.references.weak_at(entry.key(), visit) {
+                        self.weak_skipped.insert((entry.key(), member));
+                    }
                 }
             }
         }

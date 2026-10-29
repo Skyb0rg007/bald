@@ -113,7 +113,11 @@ pub fn link_order_edges(files: &[FileRef]) -> Vec<ArmedFdeGroup> {
             for (index, section) in obj.sections.iter().enumerate() {
                 // The dense class answers for the (many) unallocated
                 // sections without their headers.
-                if obj.sec_class.get(index).is_some_and(|class| !class.alloc()) {
+                if obj
+                    .sec_class
+                    .get(index)
+                    .is_some_and(|class| !class.gc_source())
+                {
                     continue;
                 }
                 let link = section.sh_link as usize;

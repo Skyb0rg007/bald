@@ -322,7 +322,8 @@ pub fn finish_empty_load(
     backend
 }
 
-/// Input descriptions (including zero-sized ones) retain GNU load history.
+/// Ordinary and generated input descriptions retain GNU load history, even
+/// when empty: a named empty relocation table can reset a following LMA.
 pub fn note_input_load(
     (script, plan): (
         &bald_script_sections::Sections,
@@ -336,9 +337,13 @@ pub fn note_input_load(
     if !script.lld
         && section.flags & SHF_ALLOC != 0
         && plan.is_some_and(|plan| {
-            plan.items
-                .iter()
-                .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Input { .. }))
+            plan.items.iter().any(|item| {
+                matches!(
+                    item,
+                    bald_layout_script_types::ScriptItem::Input { .. }
+                        | bald_layout_script_types::ScriptItem::Synthetic { .. }
+                )
+            })
         })
     {
         note_load(loads, regions, addresses, !crate::is_tbss(section));

@@ -214,6 +214,7 @@ impl<'tracking> Chosen<'tracking> {
         let mut chosen = Self::in_scan_order(lazy, files.len());
         chosen.map_walk.track_commons(keys, files, lazy, rename);
         chosen.map_walk.track_weak(
+            files,
             lazy,
             seeds.iter().enumerate().map(|(index, seed)| {
                 (index, seed.weak_undefined.as_slice(), seed.queue.as_slice())

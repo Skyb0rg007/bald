@@ -524,7 +524,9 @@ where
         &mut worklist,
     );
     let command_line_seeds = worklist.queue.len();
-    chosen.map_walk.strong_roots(&worklist.queue);
+    chosen
+        .map_walk
+        .strong_roots(name_hash_keys, lazy, &worklist.queue);
     chosen.map_walk.script_providers(
         name_hash_keys,
         files,

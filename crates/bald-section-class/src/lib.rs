@@ -198,7 +198,8 @@ pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool, replacing: bool) -> bool {
     if replacing && !lld && is_pinned(name, shdr) {
         return shdr.sh_flags & SHF_GNU_RETAIN != 0
             || shdr.sh_type == bald_elf_types::SHT_NOTE
-                && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0;
+                && shdr.sh_flags & (bald_elf_types::SHF_GROUP | bald_elf_types::SHF_LINK_ORDER)
+                    == 0;
     }
     !is_pinned(name, shdr) || is_pinned_for(name, shdr, lld)
 }
@@ -211,7 +212,7 @@ pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool)
     !is_pinned(name, shdr)
         || shdr.sh_flags & SHF_GNU_RETAIN != 0
         || shdr.sh_type == bald_elf_types::SHT_NOTE
-            && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0
+            && shdr.sh_flags & (bald_elf_types::SHF_GROUP | bald_elf_types::SHF_LINK_ORDER) == 0
 }
 
 /// The cached classifier is a personality-independent candidate set. Apply
@@ -221,11 +222,12 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
         return false;
     }
     use bald_elf_types::{
-        SHF_ALLOC, SHF_GROUP, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY,
+        SHF_ALLOC, SHF_GROUP, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE,
+        SHT_PREINIT_ARRAY,
     };
     if shdr.sh_flags & SHF_GNU_RETAIN != 0
         || (shdr.sh_type == SHT_NOTE
-            && shdr.sh_flags & SHF_GROUP == 0
+            && shdr.sh_flags & (SHF_GROUP | SHF_LINK_ORDER) == 0
             && (!lld || shdr.sh_flags & SHF_ALLOC != 0))
         || (lld
             && matches!(
