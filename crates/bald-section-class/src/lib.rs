@@ -26,24 +26,28 @@ impl SectionClass {
     pub fn of(shdr: &Shdr) -> Self {
         use bald_elf_types::{
             SHF_ALLOC, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NOBITS, SHT_NULL,
-            SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+            SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
         };
-        let metadata = matches!(
-            shdr.sh_type,
-            SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_CREL | SHT_GROUP
-        ) || matches!(shdr.sh_type, SHT_SYMTAB_SHNDX | SHT_LLVM_ADDRSIG);
         let mut class = 0;
         if shdr.sh_flags & SHF_ALLOC != 0 {
             class |= Self::ALLOC;
         }
+        if shdr.sh_flags & SHF_MERGE != 0 {
+            class |= Self::MERGE;
+        }
+        // Ordinary payload needs neither metadata classification nor note policy.
+        if shdr.sh_type == SHT_PROGBITS {
+            return Self(class | Self::COPIED | Self::NAMED);
+        }
+        let metadata = matches!(
+            shdr.sh_type,
+            SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_CREL | SHT_GROUP
+        ) || matches!(shdr.sh_type, SHT_SYMTAB_SHNDX | SHT_LLVM_ADDRSIG);
         if !metadata && shdr.sh_type != SHT_NOBITS {
             class |= Self::COPIED;
         }
         if !metadata {
             class |= Self::NAMED;
-        }
-        if shdr.sh_flags & SHF_MERGE != 0 {
-            class |= Self::MERGE;
         }
         if shdr.sh_type == bald_elf_types::SHT_NOTE {
             std::hint::cold_path();

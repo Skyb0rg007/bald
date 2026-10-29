@@ -785,13 +785,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (self.inputs.relocatable, self.inputs.lld),
             (padding, declared_align),
         );
-        // Empty backend anchors retain the offset, without independently rounding it.
-        let lma =
-            if lma_region.is_none() && self.inputs.empty_backend_orphan(&self.outsecs[section]) {
-                last.map_or(address, |(v, l)| address.wrapping_add(l.wrapping_sub(v)))
-            } else {
-                lma
-            };
+        let lma = if lma_region.is_none()
+            && (self.overlay.group.is_none() || self.overlay.interrupted)
+            && self.inputs.empty_backend_orphan(&self.outsecs[section])
+        {
+            last.map_or(address, |(v, l)| address.wrapping_add(l.wrapping_sub(v)))
+        } else {
+            lma
+        };
         self.outsecs[section].lma = Lma::new(if self.inputs.lld && self.inputs.layout.headerless {
             address
         } else {
