@@ -421,6 +421,9 @@ pub fn insert_entry(
     let address = previous.map_or(inputs.layout.base + inputs.headers_size, |s| {
         s.addr + s.size
     });
+    if insert.section.as_bytes() == b".text" && !inputs.layout.segments.separate_code {
+        return Ok(address);
+    }
     let transition = match insert.section.as_bytes() {
         b".text" => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_EXECINSTR == 0),
         b".rodata" => {

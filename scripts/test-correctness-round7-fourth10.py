@@ -175,24 +175,25 @@ class Round7(Audit):
         for anchor, section, selector in [('.text', '.mya', '.x3'), ('.data', '.myb', '.x2')]:
             for advance in ['', '. = ALIGN(64);']:
                 script = self.script('SECTIONS { begin = .; ' + advance + section + ' : { *(' + selector + ') } end = .; } INSERT BEFORE ' + anchor + ';')
-                expected = self.linked('bald', [obj], ['-T', script], reference=True)
-                actual = self.linked('bald', [obj], ['-T', script])
-                for name in ['begin', 'end']:
-                    self.assertEqual(actual.symbols()[name][0], expected.symbols()[name][0], (anchor, advance, name))
-                self.assertEqual(actual.sections[section][3], expected.sections[section][3])
+                for options in [[], ['-z', 'noseparate-code']]:
+                    expected = self.linked('bald', [obj], [*options, '-T', script], reference=True)
+                    actual = self.linked('bald', [obj], [*options, '-T', script])
+                    for name in ['begin', 'end']:
+                        self.assertEqual(actual.symbols()[name][0], expected.symbols()[name][0], (anchor, advance, name, options))
+                    self.assertEqual(actual.sections[section][3], expected.sections[section][3])
 
     def test_f1372_local_weak_aliases_share_the_selected_body(self):
         library = self.root / 'libSystem.tbd'
         library.write_text("--- !tapi-tbd-v3\narchs: [ arm64, x86_64 ]\nplatform: macosx\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - archs: [ arm64, x86_64 ]\n    symbols: [ dyld_stub_binder ]\n...\n")
         for arch, target in [('arm64', 'arm64-apple-macos11'), ('x86_64', 'x86_64-apple-macos11')]:
-            body1 = 'mov w0,#1; ret' if arch == 'arm64' else 'movl $1,%eax; ret'
-            body2 = 'mov w0,#2; ret' if arch == 'arm64' else 'movl $2,%eax; ret'
+            body1 = 'mov w0,#1\nret' if arch == 'arm64' else 'movl $1,%eax\nret'
+            body2 = 'mov w0,#2\nret' if arch == 'arm64' else 'movl $2,%eax\nret'
             for label in ['_wloc', 'l_wloc']:
-                call = ('bl ' + label + '; b _w') if arch == 'arm64' else ('call ' + label + '; jmp _w')
-                a = self.obj('wa', '.text\n.globl _w\n.weak_definition _w\n_w:\n' + label + ': ' + body1 +
-                             '\n.globl _main\n_main: ' + call + '\n.data\n.globl _ptr\n_ptr: .quad ' + label + '\n.subsections_via_symbols\n', target)
+                call = ('bl ' + label + '\nb _w') if arch == 'arm64' else ('call ' + label + '\njmp _w')
+                a = self.obj('wa', '.text\n.globl _w\n.weak_definition _w\n_w:\n' + label + ':\n.cfi_startproc\n' + body1 +
+                             '\n.cfi_endproc\n.globl _main\n_main: ' + call + '\n.data\n.globl _ptr\n_ptr: .quad ' + label + '\n.subsections_via_symbols\n', target)
                 for strong in [False, True]:
-                    b = self.obj('wb', '.text\n.globl _w\n' + ('' if strong else '.weak_definition _w\n') + '_w: ' + body2 + '\n.subsections_via_symbols\n', target)
+                    b = self.obj('wb', '.text\n.globl _w\n' + ('' if strong else '.weak_definition _w\n') + '_w:\n.cfi_startproc\n' + body2 + '\n.cfi_endproc\n.subsections_via_symbols\n', target)
                     for gc in [[], ['-dead_strip']]:
                         flags = ['-arch', arch, '-platform_version', 'macos', '11.0', '11.0', '-u', '_ptr', *gc]
                         for reference in [True, False]:
