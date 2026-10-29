@@ -6,6 +6,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-plt-unwind-types = { path = "../bald-plt-unwind-types" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-output-apply-eh = { path = "../bald-output-apply-eh" }
 bald-pauth-relr = { path = "../bald-pauth-relr" }

@@ -2,13 +2,28 @@
 use anyhow::Result;
 use bald_elf_types::Arch;
 use bald_error::implementation::{integer_context as integer, missing};
+use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_script_types::EhFrames;
-use bald_layout_types::PltSections;
-use bald_plt_unwind_types::{Bias, Plan};
+use bald_layout_script_types::{EhFrames, FragKind};
+use bald_layout_types::{DynInfo, PltSections};
+use bald_plt_unwind_types::{Bias, Hints, Plan};
 
 const CIE_SIZE: usize = 24;
-const FDE_PC: usize = CIE_SIZE + 8;
+
+/// Select the actual PLT only for the enabled GNU unwind feature.
+#[cold]
+pub fn prepare(
+    eh: &mut EhFrames,
+    info: Option<&DynInfo>,
+    files: &[FileRef<'_>],
+    sections: &[OutputSection],
+    (arch, hints): (Arch, Hints),
+) -> Result<()> {
+    let Some(plt) = info.and_then(|info| info.layout.plt.entries()) else {
+        return Ok(());
+    };
+    attach(eh, plt, sections, (arch, files, hints))
+}
 
 /// Append one CIE/FDE before the rebuilt frame stream's final terminator.
 #[cold]
@@ -16,7 +31,7 @@ pub fn attach(
     eh: &mut EhFrames,
     plt: PltSections,
     sections: &[OutputSection],
-    arch: Arch,
+    (arch, files, hints): (Arch, &[FileRef<'_>], Hints),
 ) -> Result<()> {
     // Retpolines are an LLD extension. GNU ld has no such generated CFI.
     if eh.input != bald_eh_frame_policy::Input::Gnu
@@ -29,9 +44,10 @@ pub fn attach(
     if span == 0 {
         return Ok(());
     }
-    let wide = arch == Arch::X86_64;
-    let word = if wide { 8 } else { 4 };
-    let (sp, ip) = if wide { (7, 16) } else { (4, 8) };
+    let x64 = arch == Arch::X86_64;
+    let wide = hints.wide;
+    let word = if x64 { 8 } else { 4 };
+    let (sp, ip) = if x64 { (7, 16) } else { (4, 8) };
     let mut plan = Box::new(Plan {
         offset: eh.size.saturating_sub(4),
         section: plt.code,
@@ -39,6 +55,11 @@ pub fn attach(
         bytes: [0; 128],
         len: 0,
         wide,
+        x64,
+        cie: 0,
+        fde: CIE_SIZE as u8,
+        phase: plt.header_size as u8,
+        mask: 0,
         bias: None,
     });
     plan.bytes[..CIE_SIZE].copy_from_slice(&[
@@ -67,17 +88,55 @@ pub fn attach(
         0,
         0,
     ]);
-    plan.bytes[CIE_SIZE + 4..CIE_SIZE + 8].copy_from_slice(&((CIE_SIZE + 4) as u32).to_le_bytes());
-    // x86-64 uses sdata8 so even a script separating PLT and EH by >2 GiB works.
+    let standard: [u8; CIE_SIZE] = plan.bytes[..CIE_SIZE].try_into().unwrap();
+    let mut reusable = None;
+    for frag in &eh.frags {
+        if !matches!(frag.kind, FragKind::Cie { relative_at: 0 })
+            || plan
+                .offset
+                .checked_sub(frag.out_off)
+                .is_none_or(|n| n > u64::from(u32::MAX) - 4)
+        {
+            continue;
+        }
+        let object = files[frag.section.file().index()];
+        let section = frag.section.section().index();
+        let raw = object.section_bytes(section)?;
+        let record = eh.rewrite_record(frag.out_off).map_or_else(
+            || raw.get(frag.in_off as usize..frag.in_off as usize + frag.len as usize),
+            |record| Some(record.bytes.as_slice()),
+        );
+        if record == Some(standard.as_slice())
+            && !object.relas_for(section)?.iter().any(|rela| {
+                (u64::from(frag.in_off)..u64::from(frag.in_off) + u64::from(frag.len))
+                    .contains(&{ rela.r_offset })
+            })
+        {
+            reusable = Some(frag.out_off);
+            break;
+        }
+    }
+    plan.cie = reusable.unwrap_or(plan.offset);
+    if reusable.is_some() {
+        plan.fde = 0;
+        plan.bytes.fill(0);
+    }
+    let fde = usize::from(plan.fde);
+    let cie_pointer = plan
+        .offset
+        .checked_add(fde as u64 + 4)
+        .and_then(|end| end.checked_sub(plan.cie))
+        .ok_or_else(|| missing("generated PLT unwind size overflows"))?;
+    plan.bytes[fde + 4..fde + 8].copy_from_slice(&(cie_pointer as u32).to_le_bytes());
     let width = if wide { 8 } else { 4 };
-    let mut at = FDE_PC + 2 * width + 1; // zero-length augmentation
+    let mut at = plan.pc_offset() + 2 * width + 1; // zero-length augmentation
     let mut emit = |bytes: &[u8]| {
         let start = at;
         plan.bytes[at..at + bytes.len()].copy_from_slice(bytes);
         at += bytes.len();
         start
     };
-    if wide && plt.ibt {
+    if x64 && plt.ibt {
         // ENDBR; push r11; push link-map; jmp resolver. Bound entries push nothing.
         emit(&[0x46, 0x0e, 16, 0x46, 0x0e, 24, 0x54, 0x0e, 8]);
     } else {
@@ -96,21 +155,23 @@ pub fn attach(
             0x1a,
             0x30 + pushed,
             0x2a,
-            if wide { 0x33 } else { 0x32 },
+            if x64 { 0x33 } else { 0x32 },
             0x24,
             0x22,
         ];
-        emit(&[0x0f, expression.len() as u8]);
-        let bias = emit(&expression) + 4;
-        plan.bias = Some(Bias {
-            index: bias as u8,
-            phase: plt.header_size as u8,
-            mask,
-        });
+        if hints.bias {
+            emit(&[0x0f, expression.len() as u8]);
+            let bias = emit(&expression) + 4;
+            plan.bias = Some(Bias { index: bias as u8 });
+        } else {
+            emit(&[0x0f, expression.len() as u8 - 2]);
+            emit(&expression[..4]);
+            emit(&expression[6..]);
+        }
+        plan.mask = mask;
     }
-    let len = at.next_multiple_of(8);
-    plan.bytes[CIE_SIZE..CIE_SIZE + 4]
-        .copy_from_slice(&((len - CIE_SIZE - 4) as u32).to_le_bytes());
+    let len = at.next_multiple_of(if x64 && wide { 8 } else { 4 });
+    plan.bytes[fde..fde + 4].copy_from_slice(&((len - fde - 4) as u32).to_le_bytes());
     plan.len = len as u8;
     eh.size = plan
         .offset
@@ -159,13 +220,20 @@ pub fn write(
         .addr
         .checked_add(offset)
         .ok_or_else(|| missing("PLT unwind address overflows"))?;
-    let delta = pc.wrapping_sub(record.wrapping_add(FDE_PC as u64));
+    let fde_pc = plan.pc_offset();
+    let delta = pc.wrapping_sub(record.wrapping_add(fde_pc as u64));
     if plan.wide {
-        bytes[FDE_PC..FDE_PC + 8].copy_from_slice(&delta.to_le_bytes());
-        bytes[FDE_PC + 8..FDE_PC + 16].copy_from_slice(&plan.span.to_le_bytes());
+        bytes[fde_pc..fde_pc + 8].copy_from_slice(&delta.to_le_bytes());
+        bytes[fde_pc + 8..fde_pc + 16].copy_from_slice(&plan.span.to_le_bytes());
     } else {
-        bytes[FDE_PC..FDE_PC + 4].copy_from_slice(&(delta as u32).to_le_bytes());
-        bytes[FDE_PC + 4..FDE_PC + 8].copy_from_slice(
+        if plan.x64 {
+            i32::try_from(delta as i64)
+                .map_err(|error| integer(error, "PLT unwind pointer exceeds sdata4"))?;
+            i32::try_from(plan.span)
+                .map_err(|error| integer(error, "PLT unwind span exceeds sdata4"))?;
+        }
+        bytes[fde_pc..fde_pc + 4].copy_from_slice(&(delta as u32).to_le_bytes());
+        bytes[fde_pc + 4..fde_pc + 8].copy_from_slice(
             &u32::try_from(plan.span)
                 .map_err(|error| integer(error, "i386 PLT span exceeds u32"))?
                 .to_le_bytes(),
@@ -173,7 +241,7 @@ pub fn write(
     }
     if let Some(bias) = plan.bias {
         bytes[usize::from(bias.index)] =
-            0x30 + (pc.wrapping_add(u64::from(bias.phase)).wrapping_neg() as u8 & bias.mask);
+            0x30 + (pc.wrapping_add(u64::from(plan.phase)).wrapping_neg() as u8 & plan.mask);
     }
     fdes.push((pc, section.addr + eh.base + plan.fde_offset()));
     Ok(())

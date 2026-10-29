@@ -915,14 +915,14 @@ fn prepare<'link>(
     }
     let mut eh = eh?;
     eh.wide_hdr = hints.wide_eh_frame_hdr;
-    if options.plt_unwind
-        && eh.input == bald_eh_frame_policy::Input::Gnu
-        && let Some(plt) = shape
-            .dyn_info
-            .as_ref()
-            .and_then(|info| info.layout.plt.entries())
-    {
-        bald_plt_unwind::attach(&mut eh, plt, &bin.outsecs.secs, options.scan.arch)?;
+    if options.plt_unwind {
+        bald_plt_unwind::prepare(
+            &mut eh,
+            shape.dyn_info.as_ref(),
+            files,
+            &bin.outsecs.secs,
+            (options.scan.arch, hints.plt_unwind),
+        )?;
     }
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) = attach_eh_frame(

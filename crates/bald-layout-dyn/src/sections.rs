@@ -413,6 +413,7 @@ fn configure_relative_relocations(
     }
 }
 
+/// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
 pub(super) fn has_inputs(
     outsecs: &OutSecs,
     placements: &[&mut [bald_layout_placement::Placement]],

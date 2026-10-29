@@ -5,6 +5,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::EhFrames;
 use bald_layout_types::PltSections;
 use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
+use bald_plt_unwind_types::Hints;
 
 fn section(name: &[u8], size: u64) -> OutputSection {
     OutputSection {
@@ -50,8 +51,13 @@ fn overflowing_attach_keeps_its_literal_error_payload() {
     };
     // CIE offsets are generated internally; a reused-CIE constructor is no
     // longer public. Exercise the actual checked construction boundary instead.
-    let error =
-        bald_plt_unwind::attach(&mut eh, plt(), &[section(b".plt", 32)], Arch::X86_64).unwrap_err();
+    let error = bald_plt_unwind::attach(
+        &mut eh,
+        plt(),
+        &[section(b".plt", 32)],
+        (Arch::X86_64, &[], Hints::NONE),
+    )
+    .unwrap_err();
     assert_eq!(
         error.downcast_ref::<&str>(),
         Some(&"generated PLT unwind size overflows")
@@ -69,7 +75,7 @@ fn missing_output_keeps_its_literal_payload_and_no_header_rows() {
         size: 4,
         ..Default::default()
     };
-    bald_plt_unwind::attach(&mut eh, plt(), &sections, Arch::X86_64).unwrap();
+    bald_plt_unwind::attach(&mut eh, plt(), &sections, (Arch::X86_64, &[], Hints::NONE)).unwrap();
     let output = section(b".eh_frame", eh.size);
     let mut rows = Vec::new();
     let error = bald_plt_unwind::write(&mut [], &eh, &output, &sections, &mut rows).unwrap_err();
