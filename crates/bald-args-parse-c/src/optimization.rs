@@ -1,6 +1,6 @@
 use super::{
     CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result,
-    check_oformat, fnv1a, parse_remap_rule,
+    check_oformat, fnv1a,
 };
 use anyhow::Context as _;
 use bald_call_graph_types::CallGraphProfileSort;

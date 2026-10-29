@@ -1,6 +1,6 @@
 //! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
-mod summaries;
+pub mod summaries;
 use anyhow::Result;
 use bald_dynamic::DsoRefKind;
 use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};

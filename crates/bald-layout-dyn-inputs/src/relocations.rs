@@ -78,7 +78,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     pic: bool,
     relr_word: Option<u64>,
     placed: (&[OutputSection], &[&mut [Placement]]),
-    (arch, lld, iplt): (bald_elf_types::Arch, bool, &bald_layout_types::IpltTable),
+    (arch, lld): (bald_elf_types::Arch, bool),
     deletions: &Deletions,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
