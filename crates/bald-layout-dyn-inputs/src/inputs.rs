@@ -1,7 +1,5 @@
 use anyhow::Result;
 use bald_got_types::GotTable;
-use rustc_hash::FxHashMap;
-
 use bald_input_types::{FileId, FileRef, GlobalId, SectionFold, SectionRelocationId};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre, scan_pre};
 use bald_layout_dyn_select::{ImportFlags, RefFlags};
@@ -9,7 +7,7 @@ use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GlobalSet, ImportKind, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
-
+use rustc_hash::FxHashMap;
 pub struct DynamicInputs {
     pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
@@ -32,7 +30,6 @@ pub struct DynamicInputs {
     /// Some file makes a TOC-relative reference (`ScanResult::toc_base`).
     pub toc_base: bool,
 }
-
 pub fn collect(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
