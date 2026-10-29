@@ -48,7 +48,7 @@ pub struct InputContext<'a> {
     verbose: bool,
     remap: Option<Remap<'a>>,
     sysroot: Option<PathBuf>,
-    default_library_target: Option<Option<Arch>>,
+    default_library_target: (bool, Option<Arch>),
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     chroot: Option<PathBuf>,
     /// The existing output file, which no input named by path may be.
@@ -94,7 +94,7 @@ impl<'a> InputContext<'a> {
             verbose,
             remap,
             sysroot: None,
-            default_library_target: None,
+            default_library_target: (false, None),
             chroot: None,
             output: None,
             cleanup_pool: Mutex::new(None),
@@ -194,7 +194,6 @@ impl<'a> InputContext<'a> {
     pub fn cache_recorder(&self) -> cache::CacheRecorder<'a> {
         self.cache
     }
-
     pub fn with_lld(mut self, lld: bool) -> Self {
         self.lld = lld;
         self
@@ -233,7 +232,6 @@ impl<'a> InputContext<'a> {
     pub fn storage(&self) -> &'a LinkStorage {
         self.storage
     }
-
     /// Configure GNU linker-script path resolution without changing direct inputs.
     pub fn with_sysroot(mut self, root: Option<&Path>) -> Self {
         self.sysroot = root
@@ -243,14 +241,19 @@ impl<'a> InputContext<'a> {
     }
     /// GNU defaults are chosen after the existing library-target probe.
     pub fn with_default_library_dirs(mut self, enabled: bool, emulation: Option<Arch>) -> Self {
-        self.default_library_target = enabled.then_some(emulation);
+        self.default_library_target = (enabled, emulation);
         self
     }
+    pub fn library_emulation(&self) -> Option<Arch> {
+        self.default_library_target.1
+    }
     pub fn default_library_dirs(&self, inferred: Option<Arch>) -> Vec<PathBuf> {
-        let Some(emulation) = self.default_library_target else {
+        if !self.default_library_target.0 {
             return Vec::new();
-        };
-        let arch = emulation
+        }
+        let arch = self
+            .default_library_target
+            .1
             .or(inferred)
             .unwrap_or_else(bald_args_gnu_defaults::host);
         bald_args_gnu_defaults::search_paths(arch, "")
@@ -261,13 +264,11 @@ impl<'a> InputContext<'a> {
             })
             .collect()
     }
-
     /// Look up this link's absolute paths under `root` (`--chroot`).
     pub fn with_chroot(mut self, root: Option<&Path>) -> Self {
         self.chroot = root.map(Path::to_path_buf);
         self
     }
-
     /// Refuse a script's input that is `output`, the existing output file.
     pub fn with_output(mut self, output: Option<bald_special_output::OutputFile>) -> Self {
         self.output = output;

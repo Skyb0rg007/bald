@@ -32,7 +32,8 @@ class Round7(Audit):
             (self.root / directory).mkdir()
             self.checked(['ar', 'rc', directory + '/libfoo.a', obj])
         self.checked(['ar', 'rc', 'libbar.a', bar])
-        for prefix in [['-m', 'elf_i386'], ['--whole-archive', 'libbar.a', '--no-whole-archive'],
+        (self.root / 'format.ld').write_text('OUTPUT_FORMAT(elf32-little)')
+        for prefix in [['-m', 'elf_i386'], ['-m', 'elf_i386', '--nostdlib', '-T', 'format.ld'], ['--whole-archive', 'libbar.a', '--no-whole-archive'],
                        ['-m', 'elf_i386', '--whole-archive', 'libbar.a', '--no-whole-archive']]:
             flags = ['-shared', *prefix, '-Ld64', '-Ld32', '--whole-archive', '-lfoo']
             for reference in ([True, False] if '-m' in prefix else [False]):
