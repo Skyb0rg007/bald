@@ -4,8 +4,9 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
-use bald_resolve_scan_order::Visit;
+use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::FxHashMap;
+use std::sync::OnceLock;
 
 const UNWATCHED: usize = usize::MAX;
 const EMPTY: usize = usize::MAX - 1;
@@ -20,6 +21,7 @@ struct Node {
     event: Event,
     next: usize,
 }
+#[derive(Clone)]
 enum Heads {
     Dense(Vec<usize>),
     Sparse(FxHashMap<usize, usize>),
@@ -47,12 +49,11 @@ impl Heads {
         }
     }
 }
-struct Data {
+struct Replay {
     heads: Heads,
     events: Vec<Node>,
-    starts: Vec<Visit>,
 }
-impl Data {
+impl Replay {
     fn insert(&mut self, key: usize, visit: Visit, event: Event) {
         let mut next = self.heads.get(key);
         let mut previous = None;
@@ -69,8 +70,30 @@ impl Data {
         }
     }
 }
+struct Native {
+    key: usize,
+    visit: Visit,
+    weak: bool,
+}
+struct Deferred {
+    watched: Heads,
+    native: Vec<Native>,
+    initial: usize,
+    starts: Vec<Visit>,
+    ready: OnceLock<Replay>,
+}
+impl Deferred {
+    fn record(&mut self, key: usize, visit: Visit, weak: bool) {
+        if let Some(ready) = self.ready.get_mut() {
+            ready.insert(key, visit, if weak { Event::Weak } else { Event::Common });
+            self.native = Vec::new();
+        } else {
+            self.native.push(Native { key, visit, weak });
+        }
+    }
+}
 #[derive(Default)]
-pub(super) struct History(Option<Box<Data>>);
+pub(super) struct History(Option<Box<Deferred>>);
 impl History {
     pub(super) fn seed<'link, T: ExtractionInput<'link>>(
         &mut self,
@@ -78,7 +101,6 @@ impl History {
         files: &[T],
         lazy: &LazyTable,
         providers: &FxHashMap<usize, Provider>,
-        extra: &FxHashMap<usize, Vec<Provider>>,
     ) {
         let order = lazy.order();
         // No allocation without a real weak/provider collision. A bounded dense
@@ -93,17 +115,19 @@ impl History {
                     && providers.contains_key(&entry.key())
                 {
                     let data = self.0.get_or_insert_with(|| {
-                        Box::new(Data {
-                            heads: Heads::new(lazy.name_key_bound()),
-                            events: Vec::new(),
+                        Box::new(Deferred {
+                            watched: Heads::new(lazy.name_key_bound()),
+                            native: Vec::new(),
+                            initial: 0,
                             starts: Vec::new(),
+                            ready: OnceLock::new(),
                         })
                     });
-                    if data.heads.get(entry.key()) == UNWATCHED {
-                        data.heads.set(entry.key(), EMPTY);
+                    if data.watched.get(entry.key()) == UNWATCHED {
+                        data.watched.set(entry.key(), EMPTY);
                     }
                     if selected {
-                        data.insert(entry.key(), order.read(file), Event::Weak);
+                        data.record(entry.key(), order.read(file), true);
                     }
                 }
             };
@@ -116,7 +140,12 @@ impl History {
                             && !symbol.is_undef()
                             && !symbol.is_common()
                         {
-                            weak(object.sym_name(symbol), metadata.get(index), true);
+                            let meta = metadata.get(index);
+                            weak(
+                                meta.map_or_else(|| object.sym_name(symbol), |_| &[]),
+                                meta,
+                                true,
+                            );
                         }
                     }
                 }
@@ -143,9 +172,9 @@ impl History {
                     None => lazy.entry_by_name(keys, name),
                 };
                 if let Some(entry) = entry
-                    && data.heads.get(entry.key()) != UNWATCHED
+                    && data.watched.get(entry.key()) != UNWATCHED
                 {
-                    data.insert(entry.key(), order.read(file), Event::Common);
+                    data.record(entry.key(), order.read(file), false);
                 }
             };
             match input.extraction_view() {
@@ -154,7 +183,8 @@ impl History {
                     for (index, symbol) in object.symbols[object.first_global..].iter().enumerate()
                     {
                         if symbol.is_common() {
-                            common(object.sym_name(symbol), metadata.get(index));
+                            let meta = metadata.get(index);
+                            common(meta.map_or_else(|| object.sym_name(symbol), |_| &[]), meta);
                         }
                     }
                 }
@@ -173,14 +203,7 @@ impl History {
                 ExtractionView::Summary { lazy: true, .. } | ExtractionView::Dso(_) => {}
             }
         }
-        for (&key, first) in providers {
-            if data.heads.get(key) != UNWATCHED {
-                for &provider in std::iter::once(first).chain(extra.get(&key).into_iter().flatten())
-                {
-                    data.insert(key, order.read(provider.file), Event::Shared(provider));
-                }
-            }
-        }
+        data.initial = data.native.len();
     }
     pub(super) fn selected(
         &mut self,
@@ -194,14 +217,14 @@ impl History {
         let visit = visit.max(data.starts[file]);
         for (symbol, entry) in symbols.iter().zip(entries) {
             let event = match symbol {
-                LazySym::Def(_) => Event::Weak,
-                LazySym::Common(_) => Event::Common,
+                LazySym::Def(_) => true,
+                LazySym::Common(_) => false,
                 LazySym::StrongDef(_) | LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
             };
             if let Some(entry) = entry
-                && data.heads.get(entry.key()) != UNWATCHED
+                && data.watched.get(entry.key()) != UNWATCHED
             {
-                data.insert(entry.key(), visit, event);
+                data.record(entry.key(), visit, event);
             }
         }
     }
@@ -210,15 +233,72 @@ impl History {
         key: usize,
         visit: Visit,
         eligible: impl Fn(&Provider) -> bool,
+        (order, providers, extra): (
+            &ScanOrder,
+            &FxHashMap<usize, Provider>,
+            &FxHashMap<usize, Vec<Provider>>,
+        ),
     ) -> Option<bool> {
-        let data = self.0.as_ref()?;
-        let mut next = data.heads.get(key);
+        let deferred = self.0.as_ref()?;
+        if deferred.watched.get(key) == UNWATCHED {
+            return None;
+        }
+        // Cache structural preparation only. Provider eligibility remains a
+        // query argument, including when repeated queries share one visit.
+        let ready = deferred.ready.get_or_init(|| {
+            let mut ready = Replay {
+                heads: deferred.watched.clone(),
+                events: Vec::with_capacity(deferred.native.len()),
+            };
+            for native in &deferred.native[..deferred.initial] {
+                ready.insert(
+                    native.key,
+                    native.visit,
+                    if native.weak {
+                        Event::Weak
+                    } else {
+                        Event::Common
+                    },
+                );
+            }
+            for (&key, first) in providers {
+                if deferred.watched.get(key) != UNWATCHED {
+                    for &provider in
+                        std::iter::once(first).chain(extra.get(&key).into_iter().flatten())
+                    {
+                        ready.insert(key, order.read(provider.file), Event::Shared(provider));
+                    }
+                }
+            }
+            for native in &deferred.native[deferred.initial..] {
+                ready.insert(
+                    native.key,
+                    native.visit,
+                    if native.weak {
+                        Event::Weak
+                    } else {
+                        Event::Common
+                    },
+                );
+            }
+            ready
+        });
+        ready.bound(key, visit, eligible)
+    }
+}
+impl Replay {
+    fn bound(
+        &self,
+        key: usize,
+        visit: Visit,
+        eligible: impl Fn(&Provider) -> bool,
+    ) -> Option<bool> {
+        let mut next = self.heads.get(key);
         if next == UNWATCHED {
             return None;
         }
-        // Empty, native weak, ordinary COMMON, or initialized shared provider.
         let mut state = 0;
-        while let Some(node) = data.events.get(next) {
+        while let Some(node) = self.events.get(next) {
             if node.visit > visit {
                 break;
             }
@@ -239,45 +319,102 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    struct Input;
+    impl ExtractionInput<'static> for Input {
+        fn extraction_view(&self) -> ExtractionView<'_, 'static> {
+            ExtractionView::Summary {
+                name: "input",
+                data: &[],
+                syms: &[],
+                meta: &[],
+                lazy: false,
+            }
+        }
+    }
     #[test]
-    fn compact_and_sparse_histories_keep_chronology_and_contextual_eligibility() {
+    fn selected_before_or_after_preparation_keeps_exact_contextual_chronology() {
+        let order = ScanOrder::new(&[Input, Input]);
+        let first = order.read(0);
+        let second = first.next_group_pass();
+        let third = second.next_group_pass();
+        let fourth = order.read(1);
         for (bound, key) in [(65, 23), (5000, 4500)] {
-            let mut data = Data {
-                heads: Heads::new(bound),
-                events: Vec::new(),
-                starts: Vec::new(),
-            };
-            data.heads.set(key, EMPTY);
-            let first = Visit::default();
-            let second = first.next_group_pass();
-            let third = second.next_group_pass();
-            let fourth = third.next_group_pass();
-            let provider = Provider {
-                file: 0,
-                conditional: false,
-            };
-            // Eager future events are prepared before an extracted member adds
-            // an earlier weak definition. Insertion must retain the exact visit.
-            data.insert(key, third, Event::Common);
-            data.insert(key, first, Event::Shared(provider));
-            data.insert(key, second, Event::Weak);
-            let mut history = History(Some(Box::new(data)));
-            assert_eq!(history.bound(key, first, |_| true), Some(true));
-            assert_eq!(history.bound(key, first, |_| false), Some(false));
-            assert_eq!(history.bound(key, second, |_| true), Some(true));
-            assert_eq!(history.bound(key, third, |_| true), Some(false));
-            assert_eq!(history.bound(key + 1, third, |_| true), None);
-            history
-                .0
-                .as_mut()
-                .unwrap()
-                .insert(key, fourth, Event::Shared(provider));
-            // Eligibility can change at the same visit; no result is memoized.
-            assert_eq!(history.bound(key, fourth, |_| true), Some(true));
-            assert_eq!(history.bound(key, fourth, |_| false), Some(false));
-            assert_eq!(history.bound(key, fourth, |_| true), Some(true));
-            assert_eq!(history.bound(key, third, |_| true), Some(false));
+            let providers = FxHashMap::from_iter([(
+                key,
+                Provider {
+                    file: 0,
+                    conditional: false,
+                },
+            )]);
+            let extra = FxHashMap::from_iter([(
+                key,
+                vec![Provider {
+                    file: 1,
+                    conditional: false,
+                }],
+            )]);
+            let mut outcomes = Vec::new();
+            for prepare_first in [false, true] {
+                let mut watched = Heads::new(bound);
+                watched.set(key, EMPTY);
+                let mut history = History(Some(Box::new(Deferred {
+                    watched,
+                    native: vec![Native {
+                        key,
+                        visit: third,
+                        weak: false,
+                    }],
+                    initial: 1,
+                    starts: Vec::new(),
+                    ready: OnceLock::new(),
+                })));
+                assert!(history.0.as_ref().unwrap().ready.get().is_none());
+                assert_eq!(
+                    history.bound(key + 1, third, |_| true, (&order, &providers, &extra)),
+                    None
+                );
+                assert!(history.0.as_ref().unwrap().ready.get().is_none());
+                if prepare_first {
+                    assert_eq!(
+                        history.bound(key, third, |_| true, (&order, &providers, &extra)),
+                        Some(true)
+                    );
+                }
+                // A selected member inserts an earlier weak definition before
+                // a future eager COMMON, in either preparation state.
+                history.0.as_mut().unwrap().record(key, second, true);
+                let results: Vec<_> = [
+                    (first, true),
+                    (first, false),
+                    (second, true),
+                    (third, true),
+                    (fourth, true),
+                    (fourth, false),
+                    (fourth, true),
+                    (third, true),
+                ]
+                .into_iter()
+                .map(|(visit, eligible)| {
+                    history.bound(key, visit, |_| eligible, (&order, &providers, &extra))
+                })
+                .collect();
+                assert_eq!(
+                    results,
+                    [
+                        Some(true),
+                        Some(false),
+                        Some(true),
+                        Some(false),
+                        Some(true),
+                        Some(false),
+                        Some(true),
+                        Some(false)
+                    ]
+                );
+                assert!(history.0.as_ref().unwrap().ready.get().is_some());
+                outcomes.push(results);
+            }
+            assert_eq!(outcomes[0], outcomes[1]);
         }
     }
 }

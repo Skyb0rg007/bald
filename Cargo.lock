@@ -14396,6 +14396,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-script-decls",
+ "bald-script-parse",
  "bald-script-sections",
 ]
 

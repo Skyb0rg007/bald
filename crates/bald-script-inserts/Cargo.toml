@@ -14,3 +14,6 @@ bald-error = { path = "../bald-error" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
