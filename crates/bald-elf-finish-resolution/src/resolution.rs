@@ -3,7 +3,7 @@ use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_common_policy::default_bounds;
 use bald_elf_common_policy::gc_exports::GcOptions;
 use bald_elf_lto_diagnostics::check;
-use bald_input_types::{FileRef, GlobalId};
+use bald_input_types::FileRef;
 use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
 use bald_resolve_types::{self as resolve_types, Resolution};
 use {bald_gc_pre::GcPre, bald_resolve_shards::ResolveMid};
