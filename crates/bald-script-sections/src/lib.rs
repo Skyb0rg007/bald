@@ -364,6 +364,7 @@ fn command_bloom(cmd: &Command) -> u64 {
 pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<InputSpec>>;
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    pub cli_defined: bald_script_assignments::cli::Definitions,
     pub type_observations: std::sync::OnceLock<Option<Box<rustc_hash::FxHashSet<AssignId>>>>,
     pub assignment_dependencies: std::sync::OnceLock<bool>,
     pub classes: Option<Box<Classes>>,
@@ -414,6 +415,7 @@ impl Sections {
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let mut sections = Self {
+            cli_defined: Default::default(),
             classes: None,
             type_observations: std::sync::OnceLock::new(),
             assignment_dependencies: std::sync::OnceLock::new(),
@@ -941,14 +943,10 @@ impl Sections {
         executable: bool,
         initialized: bool,
     ) -> Option<&[u8]> {
-        self.regions.iter().find_map(|region| {
-            region
-                .attributes
-                .filter(|attributes| {
-                    attributes.matches(writable, allocatable, executable, initialized)
-                })
-                .map(|_| region.name.as_bytes())
-        })
+        bald_script_decls::implicit_region(
+            &self.regions,
+            (writable, allocatable, executable, initialized),
+        )
     }
 
     #[inline]

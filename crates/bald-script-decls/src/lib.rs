@@ -407,3 +407,16 @@ mod tests {
         assert!(!matches(parse("r!w!x"), text) && matches(parse("r!w!x"), read_only_nobits));
     }
 }
+
+/// The first MEMORY attribute filter accepting this output's properties.
+pub fn implicit_region(
+    regions: &[MemoryRegion],
+    (writable, allocatable, executable, initialized): (bool, bool, bool, bool),
+) -> Option<&[u8]> {
+    regions.iter().find_map(|region| {
+        region
+            .attributes
+            .filter(|attributes| attributes.matches(writable, allocatable, executable, initialized))
+            .map(|_| region.name.as_bytes())
+    })
+}

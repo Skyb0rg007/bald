@@ -98,6 +98,7 @@ fn unchanged_numeric(
 
 pub struct OrderedCommands {
     commands: Vec<Command>,
+    cli_defined: bald_script_assignments::cli::Definitions,
     /// New command ends for each old boundary in the selected layout.
     boundaries: Vec<usize>,
     lld: bool,
@@ -132,9 +133,10 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     if unchanged_numeric(&order, &elf.dynamic.defsyms, scripts) {
         return Ok(None);
     }
-    if !scripts
-        .iter()
-        .any(|s| !s.assignments.is_empty() || s.sections.is_some() || s.command_fragment.is_some())
+    if order.original_sections.is_none()
+        && !scripts.iter().any(|s| {
+            !s.assignments.is_empty() || s.sections.is_some() || s.command_fragment.is_some()
+        })
         && !order
             .events
             .iter()
@@ -170,6 +172,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     );
     let mut ordered = OrderedCommands {
         commands: Vec::new(),
+        cli_defined: Default::default(),
         lld: elf.linking.ld_lld,
         gnu_bounds: if elf.linking.ld_lld {
             Vec::new()
@@ -266,6 +269,9 @@ impl OrderedCommands {
             CliScriptEvent::DeferredScript(end) => *start = end,
             CliScriptEvent::Absolute(index) => {
                 let (name, value) = &numbers[index];
+                if self.lld {
+                    self.cli_defined.insert(name.as_bytes());
+                }
                 self.commands.push(Command::Assign(Assign {
                     id: AssignId::from_u32(0),
                     name: name.clone().into(),
@@ -275,9 +281,17 @@ impl OrderedCommands {
                     hidden: false,
                 }));
             }
-            CliScriptEvent::Frozen(assign) => self.commands.push(Command::Assign(*assign)),
+            CliScriptEvent::Frozen(assign) => {
+                if self.lld {
+                    self.cli_defined.insert(assign.name.as_bytes());
+                }
+                self.commands.push(Command::Assign(*assign));
+            }
             CliScriptEvent::Defsym(text) => {
                 let (name, rhs) = bald_args_values::parse_defsym(&text, self.lld)?;
+                if self.lld {
+                    self.cli_defined.insert(name.as_bytes());
+                }
                 let expr = match rhs {
                     DefsymRhs::Abs(value) => Expr::Num(value),
                     DefsymRhs::Alias(target) => Expr::Sym(target.into()),
@@ -357,6 +371,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         }
     }
     sections.replace_commands(ordered.commands);
+    sections.cli_defined = ordered.cli_defined;
     sections.lld = elf.linking.ld_lld;
     elf.dynamic.defsyms.extend(
         ordered

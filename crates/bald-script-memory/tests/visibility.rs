@@ -92,3 +92,30 @@ fn current_region_uses_initialized_fields_and_frontend_visibility() {
     gnu.lld = true;
     assert!(bald_script_memory::evaluate(&gnu, 4096, &|_| None).is_err());
 }
+
+#[test]
+fn cli_defined_does_not_force_a_value_or_change_forward_script_visibility() {
+    for cli in [false, true] {
+        let mut sections = sections(
+            true,
+            0,
+            Expr::Cond(
+                Box::new(Expr::Defined("foo".into())),
+                Box::new(Expr::Num(0x400000)),
+                Box::new(Expr::Num(0x800000)),
+            ),
+            vec![assignment(false)],
+        );
+        if cli {
+            sections.cli_defined.insert(b"foo");
+        }
+        let result = bald_script_memory::evaluate_defined(
+            &sections,
+            4096,
+            &|_| panic!("DEFINED must not evaluate a location-dependent symbol"),
+            &|_| false,
+        )
+        .unwrap();
+        assert_eq!(result, vec![(if cli { 0x400000 } else { 0x800000 }, 4096)]);
+    }
+}
