@@ -76,10 +76,14 @@ pub fn windows_response_whitespace(byte: u8) -> bool {
 }
 
 #[inline]
-pub fn response_whitespace(byte: u8) -> bool {
+pub fn response_whitespace(byte: u8, gnu: bool) -> bool {
     // GNU/libiberty uses C `isspace`: horizontal/vertical tab, LF, FF, CR and
     // space. Rust's `is_ascii_whitespace` deliberately omits vertical tab.
-    byte == b' ' || byte.wrapping_sub(b'\t') <= b'\r' - b'\t'
+    if gnu {
+        byte == b' ' || byte.wrapping_sub(b'\t') <= b'\r' - b'\t'
+    } else {
+        matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+    }
 }
 
 /// Native tokens use the same POSIX or Windows quotation rules as UTF-8
@@ -90,7 +94,7 @@ pub fn tokens(bytes: &[u8], windows: bool, gnu: bool) -> Result<Vec<String>> {
         if windows {
             windows_response_whitespace(b)
         } else {
-            response_whitespace(b)
+            response_whitespace(b, gnu)
         }
     };
     let mut tokens = Vec::new();
