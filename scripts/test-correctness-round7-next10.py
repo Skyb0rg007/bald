@@ -5,7 +5,7 @@ import sys
 import random
 import unittest
 
-from correctness_completion_support import Audit
+from correctness_completion_support import Audit, elf_object
 from correctness_elf_support import Elf
 
 
@@ -188,6 +188,18 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
             e = self.linked('bald', ['sort.o'], ['-T', script, '-e', '0'])
             for name in ['ma', 'mb', 'mc', 'm1']:
                 self.assertEqual(e.symbols()[name][0], expected.symbols()[name][0], pattern)
+
+    def test_f1352_lld_section_selector_backslashes_are_escapes(self):
+        obj = self.root / 'escape.o'
+        slash = chr(92)
+        elf_object(obj, [{'name': '.t.a', 'type': 1, 'flags': 2, 'data': bytes([1])},
+                         {'name': '.t.' + slash, 'type': 1, 'flags': 2, 'data': bytes([2])}])
+        for selector, marker in [('.t.' + slash + 'a', bytes([1])), ('.t.' + slash * 2, bytes([2])),
+                                 ('".t.' + slash * 2 + '"', bytes([2]))]:
+            script = self.script('SECTIONS { . = 0x10000; .chosen : { *(' + selector + ') } .rest : { *(.t*) } }')
+            e = self.linked('ld.lld', [obj], ['-T', script, '-e', '0'])
+            self.assertIn('.chosen', e.sections)
+            self.assertEqual(e.section_bytes(e.sections['.chosen']), marker)
 
 
 if __name__ == '__main__':
