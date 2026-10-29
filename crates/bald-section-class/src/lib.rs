@@ -180,7 +180,7 @@ pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool, replacing: bool) -> bool {
 /// A replacing GNU script supplies its own KEEP roots; flags and notes stay intrinsic.
 pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool) -> bool {
     if lld || builtin {
-        return keeps_pin(name, shdr, lld);
+        return keeps_pin(name, shdr, lld, !builtin);
     }
     !is_pinned(name, shdr)
         || shdr.sh_flags & SHF_GNU_RETAIN != 0

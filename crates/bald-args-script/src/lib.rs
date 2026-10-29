@@ -1,4 +1,3 @@
-use bald_error::implementation::anyhow_context_message as context_error;
 pub struct LinkConfiguration<'view, 'arg> {
     pub common: &'view bald_args_common::CommonArgs<'arg>,
     pub elf: &'view mut bald_args_elf::ElfArgs,
@@ -328,7 +327,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         script.sections = joined.sections;
         if full && let Some(sections) = script.sections.as_mut() {
             bald_script_inserts::apply(sections)
-                .map_err(|error| context_error(error, format!("linker script {path}")))?;
+                .map_err(|error| boundary_context_message(error, format!("linker script {path}")))?;
         }
         *state.sections = None;
     }
