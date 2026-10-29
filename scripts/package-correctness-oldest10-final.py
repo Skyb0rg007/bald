@@ -105,7 +105,11 @@ def main():
                               'counter_audit': {'path': str(audit_path.relative_to(root)), 'sha256': digest(audit_path)}},
               'checks': {'path': checks.name, 'sha256': digest(checks)},
               'new_inherited_findings': [{'id': 'F1406', 'status': 'open; outside frozen ten',
-                  'proof': 'elf/inherited-global-section-root-gap.json'}],
+                  'proof': 'elf/inherited-global-section-root-gap.json'},
+                  {'id': 'F1407', 'status': 'open; outside frozen ten',
+                   'origin': 'incoming main section-address feature 761ad509c7',
+                   'proof': 'pe/incoming-section-address-gap.json',
+                   'sha256': digest(root / 'pe/incoming-section-address-gap.json')}],
               'ci_dispatched_or_rerun': False,
               'source_equivalence': {'qualified_production_source': source, 'command': command,
                   'working_tree_command': working_tree_command, 'untracked_production_files': [], 'exit_status': 0}}
