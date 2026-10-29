@@ -139,7 +139,12 @@ fn lld_last_load_controls_placement_without_discarding_any_membership() {
         [vec![0], vec![0], vec![0]]
     );
     assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
-    for (tags, owner) in [(":a :meta :b", 2), (":b :meta :a", 0)] {
+    for (tags, owner) in [
+        (":a :meta :b", 2),
+        (":b :meta :a", 0),
+        (":a :b :a", 0),
+        (":b :a :b", 2),
+    ] {
         let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", tags, true);
         let groups =
             bald_layout_script_phdr::load_groups(&sections, &[output(4096)], &ORDER, &[]).unwrap();

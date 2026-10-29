@@ -340,7 +340,7 @@ class Layout(Audit):
             code = self.entry(bits)
             dataobj = self.obj('multi-load-data' + str(bits), '.data\n.long 0x11223344\n', target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
             for declarations in itertools.permutations('ab'):
-                for tags in itertools.permutations('ab'):
+                for tags in [('a','b'), ('b','a'), ('a','b','a'), ('b','a','b')]:
                     for at in [False, True]:
                         extra = ' '.join(name + ' PT_LOAD ' +
                             ('AT(' + str(0x900000 + (name == 'b') * 0x100000) + ')' if at else '') +
@@ -348,7 +348,7 @@ class Layout(Audit):
                         script = self.script('PHDRS { text PT_LOAD FILEHDR PHDRS; ' + extra +
                             ' meta PT_NULL; } SECTIONS { . = 0x400000 + SIZEOF_HEADERS; '
                             '.text : { *(.text) } :text .data 0x401000 : { *(.data) } :' +
-                            tags[0] + ' :meta :' + tags[1] + ' }')
+                            ' :meta :'.join(tags) + ' }')
                         expected = None
                         for reference in self.arms():
                             path = self.good('ld.lld', [code, dataobj], ['-T', script], reference)
@@ -370,6 +370,26 @@ class Layout(Audit):
                             self.assertEqual(self.tool([path]).returncode, 7)
                         self.replay('ld.lld', [code, dataobj], ['-T', script])
 
+
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            dataobj = self.obj('repeat-load-data' + str(bits), '.data\n.long 0x11223344\n', target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+            script = self.script('PHDRS { a PT_LOAD; b PT_LOAD; } SECTIONS { '
+                '.text 0x400000 : AT(0x900000) { *(.text) } :a '
+                '.data 0x401000 : AT(0xa00000) { *(.data) } :a :b :a }')
+            expected = None
+            for reference in self.arms():
+                path = self.good('ld.lld', [code, dataobj], ['-T', script], reference)
+                image = Elf(path)
+                loads = [p for p in image.segments if p[0] == 1]
+                self.assertEqual(len(loads), 2)
+                self.assertEqual(loads[1][4], 0x901000)
+                if reference:
+                    expected = loads
+                else:
+                    self.assertEqual(loads, expected)
+                self.assertEqual(self.tool([path]).returncode, 7)
+            self.replay('ld.lld', [code, dataobj], ['-T', script])
 
         # An earlier LOAD spanning outputs owned by different LOADs measures
         # virtual memory extent, even when those outputs have unrelated LMAs.

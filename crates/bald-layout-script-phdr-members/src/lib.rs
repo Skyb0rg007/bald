@@ -68,7 +68,12 @@ fn collect(
             for (index, declaration) in decls.iter().enumerate() {
                 if declaration.name == *name {
                     found = true;
-                    if !assigned.contains(&index) {
+                    if sc.lld {
+                        // Repeating a tag still makes it the final placement
+                        // owner; header membership itself remains unique.
+                        assigned.retain(|&previous| previous != index);
+                        assigned.push(index);
+                    } else if !assigned.contains(&index) {
                         assigned.push(index);
                     }
                     if sc.lld {
