@@ -2043,7 +2043,10 @@ ones, from COFF objects, import libraries and static archives.
   a few names (cygwin entry points, `DllMain` spellings, `__profc_` and
   similar prefixes, runtime archives GNU ld does not know). `-r`/`-i`/`-Ur`
   (GNU ld writes a relocatable COFF object), `--section-start`/`-Ttext`/
-  `-Tdata`/`-Tbss`, and `-b binary` inputs are refused rather than ignored.
+  `-Tdata`/`-Tbss` are refused rather than ignored. GNU PE `-b binary` inputs
+  embed bytes in `.data`, defining `_binary_<original-path>_start`, `_end`
+  and absolute `_size` symbols, with byte-wise GNU name mangling. LLD mode
+  retains its binary-input refusal.
   As GNU ld (and not ld.lld's MinGW driver or lld-link, which truncate),
   bald as `ld` refuses a field out of reach ("relocation truncated to
   fit"): AMD64 REL32/REL32_1..5 and ADDR32NB to an absolute or undefined

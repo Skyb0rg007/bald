@@ -128,7 +128,7 @@ impl NativeBackend for Backend {
                 "--section-start, -Ttext, -Tdata and -Tbss are not supported in a PE link",
             ));
         }
-        if let Some(input) = args.common.inputs.iter().find(|input| input.binary) {
+        if let Some(input) = args.common.inputs.iter().find(|input| input.binary && lld) {
             let name = match &input.kind {
                 bald_args_common::InputKind::File(path) => path.to_string(),
                 bald_args_common::InputKind::NativeFile(path) => path.display().to_string(),

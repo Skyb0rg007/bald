@@ -172,7 +172,7 @@ pub fn load<'link>(
                         input_context.cache_recorder(),
                     );
                 }
-                if is_module_definition_input(&pe_args.definitions, &path) {
+                if !input.binary && is_module_definition_input(&pe_args.definitions, &path) {
                     if module_definition.is_some() {
                         bail!("a PE link accepts only one module-definition (.def) file");
                     }
@@ -188,6 +188,7 @@ pub fn load<'link>(
                 } else {
                     paths.push(path);
                     modes.push(InputMode {
+                        binary: input.binary,
                         whole: input.whole_archive || pe_args.whole_archive_all,
                         lazy: input.lazy,
                     });
@@ -258,17 +259,14 @@ pub fn load<'link>(
                     None => bail!("cannot find -l{name}"),
                 }
                 modes.push(InputMode {
+                    binary: input.binary,
                     whole: input.whole_archive || pe_args.whole_archive_all,
                     lazy: input.lazy,
                 });
             }
         }
     }
-    // A worker's ordinary arena starts with a 2 MiB huge-page block. Parallel
-    // loading would fault one such block per worker even when each worker only
-    // stages a handful of tiny object files. Seed wide PE links with compact
-    // 512 KiB blocks instead; workers that genuinely need more fall back to
-    // the ordinary block path without changing object lifetimes.
+    // Compact arenas avoid faulting a 2 MiB block per worker for tiny inputs.
     let compact_arena = (paths.len() >= COMPACT_INPUT_ARENA_MIN_FILES
         && rayon::current_num_threads() > 1)
         .then(|| {
@@ -278,10 +276,7 @@ pub fn load<'link>(
             )
         })
         .flatten();
-    // Stage every input through the shared link-owned loader. It reads small
-    // files into per-worker arenas and maps large files, so these zero-copy
-    // CoffObject views remain valid for the whole link. Indexed collection
-    // retains command-line order while independent opens run in parallel.
+    // Indexed parallel loading retains input order and link-owned lifetimes.
     if pe_args.pdb.is_some() {
         input_context.read_medium_windows_inputs();
     }
@@ -316,6 +311,13 @@ pub fn load<'link>(
             input_context,
         )?;
     }
+    bald_pe_driver_paths::binary::prepare(
+        &paths,
+        &mut datas,
+        &modes,
+        pe_args.machine,
+        input_context,
+    )?;
     let mut object_paths = Vec::with_capacity(paths.len());
     let mut object_datas = Vec::with_capacity(datas.len());
     let mut object_modes = Vec::with_capacity(datas.len());
@@ -355,10 +357,7 @@ pub fn load<'link>(
                 dlls.push((imports.name, path, archive));
             }
         } else {
-            // Every archive uses the first definer in command-line order.
-            // Repeated views of the same input cannot introduce a new member.
-            // Keep ordinary objects: repeating one must still diagnose duplicate
-            // definitions (or honor the caller's multiple-definition policy).
+            // Deduplicate archives, retaining ordinary objects for duplicate diagnostics.
             if coff_archive::is_archive(data) {
                 let key = (data.as_ptr() as usize, data.len());
                 if let Some(&first) = seen_archives.get(&key) {
