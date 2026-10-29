@@ -376,3 +376,13 @@ pub fn section_sym_value(
             sym.st_value,
         )))
 }
+
+/// Only special placement tags need collected-fragment lookup. Keep this
+/// work off ordinary output definitions' assignment path.
+#[cold]
+#[inline(never)]
+pub fn discarded_special(placement: &Placement, merge: &[FragMap<'_>], offset: u64) -> bool {
+    placement.out_sec == DROPPED
+        || (placement.out_sec == MERGE_SEC
+            && merge[placement.merge_map().index()].is_discarded(offset))
+}

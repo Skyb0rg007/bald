@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the complete frozen audit plan from archived oldest-ten evidence."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -18,13 +19,44 @@ def main():
     assert not args.output.exists(), 'preserve rejected audits'
     args.output.mkdir(parents=True)
     manifest = json.loads((root / (label + '-artifacts.json')).read_text())
+    manifests = {arm: root / name for arm, name in [('baseline', 'baseline-artifacts.json'),
+                                                    ('candidate', label + '-artifacts.json')]}
+    metadata = {arm: json.loads(path.read_text()) for arm, path in manifests.items()}
     frozen = json.loads((root / 'performance-plan.json').read_text())
     entries = []
+    seen_reports, seen_raw = set(), set()
+
+    def digest(path):
+        with path.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
 
     def add(partition, report, archive, prefix):
         data = json.loads(report.read_text())
         assert data['counter'] == 'instructions:u'
         assert data['cpu'] == frozen['partitions'][partition]['cpu']
+        assert report.resolve() not in seen_reports, report
+        seen_reports.add(report.resolve())
+        raw_key = (archive.resolve(), prefix.rstrip('/') + '/')
+        assert not any(path == raw_key[0] and (raw_key[1].startswith(other) or other.startswith(raw_key[1]))
+                       for path, other in seen_raw), raw_key
+        seen_raw.add(raw_key)
+        with tarfile.open(archive, 'r:gz') as stream:
+            raw_report = stream.extractfile(raw_key[1] + 'report.json')
+            assert raw_report is not None and raw_report.read() == report.read_bytes(), report
+        if 'manifests' in data:
+            for arm in ['baseline', 'candidate']:
+                receipt = data['manifests'][arm]
+                assert receipt['sha256'] == digest(manifests[arm]), report
+                assert receipt['data'] == metadata[arm], report
+        else:
+            assert 'artifacts' in data, report
+            for arm in ['baseline', 'candidate']:
+                receipt = data['artifacts'][arm]
+                matches = [entry for entry in metadata[arm]['binaries'].values()
+                           if entry['sha256'] == receipt['sha256']]
+                assert len(matches) == 1, (report, arm)
+                assert Path(receipt['path']).resolve() == Path(matches[0]['path']).resolve(), report
+                assert digest(Path(receipt['path'])) == receipt['sha256'], report
         rows = data['rows']
         cells = len(rows) if not rows or 'samples' in rows[0] else len({row['case'] for row in rows})
         entries.append({'partition': partition, 'path': str(report), 'cpu': data['cpu'],
@@ -70,7 +102,8 @@ def main():
     path = args.output / 'counter-plan.json'
     path.write_text(json.dumps(plan, indent=2) + '\n')
     return subprocess.call([sys.executable, str(Path(__file__).with_name('qualify-correctness-oldest20-summary.py')),
-                            '--plan', str(path), '--output', str(args.output / 'counter-audit.json')])
+                            '--plan', str(path), '--output', str(args.output / 'counter-audit.json'),
+                            '--require-unmultiplexed'])
 
 
 if __name__ == '__main__':

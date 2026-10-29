@@ -8,7 +8,7 @@ use bald_got_types::GotTarget;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
 use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::GlobalPrep;
-use bald_layout_assign_symbols::{PrefetchStage, section_sym_value};
+use bald_layout_assign_symbols::{PrefetchStage, discarded_special, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
 use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
@@ -438,9 +438,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     });
                 // Collected definitions have no symbol-table record.
                 if placed.is_some_and(|(_, placement)| {
-                    placement.out_sec == DROPPED
-                        || (placement.out_sec == MERGE_SEC
-                            && merge[placement.merge_map().index()].is_discarded(symbol.st_value))
+                    placement.out_sec.output_section().is_none()
+                        && discarded_special(placement, merge, symbol.st_value)
                 }) {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
