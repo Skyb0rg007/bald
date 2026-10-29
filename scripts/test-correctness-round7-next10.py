@@ -125,10 +125,12 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
             self.checked(['gcc', '-fPIC', '-c', source, '-o', 'provider.o'])
             library = self.root / 'libprovider.so'
             self.checked(['ld', '-shared', 'provider.o', '-o', library])
-            for typed in [False, True]:
-                regular = self.obj('regular', '.data\n.globl xv\nxv: .long 5\n' if not typed else
-                                   ('.data' if tls else '.section .tdata,"awT",@progbits') +
-                                   '\n.globl xv\n.type xv,@' + ('object' if tls else 'tls_object') + '\nxv: .long 5\n')
+            for typed in ['untyped-data', 'untyped-tls', 'typed-opposite']:
+                if typed == 'typed-opposite':
+                    declaration = ('.data' if tls else '.section .tdata,"awT",@progbits') + '\n.globl xv\n.type xv,@' + ('object' if tls else 'tls_object') + '\nxv: .long 5\n'
+                else:
+                    declaration = ('.data' if typed == 'untyped-data' else '.section .tdata,"awT",@progbits') + '\n.globl xv\nxv: .long 5\n'
+                regular = self.obj('regular', declaration)
                 for first in [False, True]:
                     objects = [regular, library] if first else [library, regular]
                     reference = self.tool(['ld', '-shared', *objects, '-o', 'reference'])
