@@ -105,6 +105,14 @@ dead:ret
                         self.assertEqual('target' in self.symbols(image),
                                          flavor == 'bald' and not grouped and '.quad target' in text)
 
+    def test_f1248_excluded_notes_do_not_root_final_sections_but_partial_notes_do(self):
+        obj = self.obj('exclude', START + '.section .text.target,"ax"\n.globl target\ntarget:ret\n.section .note.custom,"e",@note\n.balign 4\n.long 4,8,1\n.asciz "abc"\n.quad target\n')
+        for flavor in ['bald', 'ld.lld']:
+            for partial in [False, True]:
+                flags = ['--gc-sections', *(['-r', '-u', '_start'] if partial else [])]
+                for image in self.images(flavor, [obj], flags):
+                    self.assertEqual('target' in self.symbols(image), flavor == 'bald' and partial)
+
 
 if __name__ == '__main__':
     unittest.main()

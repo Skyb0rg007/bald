@@ -281,6 +281,7 @@ pub fn run<'link>(
                                 .script
                                 .is_none_or(|script| script.insert().is_some()),
                         ),
+                        &discarded,
                     );
                     let (resolution, _) =
                         rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
