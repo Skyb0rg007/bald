@@ -253,24 +253,27 @@ pub fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordSpan>, E
         if start == bytes.len() {
             return Ok(last);
         }
-        if let Some(length) = reader.u32(start)
-            && (4..0xffff_fff0).contains(&length)
-            && let Some(end) = usize::try_from(length)
-                .ok()
-                .and_then(|length| {
-                    length
-                        .checked_add(4)
-                        .and_then(|total| start.checked_add(total))
-                })
-                .filter(|&end| end <= bytes.len())
-        {
-            reader.offset = end;
-            last = Some(RecordSpan {
-                offset: start,
-                end,
-                format: Format::Dwarf32,
-            });
-            continue;
+        let tail = &bytes[start..];
+        if let Some(prefix) = tail.first_chunk::<4>() {
+            let length = if big {
+                u32::from_be_bytes(*prefix)
+            } else {
+                u32::from_le_bytes(*prefix)
+            };
+            if (4..0xffff_fff0).contains(&length)
+                && let Ok(length) = usize::try_from(length)
+                && length <= tail.len() - 4
+            {
+                // The remaining-slice bound proves both additions fit.
+                let end = start + 4 + length;
+                reader.offset = end;
+                last = Some(RecordSpan {
+                    offset: start,
+                    end,
+                    format: Format::Dwarf32,
+                });
+                continue;
+            }
         }
         match reader.next() {
             Some(Ok(Entry::Record(record))) => {

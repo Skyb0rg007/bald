@@ -8,9 +8,11 @@ import os
 from pathlib import Path
 import random
 import statistics
+import struct
 import subprocess
 import tempfile
 from reference_lld import reference_lld
+from correctness_elf_support import Elf
 
 
 def run(command, root, environment):
@@ -20,9 +22,16 @@ def run(command, root, environment):
     return result
 
 
-def verify(image, environment):
+def verify(image, environment, active):
     result = subprocess.run([str(image)], env=environment, capture_output=True, timeout=20)
     assert result.returncode == 42, (image, result.returncode, result.stderr)
+    elf = Elf(image)
+    needed = []
+    if '.dynamic' in elf.sections:
+        strings = elf.section_bytes(elf.sections['.dynstr'])
+        needed = [elf.string(strings, value) for tag, value in
+                  struct.iter_unpack('<qQ', elf.section_bytes(elf.sections['.dynamic'])) if tag == 1]
+    assert needed == (['libcontrol.so'] if active else []), (image, needed, active)
 
 
 def main():
@@ -95,7 +104,7 @@ def main():
                 reference = 'ld' if flavor == 'ld' else reference_lld('ld.lld')
                 image = root / 'image'
                 run([reference, *flags, *inputs, '-o', image], root, environment)
-                verify(image, environment)
+                verify(image, environment, active)
                 counts = {arm: [] for arm in arms}
                 for pair in range(options.runs):
                     order = list(arms)
@@ -107,7 +116,7 @@ def main():
                         log = options.out / f'{key}-{pair}-{arm}.perf'
                         run(['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', log, '--',
                              alias, '--no-fork', '--threads=1', *flags, *inputs, '-o', image], root, environment)
-                        verify(image, environment)
+                        verify(image, environment, active)
                         count = sum(int(line.split(',')[0]) for line in log.read_text().splitlines()
                                     if ',instructions:u,' in line)
                         assert count > 0

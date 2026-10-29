@@ -77,19 +77,25 @@ pub fn conditional_definitions<'link, T: ExtractionInput<'link>>(
 ) -> bool {
     selected.iter().any(|&member| {
         let ExtractionView::Summary {
-            syms, lazy: true, ..
+            syms,
+            meta,
+            lazy: true,
+            ..
         } = files[member].extraction_view()
         else {
             return false;
         };
         syms.iter()
+            .zip(meta)
             .zip(resolved.member(member))
-            .any(|(symbol, entry)| {
-                let name = match symbol {
-                    LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => name,
-                    LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => return false,
-                };
-                name.windows(2).any(|part| part == b"@@")
+            .any(|((symbol, metadata), entry)| {
+                if !matches!(
+                    symbol,
+                    LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)
+                ) {
+                    return false;
+                }
+                metadata.flags & GsymMeta::DEFAULT_VERSION != 0
                     || entry
                         .is_some_and(|entry| shadows.conditional_before_member(entry.key(), member))
             })

@@ -91,6 +91,7 @@ impl Commons {
             }
         }
     }
+    #[inline(always)]
     pub fn selected(
         &mut self,
         file: usize,
@@ -101,6 +102,16 @@ impl Commons {
         if self.definitions.is_empty() {
             return;
         }
+        self.selected_visible(file, symbols, metadata, entries);
+    }
+    #[inline(never)]
+    fn selected_visible(
+        &mut self,
+        file: usize,
+        symbols: &[LazySym<'_>],
+        metadata: &[GsymMeta],
+        entries: &[Option<EntryRef<'_>>],
+    ) {
         let excluded = self.excluded.contains(&file);
         for ((symbol, metadata), entry) in symbols.iter().zip(metadata).zip(entries) {
             if (metadata.flags & GsymMeta::LOCAL_REFERENCE != 0

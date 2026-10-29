@@ -165,13 +165,14 @@ pub fn bridge(
                 continue;
             }
             let id = InputSectionId::from_usize_unchecked(file, section);
-            let size = object.section_geometry(section).0 - deletions.total(id);
+            let (input_size, align) = object.section_geometry(section);
+            let size = input_size - deletions.total(id);
             if size != 0 {
                 spans.push((
                     out.index(),
                     bin.placements[file][section].offset,
                     size,
-                    object.section_geometry(section).1,
+                    align,
                     file,
                     section,
                 ));
@@ -191,7 +192,11 @@ pub fn bridge(
         }
         let object = files[file];
         let id = InputSectionId::from_usize_unchecked(file, input);
-        let data = bytes(object, input, id, deletions)?;
+        let data = if deletions.is_empty() {
+            Cow::Borrowed(object.section_bytes(input)?)
+        } else {
+            bytes(object, input, id, deletions)?
+        };
         let Some(record) = last_record_span(&data, object.big_endian)? else {
             continue;
         };
