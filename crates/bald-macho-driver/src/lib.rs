@@ -142,6 +142,7 @@ fn link_inner(
         incremental,
     } = request;
     bald_macho_driver_ld64::validate_namespace(macho_args, shared)?;
+    bald_macho_driver_ld64::warn_ignored_options(diagnostics, macho_args, shared);
     let rpaths = &bald_macho_driver_ld64::rpaths(diagnostics, macho_args, rpaths)[..];
     // LLD's LTO options are checked whether or not an input is bitcode.
     let lto = bald_macho_driver_lto::settings::settings(macho_args)?.adapter;

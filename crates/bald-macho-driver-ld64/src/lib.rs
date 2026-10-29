@@ -101,6 +101,20 @@ pub fn validate_namespace(args: &MachoArgs, shared: bool) -> Result<()> {
     Ok(())
 }
 
+/// Report option warnings before a retained link can return without loading inputs.
+pub fn warn_ignored_options(diagnostics: &Diagnostics, args: &MachoArgs, shared: bool) {
+    if args.dead_strippable_dylib && (!shared || args.bundle) {
+        diagnostics.warn(format_args!(
+            "-mark_dead_strippable_dylib: ignored, only has effect with -dylib"
+        ));
+    }
+    if !args.why_live.is_empty() && !args.dead_strip {
+        diagnostics.warn(format_args!(
+            "-why_live has no effect without -dead_strip, ignoring"
+        ));
+    }
+}
+
 /// `-rpath`s, each once: dyld rejects an image that repeats one. lld drops
 /// the repeats and, unless `--no-warn-duplicate-rpath`, says so.
 pub fn rpaths(diagnostics: &Diagnostics, args: &MachoArgs, rpaths: &[String]) -> Vec<String> {
