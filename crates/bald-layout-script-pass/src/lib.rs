@@ -597,7 +597,7 @@ pub fn symbols(
         geometry,
     } = replay;
     let dots = dot_offsets(inputs.script_dots);
-    let relayout = inputs.sections.has_output_addresses() || !inputs.sections.regions().is_empty();
+    let relayout = bald_script_inserts::needs_reflow(inputs.sections);
     // Address-sensitive INSERT bodies also replay during geometry convergence.
     let replay_nonallocated = relayout
         || plans

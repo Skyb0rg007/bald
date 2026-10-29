@@ -1,8 +1,9 @@
 use super::{
     CommonState, DebugCompress, ElfDynamicState, ElfLayoutState, ElfLinkState, InputKind,
     InputState, MachoArgs, PathBuf, Result, ScriptState, bail, load_dynamic_list,
-    load_version_script, parse_hash_style, parse_section_address, push_defsym, set_build_id,
+    load_version_script, parse_hash_style, parse_section_address, push_defsym,
 };
+use bald_args_build_id::set_build_id;
 pub(super) struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
     pub common: &'state mut CommonState,
