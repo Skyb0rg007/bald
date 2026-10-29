@@ -13,7 +13,7 @@ pub struct GcPreParts<'link> {
 }
 
 impl<'link> GcPreParts<'link> {
-    /// Blob layout: 24B header (nsec, nedges, nrefw, npinned, nfdew, pad —
+    /// Blob layout: 24B header (nsec, nedges, nrefw, npinned, nfdew, revision —
     /// all u32) then edges u64*, referenced u64*, offsets u32[nsec+1],
     /// rank u32[nrefw+1], pinned u32*, fdes u32*. The u64 arrays come
     /// first so an 8-aligned blob keeps them aligned.
@@ -26,7 +26,7 @@ impl<'link> GcPreParts<'link> {
         let nrefw = rd_u32(blob, 8)? as usize;
         let npinned = rd_u32(blob, 12)? as usize;
         let nfdew = rd_u32(blob, 16)? as usize;
-        if nsec != want_nsec || nrefw != want_nrefw {
+        if nsec != want_nsec || nrefw != want_nrefw || rd_u32(blob, 20)? != 1 {
             return None;
         }
         let mut off = 24usize;
@@ -118,6 +118,7 @@ impl GcPreEncodePlan<'_> {
             .copy_from_slice(&self.pinned_count.to_le_bytes());
         buf.get_mut(16..20)?
             .copy_from_slice(&self.fde_word_count.to_le_bytes());
+        buf.get_mut(20..24)?.copy_from_slice(&1u32.to_le_bytes());
         let mut off = 24usize;
         let mut put = |bytes: &[u8], buf: &mut [u8]| -> Option<()> {
             let end = off.checked_add(bytes.len())?;

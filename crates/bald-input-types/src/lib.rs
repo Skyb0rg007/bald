@@ -1,3 +1,4 @@
+pub mod symbol_features;
 use anyhow::{Context, Result, bail};
 
 use bald_elf_abi::{Shdr, Sym};
@@ -525,9 +526,8 @@ pub struct ObjectFile<'link> {
     pub lazy_relas: &'link [LazyRelocations<'link>],
     /// Storage that receives lazily decoded relocation tables.
     pub storage: &'link LinkStorage,
-    /// Number of relocations whose target has SHF_ALLOC. Accumulated while
-    /// the parser installs the per-section relocation slices, so GC can size
-    /// its edge builder without walking every section a second time.
+    /// GC-edge capacity, including allocated targets and ungrouped notes.
+    /// Accumulated at parse so GC needs no extra sizing section walk.
     pub alloc_rela_count: usize,
     /// COMDAT groups decoded at parse. COMDAT dedup consumes this instead of
     /// re-reading scattered group sections and re-hashing long mangled
@@ -561,8 +561,8 @@ pub struct ObjectFile<'link> {
     /// Some name in the string table may carry a symbol version (`@`); a
     /// conservative superset of the globals, from one scan of the table.
     pub versioned_globals: bool,
-    /// Some symbol, local or global, is `STT_GNU_IFUNC`.
-    pub has_ifunc: bool,
+    /// IFUNC presence and offsets that may escape a small image's GOT reach.
+    pub symbol_features: symbol_features::SymbolFeatures,
     /// Some named symbol is defined in an allocated SHF_MERGE section.
     pub has_merge_symbol: bool,
     /// Some section has SHF_LINK_ORDER, including non-allocated metadata.

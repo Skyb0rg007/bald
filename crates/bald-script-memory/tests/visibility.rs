@@ -92,3 +92,31 @@ fn current_region_uses_initialized_fields_and_frontend_visibility() {
     gnu.lld = true;
     assert!(bald_script_memory::evaluate(&gnu, 4096, &|_| None).is_err());
 }
+
+#[test]
+fn lld_cli_definitions_are_declared_before_memory_without_forcing_values() {
+    for lld in [false, true] {
+        for at in [0, 1] {
+            let mut script = sections(
+                lld,
+                at,
+                Expr::Defined("foo".into()),
+                vec![assignment(false)],
+            );
+            script.command_line_definitions.record([b"foo".to_vec()]);
+            let expected = 1;
+            assert_eq!(
+                bald_script_memory::evaluate(&script, 4096, &|_| None).unwrap(),
+                vec![(expected, 4096)]
+            );
+            let mut no_assignment = sections(lld, 0, Expr::Defined("foo".into()), vec![]);
+            no_assignment
+                .command_line_definitions
+                .record([b"foo".to_vec()]);
+            assert_eq!(
+                bald_script_memory::evaluate(&no_assignment, 4096, &|_| None).unwrap(),
+                vec![(u64::from(lld), 4096)]
+            );
+        }
+    }
+}

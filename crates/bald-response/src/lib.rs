@@ -210,10 +210,9 @@ impl Arguments {
     }
 
     /// lld-link's `LINK` and `_LINK_` environment variables: options,
-    /// split as Windows splits a command line, before and after the
-    /// command line's own.
+    /// split as Windows splits a command line: `_LINK_ LINK cmdline`.
     fn add_link_environment(&mut self, unexpanded: &mut Vec<Span>) -> Result<()> {
-        for (variable, front) in [("LINK", true), ("_LINK_", false)] {
+        for variable in ["LINK", "_LINK_"] {
             let Some(value) = std::env::var_os(variable) else {
                 continue;
             };
@@ -222,11 +221,7 @@ impl Arguments {
             let buffer = self.buffers.len();
             self.buffers.push(value);
             let spans = self.tokenize_windows_response(buffer)?;
-            if front {
-                unexpanded.splice(..0, spans);
-            } else {
-                unexpanded.extend(spans);
-            }
+            unexpanded.splice(..0, spans);
         }
         Ok(())
     }

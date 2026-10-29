@@ -192,8 +192,8 @@ pub fn finish_link_expanded<'link>(
         has_lto: lto.is_some(),
         rpath: rpath_joined.as_deref(),
     })?;
-    let force_undefined =
-        (args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty()).then(|| undefined.clone());
+    let force_undefined = (args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty())
+        .then(|| bald_elf_common_policy::force_undefined(&undefined, &args.elf.dynamic.wrap));
     let undefined = bald_elf_driver_inputs::wrap_roots(
         undefined,
         &args.elf.dynamic.wrap,
@@ -282,7 +282,7 @@ pub fn finish_link_expanded<'link>(
                     || args.elf.exports_dynamic(!dsos.is_empty())
                     || args.elf.linking.gc_keep_exported,
                 version_script: args.elf.dynamic.version_script.as_ref(),
-                dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+                dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, !dsos.is_empty()),
                 start_stop_gc: args.elf.linking.z_flags.symbols.start_stop_gc,
                 collected_sections_file: args.elf.linking.print_gc_sections_file.as_deref(),
                 print_collected_sections: args.elf.linking.print_gc_sections
@@ -357,7 +357,7 @@ pub fn finish_link_expanded<'link>(
                     exports_all: args.elf.output_kind.is_shared()
                         || args.elf.exports_dynamic(!dsos.is_empty()),
                     version_script: args.elf.dynamic.version_script.as_ref(),
-                    dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+                    dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, !dsos.is_empty()),
                     print_sections: args.elf.layout.print_icf_sections,
                     script: args.elf.script.script_sections.as_deref(),
                 },

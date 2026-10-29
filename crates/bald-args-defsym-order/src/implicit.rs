@@ -102,6 +102,7 @@ pub struct OrderedCommands {
     boundaries: Vec<usize>,
     lld: bool,
     gnu_bounds: Vec<(String, u64)>,
+    cli_names: Vec<Vec<u8>>,
 }
 
 /// Restore the explicit script before CLI finalization, then assemble commands
@@ -170,6 +171,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     );
     let mut ordered = OrderedCommands {
         commands: Vec::new(),
+        cli_names: Vec::new(),
         lld: elf.linking.ld_lld,
         gnu_bounds: if elf.linking.ld_lld {
             Vec::new()
@@ -266,6 +268,7 @@ impl OrderedCommands {
             CliScriptEvent::DeferredScript(end) => *start = end,
             CliScriptEvent::Absolute(index) => {
                 let (name, value) = &numbers[index];
+                self.cli_names.push(name.as_bytes().to_vec());
                 self.commands.push(Command::Assign(Assign {
                     id: AssignId::from_u32(0),
                     name: name.clone().into(),
@@ -275,7 +278,10 @@ impl OrderedCommands {
                     hidden: false,
                 }));
             }
-            CliScriptEvent::Frozen(assign) => self.commands.push(Command::Assign(*assign)),
+            CliScriptEvent::Frozen(assign) => {
+                self.cli_names.push(assign.name.as_bytes().to_vec());
+                self.commands.push(Command::Assign(*assign));
+            }
             CliScriptEvent::Defsym(text) => {
                 let (name, rhs) = bald_args_values::parse_defsym(&text, self.lld)?;
                 let expr = match rhs {
@@ -285,6 +291,7 @@ impl OrderedCommands {
                         .with_context(|| format!("--defsym {name}={text}"))?,
                 };
                 let expr = bald_args_defsym_lex::command_line(expr, self.lld);
+                self.cli_names.push(name.as_bytes().to_vec());
                 self.commands.push(Command::Assign(Assign {
                     id: AssignId::from_u32(0),
                     name: name.into(),
@@ -356,6 +363,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
             Command::Discard(_) | Command::Assert(..) => {}
         }
     }
+    sections.command_line_definitions.record(ordered.cli_names);
     sections.replace_commands(ordered.commands);
     sections.lld = elf.linking.ld_lld;
     elf.dynamic.defsyms.extend(

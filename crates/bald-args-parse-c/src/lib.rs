@@ -136,7 +136,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         state.optimization.power10_stubs = mode;
         return Ok(true);
     }
-    if compat::handle(arg)? {
+    if compat::handle(arg, argv, state.common.lld)? {
         return Ok(true);
     }
     if optimization::handle(

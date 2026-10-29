@@ -12,15 +12,15 @@ use bald_layout_script_output::{is_tbss, pass};
 use bald_layout_script_regions::placement_region;
 use bald_layout_script_regions::{RegionChecks, insert_dot, needs_insert_placement, needs_region};
 use bald_layout_script_state::{
-    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
-    layout_regions, region_index,
+    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, ScriptSymbols,
+    declared_region, layout_regions, region_index,
 };
 use bald_layout_script_types::{ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
 use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_assignment;
 use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
-use bald_script_symbol_types::offsets::{DotSections, capture, dot_in};
+use bald_script_symbol_types::offsets::{DotSections, capture};
 use bald_script_symbol_types::snapshots::{LoadTracking, Overlay, Region};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
@@ -807,13 +807,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         if self.inputs.layout.headerless
             && !self.inputs.lld
-            && (output.is_some_and(|output| output.noload || output.nonalloc)
-                || self.inputs.empty_backend_orphan(&self.outsecs[section]))
+            && output.is_some_and(|output| output.noload || output.nonalloc)
         {
             self.dot = address;
-            return Ok(());
-        }
-        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
             return Ok(());
         }
         let tracked = allocated
@@ -826,6 +822,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         if allocated || script.lld {
             self.loads.previous = Some((tracking_region, lma_region));
+        }
+        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
+            return Ok(());
         }
         if let Some(index) = lma_region
             && size != 0
@@ -945,12 +944,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         pass::validate_phdr_names(self.inputs, self.outsecs)?;
         self.region_checks
             .finish_in(&self.regions, defer_regions, self.inputs.layout.sections)?;
-        if let Some(previous) = self.dot_sections.previous {
-            let owner = dot_in(previous);
-            for name in std::mem::take(&mut self.dot_sections.pending) {
-                self.symbol_sections.insert(name, owner.clone());
-            }
-        }
+        self.dot_sections.finish_pending(&mut self.symbol_sections);
         let absorbed = std::mem::take(&mut self.absorbed);
         let mut replayed = Replayed::collect(
             self.replay,
@@ -965,6 +959,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &self.regions,
             &self.loads.assigned,
             (self.data_segment.get(), self.relro_end.get()),
+            ScriptSymbols {
+                values: &self.symbols,
+                sections: &self.symbol_sections,
+            },
         )?;
         bald_layout_script_output::place_absorbed(self.outsecs, absorbed);
         self.empty.memory_cursor = Some(self.dot);

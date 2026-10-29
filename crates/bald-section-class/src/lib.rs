@@ -63,6 +63,20 @@ impl SectionClass {
         self.0 & Self::ALLOC != 0
     }
 
+    #[inline]
+    pub fn gc_candidate(self, header: &Shdr) -> bool {
+        // Cached GC graphs depend only on input bytes; personalities filter roots later.
+        self.alloc()
+            || header.sh_type == bald_elf_types::SHT_NOTE
+                && header.sh_flags & (bald_elf_types::SHF_GROUP | bald_elf_types::SHF_EXCLUDE) == 0
+    }
+
+    /// Allocated sections and intrinsic non-allocated note roots have GC edges.
+    #[inline]
+    pub fn gc_graph(self) -> bool {
+        self.0 & (Self::ALLOC | Self::GC_PINNED) != 0
+    }
+
     /// Contributes file bytes to an output: not NOBITS or linker metadata.
     #[inline]
     pub fn copied(self) -> bool {
@@ -80,7 +94,7 @@ impl SectionClass {
         self.0 & Self::MERGE != 0
     }
 
-    /// Record section GC's name facts for an allocated section.
+    /// Record section GC's name facts for an allocated section or note root.
     #[inline]
     pub fn with_gc_name(self, name: &[u8], shdr: &Shdr) -> Self {
         let mut class = self.0 | Self::GC_NAMED;
@@ -168,9 +182,16 @@ pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool)
 /// The cached classifier is a personality-independent candidate set. Apply
 /// the selected linker's KEEP rules only to those few candidates at marking.
 pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
-    use bald_elf_types::{SHF_GROUP, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY};
+    if shdr.sh_flags & bald_elf_types::SHF_EXCLUDE != 0 {
+        return false;
+    }
+    use bald_elf_types::{
+        SHF_ALLOC, SHF_GROUP, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY,
+    };
     if shdr.sh_flags & SHF_GNU_RETAIN != 0
-        || (shdr.sh_type == SHT_NOTE && shdr.sh_flags & SHF_GROUP == 0)
+        || (shdr.sh_type == SHT_NOTE
+            && shdr.sh_flags & SHF_GROUP == 0
+            && (!lld || shdr.sh_flags & SHF_ALLOC != 0))
         || (lld
             && matches!(
                 shdr.sh_type,
@@ -186,7 +207,7 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
         || one(b".init_array")
         || one(b".ctors")
         || one(b".dtors")
-        || (!lld && (one(b".fini_array") || name == b".preinit_array"))
+        || (!lld && (one(b".fini_array") || name == b".preinit_array" || name == b".stapsdt.base"))
 }
 
 #[cfg(test)]

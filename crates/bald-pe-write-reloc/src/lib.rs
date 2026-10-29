@@ -1,11 +1,8 @@
 //! AMD64, ARM64 and i386 PE relocation application.
 
-use bstr::BString;
-mod discarded;
 pub mod imports;
 
 use anyhow::{Context, Result, bail};
-use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
     IMAGE_REL_AMD64_ABSOLUTE, IMAGE_REL_AMD64_ADDR32, IMAGE_REL_AMD64_ADDR32NB,
@@ -19,169 +16,34 @@ use bald_coff_types::{
     IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECREL_HIGH12A, IMAGE_REL_ARM64_SECREL_LOW12A,
     IMAGE_REL_ARM64_SECREL_LOW12L, IMAGE_REL_ARM64_SECTION, IMAGE_REL_I386_ABSOLUTE,
     IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_REL32, IMAGE_REL_I386_SECREL,
-    IMAGE_REL_I386_SECTION, IMAGE_SYM_ABSOLUTE, Symbol, SymbolId,
+    IMAGE_REL_I386_SECTION,
 };
 use bald_output_field::Field;
 use bald_pe_write_plan::{
-    Def, IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW, NO_RVA,
-    Placement, RelocTarget,
+    IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW,
 };
-use rustc_hash::FxHashMap;
 use std::fmt;
 
-pub struct RelocTargetContext<'a, 'data> {
-    pub objects: &'a [CoffObject<'data>],
-    pub absolutes: &'a FxHashMap<&'data [u8], u64>,
-    pub definitions: &'a bald_pe_names::names::NameMap<'data, Def>,
-    pub alternate_names: &'a FxHashMap<&'data [u8], &'data [u8]>,
-    pub coff_weak: &'a FxHashMap<&'data [u8], &'data [u8]>,
-    pub local_rvas: &'a [u64],
-    pub placements: &'a [Placement],
-    pub import_slot_rvas: &'a FxHashMap<BString, u64>,
-    pub thunk_rvas: &'a FxHashMap<BString, u64>,
-}
-
-/// Resolve a relocation's target symbol to an image RVA and, when applicable,
-/// the output section containing it.
-pub fn resolve_target(
-    o: &CoffObject,
-    sym: &Symbol,
-    idx: SymbolId,
-    context: &RelocTargetContext<'_, '_>,
-    allow_discarded_local: bool,
-) -> Result<RelocTarget> {
-    // Bound the parallel local-symbol table independently.
-    let rva = *context.local_rvas.get(idx.index()).with_context(|| {
-        format!(
-            "{}: relocation names symbol {} but the table has {}",
-            o.name,
-            idx.get(),
-            context.local_rvas.len()
-        )
-    })?;
-    if rva != NO_RVA {
-        let input = usize::try_from(sym.section_number - 1)
-            .with_context(|| format!("{}: local relocation target has no section", o.name))?;
-        let placement = context.placements.get(input).with_context(|| {
-            format!(
-                "{}: relocation target names section {} but the object has {}",
-                o.name,
-                sym.section_number,
-                context.placements.len()
-            )
-        })?;
-        return Ok(RelocTarget {
-            absolute: false,
-            rva,
-            out: Some(placement.out),
-        });
-    }
-    if sym.section_number == IMAGE_SYM_ABSOLUTE
-        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-    {
-        return Ok(RelocTarget {
-            absolute: true,
-            rva: sym.value as u64,
-            out: None,
-        });
-    }
-    if sym.section_number > 0
-        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-    {
-        if allow_discarded_local && let Some(target) = discarded::resolve(o, sym, context)? {
-            return Ok(target);
-        }
-        bail!(
-            "{}: relocation against local symbol `{}` in a discarded section",
-            o.name,
-            String::from_utf8_lossy(o.symbol_name(sym))
-        );
-    }
-    // GNU COFF uses IMAGE_WEAK_EXTERN_SEARCH_NOLIBRARY with an
-    // absolute-zero fallback for optional hooks such as
-    // `__cxa_pure_virtual`. Absolute symbols are intentionally absent
-    // from `defs` (they have no output section), so resolve that aux
-    // target directly instead of reporting the weak name undefined.
-    let absolute_fallback = || {
-        let fallback = o.symbols.get(o.weak_fallback_index(idx)?.index())?;
-        (fallback.section_number == IMAGE_SYM_ABSOLUTE).then_some(fallback.value as u64)
-    };
-    resolve_name(o.symbol_name(sym), context, absolute_fallback)
-}
-
-/// Resolve a symbol by name, as an undefined reference to it resolves:
-/// the image base, a definition, an absolute value, an import's slot or
-/// thunk, or what a weak or alternate name leads to. `absolute_fallback` is
-/// the absolute value a weak reference named `original` falls back to.
-pub fn resolve_name(
-    original: &[u8],
-    context: &RelocTargetContext<'_, '_>,
-    absolute_fallback: impl Fn() -> Option<u64>,
-) -> Result<RelocTarget> {
-    // Both spellings are conventional linker-defined symbols for the PE
-    // image base. Their RVA is zero; absolute relocations add ImageBase in
-    // `apply_reloc`, which produces the loader-visible virtual address.
-    let mut name = original;
-    for _ in 0..=context.alternate_names.len() + context.coff_weak.len() {
-        if let Some(d) = context.definitions.get(name) {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: d.rva,
-                out: Some(d.out),
-            });
-        }
-        if let Some(&value) = context.absolutes.get(name) {
-            return Ok(RelocTarget {
-                absolute: true,
-                rva: value,
-                out: None,
-            });
-        }
-        if name == b"__ImageBase" {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: 0,
-                out: None,
-            });
-        }
-        if let Some(&fallback_name) = context.coff_weak.get(name) {
-            if name == original
-                && let Some(value) = absolute_fallback()
-            {
-                return Ok(RelocTarget {
-                    absolute: true,
-                    rva: value,
-                    out: None,
-                });
-            }
-            name = fallback_name;
-            continue;
-        }
-        // `__imp_<X>` is the address of X's IAT slot; a bare code import
-        // resolves to its jump thunk.
-        if let Some(x) = name.strip_prefix(b"__imp_")
-            && let Some(&slot) = context.import_slot_rvas.get(x)
-        {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: slot,
-                out: None,
-            });
-        }
-        if let Some(&t) = context.thunk_rvas.get(name) {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: t,
-                out: None,
-            });
-        }
-        let Some(&next) = context.alternate_names.get(name) else {
-            break;
+/// The bytes a relocation can rewrite. i386 never relaxes instructions;
+/// its fields can be protected exactly without freezing nearby constants.
+pub fn relocation_window(machine: u16, kind: u16, at: usize, len: usize) -> (usize, usize) {
+    if machine == IMAGE_FILE_MACHINE_I386 {
+        let width = match kind {
+            IMAGE_REL_I386_DIR32
+            | IMAGE_REL_I386_DIR32NB
+            | IMAGE_REL_I386_REL32
+            | IMAGE_REL_I386_SECREL => Some(4),
+            IMAGE_REL_I386_SECTION => Some(2),
+            _ => None,
         };
-        name = next;
+        if let Some(width) = width {
+            return (at.min(len), at.saturating_add(width).min(len));
+        }
     }
-    bail!("undefined symbol `{}`", String::from_utf8_lossy(original));
+    (
+        at.saturating_sub(8).min(len),
+        at.saturating_add(16).min(len),
+    )
 }
 
 /// Relocations whose value depends on an output section's coordinates.

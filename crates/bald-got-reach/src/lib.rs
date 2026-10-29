@@ -15,7 +15,7 @@
 //! target has no slot.
 #![forbid(unsafe_code)]
 use bald_got_types::{GotEntry, GotTarget};
-use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach};
+use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel_for, gotpcrel_reach};
 
 use anyhow::Result;
 use bald_elf_types::{
@@ -53,7 +53,12 @@ pub fn extend_far_targets(
         Arch::Aarch64 | Arch::Aarch64Be => 1i64 << 32,
         _ => return Ok(false),
     };
-    if !relax || !long_image(layout, reach) {
+    if !relax
+        || !(long_image(layout, reach)
+            || files
+                .iter()
+                .any(|obj| obj.symbol_features.has_large_offset()))
+    {
         return Ok(false);
     }
     let pic = layout.image.pie || layout.dynamic.shared;
@@ -171,12 +176,13 @@ fn file_far_targets(
                 if !gotpcrel_relaxable(flags, symbol, pic, !layout.synthetic.iplt.keys.is_empty()) {
                     continue;
                 }
-                let kind = classify_gotpcrel(
+                let kind = classify_gotpcrel_for(
                     rela.rtype(),
                     bytes,
                     rela.r_offset,
                     rela.r_addend,
                     executable,
+                    layout.target.lld,
                 );
                 let absolute = flags.map_or_else(|| symbol.is_abs(), absolute_global);
                 if kind == GotUse::Slot || absolute && kind != GotUse::RelaxAluToImmediate {

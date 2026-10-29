@@ -50,6 +50,10 @@ name = "bald-aarch64-errata-types"
 version = "1.0.0"
 
 [[package]]
+name = "bald-aarch64-pauth"
+version = "1.0.0"
+
+[[package]]
 name = "bald-address-domains"
 version = "1.0.0"
 
@@ -160,6 +164,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-error",
  "bald-script-expr",
  "bald-script-parse-expr",
  "bald-script-parse-state",
@@ -189,9 +194,8 @@ dependencies = [
 name = "bald-args-diagnostics"
 version = "1.0.0"
 dependencies = [
+ "bald-demangle",
  "bald-input-file-name",
- "cpp_demangle",
- "rustc-demangle",
 ]
 
 [[package]]
@@ -311,6 +315,7 @@ dependencies = [
  "bald-args-pe-gnu",
  "bald-args-pe-values",
  "bald-args-script",
+ "bald-args-script-files",
  "bald-args-spelling",
  "bald-args-state",
  "bald-args-values",
@@ -334,6 +339,7 @@ dependencies = [
  "bald-args-pe-values",
  "bald-args-script",
  "bald-args-script-command",
+ "bald-args-script-files",
  "bald-args-spelling",
  "bald-args-state",
  "bald-args-values",
@@ -487,6 +493,7 @@ dependencies = [
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-fold",
+ "bald-script-inserts",
  "bald-script-name",
  "bald-script-overwrite",
  "bald-script-parse",
@@ -680,6 +687,7 @@ dependencies = [
  "bald-input-name",
  "bald-special-output",
  "libc",
+ "memchr",
  "windows-sys",
 ]
 
@@ -809,7 +817,9 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-binary-read",
+ "bald-eh-frame-policy",
  "bald-eh-frame-read",
+ "bald-eh-frame-types",
  "bald-elf-abi",
  "bald-error",
  "bald-got-types",
@@ -825,10 +835,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-eh-frame-policy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-eh-frame-rewrite",
+ "bald-eh-frame-types",
+ "bald-elf-abi",
+ "bald-elf-reloc-names",
+ "bald-elf-types",
+ "bald-error",
+ "bald-got-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-eh-frame-read"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+]
+
+[[package]]
+name = "bald-eh-frame-rewrite"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+]
+
+[[package]]
+name = "bald-eh-frame-types"
+version = "1.0.0"
+dependencies = [
+ "bald-eh-frame-rewrite",
+ "bald-id",
+ "bald-input-types",
+ "bald-plt-unwind",
 ]
 
 [[package]]
@@ -953,6 +1000,13 @@ name = "bald-elf-loongarch"
 version = "1.0.0"
 
 [[package]]
+name = "bald-elf-m68k"
+version = "1.0.0"
+dependencies = [
+ "bald-indexed-names",
+]
+
+[[package]]
 name = "bald-elf-ppc32"
 version = "1.0.0"
 dependencies = [
@@ -974,6 +1028,32 @@ version = "1.0.0"
 [[package]]
 name = "bald-elf-property-read"
 version = "1.0.0"
+
+[[package]]
+name = "bald-elf-reloc-names"
+version = "1.0.0"
+dependencies = [
+ "bald-aarch64-pauth",
+ "bald-elf-arm",
+ "bald-elf-i386",
+ "bald-elf-loongarch",
+ "bald-elf-m68k",
+ "bald-elf-ppc32",
+ "bald-elf-ppc64",
+ "bald-elf-s390x",
+ "bald-elf-sh4",
+ "bald-elf-sparc64",
+ "bald-elf-types",
+ "bald-elf-x86-64",
+]
+
+[[package]]
+name = "bald-elf-s390x"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-indexed-names",
+]
 
 [[package]]
 name = "bald-elf-sh4"
@@ -1171,6 +1251,7 @@ dependencies = [
  "bald-ar",
  "bald-input-file-name",
  "bald-input-load",
+ "bald-input-origin",
  "bald-input-storage",
  "bald-memory-advice",
  "bald-performance-policy",
@@ -1232,9 +1313,11 @@ dependencies = [
 name = "bald-input-cache-io"
 version = "1.0.0"
 dependencies = [
+ "bald-cache-metadata-types",
  "bald-input-cache-format",
  "bald-input-name",
  "bald-output-digest",
+ "bald-relink-args",
  "libc",
 ]
 
@@ -1476,6 +1559,7 @@ name = "bald-input-origin"
 version = "1.0.0"
 dependencies = [
  "bald-input-file-name",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1798,9 +1882,12 @@ dependencies = [
  "bald-address-domains",
  "bald-arithmetic",
  "bald-elf-types",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-output-section-bits",
+ "bald-script-class-state",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -2515,6 +2602,15 @@ name = "bald-performance-policy"
 version = "1.0.0"
 
 [[package]]
+name = "bald-plt-unwind"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-layout-merge-types",
+]
+
+[[package]]
 name = "bald-pool"
 version = "1.0.0"
 dependencies = [
@@ -2566,6 +2662,14 @@ version = "1.13.0"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "bald-relink-args"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-output-stage",
 ]
 
 [[package]]
@@ -2709,6 +2813,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-class-state"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-script-name",
+]
+
+[[package]]
 name = "bald-script-clause-policy"
 version = "1.0.0"
 
@@ -2789,6 +2901,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-inserts"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-script-decls",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-script-linker-made"
 version = "1.0.0"
 dependencies = [
@@ -2836,7 +2957,18 @@ dependencies = [
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-parse-top",
+ "bald-script-sections",
  "bald-script-types",
+]
+
+[[package]]
+name = "bald-script-parse-class"
+version = "1.0.0"
+dependencies = [
+ "bald-script-class-state",
+ "bald-script-parse-expr",
+ "bald-script-parse-state",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -2915,6 +3047,7 @@ dependencies = [
  "bald-error",
  "bald-script-assignments",
  "bald-script-decls",
+ "bald-script-inserts",
  "bald-script-name",
  "bald-script-name-lex",
  "bald-script-overwrite",
@@ -2937,6 +3070,7 @@ dependencies = [
  "bald-script-fill-eval",
  "bald-script-name",
  "bald-script-name-lex",
+ "bald-script-parse-class",
  "bald-script-parse-directives",
  "bald-script-parse-expr",
  "bald-script-parse-overlay",
@@ -2961,6 +3095,7 @@ dependencies = [
  "bald-input-origin",
  "bald-script-aliases",
  "bald-script-assignments",
+ "bald-script-class-state",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-file-match",
@@ -2970,6 +3105,7 @@ dependencies = [
  "bald-script-sort-kind",
  "bald-script-spec-index",
  "bald-symbol-pattern",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3524,6 +3660,7 @@ dependencies = [
  "bald-llvm-lto",
  "bald-output-io",
  "bald-output-stage",
+ "bald-relink-args",
  "bald-relink-artifact",
  "bald-relink-reuse",
  "bald-reproduce",
@@ -4497,15 +4634,6 @@ name = "const-oid"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
-
-[[package]]
-name = "cpp_demangle"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0667304c32ea56cb4cd6d2d7c0cfe9a2f8041229db8c033af7f8d69492429def"
-dependencies = [
- "cfg-if",
-]
 
 [[package]]
 name = "cpufeatures"

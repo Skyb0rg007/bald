@@ -200,7 +200,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         &effective_dynamic,
         aliases::AliasPolicy {
             allow_protected: options.lld && options.ignore_data_address_equality
-                || !options.lld && options.arch.is_riscv(),
+                || !options.lld && (options.arch.is_riscv() || options.arch.is_arm()),
             lld: options.lld,
             hash_style: options.hash_style,
             cache_hashes: symbols.cached_hashes,

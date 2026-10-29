@@ -1,7 +1,7 @@
 use crate::{Roots, Selection};
 use anyhow::{Context, Result};
 use bald_input_materialize::PreParsed;
-use bald_input_types::{FileId, LazySym, ObjectFile};
+use bald_input_types::{FileId, ObjectFile};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_demand::DemandScan;
@@ -20,7 +20,7 @@ use bald_resolve_extract_worklist::{
     initial_choice, keeps_seed, queue_file_seeds, read_definitions, release_needed_libraries,
     seed_command_line,
 };
-use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query};
+use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for};
 use bald_resolve_types::{name_confirm, name_hash};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +60,35 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         expressions: expanded.as_ref().or(roots.expressions),
         ..roots
     };
+    let active_definitions = if roots.ld_lld {
+        None
+    } else {
+        bald_resolve_extract_expressions::definitions::prepare(
+            files,
+            roots.definitions,
+            roots.forced,
+            roots.expressions,
+            |prefix, definitions| {
+                select_live_inputs(
+                    storage,
+                    prefix,
+                    Roots {
+                        definitions,
+                        skip_backward: true,
+                        ..roots
+                    },
+                    pre,
+                    None,
+                    None,
+                )
+                .map(|selection| selection.live)
+            },
+        )?
+    };
+    let roots = Roots {
+        definitions: active_definitions.as_deref().unwrap_or(roots.definitions),
+        ..roots
+    };
     u32::try_from(files.len()).context("linker input count exceeds u32")?;
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
@@ -84,6 +113,14 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward_from_dsos,
         excluded_libraries,
     } = roots;
+    let real_undefined = ld_lld
+        .then(|| bald_resolve_extract_types::wrap::real_roots(undefined, wrap))
+        .flatten();
+    let undefined = real_undefined.as_deref().unwrap_or(undefined);
+    let real_forced = ld_lld
+        .then(|| bald_resolve_extract_types::wrap::real_roots(forced, wrap))
+        .flatten();
+    let forced = real_forced.as_deref().unwrap_or(forced);
     let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     if ld_lld {
         for name in wrap {
@@ -112,34 +149,42 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let filter_queries = ld_lld || (definitions.is_empty() && forced.is_empty() && lto.count == 0);
-    let mut lazy = build_lazy_table_query(
+    let mut lazy = build_lazy_table_query_for(
         name_hash_keys,
         files,
         &lazy_metadata,
-        filter_queries.then_some({
-            || {
-                bald_resolve_queries::NameQueries::collect_if_worthwhile(
-                    name_hash_keys,
-                    files,
-                    query_undefined,
-                    &rename,
-                    lazy_metadata.iter().map(|(_, count)| count).sum(),
-                )
-            }
-        }),
+        (
+            ld_lld,
+            filter_queries.then_some({
+                || {
+                    bald_resolve_queries::NameQueries::collect_if_worthwhile(
+                        name_hash_keys,
+                        files,
+                        query_undefined,
+                        &rename,
+                        lazy_metadata.iter().map(|(_, count)| count).sum(),
+                    )
+                }
+            }),
+        ),
     );
     let mut wrapped_roots = Vec::new();
     if ld_lld && !wrap.is_empty() {
         wrapped_roots.extend_from_slice(undefined);
         for name in wrap {
-            if lazy
+            let lazy_original = lazy
                 .entry(
                     name_hash(name.as_bytes()),
                     name_confirm(name_hash_keys, name.as_bytes()),
                     name.len(),
                 )
-                .is_some()
-                || bald_resolve_extract_types::wrap::eager_original(files, name.as_bytes())
+                .is_some();
+            if forced
+                .iter()
+                .chain(undefined)
+                .any(|root| root.as_bytes() == name.as_bytes())
+                || bald_resolve_extract_types::wrap::original_binding(files, name.as_bytes())
+                    .unwrap_or(lazy_original)
             {
                 wrapped_roots.push(format!("__wrap_{name}").into());
             }
@@ -182,6 +227,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &mut file_seeds,
             &plan.reads,
             why.is_some(),
+            files,
         );
     }
     if lto.count != 0 {
@@ -213,24 +259,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         &rename,
     );
     if !ld_lld {
-        for (name, position, provide) in definitions {
+        for (name, position, _) in definitions {
             let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_slice()) else {
                 continue;
             };
-            let prior_definition = *provide
-                && files.iter().take(target.as_match(&lazy).member.index()).any(|file| {
-                    match file.extraction_view() {
-                        ExtractionView::Object(object) => object.symbols[object.first_global..]
-                            .iter().any(|symbol| !symbol.is_undef() && object.sym_name(symbol) == name.as_slice()),
-                        ExtractionView::Summary { syms, lazy: false, .. } => syms.iter().any(|symbol| {
-                            matches!(symbol, LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) if *n == name.as_slice())
-                        }),
-                        ExtractionView::Summary { .. } | ExtractionView::Dso(_) => false,
-                    }
-                });
-            if prior_definition {
-                continue;
-            }
             if *position <= target.as_match(&lazy).member.index() {
                 if let Some(seed) = file_seeds.get_mut(*position) {
                     seed.definitions

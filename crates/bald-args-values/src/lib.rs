@@ -587,16 +587,26 @@ pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
     }
 }
 
-/// `--remap-inputs=<glob>=<file>` contains exactly one separator.
+/// LLD's remapping rule, including escaped literal equals in the glob.
 pub fn parse_remap_rule(rule: &str) -> Result<(Vec<u8>, PathBuf)> {
     parse_remap_bytes(rule.as_bytes())
 }
 
 pub fn parse_remap_bytes(rule: &[u8]) -> Result<(Vec<u8>, PathBuf)> {
-    let mut parts = rule.split(|b| *b == b'=');
-    let from = parts.next().unwrap();
-    let to = parts.next();
-    let Some(to) = to.filter(|to| !to.is_empty() && parts.next().is_none()) else {
+    parse_remap_bytes_for(rule, true)
+}
+
+/// GNU retains further equals in the replacement filename; LLD rejects them.
+pub fn parse_remap_bytes_for(rule: &[u8], lld: bool) -> Result<(Vec<u8>, PathBuf)> {
+    let mut escaped = false;
+    let separator = rule.iter().position(|&byte| {
+        let separator = byte == b'=' && !escaped;
+        escaped = byte == b'\\' && !escaped;
+        separator
+    });
+    let parts = separator.map(|at| (&rule[..at], &rule[at + 1..]));
+    let Some((from, to)) = parts.filter(|(_, to)| !to.is_empty() && (!lld || !to.contains(&b'=')))
+    else {
         bail!(
             "--remap-inputs needs <glob>=<file>, not {:?}",
             String::from_utf8_lossy(rule)

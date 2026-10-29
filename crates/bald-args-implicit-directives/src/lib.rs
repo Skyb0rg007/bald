@@ -228,3 +228,34 @@ pub fn version_files(
     }
     Ok(script)
 }
+
+/// Retain expanded opening positions without turning implicit roots into -u.
+pub fn extraction(elf: &mut bald_args_elf::ElfArgs, script: &bald_input_script::ImplicitScript) {
+    if elf.linking.ld_lld {
+        return;
+    }
+    let order = elf.script.cli_script_order.get_or_insert_default();
+    order.implicit_externs.extend(
+        script
+            .externs
+            .iter()
+            .map(|name| (name.clone(), script.load_position)),
+    );
+    order
+        .implicit_definitions
+        .extend(script.assignments.iter().map(|assign| {
+            (
+                assign.name.as_bytes().to_vec(),
+                script.load_position,
+                assign.provide,
+            )
+        }));
+    if let Some(sections) = &script.sections {
+        order.implicit_definitions.extend(
+            sections
+                .symbols()
+                .into_iter()
+                .map(|(name, provide, _)| (name.to_vec(), script.load_position, provide)),
+        );
+    }
+}

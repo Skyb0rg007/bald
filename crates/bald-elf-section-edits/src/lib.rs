@@ -5,6 +5,7 @@
 
 use anyhow::Result;
 use rayon::prelude::*;
+mod excluded;
 
 use bald_elf_abi::Shdr;
 use bald_elf_types::{
@@ -175,8 +176,14 @@ pub fn check_script_discarded_references(
     };
     // Without script patterns, inspect winning definitions before allocating
     // masks for every section. Only these can need a report or import rewrite.
+    let excluded = if relocatable {
+        excluded::Definitions::default()
+    } else {
+        excluded::unresolved_definitions(files, resolution, lld)
+    };
     let definitions_checked = script.is_none();
     if definitions_checked
+        && excluded.is_empty()
         && !resolution.globals.par_iter().any(|global| {
             let Definition::Section(id) = global.def else {
                 return false;
@@ -208,6 +215,15 @@ pub fn check_script_discarded_references(
                 .collect()
         })
         .collect();
+    excluded::restore_referenced(
+        files,
+        discarded,
+        &gone,
+        script,
+        resolution,
+        excluded,
+        (diagnostics, report_only),
+    )?;
     if shared_imports && lld {
         // LLD shared links demote visible excluded definitions to imports.
         // Preserve a real dynamic identity, not a silently zero-valued address.

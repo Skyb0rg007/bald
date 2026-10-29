@@ -127,8 +127,29 @@ pub(super) fn assign(
             Some(extras) => extras,
             None => {
                 let initial = (input.headers_size - ehdr_size(input.arch)) / phdr_size(input.arch);
+                let planned_relro = input.relro_enabled
+                    && if script.lld {
+                        bald_layout_builtin_segments::has_relro(
+                            outputs,
+                            input.order,
+                            input.now,
+                            true,
+                        )
+                    } else {
+                        bald_layout_builtin_segments::has_insert_relro(
+                            script,
+                            outputs,
+                            input.order,
+                            input.now,
+                        ) && !bald_layout_builtin_segments::insert_data_prefix(
+                            script,
+                            outputs,
+                            input.order,
+                            &segments,
+                        )
+                    };
                 let extras = initial
-                    .checked_sub(segments.len() as u64)
+                    .checked_sub(segments.len() as u64 + u64::from(planned_relro))
                     .context("INSERT LOAD count exceeds its initial header reservation")?;
                 extra_headers = Some(extras);
                 extras
@@ -195,12 +216,24 @@ pub(super) fn assign(
                 rules,
                 load_headers: !input.headerless,
                 script,
+                symbols: ScriptSymbols {
+                    values: &settled.symbols.0,
+                    sections: &settled.symbols.1,
+                },
+                object_symbols: settled.objects.as_ref().unwrap_or(input.script_objsyms),
                 regions: &regions,
                 assigned_regions: &settled.assigned_regions,
                 relro_padding: None,
             },
         )?;
-        let phnum = extras + laid.segments.len() as u64;
+        let effective_relro = bald_layout_script_output::pass::insert_relro_region(
+            &laid.segments,
+            laid.relro,
+            (relro_start, relro_end),
+            input.page,
+            (input.relro_enabled, script.lld),
+        );
+        let phnum = extras + laid.segments.len() as u64 + u64::from(effective_relro.is_some());
         bald_layout_segments::validate_elf_program_header_count(phnum)?;
         let next_headers = ehdr_size(input.arch) + phnum * phdr_size(input.arch);
         let next_addresses: Vec<_> = outputs
@@ -254,14 +287,7 @@ pub(super) fn assign(
                     fill.pattern.reverse();
                 }
             }
-            let (relro_addr, relro_size) = match laid.relro {
-                Some(bounds) if input.relro_enabled => {
-                    (bounds.start, bounds.region_end - bounds.start)
-                }
-                _ => relro_start.map_or((0, 0), |start| {
-                    (start, align_up(relro_end, input.page) - start)
-                }),
-            };
+            let (relro_addr, relro_size) = effective_relro.unwrap_or((0, 0));
             let relro_offset = outputs
                 .iter()
                 .find(|s| {

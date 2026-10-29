@@ -37,6 +37,8 @@ pub struct SegmentPolicy<'a> {
     /// segments: their sections go in the file by load address, as ld
     /// lays out a segment (offset = p_offset + lma - p_paddr).
     pub script: &'a Sections,
+    pub symbols: bald_layout_script_state::ScriptSymbols<'a>,
+    pub object_symbols: &'a rustc_hash::FxHashMap<Vec<u8>, bald_layout_script_state::ObjSym>,
     /// The `MEMORY` regions: ld starts a new segment where the region changes.
     pub regions: &'a [bald_script_symbol_types::snapshots::Region],
     pub assigned_regions: &'a [Option<usize>],
@@ -93,17 +95,18 @@ pub fn layout(
         .collect();
     let to_end = |o: &OutputSection| o.is_nobits() && o.flags & SHF_TLS == 0;
     let load_size = |o: &OutputSection| if o.is_nobits() { 0 } else { o.size };
-    sections.sort_by(|&(pa, a), &(pb, b)| {
-        let (a, b) = (&outsecs[a], &outsecs[b]);
-        (a.lma, a.addr, to_end(a), load_size(a), pa).cmp(&(
-            b.lma,
-            b.addr,
-            to_end(b),
-            load_size(b),
-            pb,
-        ))
-    });
-
+    if policy.rules.lld.is_none() {
+        sections.sort_by(|&(pa, a), &(pb, b)| {
+            let (a, b) = (&outsecs[a], &outsecs[b]);
+            (a.lma, a.addr, to_end(a), load_size(a), pa).cmp(&(
+                b.lma,
+                b.addr,
+                to_end(b),
+                load_size(b),
+                pb,
+            ))
+        });
+    }
     // Group them into segments.
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
     let (mut writable, mut executable, mut lead_perm) = (false, false, 0);
@@ -208,10 +211,18 @@ pub fn layout(
     }
     let declared = !policy.script.phdrs().is_empty();
     if declared {
-        groups = load_groups(policy.script, outsecs, order, policy.anchors)?
-            .into_iter()
-            .map(|(_, group)| group)
-            .collect();
+        groups = load_groups(
+            policy.script,
+            outsecs,
+            order,
+            policy.anchors,
+            policy.symbols,
+            policy.object_symbols,
+            (headers_size, policy.page),
+        )?
+        .into_iter()
+        .map(|(_, group)| group)
+        .collect();
     }
     // No segment for a lone `.tbss` at the end.
     if !declared
@@ -259,6 +270,32 @@ pub fn layout(
         Some(lld) => lld.rosegment,
         None => policy.rules.separate_code,
     };
+    if !declared
+        && !policy.headerless
+        && headers_off_code
+        && policy.rules.lld.is_some()
+        && policy.rules.paging == Paging::Demand
+        && let Some(first) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
+        && let Some(lowest) = sections
+            .iter()
+            .map(|&(_, i)| &outsecs[i])
+            .min_by_key(|o| o.addr)
+            .filter(|o| o.addr < first.addr && o.addr % page >= headers_size)
+    {
+        let address = lowest.addr & !(page - 1);
+        segments.push(Segment {
+            flags: PF_R,
+            first: 0,
+            last: 0,
+            vaddr: address,
+            paddr: address,
+            offset: 0,
+            filesz: headers_size,
+            memsz: headers_size,
+            align: 0,
+        });
+        headers_in_first = false;
+    }
     if headers_in_first
         && headers_off_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
@@ -478,6 +515,7 @@ pub fn finish(
     regions: &[bald_script_symbol_types::snapshots::Region],
     assigned_regions: &[Option<usize>],
     relro: RelroInput,
+    symbols: bald_layout_script_state::ScriptSymbols<'_>,
 ) -> Result<Laid> {
     if !inputs.assign_addresses || inputs.relocatable {
         return Ok(Laid {
@@ -500,6 +538,8 @@ pub fn finish(
             rules: inputs.layout.segments,
             load_headers: inputs.layout.load_headers,
             script: inputs.layout.sections,
+            symbols,
+            object_symbols: inputs.layout.object_symbols,
             regions,
             assigned_regions,
             relro_padding: relro.1.map(|(from, to, _)| (from, to)),

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 bald-address-domains = { path = "../bald-address-domains" }
 bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }

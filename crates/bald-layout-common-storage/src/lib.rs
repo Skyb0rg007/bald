@@ -339,7 +339,7 @@ fn materialize_owned<'link>(
                 copied_bytes: 0,
                 merge_bytes: 0,
                 versioned_globals: false,
-                has_ifunc: false,
+                symbol_features: Default::default(),
                 has_merge_symbol: false,
                 may_have_link_order: false,
                 decompressed: None,

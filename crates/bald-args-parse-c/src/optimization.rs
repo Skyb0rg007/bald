@@ -119,12 +119,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--remap-inputs=") => bald_args_script_files::push_remap_rule(
             &mut state.optimization.remap_inputs,
             &s["--remap-inputs=".len()..],
-            position,
+            (position, state.common.lld),
         )?,
         "--remap-inputs" => bald_args_script_files::push_remap_rule(
             &mut state.optimization.remap_inputs,
             next(arg)?,
-            position,
+            (position, state.common.lld),
         )?,
         s if s.starts_with("--remap-inputs-file=") => {
             bald_args_script_files::read_positioned_remap_file(

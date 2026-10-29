@@ -283,7 +283,15 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // GNU includes DSO flags; LLD and partial links use regular objects only.
     let object_flags = files
         .iter()
-        .filter(|file| file.e_machine == arch.e_machine())
+        .filter(|file| {
+            file.e_machine == arch.e_machine()
+                && (!arch.is_riscv()
+                    || args.elf.linking.ld_lld
+                    || file
+                        .sections
+                        .iter()
+                        .any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0))
+        })
         .map(|file| file.e_flags);
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
     if relocatable
@@ -679,7 +687,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         warn_symbol_ordering: args.elf.layout.warn_symbol_ordering,
         gnu_unique: args.elf.linking.gnu_unique,
         version_script: args.elf.dynamic.version_script.as_ref(),
-        dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+        dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, !dsos.is_empty()),
         dynamic_list_symbolic: args.elf.dynamic.dynamic_list_symbolic,
         dynamic_data: args.elf.dynamic.dynamic_data,
         no_undefined_version: args.elf.dynamic.no_undefined_version,

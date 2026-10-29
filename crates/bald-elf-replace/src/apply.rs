@@ -70,6 +70,7 @@ pub fn apply(
     let context = Context {
         pie: options.pie,
         relax: options.relax,
+        lld: options.lld,
         tls_end: image.tls.map(|tls| tls.end),
     };
     let mut spans = [

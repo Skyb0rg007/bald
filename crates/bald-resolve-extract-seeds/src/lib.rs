@@ -193,7 +193,7 @@ where
                             }
                         }
                     }
-                    if lld {
+                    {
                         let mut qualified = Vec::new();
                         for &(name, version) in &dso.strong_undefs {
                             let Some(version) = version else {
@@ -203,7 +203,15 @@ where
                             qualified.extend_from_slice(name);
                             qualified.push(b'@');
                             qualified.extend_from_slice(version.name);
-                            if let Some(target) = lazy.entry_by_name(name_hash_keys, &qualified) {
+                            let target =
+                                lazy.entry_by_name(name_hash_keys, &qualified).or_else(|| {
+                                    if lld {
+                                        return None;
+                                    }
+                                    qualified.insert(name.len(), b'@');
+                                    lazy.entry_by_name(name_hash_keys, &qualified)
+                                });
+                            if let Some(target) = target {
                                 seed.queue.push(dso_reference(lazy, target, file_index));
                                 if want_why {
                                     seed.names.push(name);
@@ -227,7 +235,8 @@ where
             let mut index = 0;
             let mut kept = 0;
             seed.queue.retain(|entry| {
-                let keep = file > entry.target() || !weak.contains(&entry.entry.key());
+                let keep = lazy.order().precedes(entry.target(), file)
+                    || !weak.contains(&entry.entry.key());
                 if keep && want_why {
                     seed.names[kept] = seed.names[index];
                 }
@@ -303,7 +312,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
                 let (file, common, _, common_name, upgrade) = &mut late[index];
                 if *common_name != name
                     || (lazy.order().is_lld() && member < *file)
-                    || meta.flags & GsymMeta::NON_DATA_DEFINITION != 0
+                    || (!lazy.order().is_lld() && meta.flags & GsymMeta::NON_DATA_DEFINITION != 0)
                 {
                     continue;
                 }
@@ -574,7 +583,8 @@ fn weak_reference<'table>(
 ) {
     if seed.track_weak
         && if lazy.order().is_lld() {
-            file < target.as_match(lazy).member.index()
+            lazy.order()
+                .precedes(file, target.as_match(lazy).member.index())
         } else {
             target.state_and_members(lazy).2.is_some()
         }

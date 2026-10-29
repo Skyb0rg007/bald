@@ -193,10 +193,15 @@ pub fn load_address(
             )
         }
     } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
-        if address < last_vma && size != 0 && address + size <= last_vma {
+        if !lld && address < last_vma && size != 0 && address + size <= last_vma {
             address
         } else {
-            align_up(address.wrapping_add(last_lma.wrapping_sub(last_vma)), align)
+            let inherited = address.wrapping_add(last_lma.wrapping_sub(last_vma));
+            if lld {
+                inherited
+            } else {
+                align_up(inherited, align)
+            }
         }
     } else {
         address
@@ -284,4 +289,24 @@ pub fn partial_lma(
         (output.addr, output.addr, output.size),
         !crate::is_tbss(output),
     );
+}
+
+/// INSERT convergence and emission share one effective RELRO region.
+pub fn insert_relro_region(
+    segments: &[bald_layout_placement::Segment],
+    explicit: Option<RelroBounds>,
+    (start, end): (Option<u64>, u64),
+    page: u64,
+    (enabled, lld): (bool, bool),
+) -> Option<(u64, u64)> {
+    if !enabled {
+        return None;
+    }
+    let (start, end) = explicit
+        .map(|bounds| (bounds.start, bounds.region_end))
+        .or_else(|| start.map(|start| (start, bald_arithmetic::align_up_pow2(end, page))))?;
+    let load = segments.iter().find(|segment| {
+        segment.vaddr <= start && start < segment.vaddr.saturating_add(segment.memsz)
+    })?;
+    (end > start && (lld || load.flags & bald_elf_types::PF_X == 0)).then_some((start, end - start))
 }

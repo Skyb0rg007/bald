@@ -12,8 +12,8 @@ use bald_input_storage::LinkStorage;
 use bald_reloc_records::Relocations;
 use lazy::LazyRelocations;
 
-/// Parsed relocation tables: per-section decoded slices, the count of those
-/// targeting SHF_ALLOC sections, and non-allocated CREL/profile REL tables left encoded
+/// Parsed relocation tables: per-section slices, allocated/note GC capacity,
+/// and non-allocated CREL/profile REL tables left encoded
 /// (sorted by target; their `relas` slot is empty).
 pub struct Parsed<'link> {
     pub relas: RelaTables<'link>,
@@ -164,6 +164,8 @@ pub fn parse<'link>(
                     "{name}: multiple relocation sections for target section {target} are not supported"
                 );
             }
+            let note_root = target_header.sh_type == bald_elf_types::SHT_NOTE
+                && target_header.sh_flags & (SHF_ALLOC | bald_elf_types::SHF_GROUP) == 0;
             let linked = sections.get(shdr.sh_link as usize);
             if !linked.is_some_and(|linked| {
                 linked.sh_type == SHT_SYMTAB
@@ -230,6 +232,9 @@ pub fn parse<'link>(
                         // Non-allocated targets skip symbol validation (see
                         // above), so nothing needs the records before use.
                         tables.install(slots, target, Relocations::Full(&[]));
+                        if note_root {
+                            alloc_rela_count += count;
+                        }
                         lazy.push(LazyRelocations::new(target as u32, bytes, count));
                         continue;
                     }
@@ -291,6 +296,9 @@ pub fn parse<'link>(
                         nsyms
                     );
                 }
+                alloc_rela_count += secrelas.len();
+            }
+            if note_root {
                 alloc_rela_count += secrelas.len();
             }
             tables.install(slots, target, secrelas);

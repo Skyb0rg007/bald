@@ -215,13 +215,14 @@ pub fn run<'link>(
                 },
             )?;
             default_bounds(resolve.script, &mut result, resolve.relocatable);
-            if result.has_common && !dsos.is_empty() && !resolve.relocatable {
-                bald_resolve_dso_commons::bind(
+            if !resolve.relocatable {
+                bald_resolve_dso_commons::finish(
                     &mut result,
                     dsos,
                     files,
                     (file_indices, dso_indices, native_arrivals),
-                    resolve.symbols.ld_lld,
+                    (resolve.symbols.ld_lld, resolve.shared, gc.needed),
+                    diagnostics,
                 )?;
             }
             if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
@@ -364,7 +365,10 @@ pub fn run<'link>(
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
     let mut with_roots = None;
     let (mut resolution, merge_roots) = match resolve_arm {
-        ResolveArm::GcOverlapped { resolution, early } => {
+        ResolveArm::GcOverlapped {
+            mut resolution,
+            early,
+        } => {
             with_roots = bald_script_gc_roots::roots(
                 undefined,
                 gc.script,
@@ -375,7 +379,7 @@ pub fn run<'link>(
             let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
             let dynamic_globals = bald_gc_start_stop::dynamic_globals(
-                &resolution,
+                &mut resolution,
                 dsos,
                 gc.needed,
                 (gc.lld, gc.enabled, gc.keep_exported),
@@ -407,7 +411,7 @@ pub fn run<'link>(
             let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
             let dynamic_globals = bald_gc_start_stop::dynamic_globals(
-                &resolution,
+                &mut resolution,
                 dsos,
                 gc.needed,
                 (gc.lld, gc.enabled, gc.keep_exported),

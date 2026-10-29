@@ -132,13 +132,22 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
 }
 
 #[test]
-fn lld_last_load_tag_wins_without_discarding_nonload_membership() {
+fn lld_last_load_owns_bytes_without_discarding_declared_membership() {
     let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
     assert_eq!(
         phdr_members(&sections, &[output(4096)], &ORDER).unwrap(),
-        [vec![], vec![0], vec![0]]
+        [vec![0], vec![0], vec![0]]
     );
-    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 2);
+    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
+    let (_, owners) =
+        bald_layout_script_phdr_members::members_and_loads(&sections, &[output(4096)], &ORDER, &[])
+            .unwrap();
+    assert_eq!(owners, [Some(2)]);
+    let reversed = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":b :meta :a", true);
+    let (_, owners) =
+        bald_layout_script_phdr_members::members_and_loads(&reversed, &[output(4096)], &ORDER, &[])
+            .unwrap();
+    assert_eq!(owners, [Some(0)]);
 }
 
 #[test]

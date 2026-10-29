@@ -17,6 +17,7 @@ pub struct Attempt {
     changes: ForeignChanges,
     gc: bool,
     relax: bool,
+    lld: bool,
     /// Why the in-place patch declined, for `--stats`.
     miss: FastRelinkMiss,
     stats: bool,
@@ -125,6 +126,7 @@ pub fn prepare(
         changes,
         gc: elf.layout.gc_sections,
         relax: elf.optimization.relax,
+        lld: elf.linking.ld_lld,
         miss: *miss,
         stats: args.common.stats,
         required: required.clone(),
@@ -239,6 +241,7 @@ pub fn run(
     let options = Options {
         gc: attempt.gc,
         relax: attempt.relax,
+        lld: attempt.lld,
         unused,
     };
     let patched =

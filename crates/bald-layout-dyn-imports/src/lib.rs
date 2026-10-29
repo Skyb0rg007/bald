@@ -85,7 +85,8 @@ pub fn classify(
             }
             if !policy.shared
                 && !policy.pie
-                && (!policy.lld && policy.arch.is_riscv() || policy.arch == Arch::Sparc64)
+                && (!policy.lld && (policy.arch.is_riscv() || policy.arch.is_arm())
+                    || policy.arch == Arch::Sparc64)
                 && flags.0 & (RefFlags::ABS_REF | RefFlags::DIRECT) == RefFlags::ABS_REF
                 && dso_ifunc(dsos, resolution, effective, global_index)
             {
@@ -278,7 +279,7 @@ pub fn classify(
             }
             Slot::Copy => {
                 if !policy.lld
-                    && policy.arch.is_riscv()
+                    && (policy.arch.is_riscv() || policy.arch.is_arm())
                     && protected_dso(dsos, resolution, effective, global_index).is_some()
                     && let Some(diagnostics) = policy.diagnostics
                 {
@@ -389,7 +390,7 @@ fn canonical_unless_protected(
     if !takes_address(flags, policy.arch) {
         return Ok(Slot::Plt { canonical: false });
     }
-    if !policy.lld && policy.arch.is_riscv() {
+    if !policy.lld && (policy.arch.is_riscv() || policy.arch.is_arm()) {
         return Ok(Slot::Plt { canonical: true });
     }
     if policy.arch == Arch::M68k || policy.arch.is_sh4() {

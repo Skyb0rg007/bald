@@ -34,7 +34,8 @@ pub fn prepare_link_expanded<'link>(
     let input_positions = shifted_positions.as_ref();
     // No archive member upgrades a common: lld's default, or asked for.
     let linking = &args.elf.linking;
-    let skip_backward = args.elf.linking.undef_action != bald_args_elf::UndefAction::Fail
+    let skip_backward = args.elf.output_kind.is_relocatable()
+        || args.elf.linking.undef_action != bald_args_elf::UndefAction::Fail
         || matches!(
             linking.unresolved,
             bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
@@ -69,6 +70,9 @@ pub fn prepare_link_expanded<'link>(
         })
         .collect();
 
+    if let Some(order) = &args.elf.script.cli_script_order {
+        definitions.extend(order.implicit_definitions.iter().cloned());
+    }
     let mut provides = args
         .elf
         .script
@@ -197,7 +201,7 @@ pub fn prepare_link_expanded<'link>(
                             || args.elf.output_kind.is_relocatable(),
                         allow_multiple_definitions: args.common.allow_multiple_def,
                         demangle: diagnostics.demangles(),
-                        dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+                        dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, has_dsos),
                         needed: &needed.libraries,
                         extraction: bald_resolve_extract::Roots {
                             excluded_libraries: &args.elf.dynamic.exclude_libs,
@@ -598,12 +602,25 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bo
     let script = args.elf.script.script_sections.as_deref();
     // The default entry comes from GNU ld's built-in script.
     let default_script = script.is_none_or(|script| script.insert().is_some());
+    let (entry, script_root) = if args.elf.linking.ld_lld {
+        (common.entry_name(), common.entry_from_script)
+    } else {
+        args.elf
+            .script
+            .cli_script_order
+            .as_ref()
+            .and_then(|order| order.implicit_entry.as_ref())
+            .map_or(
+                (common.entry_name(), common.entry_from_script),
+                |(entry, from_script)| (entry.as_bytes(), *from_script),
+            )
+    };
     let entry_root = args.elf.linking.ld_lld
         || common.entry_explicit
-        || common.entry_from_script
+        || script_root
         || (default_script && !args.elf.output_kind.is_shared());
-    if entry_root && !common.entry_name().is_empty() {
-        roots.push(common.entry_name().into());
+    if entry_root && !entry.is_empty() {
+        roots.push(entry.into());
     }
     (roots, entry_root)
 }

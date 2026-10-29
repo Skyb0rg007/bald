@@ -566,12 +566,9 @@ pub fn precompute<'link>(
                 let mut collectable_bits = PackedBitmapMut::new(collectable, nsec);
                 for si in 0..nsec {
                     offset_writer.begin_section(edge_writer.len());
-                    // Only SHF_ALLOC sections participate in the mark: roots are
-                    // alloc-gated, and the sweep only ever discards alloc
-                    // sections. Test the flag before touching the section-name
-                    // table; debug-heavy links otherwise rebuild a name slice for
-                    // every non-alloc section merely to skip it below.
-                    if !obj.sec_class[si].alloc() {
+                    // Allocated sections and intrinsic note roots carry edges;
+                    // other metadata skips its header/name and relocation walks.
+                    if !obj.sec_class[si].gc_graph() {
                         continue;
                     }
                     // The parse records these name facts for GC links, so
@@ -593,7 +590,7 @@ pub fn precompute<'link>(
                     if is_sframe {
                         continue;
                     }
-                    if !class.merge() && !is_eh_frame {
+                    if class.alloc() && !class.merge() && !is_eh_frame {
                         collectable_bits.mark(si);
                     }
                     if is_eh_frame {
@@ -714,10 +711,8 @@ pub fn precompute<'link>(
                         }
                         continue;
                     }
-                    // Debug-section relocs (.debug_info -> functions) can never
-                    // fire as edges — a non-alloc section is never a root and no
-                    // alloc section's code references one — so a -g link skipped
-                    // the bulk of its relocations before the name lookup above.
+                    // Debug relocations never fire as roots; ungrouped notes
+                    // are the intentional non-allocated exception above.
                     let relas = obj.relas_for(si)?;
                     if relas.is_empty() {
                         continue;

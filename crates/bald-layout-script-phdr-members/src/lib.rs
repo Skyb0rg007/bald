@@ -22,6 +22,30 @@ pub fn phdr_members_with_anchors(
     order: &[OutputSectionId],
     anchors: &[i64],
 ) -> Result<Vec<Vec<usize>>> {
+    collect(sc, outsecs, order, anchors, None)
+}
+
+pub type MembersAndLoads = (Vec<Vec<usize>>, Vec<Option<usize>>);
+
+/// Full declared membership and each section's final LLD LOAD tag.
+pub fn members_and_loads(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+) -> Result<MembersAndLoads> {
+    let mut loads = vec![None; outsecs.len()];
+    let members = collect(sc, outsecs, order, anchors, Some(&mut loads))?;
+    Ok((members, loads))
+}
+
+fn collect(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+    mut loads: Option<&mut [Option<usize>]>,
+) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
     let assigned = |os: &bald_script_sections::OutputSection| -> Result<Option<Vec<usize>>> {
@@ -47,13 +71,6 @@ pub fn phdr_members_with_anchors(
                     "linker script: no PHDRS segment `{name}`"
                 )));
             }
-        }
-        // LLD puts each section in its last selected LOAD; non-LOAD
-        // memberships still describe that section too.
-        if sc.lld
-            && let Some(&load) = assigned.iter().rfind(|&&i| decls[i].p_type == PT_LOAD)
-        {
-            assigned.retain(|&i| i == load || decls[i].p_type != PT_LOAD);
         }
         Ok(Some(assigned))
     };
@@ -145,6 +162,14 @@ pub fn phdr_members_with_anchors(
         // and widens no segment.
         if output.size == 0 || unassigned_noload {
             continue;
+        }
+        if let Some(loads) = loads.as_mut() {
+            loads[si] = current
+                .iter()
+                .rev()
+                .copied()
+                .find(|&d| decls[d].p_type == PT_LOAD)
+                .filter(|_| output.flags & SHF_ALLOC != 0);
         }
         for &d in &current {
             if output.flags & SHF_ALLOC == 0 && sc.phdrs()[d].p_type == PT_LOAD {

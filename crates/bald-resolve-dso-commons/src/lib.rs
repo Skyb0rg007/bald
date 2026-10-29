@@ -1,8 +1,10 @@
 //! Shared definitions can bind or enlarge regular COMMON storage.
+mod exports;
+mod lld;
 mod replay;
 use bald_dynamic::SharedObject;
 use bald_input_types::FileRef;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 
 pub fn bind(
     resolution: &mut Resolution<'_>,
@@ -12,17 +14,12 @@ pub fn bind(
     lld: bool,
 ) -> anyhow::Result<()> {
     if lld {
-        // LLD only grows regular COMMON storage, including for dropped DSOs.
-        // Stream those updates without allocating the GNU binding candidates.
-        for global in &mut resolution.globals {
-            if let Definition::Common { size, .. } = &mut global.def {
-                for dso in dsos {
-                    if let Some(symbol) = dso.defs.get(global.name) {
-                        *size = (*size).max(symbol.size);
-                    }
-                }
-            }
-        }
+        lld::grow(
+            resolution,
+            dsos,
+            files,
+            (file_positions, dso_positions, arrivals),
+        );
         return Ok(());
     }
     replay::bind(
@@ -31,4 +28,86 @@ pub fn bind(
         files,
         (file_positions, dso_positions, arrivals),
     )
+}
+
+/// Settle COMMON storage and cache the same DSO nominations GC/exports consume.
+pub fn finish(
+    resolution: &mut Resolution<'_>,
+    dsos: &[SharedObject<'_>],
+    files: &[FileRef<'_>],
+    positions: (&[usize], &[usize], Option<&[u32]>),
+    (lld, exports_all, needed): (bool, bool, &[SharedObject<'_>]),
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> anyhow::Result<()> {
+    if resolution.has_common && !dsos.is_empty() {
+        bind(resolution, dsos, files, positions, lld)?;
+    }
+    if !lld {
+        let mut errors = Vec::new();
+        bald_resolve_tls::diagnose_shared_tls(
+            dsos,
+            &resolution.globals,
+            diagnostics,
+            &mut errors,
+            None,
+        );
+        if !errors.is_empty() && dsos.iter().any(|dso| dso.as_needed) {
+            let kept = shared_selection(resolution, files, dsos, positions)?;
+            errors.clear();
+            bald_resolve_tls::diagnose_shared_tls(
+                dsos,
+                &resolution.globals,
+                diagnostics,
+                &mut errors,
+                Some(&kept),
+            );
+        }
+        if !errors.is_empty() {
+            anyhow::bail!("{}", errors.join("\n"));
+        }
+    }
+    exports::prepare(
+        resolution,
+        files,
+        dsos,
+        needed,
+        positions,
+        (lld, exports_all),
+    );
+    Ok(())
+}
+
+fn shared_selection(
+    resolution: &Resolution<'_>,
+    files: &[FileRef<'_>],
+    dsos: &[SharedObject<'_>],
+    (file_positions, dso_positions, arrivals): (&[usize], &[usize], Option<&[u32]>),
+) -> anyhow::Result<rustc_hash::FxHashSet<bald_input_types::DsoId>> {
+    let selected = bald_layout_dyn_select::select_dynamic_inputs(
+        files,
+        dsos,
+        resolution,
+        bald_layout_dyn_select::SelectionOptions {
+            undefined_glob: &[],
+            require_defined: &[],
+            gc_sections: false,
+            order: bald_dso_selection_policy::order::InputOrder {
+                positional: true,
+                file_positions,
+                dso_positions,
+                arrivals,
+            },
+            unresolved: bald_layout_dyn_select::UnresolvedPolicy {
+                shared: true,
+                no_undefined: false,
+                unresolved: bald_args_elf::Unresolved::IgnoreAll,
+                allow_shlib_undefined: true,
+            },
+            lld: false,
+        },
+        &bald_layout_dyn_select::ImportFlags::default(),
+        &[],
+        &resolution.strong_dynamic_references,
+    )?;
+    Ok(selected.used_dsos)
 }

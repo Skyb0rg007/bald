@@ -5,7 +5,9 @@ use bald_elf_types::SHF_EXECINSTR;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
-use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach, rewrite_immediate};
+use bald_x86_got_relax::{
+    GotReach, GotUse, classify_gotpcrel_for, gotpcrel_reach, rewrite_immediate,
+};
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     GotPc32,
@@ -113,12 +115,13 @@ pub(crate) fn apply<const INSPECT: bool>(
             let pic = layout.pie || layout.shared;
             let use_kind = if gotpcrel_relaxable(global, symbol, pic, !layout.iplt.keys.is_empty())
             {
-                classify_gotpcrel(
+                classify_gotpcrel_for(
                     rtype,
                     src,
                     rela.r_offset,
                     a,
                     obj.sections[job.section.section().index()].sh_flags & SHF_EXECINSTR != 0,
+                    layout.lld,
                 )
             } else {
                 GotUse::Slot

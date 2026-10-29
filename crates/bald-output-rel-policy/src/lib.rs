@@ -88,3 +88,23 @@ pub fn retained_globals(
     }
     Ok(keep)
 }
+
+/// Group membership is a set; retain first occurrence order for tool readers.
+#[inline]
+pub fn dedup_group_members<T: Copy + Ord + std::hash::Hash>(members: &mut Vec<T>) {
+    if members.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    dedup_unordered(members);
+}
+#[cold]
+#[inline(never)]
+fn dedup_unordered<T: Copy + Ord + std::hash::Hash>(members: &mut Vec<T>) {
+    if members.windows(2).all(|pair| pair[0] <= pair[1]) {
+        members.dedup();
+    } else {
+        let mut seen =
+            rustc_hash::FxHashSet::with_capacity_and_hasher(members.len(), Default::default());
+        members.retain(|&member| seen.insert(member));
+    }
+}

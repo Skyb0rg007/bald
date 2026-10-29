@@ -11,9 +11,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy)]
 enum Event {
-    Common { size: u64, align: u64 },
+    Common { size: u64, align: u64, local: bool },
     Weak(InputSymbolId),
     Provider(usize),
+    LocalReference,
 }
 #[derive(Clone, Copy)]
 enum Binding {
@@ -33,7 +34,7 @@ struct Candidate {
     global: GlobalId,
     events: Vec<(usize, usize, Event)>,
 }
-fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
+pub(crate) fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
     arrivals.map_or(index, |order| {
         order
             .get(index)
@@ -55,7 +56,7 @@ pub fn bind(
     let mut candidates = Vec::new();
     let mut by_global = FxHashMap::default();
     for (index, global) in resolution.globals.iter().enumerate() {
-        if global.visibility != 0 || !matches!(global.def, Definition::Common { .. }) {
+        if !matches!(global.def, Definition::Common { .. }) {
             continue;
         }
         let events: Vec<_> = dsos
@@ -96,12 +97,15 @@ pub fn bind(
                 Event::Common {
                     size: symbol.st_size,
                     align: alignment(symbol.st_value),
+                    local: symbol.st_other & 3 != 0,
                 }
             } else if !symbol.is_undef() && symbol.binding() == STB_WEAK {
                 Event::Weak(InputSymbolId::new(
                     FileId::from_usize_unchecked(file_index),
                     SymbolId::from_usize_unchecked(symbol_index),
                 ))
+            } else if symbol.is_undef() && symbol.st_other & 3 != 0 {
+                Event::LocalReference
             } else {
                 continue;
             };
@@ -174,9 +178,14 @@ pub fn bind(
         let mut state = Binding::Empty;
         let mut first_provider = None;
         let mut bound_common = false;
+        let mut local = false;
+        let mut regular_common = None;
         for (_, _, event) in candidate.events {
             match event {
                 Event::Provider(provider) => {
+                    if local {
+                        continue;
+                    }
                     let dso = &dsos[provider];
                     if dso.as_needed
                         && selection.as_ref().is_some_and(|selection| {
@@ -187,8 +196,13 @@ pub fn bind(
                     {
                         continue;
                     }
-                    let source = *first_provider.get_or_insert(provider);
                     let symbol = dso.defs[name];
+                    if matches!(state, Binding::Weak(_))
+                        || (matches!(state, Binding::Common { .. }) && !dso.enlarges_common(symbol))
+                    {
+                        continue;
+                    }
+                    let source = *first_provider.get_or_insert(provider);
                     match state {
                         Binding::Empty => {
                             state = Binding::Dynamic {
@@ -217,16 +231,30 @@ pub fn bind(
                         Binding::Common { .. } | Binding::Weak(_) | Binding::Dynamic { .. } => {}
                     }
                 }
-                Event::Common { size, align } => {
+                Event::Common {
+                    size,
+                    align,
+                    local: hidden,
+                } => {
+                    local |= hidden;
+                    regular_common = Some((size, align));
+                    if let Binding::Dynamic { binding, .. } = state
+                        && !dsos[binding].enlarges_common(dsos[binding].defs[name])
+                    {
+                        state = Binding::Empty;
+                        first_provider = None;
+                    }
                     state = match state {
                         Binding::Dynamic { source, binding }
-                            if dsos[binding].displaces_common(dsos[binding].defs[name]) =>
+                            if !local
+                                && dsos[binding].displaces_common(dsos[binding].defs[name]) =>
                         {
                             bound_common = true;
                             Binding::Dynamic { source, binding }
                         }
                         Binding::Dynamic { binding, .. }
-                            if dsos[binding].enlarges_common(dsos[binding].defs[name]) =>
+                            if !local
+                                && dsos[binding].enlarges_common(dsos[binding].defs[name]) =>
                         {
                             Binding::Common {
                                 size: size.max(dsos[binding].defs[name].size),
@@ -242,7 +270,7 @@ pub fn bind(
                         } => Binding::Common {
                             size: size.max(old_size),
                             align: align.max(old_align),
-                            provider,
+                            provider: if local { None } else { provider },
                         },
                         Binding::Weak(reference) => {
                             if historical_weaks.insert((candidate.global, reference.file)) {
@@ -262,7 +290,7 @@ pub fn bind(
                         Binding::Dynamic { source, .. } => Binding::Common {
                             size,
                             align,
-                            provider: Some(source),
+                            provider: (!local).then_some(source),
                         },
                         Binding::Empty => Binding::Common {
                             size,
@@ -271,11 +299,37 @@ pub fn bind(
                         },
                     };
                 }
-                Event::Weak(reference) => match &mut state {
-                    Binding::Empty | Binding::Dynamic { .. } => state = Binding::Weak(reference),
-                    Binding::Common { provider, .. } => *provider = None,
-                    Binding::Weak(_) => {}
-                },
+                Event::Weak(reference) => {
+                    local |= files[reference.file.index()].symbols[reference.sym.index()].st_other
+                        & 3
+                        != 0;
+                    match &mut state {
+                        Binding::Empty | Binding::Dynamic { .. } => {
+                            state = Binding::Weak(reference)
+                        }
+                        Binding::Common { provider, .. } => {
+                            if local && provider.is_some() {
+                                state = Binding::Weak(reference);
+                            } else {
+                                *provider = None;
+                            }
+                        }
+                        Binding::Weak(_) => {}
+                    }
+                    first_provider = None;
+                }
+                Event::LocalReference => {
+                    local = true;
+                    if matches!(state, Binding::Dynamic { .. }) {
+                        state = regular_common.map_or(Binding::Empty, |(size, align)| {
+                            Binding::Common {
+                                size,
+                                align,
+                                provider: None,
+                            }
+                        });
+                    }
+                }
             }
         }
         if bound_common && historical_commons.insert(candidate.global) {

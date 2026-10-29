@@ -789,6 +789,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-types",
  "bald-error",
+ "bald-folded-sections",
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
@@ -1478,6 +1479,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-elf-types",
  "bald-input-origin",
  "bald-input-types",
@@ -2019,6 +2021,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-dynamic",
  "bald-elf-arm",
+ "bald-elf-common-policy",
  "bald-elf-loongarch",
  "bald-elf-m68k",
  "bald-elf-ppc64-abi",
@@ -2209,6 +2212,7 @@ dependencies = [
  "bald-args-elf",
  "bald-arm-cmse",
  "bald-elf-archive-prepare",
+ "bald-elf-common-policy",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-expression-demand",
@@ -5636,6 +5640,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-output-section-bits",
@@ -5808,6 +5813,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-script-sections",
  "bald-script-symbol-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -10440,6 +10446,7 @@ dependencies = [
  "bald-coff-types",
  "bald-output-field",
  "bald-pe-names",
+ "bald-pe-resolve-target",
  "bald-pe-write-plan",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
@@ -11047,6 +11054,7 @@ dependencies = [
  "bald-pe-import",
  "bald-pe-pdb",
  "bald-pe-pdb-synthetic",
+ "bald-pe-resolve-target",
  "bald-pe-write-debug",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -11075,6 +11083,7 @@ dependencies = [
  "bald-pe-incr-refs",
  "bald-pe-range-thunks",
  "bald-pe-relocation-routing",
+ "bald-pe-resolve-target",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
@@ -11994,6 +12003,7 @@ dependencies = [
  "bald-pe-pdb",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
+ "bald-pe-write-reloc",
  "bald-pe-write-types",
  "bald-rayon",
  "bald-relink-reason",
@@ -12015,6 +12025,7 @@ dependencies = [
  "bald-pe-debug-relocations",
  "bald-pe-image-layout",
  "bald-pe-names",
+ "bald-pe-resolve-target",
  "bald-pe-write-debug",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -12070,6 +12081,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-image-layout",
+ "bald-pe-resolve-target",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
@@ -12263,6 +12275,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-resolve-target"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-names",
+ "bald-pe-write-plan",
+ "bstr",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-resources"
 version = "1.0.0"
 dependencies = [
@@ -12447,6 +12473,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-image-layout",
+ "bald-pe-resolve-target",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-rayon",
@@ -12622,16 +12649,11 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
- "bald-coff",
  "bald-coff-types",
  "bald-error",
  "bald-output-field",
- "bald-pe-comdat",
- "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-types",
- "bstr",
- "rustc-hash",
 ]
 
 [[package]]
@@ -13322,12 +13344,15 @@ name = "bald-resolve-dso-commons"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dso-selection-policy",
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-dyn-select",
+ "bald-rayon",
+ "bald-resolve-tls",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -13485,6 +13510,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-name",
+ "bald-input-storage",
  "bald-input-types",
  "bald-performance-policy",
  "bald-rayon",

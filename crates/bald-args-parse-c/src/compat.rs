@@ -1,6 +1,10 @@
 use super::{Result, bail};
 
-pub(super) fn handle(arg: &str) -> Result<bool> {
+pub(super) fn handle<'arg>(
+    arg: &str,
+    argv: &mut impl Iterator<Item = &'arg str>,
+    lld: bool,
+) -> Result<bool> {
     match arg {
         "--vs-diagnostics" => {
             bail!("--vs-diagnostics is not implemented: bald has one diagnostic format")
@@ -12,7 +16,21 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
             )
         }
         s if s.starts_with("--rsp-quoting") => {
-            bail!("{s} is not implemented: bald reads response files with POSIX quoting")
+            if !lld {
+                bail!("unrecognized option: {s}");
+            }
+            let mode = if s == "--rsp-quoting" {
+                bald_args_values::required_value(argv, s)?
+            } else if let Some(mode) = s.strip_prefix("--rsp-quoting=") {
+                mode
+            } else {
+                bail!("unrecognized option: {s}");
+            };
+            if !matches!(mode, "windows" | "posix") {
+                bail!("invalid response-file quoting mode: {mode}");
+            }
+            // Expansion already used this mode; consume its parser spelling.
+            Ok(true)
         }
         // Bald's existing default.
         "--no-xosegment" => Ok(true),

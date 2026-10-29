@@ -157,7 +157,7 @@ pub fn materialize<'a>(
                 alloc_rela_count: 0,
                 copied_bytes: 0,
                 merge_bytes: 0,
-                has_ifunc: false,
+                symbol_features: Default::default(),
                 has_merge_symbol: false,
                 versioned_globals: false,
                 may_have_link_order: false,

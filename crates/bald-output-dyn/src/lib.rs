@@ -184,7 +184,7 @@ pub fn write_dynamic<'link>(
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
     if let Some(section) = sections.rela_dyn_sec
         && !layout.outsecs[section].is_nobits()
-        && (metadata.lld || files.iter().any(|file| file.has_ifunc))
+        && (metadata.lld || files.iter().any(|file| file.symbol_features.has_ifunc()))
     {
         let section = &layout.outsecs[section];
         let start = section.offset.get() as usize;

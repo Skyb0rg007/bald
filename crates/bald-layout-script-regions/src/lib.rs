@@ -40,7 +40,7 @@ impl RegionChecks {
         }
         if advances {
             let floor = if overlay { region.cursor } else { 0 };
-            let base = if lld {
+            let base = if lld && !overlay {
                 region.cursor.max(address)
             } else {
                 address

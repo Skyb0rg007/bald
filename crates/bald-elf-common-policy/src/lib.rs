@@ -189,3 +189,31 @@ pub fn collect(
     resolution.has_common = owners.values().any(|owner| live[owner.file.index()]);
     Ok(())
 }
+
+/// Literal -u names stay literal in LLD, except __real_X still names X.
+pub fn force_undefined(
+    roots: &[bald_script_name::Name],
+    wrap: &[String],
+) -> Vec<bald_script_name::Name> {
+    roots
+        .iter()
+        .map(|root| {
+            root.strip_prefix(b"__real_")
+                .filter(|name| wrap.iter().any(|wrapped| wrapped.as_bytes() == *name))
+                .map_or_else(|| root.clone(), Into::into)
+        })
+        .collect()
+}
+
+/// GNU roots dynamic-list names only when a dynamic symbol table can exist.
+pub fn dynamic_list(
+    args: &bald_args_elf::ElfArgs,
+    has_dsos: bool,
+) -> Option<&bald_version_script::DynamicList> {
+    args.dynamic.dynamic_list.as_ref().filter(|_| {
+        args.linking.ld_lld
+            || has_dsos
+            || !matches!(args.output_kind, bald_args_elf::OutputKind::Executable)
+            || args.layout.dynamic_linker.is_empty()
+    })
+}

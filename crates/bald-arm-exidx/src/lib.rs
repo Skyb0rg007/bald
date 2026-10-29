@@ -94,6 +94,7 @@ fn uncovered(
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     order: &FxHashMap<InputSectionId, u64>,
+    folded: Option<&bald_folded_sections::FoldedSections>,
 ) -> Vec<(usize, u64)> {
     files
         .par_iter()
@@ -113,6 +114,11 @@ fn uncovered(
                 .iter()
                 .enumerate()
                 .filter_map(move |(index, placement)| {
+                    if folded.is_some_and(|set| {
+                        set.contains(&InputSectionId::from_usize_unchecked(file, index))
+                    }) {
+                        return None;
+                    }
                     let output = placement.out_sec.output_section()?.index();
                     let code = outsecs[output].flags & (SHF_ALLOC | SHF_EXECINSTR)
                         == SHF_ALLOC | SHF_EXECINSTR;
@@ -209,7 +215,7 @@ fn table_entries(
         })
         .collect();
     let mut tables: Vec<(Entries, u64)> = vec![(Vec::new(), 0); outsecs.len()];
-    tables[exidx].0 = uncovered(files, placements, outsecs, &order)
+    tables[exidx].0 = uncovered(files, placements, outsecs, &order, None)
         .into_iter()
         .map(|(output, offset)| (output, offset, 0, Description::CantUnwind))
         .collect();
@@ -390,7 +396,7 @@ pub fn refine(
     let Some((_, mut tables)) = table_entries(files, placements, outsecs, &[]) else {
         return false;
     };
-    let distant: FxHashSet<_> = uncovered(files, placements, outsecs, &FxHashMap::default())
+    let distant: FxHashSet<_> = uncovered(files, placements, outsecs, &FxHashMap::default(), None)
         .into_iter()
         .filter(|&(output, offset)| !in_prel31(outsecs[output].addr + offset, table))
         .collect();
@@ -438,7 +444,7 @@ pub fn finish(
     outsecs: &[OutputSection],
     thunks: &[u64],
     (big, merge, lld): (bool, bool, bool),
-    track: bool,
+    (track, folded): (bool, &bald_folded_sections::FoldedSections),
 ) -> Result<RelocationOffsets> {
     let word = |bytes: &[u8]| {
         let bytes = bytes[..4].try_into().unwrap();
@@ -488,11 +494,17 @@ pub fn finish(
     }
     let table_address = lld.then_some(outsecs[exidx].addr);
     tables[exidx].extend(
-        uncovered(files, placements, outsecs, &FxHashMap::default())
-            .iter()
-            .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
-            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false)))
-            .filter(|&(function, ..)| table_address.is_none_or(|at| in_prel31(function, at))),
+        uncovered(
+            files,
+            placements,
+            outsecs,
+            &FxHashMap::default(),
+            Some(folded),
+        )
+        .iter()
+        .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
+        .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false)))
+        .filter(|&(function, ..)| table_address.is_none_or(|at| in_prel31(function, at))),
     );
     let text_end = text_end(outsecs, table_address);
     for (table, mut entries) in tables.into_iter().enumerate() {

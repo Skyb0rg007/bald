@@ -630,6 +630,8 @@ pub fn plan<'link>(
                 })?);
                 rela_members.push(output_index);
             }
+            bald_output_rel_policy::dedup_group_members(&mut members);
+            bald_output_rel_policy::dedup_group_members(&mut rela_members);
             let group_header = obj.sections.get(gsec.index()).with_context(|| {
                 format!(
                     "{}: missing COMDAT group section {}",

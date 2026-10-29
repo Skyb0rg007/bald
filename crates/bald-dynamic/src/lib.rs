@@ -17,7 +17,7 @@ use bald_elf_types::{
     Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB,
     EM_AARCH64, ET_DYN, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
     SHT_NOBITS, SHT_NOTE, SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
-    VER_NDX_GLOBAL, VERSYM_HIDDEN, parse_gnu_properties,
+    STT_TLS, VER_NDX_GLOBAL, VERSYM_HIDDEN, parse_gnu_properties,
 };
 use bald_input_storage::LinkStorage;
 
@@ -108,6 +108,7 @@ pub struct SharedObject<'link> {
     /// Reconsider as-needed definitions when this archive group is rescanned.
     pub grouped: bool,
     pub has_variant_cc: bool,
+    pub has_tls_definitions: bool,
     /// No definition can carry a version without a parsed version-definition table.
     pub has_version_definitions: bool,
     pub name: String,
@@ -156,10 +157,8 @@ pub struct SharedObject<'link> {
     pub aarch64_features: u32,
 }
 
-/// Every name the shared libraries define or reference, in library order
-/// (those on the line, then those loaded for their DT_NEEDED): an
-/// executable exports its regular definition of any of them. Both
-/// `--gc-sections` and the dynamic export scan walk this one list.
+/// DSO definition/reference nominations in library order; GNU's final policy
+/// filters incompatible late definitions before exporting regular symbols.
 pub fn export_candidate_names<'link>(
     dsos: &[SharedObject<'link>],
     needed: &[SharedObject<'link>],
@@ -203,10 +202,8 @@ impl<'link> SharedObject<'link> {
         if log2 > 31 { 1 } else { 1 << log2 }
     }
 
-    /// Whether `symbol` takes a name over from a regular object's COMMON, as
-    /// in GNU ld's `_bfd_elf_merge_symbol`: only a strong data definition
-    /// with file contents does. A weak or function one, or one in NOBITS (a
-    /// "dynamic common"), leaves the COMMON the output's own.
+    /// GNU replaces COMMON only with initialized strong, non-TLS data.
+    /// Uninitialized shared storage can enlarge it without replacing it.
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
         self.enlarges_common(symbol)
             && (symbol.sym_type != STT_NOTYPE || symbol.size != 0)
@@ -214,10 +211,9 @@ impl<'link> SharedObject<'link> {
                 .is_none_or(|section| section.sh_type != SHT_NOBITS)
     }
 
-    /// GNU dynamic commons enlarge regular COMMON storage without taking
-    /// over its definition. Weak and function definitions do neither.
+    /// Only non-TLS strong data definitions enlarge regular COMMON storage.
     pub fn enlarges_common(&self, symbol: &DsoSym<'_>) -> bool {
-        !symbol.weak && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)
+        !symbol.weak && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
     }
 }
 
@@ -628,6 +624,9 @@ impl<'link> SharedObject<'link> {
             || refs.iter().any(|symbol| symbol.variant_cc));
         Ok(SharedObject {
             has_variant_cc,
+            has_tls_definitions: sections
+                .iter()
+                .any(|header| header.sh_flags & bald_elf_types::SHF_TLS != 0),
             has_version_definitions: !verdef_names.is_empty(),
             name,
             soname,

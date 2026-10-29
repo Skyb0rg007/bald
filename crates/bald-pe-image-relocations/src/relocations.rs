@@ -2,9 +2,10 @@ use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_parallel_write::SharedMut;
 use bald_pe_relocation_routing::{maybe_write_range_thunk, target_section};
+use bald_pe_resolve_target::{DiscardedLocal, RelocTargetContext, resolve_target};
 use bald_pe_write_plan::Placement;
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{RelocInput, RelocTargetContext, resolve_target};
+use bald_pe_write_reloc::RelocInput;
 use bald_pe_write_types::RelocationSite;
 use rayon::prelude::*;
 
@@ -187,6 +188,15 @@ fn apply_section(
         thunk_rvas: &imports.thunks,
     };
     let roles = &prepared.comdats[job.object];
+    let discarded_local = if opts.mingw
+        && object.sections[job.section].characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT == 0
+    {
+        DiscardedLocal::Zero
+    } else if opts.mingw || dwarf {
+        DiscardedLocal::Winner
+    } else {
+        DiscardedLocal::Forbid
+    };
     let mut proof = opts.proof(object, job.object, job.section, roles);
     for (reloc_index, reloc) in relocs.enumerate() {
         let site_rva = job
@@ -202,7 +212,7 @@ fn apply_section(
             )
         })?;
         let mut target =
-            match resolve_target(object, symbol, reloc.symbol, &context, opts.mingw || dwarf) {
+            match resolve_target(object, symbol, reloc.symbol, &context, discarded_local) {
                 // GCC retains ordinary jump tables and unwind sections belonging
                 // to losing COMDAT copies. Their dead edges keep their input
                 // fields, as with lld-link's MinGW mode and GNU ld.
@@ -536,7 +546,7 @@ pub fn entry_rva(
         import_slot_rvas: &imports.slots,
         thunk_rvas: &imports.thunks,
     };
-    let target = bald_pe_write_reloc::resolve_name(name.as_bytes(), &context, || None).ok()?;
+    let target = bald_pe_resolve_target::resolve_name(name.as_bytes(), &context, || None).ok()?;
     Some(if target.absolute {
         target.rva.wrapping_sub(image_base) & u64::from(u32::MAX)
     } else {

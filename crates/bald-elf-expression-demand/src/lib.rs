@@ -12,6 +12,14 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
     }
     let lld = args.elf.linking.ld_lld;
     plan.lld = lld;
+    if let Some(order) = &args.elf.script.cli_script_order {
+        plan.reads
+            .extend(order.implicit_externs.iter().map(|(name, position)| Read {
+                name: name.clone(),
+                position: *position,
+                scan_position: *position,
+            }));
+    }
     let script = args.elf.script.script_sections.as_deref();
     if script.is_none() && args.elf.dynamic.defsym_aliases.is_empty() {
         return plan;
@@ -60,6 +68,14 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
             let boundary = positions.get(*position).map_or(end, |&p| p as usize);
             (boundary, anchor(boundary, *group))
         });
+    }
+    if let Some(order) = &args.elf.script.cli_script_order {
+        for (name, position, _) in &order.implicit_definitions {
+            definitions
+                .entry(name)
+                .or_default()
+                .push((*position, *position));
+        }
     }
     let mut cursors = FxHashMap::<&[u8], usize>::default();
     let assigned: FxHashSet<&[u8]> = script

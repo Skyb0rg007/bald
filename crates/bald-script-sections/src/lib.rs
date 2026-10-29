@@ -368,6 +368,7 @@ pub struct Sections {
     pub assignment_dependencies: std::sync::OnceLock<bool>,
     pub classes: Option<Box<Classes>>,
     pub check_assignment_arithmetic: bool,
+    pub command_line_definitions: bald_script_decls::CliDefinitions,
     pub lld: bool,
     pub noinhibit_exec: bool,
     has_deferred_types: bool,
@@ -424,6 +425,7 @@ impl Sections {
             default_bounds_provided: false,
             commands: commands.into(),
             check_assignment_arithmetic: false,
+            command_line_definitions: Default::default(),
             spec_flags,
             inserts,
             regions,
@@ -941,14 +943,10 @@ impl Sections {
         executable: bool,
         initialized: bool,
     ) -> Option<&[u8]> {
-        self.regions.iter().find_map(|region| {
-            region
-                .attributes
-                .filter(|attributes| {
-                    attributes.matches(writable, allocatable, executable, initialized)
-                })
-                .map(|_| region.name.as_bytes())
-        })
+        bald_script_decls::implicit_region(
+            &self.regions,
+            (writable, allocatable, executable, initialized),
+        )
     }
 
     #[inline]

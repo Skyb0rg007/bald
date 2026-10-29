@@ -32,3 +32,23 @@ fn gc_precompute_layout_requires_representable_structure() {
     valid.encode_into(&mut exact).unwrap();
     assert!(GcPreParts::decode(&exact, 0, 0).is_some());
 }
+
+#[test]
+fn pre_note_edge_cache_revisions_cannot_replay_an_incomplete_graph() {
+    let parts = GcPreParts {
+        edges: &[],
+        offsets: &[0],
+        referenced: &[],
+        rank: &[0],
+        pinned: &[],
+        fdes: &[],
+    };
+    let plan = parts.encode_plan().unwrap();
+    let mut bytes = vec![0; plan.encoded_len()];
+    plan.encode_into(&mut bytes).unwrap();
+    assert!(GcPreParts::decode(&bytes, 0, 0).is_some());
+    for revision in [0u32, 2, u32::MAX] {
+        bytes[20..24].copy_from_slice(&revision.to_le_bytes());
+        assert!(GcPreParts::decode(&bytes, 0, 0).is_none());
+    }
+}

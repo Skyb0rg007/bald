@@ -83,7 +83,7 @@ struct SymbolTables<'link> {
     strtab: &'link [u8],
     shndx_ext: &'link [u32],
     first_global: usize,
-    has_ifunc: bool,
+    symbol_features: bald_input_types::symbol_features::SymbolFeatures,
     has_merge_symbol: bool,
     has_large_common: bool,
 }
@@ -307,7 +307,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     let mut strtab: &'link [u8] = &[];
     let mut shndx_ext: &'link [u32] = &[];
     let mut first_global = 0usize;
-    let mut has_ifunc = false;
+    let mut symbol_features = bald_input_types::symbol_features::SymbolFeatures::default();
     let mut has_merge_symbol = false;
     let mut has_large_common = false;
     if let Some((_, shdr)) = scan.symtab {
@@ -367,7 +367,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
             if LLD {
                 bald_input_policy::symbol(name, symbol)?;
             }
-            has_ifunc |= symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC;
+            symbol_features.observe(symbol);
             if symbol.st_name as usize >= strtab.len() {
                 let offset = symbol.st_name;
                 bail!("{name}: symbol {i} name offset {offset} is outside its string table");
@@ -425,7 +425,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         strtab,
         shndx_ext,
         first_global,
-        has_ifunc,
+        symbol_features,
         has_merge_symbol,
     })
 }
@@ -813,7 +813,7 @@ fn object_parse_impl<'link>(
                 shdr.sh_link
             });
         }
-        if gc_names && class.alloc() {
+        if gc_names && class.gc_candidate(shdr) {
             let start = shdr.sh_name as usize;
             let name = length
                 .get()
@@ -887,7 +887,7 @@ fn object_parse_impl<'link>(
             sec_class,
             copied_bytes,
             merge_bytes,
-            has_ifunc: symbols.has_ifunc,
+            symbol_features: symbols.symbol_features,
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
             versioned_globals: bald_byte_search::find(b'@', symbols.strtab).is_some(),

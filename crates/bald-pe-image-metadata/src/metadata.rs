@@ -6,9 +6,9 @@ use bald_coff_types::{
 };
 use bald_pe_export as export;
 use bald_pe_pdb as pdb;
+use bald_pe_resolve_target::{RelocTargetContext, resolve_name};
 use bald_pe_write_debug::{ModuleMetadata, collect_pdb_modules_with_metadata};
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{RelocTargetContext, resolve_name};
 use bald_pe_write_types::ExportSymbol;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -280,7 +280,7 @@ pub fn pdb(
         options.incremental && options.incremental_record && !options.icf.enabled();
     let debug_target = |oi: usize, reloc: bald_coff_types::Reloc| {
         let object = &objects[oi];
-        bald_pe_write_reloc::resolve_target(
+        bald_pe_resolve_target::resolve_target(
             object,
             object.symbols.get(reloc.symbol.index())?,
             reloc.symbol,
@@ -295,7 +295,7 @@ pub fn pdb(
                 import_slot_rvas: &imports.slots,
                 thunk_rvas: &imports.thunks,
             },
-            true,
+            bald_pe_resolve_target::DiscardedLocal::Winner,
         )
         .ok()
     };
@@ -661,7 +661,7 @@ fn import_publics(
         if source.is_some_and(|(object, symbol)| object.symbol_name(symbol) == name) {
             continue;
         }
-        let Ok(target) = bald_pe_write_reloc::resolve_name(name, &context, || None) else {
+        let Ok(target) = bald_pe_resolve_target::resolve_name(name, &context, || None) else {
             continue;
         };
         if target.absolute {
@@ -822,9 +822,9 @@ pub fn write_delay_imports(
     } else {
         b"__delayLoadHelper2"
     };
-    let helper = bald_pe_write_reloc::resolve_name(
+    let helper = bald_pe_resolve_target::resolve_name(
         helper_name,
-        &bald_pe_write_reloc::RelocTargetContext {
+        &bald_pe_resolve_target::RelocTargetContext {
             objects: &[],
             absolutes: &symbols.absolutes,
             definitions: &symbols.definitions,

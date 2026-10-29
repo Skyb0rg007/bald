@@ -7,7 +7,7 @@ use bald_elf_types::{
     R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64,
     R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
-use bald_x86_got_relax::{GotUse, classify_gotpcrel};
+use bald_x86_got_relax::{GotUse, classify_gotpcrel_for};
 
 /// What a relocation's symbol resolves to in the patched image.
 #[derive(Clone, Copy, Debug, Default)]
@@ -41,6 +41,7 @@ pub struct Context {
     pub pie: bool,
     /// The link relaxes GOT loads of names it defines (`--relax`).
     pub relax: bool,
+    pub lld: bool,
     /// The thread pointer's address in the thread-local template, past its
     /// aligned end, if the image has one.
     pub tls_end: Option<u64>,
@@ -119,7 +120,7 @@ fn relaxed(
     {
         return GotUse::Slot;
     }
-    let form = classify_gotpcrel(kind, section, offset, addend, executable);
+    let form = classify_gotpcrel_for(kind, section, offset, addend, executable, context.lld);
     if form == GotUse::RelaxAluToImmediate
         && bald_x86_got_relax::gotpcrel_reach(
             form,
@@ -361,6 +362,7 @@ mod tests {
             tls_end: None,
             pie: true,
             relax: true,
+            lld: false,
         };
         let applied = apply(
             &mut code,
@@ -390,6 +392,7 @@ mod tests {
             tls_end: None,
             pie: true,
             relax: true,
+            lld: false,
         };
         let applied = apply(
             &mut data,

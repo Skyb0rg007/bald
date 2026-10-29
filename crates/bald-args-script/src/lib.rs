@@ -677,6 +677,7 @@ pub fn apply_implicit_scripts(
         }
         bald_args_implicit_directives::apply(common, elf, &mut script, &mut format_selected)?;
         bald_script_wrap::rename_implicit(&mut script, &wrap);
+        bald_args_implicit_directives::extraction(elf, &script);
         if let Some(layout) = script.sections.take() {
             if let Some(capture) = &mut provides {
                 capture.layout(
@@ -699,9 +700,16 @@ pub fn apply_implicit_scripts(
             && !common.entry_explicit
             && (keep == bald_script_clause_policy::Keep::Last || !common.entry_from_script)
         {
+            elf.script
+                .cli_script_order
+                .get_or_insert_default()
+                .implicit_entry
+                .get_or_insert_with(|| (common.entry_name().into(), common.entry_from_script));
             common.set_script_entry(entry.into_bytes());
         }
-        elf.dynamic.undefined.extend(script.externs);
+        if elf.linking.ld_lld {
+            elf.dynamic.undefined.extend(script.externs);
+        }
         if !common.relocatable {
             assigns.extend(script.assignments);
             continue;

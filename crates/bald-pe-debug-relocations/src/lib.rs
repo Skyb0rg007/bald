@@ -219,7 +219,7 @@ pub fn retained(rva: u64, out: OutputSectionId) -> RelocTarget {
 
 pub fn record_missing(
     object: &CoffObject<'_>,
-    context: &bald_pe_write_reloc::RelocTargetContext<'_, '_>,
+    context: &bald_pe_resolve_target::RelocTargetContext<'_, '_>,
     outputs: &[OutSec],
     numbers: &[u16],
     definitions: &mut [Option<(u64, OutputSectionId)>],
@@ -234,12 +234,12 @@ pub fn record_missing(
             if context.local_rvas[index] != NO_RVA || definition.is_some() {
                 continue;
             }
-            let target = bald_pe_write_reloc::resolve_target(
+            let target = bald_pe_resolve_target::resolve_target(
                 object,
                 object.symbols.get(index)?,
                 relocation.symbol,
                 context,
-                true,
+                bald_pe_resolve_target::DiscardedLocal::Winner,
             )
             .ok()?;
             let out = target

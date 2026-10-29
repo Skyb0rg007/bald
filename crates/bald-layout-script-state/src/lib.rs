@@ -259,7 +259,8 @@ impl LayoutEnv<'_> {
                 })
             },
             &|name| {
-                self.body.contains_key(name)
+                (self.sc.lld && self.sc.command_line_definitions.contains(name))
+                    || self.body.contains_key(name)
                     || self.syms.contains_key(name)
                     || self
                         .objsyms
@@ -338,7 +339,8 @@ impl BaseEnv for LayoutEnv<'_> {
         })
     }
     fn defined(&self, name: &[u8]) -> bool {
-        self.body.contains_key(name)
+        (self.sc.lld && self.sc.command_line_definitions.contains(name))
+            || self.body.contains_key(name)
             || self.syms.contains_key(name)
             || self.objsyms.contains_key(name)
     }

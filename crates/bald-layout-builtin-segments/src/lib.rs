@@ -965,3 +965,18 @@ pub fn has_relro(
             && in_relro_for(section, now, lld)
     })
 }
+
+/// INSERT uses effective default-script ranks for the same RELRO test as layout.
+pub fn has_insert_relro(
+    script: &bald_script_sections::Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    now: bool,
+) -> bool {
+    order.iter().any(|&id| {
+        let section = &outsecs[id];
+        section.flags & bald_elf_types::SHF_ALLOC != 0
+            && section.size > 0
+            && insert_relro(script, section, now, outsecs)
+    })
+}
