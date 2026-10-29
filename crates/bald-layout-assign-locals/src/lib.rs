@@ -692,6 +692,11 @@ fn discarded_global(
             target.sym.index(),
         ),
         Definition::WeakUndef | Definition::DeferredUndef => (object, file_index, symbol),
+        Definition::Dynamic { source, .. }
+            if source == bald_resolve_types::DynamicSource::UNRESOLVED =>
+        {
+            (object, file_index, symbol)
+        }
         Definition::Common { .. }
         | Definition::LinkerDefined
         | Definition::Absolute { .. }

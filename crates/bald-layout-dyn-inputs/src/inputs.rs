@@ -122,6 +122,18 @@ pub fn collect(
             &folded,
             &mut scan.absolute_sites,
         )?;
+        if files[file]
+            .section_features
+            .has_excluded(scan_options.prepare.lld_exports)
+        {
+            bald_reloc_recovery::excluded::retain(
+                files[file],
+                placements[file],
+                FileId::from_usize_unchecked(file),
+                resolution,
+                &mut scan.absolute_sites,
+            )?;
+        }
         if scan.has_auth_data {
             let mut authenticated = Vec::new();
             let obj = &files[file];

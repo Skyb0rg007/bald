@@ -5076,6 +5076,7 @@ dependencies = [
  "bald-layout-types",
  "bald-rayon",
  "bald-reloc",
+ "bald-reloc-recovery",
  "bald-reloc-recovery-records",
  "bald-reloc-scan",
  "bald-resolve-types",
