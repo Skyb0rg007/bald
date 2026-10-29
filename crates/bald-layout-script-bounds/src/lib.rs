@@ -151,3 +151,36 @@ pub fn alignment(output: &OutputSection, made: Option<u64>, gnu_default: bool) -
         output.align
     }
 }
+
+/// INSERT BEFORE .bss follows _edata, so its own initialized bytes are later.
+pub fn for_script(
+    name: &[u8],
+    outputs: &[OutputSection],
+    base: u64,
+    script: &bald_script_sections::Sections,
+) -> Option<Bound> {
+    let original = bound(name, outputs, base)?;
+    if original != Bound::FileBackedEnd
+        || script.lld
+        || !script
+            .insert_groups()
+            .any(|(i, _)| !i.after && i.section.as_bytes() == b".bss")
+    {
+        return Some(original);
+    }
+    Some(
+        allocated(outputs)
+            .filter(|(_, output)| {
+                !output.is_nobits()
+                    && !script.insert_groups().any(|(insert, range)| {
+                        !insert.after
+                            && insert.section.as_bytes() == b".bss"
+                            && output.script_index().is_some_and(|ci| range.contains(&ci))
+                    })
+            })
+            .max_by_key(|(i, output)| (output.addr + output.size, *i))
+            .map_or(Bound::Base(base), |(i, _)| {
+                Bound::Stop(OutputSectionId::from_usize_unchecked(i))
+            }),
+    )
+}

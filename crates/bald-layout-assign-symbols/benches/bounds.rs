@@ -270,6 +270,7 @@ fn main() {
     });
     let prepare = |resolution: &mut _| {
         prepare_globals(GlobalPrepRequest {
+            script: None,
             crossrefs: false,
             vaddr: 0x900000,
             base: 0x400000,

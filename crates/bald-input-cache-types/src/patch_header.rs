@@ -36,7 +36,12 @@ impl PatchBlobHeader {
         let job_count = cursor.read_u32_le()? as usize;
         let shdr_hash = cursor.read_u64_le()?;
         let strtab_hash = cursor.read_u64_le()?;
-        let incremental = cursor.read_u8()? != 0;
+        let mode = cursor.read_u8()?;
+        // Bit 1 proves that empty and NOLOAD placements were recorded.
+        if mode & 2 == 0 {
+            return None;
+        }
+        let incremental = mode & 1 != 0;
         let flags = cursor.read_u8()?;
         let arch = match flags >> 1 {
             1 => Arch::X86_64,
@@ -103,7 +108,7 @@ impl PatchBlobHeader {
         put!(self.job_count as u32);
         put!(self.shdr_hash);
         put!(self.strtab_hash);
-        bytes[offset] = self.incremental as u8;
+        bytes[offset] = self.incremental as u8 | 2;
         offset += 1;
         let arch_tag = match self.arch {
             Arch::X86_64 => 1,

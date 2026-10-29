@@ -9,6 +9,8 @@ use bald_input_load::InputContext;
 use bald_macho_atoms::IcfMode;
 use bald_macho_core::{Arch, HeaderOptions, MachoOpts, OutputKind};
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
+#[cfg(unix)]
+use bald_macho_driver_ld64::ensure_executable;
 use bald_macho_driver_load::load;
 use bald_macho_link as macho_layout;
 use bald_macho_load_types::{LoadRequest, LoadedInputs};
@@ -74,23 +76,6 @@ fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) 
     let code = code + code / 8;
     !(arm64 && code > 120 << 20) && code + image < 448 << 20
 }
-#[cfg(unix)]
-fn ensure_executable(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let metadata = std::fs::metadata(path)
-        .with_context(|| format!("cannot inspect output permissions for {}", path.display()))?;
-    let mut permissions = metadata.permissions();
-    // The execute bits a full link gives it, which the umask may limit.
-    let execute = bald_output_stage::output_mode(true) & 0o111;
-    let mode = permissions.mode();
-    if mode & execute != execute {
-        permissions.set_mode(mode | execute);
-        std::fs::set_permissions(path, permissions)
-            .with_context(|| format!("cannot make linked output {} executable", path.display()))?;
-    }
-    Ok(())
-}
-
 /// Loaded input relocations from which a link runs on every core; see
 /// `link_inner`.
 const WIDE_POOL_MIN_RELOCATIONS: usize = 750_000;
@@ -102,8 +87,17 @@ pub fn link(
     request: LinkRequest<'_, '_>,
     timer: &mut Timer,
 ) -> bald_error::Result<()> {
-    link_inner(input_context, cache_commit, diagnostics, request, timer)
-        .with_kind(ErrorKind::MalformedInput)
+    if input_context.cache_recorder().is_enabled() {
+        diagnostics.retain_warnings();
+    }
+    let result = link_inner(input_context, cache_commit, diagnostics, request, timer)
+        .with_kind(ErrorKind::MalformedInput);
+    for text in diagnostics.take_retained_warnings() {
+        if !bald_input_cache_state::fast_relink_committed(input_context.cache_read()) {
+            bald_input_cache_state::note_warning(input_context.cache_recorder(), &text);
+        }
+    }
+    result
 }
 
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -215,6 +209,9 @@ fn link_inner(
                     ensure_executable(output)?;
                 }
                 commit_null(cache_commit, &plan)?;
+                for warning in &plan.warnings {
+                    diagnostics.replay_warning(warning);
+                }
                 // The commit may move the output's timestamp: the kept copy
                 // of an incremental output follows it.
                 if incremental && let Some(cache) = input_context.cache_read().cache_path() {
@@ -234,7 +231,7 @@ fn link_inner(
                 return Ok(());
             }
             #[cfg(unix)]
-            ForeignVerdict::Changed(changes) => {
+            ForeignVerdict::Changed(changes) if !macho_args.app_extension_safe => {
                 let hidden_archives = if incremental && !macho_args.hidden_inputs.is_empty() {
                     bald_macho_driver_load::hidden_archives(
                         input_context,
@@ -359,6 +356,9 @@ fn link_inner(
                                 output_transaction,
                             )?;
                         }
+                        for warning in &changes.cache.warnings {
+                            diagnostics.replay_warning(warning);
+                        }
                         timer.phase("patch-link");
                         return Ok(());
                     }
@@ -374,6 +374,7 @@ fn link_inner(
             _ => {}
         }
     }
+    bald_macho_driver_ld64::warn_ignored_options(diagnostics, macho_args, shared);
     // Full links record fresh input notes; old notes cannot certify a replacement.
     bald_relink_artifact::forget(input_context);
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
@@ -432,6 +433,7 @@ fn link_inner(
         &missing_autolinks,
         &objects,
     )?;
+    bald_macho_driver_ld64::warn_hidden_exports(diagnostics, macho_args, &objects);
     for (path, bytes) in &lto_objects {
         // Refuse an input alias before opening the side output for writing.
         if let Ok(existing) = std::fs::canonicalize(path) {
@@ -449,7 +451,10 @@ fn link_inner(
         write_artifact(path, bytes, output_transaction)
             .with_context(|| format!("cannot write -object_path_lto {}", path.display()))?;
     }
-    bald_macho_coalesce::merge_objc_image_info(&mut objects).map_err(anyhow::Error::msg)?;
+    bald_macho_coalesce::merge_objc_image_info(&mut objects, &mut |text| {
+        diagnostics.warn(format_args!("{text}"))
+    })
+    .map_err(anyhow::Error::msg)?;
     // Partial links use their own writer.
     if relocatable {
         macho_args
@@ -549,6 +554,7 @@ fn link_inner(
         &objects,
         &parsed_dylibs.dylibs,
     );
+    bald_macho_driver_ld64::warn_dylibs(diagnostics, macho_args, &parsed_dylibs.dylibs);
     paths.extend(parsed_dylibs.dependency_paths);
     let (dylibs, implicit_parents) = (parsed_dylibs.dylibs, parsed_dylibs.implicit_parents);
     bald_macho_driver_ld64::commons(
@@ -756,13 +762,7 @@ fn link_inner(
     for index in parsed_dylibs.redirected_inputs {
         dylib_uses[index].autolinked = true;
     }
-    // The default pool keeps to the performance cores, which suits small
-    // links: on all ten cores of an M4, ripgrep (414,000 relocations) loses
-    // 8% and llvm-tblgen 14%, an efficiency core straggling on per-object
-    // work. Links with more relocations gain from every core: opt (1.2
-    // million) 5%, libLLVM 11%. Section counts do not separate the two,
-    // since ripgrep's debug link has more sections than clang's release
-    // link. Loading has sized the link; link the rest on every core.
+    // Large links use every core; smaller macOS links favor performance cores.
     let wide_pool = (widen_pool && cfg!(target_os = "macos"))
         .then(|| {
             (objects.iter())
@@ -864,37 +864,6 @@ fn link_inner(
     }
     timer.phase("macho-write");
     Ok(())
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::ensure_executable;
-    use std::os::unix::fs::PermissionsExt;
-    #[test]
-    fn executable_repair_preserves_other_permission_bits() {
-        let path = std::env::temp_dir().join(format!(
-            "bald-macho-permissions-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        std::fs::write(&path, b"output").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
-        ensure_executable(&path).unwrap();
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o640 | (bald_output_stage::output_mode(true) & 0o111)
-        );
-        std::fs::remove_file(path).unwrap();
-    }
-    #[test]
-    fn executable_repair_reports_missing_output() {
-        let path = std::env::temp_dir().join(format!(
-            "bald-missing-macho-output-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        assert!(ensure_executable(&path).is_err());
-    }
 }
 
 /// Complete the signature and write whatever of the image `emit` did not

@@ -232,6 +232,8 @@ mod tests {
     #[test]
     fn options_on_a_repeated_library_apply_to_its_one_load_command() {
         let dylib = || MachoDylib {
+            app_extension_unsafe: false,
+            warnings: Vec::new(),
             dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: "/S/L/F/Foo.framework/Foo".into(),
@@ -261,6 +263,8 @@ mod tests {
     #[test]
     fn duplicate_requests_accumulate_policy_in_every_order_and_keep_distinct_installs() {
         let dylib = |install: &str| MachoDylib {
+            app_extension_unsafe: false,
+            warnings: Vec::new(),
             dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: install.into(),

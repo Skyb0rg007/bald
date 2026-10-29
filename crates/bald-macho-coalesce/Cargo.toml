@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-atoms = { path = "../bald-macho-atoms" }
+rustc-hash.workspace = true
 bald-macho-live-state = { path = "../bald-macho-live-state" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-ids = { path = "../bald-macho-ids" }

@@ -59,6 +59,13 @@ pub fn apply(dylib: &mut MachoDylib, target: Target) -> Vec<MachoDylib> {
             continue;
         };
         let doc = document(dylib, index);
+        if let Some(field) = invalid_version(action, rest, target) {
+            dylib.warnings.push(format!(
+                "{}: failed to parse {field} version, symbol '$ld${directive}' ignored",
+                dylib.install_name
+            ));
+            continue;
+        }
         match action {
             "hide" => {
                 let name = if rest.starts_with("os") {
@@ -114,6 +121,45 @@ pub fn apply(dylib: &mut MachoDylib, target: Target) -> Vec<MachoDylib> {
         inlined.weak_exports = remap(&inlined.weak_exports, &weak_map);
     }
     moved
+}
+
+// VersionTuple accepts up to four decimal components, with unsigned wrapping.
+// Do not diagnose valid versions merely because they exceed our packed format.
+fn valid_version(text: &str) -> bool {
+    text.split('.').count() <= 4
+        && text
+            .split('.')
+            .all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn invalid_version(action: &str, rest: &str, target: Target) -> Option<&'static str> {
+    match action {
+        "install_name" => {
+            let condition = rest.split('$').next().unwrap_or("");
+            (!condition.strip_prefix("os").is_some_and(valid_version)).then_some("os")
+        }
+        "hide" if rest.starts_with("os") => {
+            (!valid_version(rest[2..].split('$').next().unwrap_or(""))).then_some("hidden")
+        }
+        "previous" => {
+            let fields: Vec<_> = rest.splitn(6, '$').collect();
+            if fields.get(2).and_then(|p| p.parse::<u32>().ok()) != Some(target.platform) {
+                return None;
+            }
+            for (index, name) in [(3, "start"), (4, "end")] {
+                if !fields.get(index).is_some_and(|v| valid_version(v)) {
+                    return Some(name);
+                }
+            }
+            if let (Some(start), Some(end)) = (version(fields[3]), version(fields[4]))
+                && (target.min_os < start || target.min_os >= end)
+            {
+                return None;
+            }
+            (!fields[1].is_empty() && !valid_version(fields[1])).then_some("compatibility")
+        }
+        _ => None,
+    }
 }
 
 /// `$ld$previous$<install name>$<compatibility version>$<platform>$<start>$<end>$<symbol>$`:
@@ -183,6 +229,8 @@ fn previous(
         Some(index) => &mut moved[index],
         None => {
             moved.push(MachoDylib {
+                app_extension_unsafe: dylib.app_extension_unsafe,
+                warnings: Vec::new(),
                 dead_strippable: dylib.dead_strippable,
                 thread_local_exports: Vec::new(),
                 install_name: install.into(),
@@ -217,6 +265,8 @@ mod tests {
 
     fn stub(exports: &[&str]) -> MachoDylib {
         MachoDylib {
+            app_extension_unsafe: false,
+            warnings: Vec::new(),
             dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: "/usr/lib/libldm.dylib".into(),

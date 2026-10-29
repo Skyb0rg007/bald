@@ -1,14 +1,11 @@
 use bald_macho_atoms::{Folds, IcfMode};
-use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_symbol_pattern::bytes::BytePattern;
-
 pub struct Plan {
     pub folds: Folds,
     pub live: Option<bald_macho_live_state::LiveSections>,
 }
-
 #[derive(Clone, Copy)]
 pub struct AtomOptions<'a> {
     pub icf: IcfMode,
@@ -36,14 +33,12 @@ pub struct AtomOptions<'a> {
     pub separate_cstring_literals: bool,
     pub routing: &'a bald_macho_section_renames::Routing<'a>,
 }
-
 /// What atom splitting yields before names are known: the literal folds,
 /// and for dead stripping the unwind edges. Both only read the split atoms.
 pub struct Split {
     pub literal_folds: Folds,
     pub unwind_edges: Option<bald_macho_live::UnwindEdges>,
 }
-
 /// Split atoms when ICF or dead stripping wants them.
 pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
     // A thunk island follows its calling atom. Split oversized ARM64 code
@@ -110,7 +105,6 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
             .then(|| bald_macho_live::unwind_edges(objects)),
     }
 }
-
 pub fn plan(
     opts: AtomOptions<'_>,
     objects: &mut [MachoObject],
@@ -122,6 +116,7 @@ pub fn plan(
     // Folding and liveness read the same atoms and neither needs the
     // other, so they run together; folds are reconciled with liveness after.
     let objects_view: &[MachoObject] = objects;
+    let weak_folds = bald_macho_coalesce::weak_folds(objects_view, names, object_names);
     let (mut folds, live) = rayon::join(
         || {
             let mut folds = if opts.icf.folds_code() {
@@ -143,7 +138,8 @@ pub fn plan(
             }
         },
         || match split.unwind_edges {
-            Some(edges) => {
+            Some(mut edges) => {
+                edges.add_representatives(&weak_folds);
                 let entries = opts
                     .entry
                     .map(|entry| bald_macho_core::entry_candidates(entry, opts.static_executable))
@@ -200,8 +196,24 @@ pub fn plan(
                 bald_macho_why_live::report(objects, live, opts.why_live)
             );
         }
-        bald_macho_eh_prune::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));
-        rehome_folds(&mut folds, live);
+        bald_macho_coalesce::rehome_folds(&mut folds, live, &weak_folds);
+    }
+    if live.is_some() || !weak_folds.is_empty() {
+        bald_macho_eh_prune::prune_eh_frame(objects, |atom| {
+            live.as_ref()
+                .is_none_or(|live| live.get(atom).unwrap_or(true))
+                && weak_folds
+                    .binary_search_by_key(&atom, |&(from, _)| from)
+                    .is_err()
+        });
+    }
+    // Coalescing preserves selected bodies even when a local alias reached a loser.
+    // Apply after ICF rehoming so a selected weak copy cannot become its loser.
+    for (atom, mut representative) in weak_folds {
+        while let Some(&target) = folds.get(&representative) {
+            representative = target;
+        }
+        folds.insert(atom, representative);
     }
     // Every live alias inherits its representative's placement. Retain the
     // strongest alignment even when the more aligned atom was folded away.
@@ -224,31 +236,4 @@ pub fn plan(
         }
     }
     Plan { folds, live }
-}
-
-/// A folded atom is placed wherever its representative is, so a class
-/// whose representative is not live (a discarded weak copy, or a dead
-/// stripped atom) needs a live member to stand in for it, or every live
-/// member would be left without an address.
-fn rehome_folds(folds: &mut Folds, live: &bald_macho_live_state::LiveSections) {
-    let is_live = |atom: AtomId| live.get(atom).unwrap_or(true);
-    let mut classes: rustc_hash::FxHashMap<AtomId, Vec<AtomId>> = Default::default();
-    for (&atom, &representative) in folds.iter() {
-        if !is_live(representative) {
-            classes.entry(representative).or_default().push(atom);
-        }
-    }
-    for (representative, mut members) in classes {
-        members.sort_unstable();
-        let Some(&stand_in) = members.iter().find(|&&atom| is_live(atom)) else {
-            continue;
-        };
-        folds.remove(&stand_in);
-        folds.insert(representative, stand_in);
-        for atom in members {
-            if atom != stand_in {
-                folds.insert(atom, stand_in);
-            }
-        }
-    }
 }

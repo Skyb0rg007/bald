@@ -422,6 +422,8 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
 fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> MachoDylib {
     let exports: Vec<Vec<u8>> = stub.exports.drain(inlined.exports).collect();
     MachoDylib {
+        app_extension_unsafe: stub.app_extension_unsafe,
+        warnings: Vec::new(),
         dead_strippable: false,
         thread_local_exports: stub
             .thread_local_exports
@@ -586,6 +588,8 @@ mod tests {
 
     fn stub(exports: &[&[u8]]) -> MachoDylib {
         MachoDylib {
+            app_extension_unsafe: false,
+            warnings: Vec::new(),
             dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: "/usr/lib/libstub.dylib".into(),

@@ -11,7 +11,7 @@ use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_regions::{
-    RegionChecks, declared_in, insert_dot, needs_insert_placement, needs_region,
+    RegionChecks, declared_in, insert_dot, insert_entry, needs_insert_placement, needs_region,
 };
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, ScriptSymbols,
@@ -158,6 +158,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         match event {
             Event::Command(index) => {
+                self.dot = insert_entry(self.inputs, self.outsecs, index, self.dot)?;
                 let command = &script.commands()[index];
                 if script.insert_trailing().start == index {
                     self.dot = 0;
@@ -409,6 +410,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
     fn place_section(&mut self, section: usize, command: Option<usize>) -> Result<()> {
         let before = self.dot;
+        let raw = self.inputs.layout.headerless && !self.inputs.lld;
+        let description = command.and_then(|c| self.inputs.layout.sections.commands().get(c));
+        let raw_noload = raw && matches!(description, Some(Command::Output(o)) if o.noload);
         let (declared_align, vma_region, padding) = self.place_vma(section, command)?;
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
@@ -419,7 +423,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.loads
             .record(section, vma_region, &self.outsecs[section]);
         let plan = self.plan(section);
-        if self.inputs.empty_backend_orphan(&self.outsecs[section])
+        if raw_noload
+            || self.inputs.empty_backend_orphan(&self.outsecs[section])
             || self
                 .inputs
                 .restore_empty_cursor(section, &self.outsecs[section], |id| {
@@ -756,7 +761,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         )?;
         let last = self.loads.last[region_slot(vma_region)]
             .filter(|_| !self.inputs.lld || self.loads.previous == Some((declared, None)));
-        let mut lma = pass::load_address(
+        let lma = pass::load_address(
             (&self.outsecs[section], output),
             &self.overlay,
             &self.regions,
@@ -765,13 +770,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (self.inputs.relocatable, self.inputs.lld),
             (padding, declared_align),
         );
-        if self.inputs.lld
-            && self.loads.previous == Some((declared, lma_region))
-            && let Some(index) = lma_region
-            && at_value.is_none()
-        {
-            lma = self.regions[index].cursor + padding;
-        }
         self.outsecs[section].lma = Lma::new(if self.inputs.lld && self.inputs.layout.headerless {
             address
         } else {
@@ -803,7 +801,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         if self.inputs.layout.headerless
             && !self.inputs.lld
-            && output.is_some_and(|output| output.noload || output.nonalloc)
+            && output.is_some_and(|output| output.noload)
         {
             self.dot = address;
             return Ok(());

@@ -374,3 +374,79 @@ pub fn placement_region(
         bald_layout_script_state::declared_region(inputs.layout.sections, regions, output)
     }
 }
+
+/// Enter GNU's default alignment statements before an INSERT's leading commands.
+pub fn insert_entry(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[bald_layout_merge_types::OutputSection],
+    command: usize,
+    dot: u64,
+) -> Result<u64> {
+    let script = inputs.layout.sections;
+    if inputs.lld
+        || inputs.layout.headerless
+        || !matches!(
+            inputs.layout.segments.paging,
+            bald_layout_placement::Paging::Demand
+        )
+    {
+        return Ok(dot);
+    }
+    let Some((insert, range)) = script
+        .insert_groups()
+        .find(|(_, range)| range.start == command)
+    else {
+        return Ok(dot);
+    };
+    if insert.after {
+        return Ok(dot);
+    }
+    let order = inputs.layout.order;
+    let Some(position) = order.iter().position(|id| {
+        outputs[*id]
+            .script_index()
+            .is_some_and(|ci| range.contains(&ci))
+    }) else {
+        return Ok(dot);
+    };
+    let previous = order[..position]
+        .iter()
+        .rev()
+        .map(|id| &outputs[*id])
+        .find(|s| {
+            s.size != 0
+                && s.flags & bald_elf_types::SHF_ALLOC != 0
+                && !(s.is_nobits() && s.flags & bald_elf_types::SHF_TLS != 0)
+        });
+    let address = previous.map_or(inputs.layout.base + inputs.headers_size, |s| {
+        s.addr + s.size
+    });
+    if insert.section.as_bytes() == b".text" && !inputs.layout.segments.separate_code {
+        return Ok(address);
+    }
+    let transition = match insert.section.as_bytes() {
+        b".text" => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_EXECINSTR == 0),
+        b".rodata" => {
+            inputs.layout.segments.separate_code
+                && previous.is_some_and(|s| s.flags & bald_elf_types::SHF_EXECINSTR != 0)
+        }
+        b".data" => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_WRITE == 0),
+        _ => false,
+    };
+    if !transition {
+        return Ok(dot);
+    }
+    let page = inputs.layout.page;
+    let offset = if insert.section.as_bytes() == b".data" {
+        address & (page - 1)
+    } else {
+        0
+    };
+    address
+        .checked_add(page - 1)
+        .map(|value| value & !(page - 1))
+        .and_then(|value| value.checked_add(offset))
+        .ok_or_else(|| {
+            bald_error::invalid_invocation("INSERT default alignment overflows the address space")
+        })
+}

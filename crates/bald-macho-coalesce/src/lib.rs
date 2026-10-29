@@ -1,4 +1,5 @@
 //! Coalescing of weak copies for Mach-O links that do not dead strip.
+use bald_macho_atoms::Folds;
 
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
@@ -182,7 +183,10 @@ fn coalesced_row(
 /// ld64.lld does, final link or `-r`: the output has one record whose
 /// class-properties flag (0x40) needs every input to set it, and whose
 /// Swift ABI version (bits 8-15) is the one the Swift inputs agree on.
-pub fn merge_objc_image_info(objects: &mut [MachoObject]) -> Result<(), String> {
+pub fn merge_objc_image_info(
+    objects: &mut [MachoObject],
+    warn: &mut impl FnMut(String),
+) -> Result<(), String> {
     const HAS_CATEGORY_CLASS_PROPERTIES: u32 = 1 << 6;
     let mut records = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
@@ -192,7 +196,7 @@ pub fn merge_objc_image_info(objects: &mut [MachoObject]) -> Result<(), String> 
             }
         }
     }
-    if records.len() < 2 {
+    if records.is_empty() {
         return Ok(());
     }
     let mut properties = true;
@@ -200,10 +204,15 @@ pub fn merge_objc_image_info(objects: &mut [MachoObject]) -> Result<(), String> 
     for &(object_index, section_index) in &records {
         let object = &objects[object_index];
         let bytes = object.section_bytes(&object.sections[section_index]);
-        let Some(flags) = bytes.get(4..8) else {
-            return Err(format!("{}: invalid __objc_imageinfo size", object.name));
+        let flags = if bytes.len() < 8 {
+            warn(format!("{}: invalid __objc_imageinfo size", object.name));
+            0
+        } else if bytes[..4] != [0; 4] {
+            warn(format!("{}: invalid __objc_imageinfo version", object.name));
+            0
+        } else {
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap_or_default())
         };
-        let flags = u32::from_le_bytes(flags.try_into().unwrap_or_default());
         properties &= flags & HAS_CATEGORY_CLASS_PROPERTIES != 0;
         let version = (flags >> 8) & 0xff;
         match swift {
@@ -251,5 +260,186 @@ fn swift_version_name(version: u32) -> String {
         4 => "3.0".into(),
         5 => "4.0".into(),
         _ => format!("0x{version:x}"),
+    }
+}
+
+/// Losing weak atoms share the selected atom's placement, including local labels.
+pub fn weak_folds(
+    objects: &[MachoObject],
+    names: &NameTable,
+    object_names: &ObjectNames,
+) -> Vec<(AtomId, AtomId)> {
+    if !objects.iter().any(|o| {
+        o.symbols
+            .iter()
+            .any(|s| s.is_ext() && s.is_weak_def() && s.is_defined_sect())
+    }) {
+        return Vec::new();
+    }
+    if !objects.iter().any(|object| {
+        object.symbols.iter().any(|symbol| {
+            !symbol.is_ext()
+                && symbol.is_defined_sect()
+                && !symbol.is_stab()
+                && !object.sym_name(symbol).starts_with(b"l")
+        }) || object
+            .sections
+            .iter()
+            .filter(|s| {
+                s.segname != "__DWARF"
+                    && !matches!(s.sectname.as_str(), "__eh_frame" | "__compact_unwind")
+            })
+            .any(|section| {
+                section.relocs.iter().any(|r| {
+                    if object.cputype != CPU_TYPE_X86_64 && r.r_type() == ARM64_RELOC_ADDEND {
+                        return false;
+                    }
+                    !r.is_extern()
+                        || object
+                            .symbols
+                            .get(r.symbolnum() as usize)
+                            .is_some_and(|s| !s.is_ext() && s.is_defined_sect())
+                })
+            })
+    }) {
+        return Vec::new();
+    }
+    // Only local references can keep a losing body independently of its name.
+    // Ordinary weak-only objects need no placement map or second winner table.
+    let needed: Vec<Vec<bool>> = objects
+        .iter()
+        .map(|object| {
+            let mut weak = vec![false; object.sections.len()];
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                if symbol.is_ext()
+                    && symbol.is_weak_def()
+                    && symbol.is_defined_sect()
+                    && !symbol.is_stab()
+                {
+                    let section = object.sym_sect[si].index();
+                    if object
+                        .sections
+                        .get(section)
+                        .is_some_and(|s| s.addr == symbol.n_value)
+                    {
+                        weak[section] = true;
+                    }
+                }
+            }
+            let mut needed = vec![false; weak.len()];
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                if !symbol.is_ext()
+                    && symbol.is_defined_sect()
+                    && !symbol.is_stab()
+                    && !object.sym_name(symbol).starts_with(b"l")
+                {
+                    let section = object.sym_sect[si].index();
+                    if weak.get(section) == Some(&true)
+                        && object.sections[section].addr == symbol.n_value
+                    {
+                        needed[section] = true;
+                    }
+                }
+            }
+            for section in &object.sections {
+                if section.segname == "__DWARF"
+                    || matches!(section.sectname.as_str(), "__eh_frame" | "__compact_unwind")
+                {
+                    continue;
+                }
+                for relocation in &section.relocs {
+                    if object.cputype != CPU_TYPE_X86_64
+                        && relocation.r_type() == ARM64_RELOC_ADDEND
+                    {
+                        continue;
+                    }
+                    let target = if relocation.is_extern() {
+                        let symbol = relocation.symbolnum() as usize;
+                        object
+                            .symbols
+                            .get(symbol)
+                            .filter(|s| !s.is_ext() && s.is_defined_sect())
+                            .map(|_| object.sym_sect[symbol].index())
+                    } else {
+                        InputSectionId::from_macho_ordinal(relocation.symbolnum())
+                            .map(|s| s.index())
+                    };
+                    if let Some(target) = target.filter(|&t| weak.get(t) == Some(&true)) {
+                        needed[target] = true;
+                    }
+                }
+            }
+            needed
+        })
+        .collect();
+    if !needed.iter().any(|row| row.contains(&true)) {
+        return Vec::new();
+    }
+    let definitions = chosen_definitions(objects, object_names, names.len());
+    let mut folds = Vec::new();
+    for (oi, object) in objects.iter().enumerate() {
+        let start = folds.len();
+        let mut independent = vec![false; object.sections.len()];
+        for (si, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+                continue;
+            }
+            let atom = AtomId::from_indices_unchecked(oi, object.sym_sect[si].index());
+            let name = object_names.get(InputSymbolId::from_indices_unchecked(oi, si));
+            if let Some((chosen, _)) = definitions[name.index()] {
+                if chosen == atom {
+                    independent[atom.section().index()] = true;
+                } else if symbol.is_weak_def() && needed[oi][atom.section().index()] {
+                    folds.push((atom, chosen));
+                }
+            }
+        }
+        let mut write = start;
+        for read in start..folds.len() {
+            if !independent[folds[read].0.section().index()] {
+                folds[write] = folds[read];
+                write += 1;
+            }
+        }
+        folds.truncate(write);
+    }
+    folds.sort_unstable();
+    folds.dedup();
+    folds
+}
+
+/// A folded atom is placed wherever its representative is, so a class
+/// whose representative is not live (a discarded weak copy, or a dead
+/// stripped atom) needs a live member to stand in for it, or every live
+/// member would be left without an address.
+pub fn rehome_folds(
+    folds: &mut Folds,
+    live: &bald_macho_live_state::LiveSections,
+    weak_folds: &[(AtomId, AtomId)],
+) {
+    let is_live = |atom: AtomId| {
+        live.get(atom).unwrap_or(true)
+            && weak_folds
+                .binary_search_by_key(&atom, |&(from, _)| from)
+                .is_err()
+    };
+    let mut classes: rustc_hash::FxHashMap<AtomId, Vec<AtomId>> = Default::default();
+    for (&atom, &representative) in folds.iter() {
+        if !is_live(representative) {
+            classes.entry(representative).or_default().push(atom);
+        }
+    }
+    for (representative, mut members) in classes {
+        members.sort_unstable();
+        let Some(&stand_in) = members.iter().find(|&&atom| is_live(atom)) else {
+            continue;
+        };
+        folds.remove(&stand_in);
+        folds.insert(representative, stand_in);
+        for atom in members {
+            if atom != stand_in {
+                folds.insert(atom, stand_in);
+            }
+        }
     }
 }
