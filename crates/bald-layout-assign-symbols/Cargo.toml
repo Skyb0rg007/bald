@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-sections = { path = "../bald-script-sections" }
 bald-got-types = { path = "../bald-got-types" }
 bald-address-domains = { path = "../bald-address-domains" }
 bald-output-section-bits = { path = "../bald-output-section-bits" }

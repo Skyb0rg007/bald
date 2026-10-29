@@ -1,4 +1,5 @@
 //! Coalescing of weak copies for Mach-O links that do not dead strip.
+use bald_macho_atoms::Folds;
 
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
@@ -251,5 +252,87 @@ fn swift_version_name(version: u32) -> String {
         4 => "3.0".into(),
         5 => "4.0".into(),
         _ => format!("0x{version:x}"),
+    }
+}
+
+/// Losing weak atoms share the selected atom's placement, including local labels.
+pub fn weak_folds(
+    objects: &[MachoObject],
+    names: &NameTable,
+    object_names: &ObjectNames,
+) -> Vec<(AtomId, AtomId)> {
+    if !objects.iter().any(|o| {
+        o.symbols
+            .iter()
+            .any(|s| s.is_ext() && s.is_weak_def() && s.is_defined_sect())
+    }) {
+        return Vec::new();
+    }
+    let definitions = chosen_definitions(objects, object_names, names.len());
+    let mut folds = Vec::new();
+    for (oi, object) in objects.iter().enumerate() {
+        let start = folds.len();
+        let mut independent = vec![false; object.sections.len()];
+        for (si, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+                continue;
+            }
+            let atom = AtomId::from_indices_unchecked(oi, object.sym_sect[si].index());
+            let name = object_names.get(InputSymbolId::from_indices_unchecked(oi, si));
+            if let Some((chosen, _)) = definitions[name.index()] {
+                if chosen == atom {
+                    independent[atom.section().index()] = true;
+                } else if symbol.is_weak_def() {
+                    folds.push((atom, chosen));
+                }
+            }
+        }
+        let mut write = start;
+        for read in start..folds.len() {
+            if !independent[folds[read].0.section().index()] {
+                folds[write] = folds[read];
+                write += 1;
+            }
+        }
+        folds.truncate(write);
+    }
+    folds.sort_unstable();
+    folds.dedup();
+    folds
+}
+
+/// A folded atom is placed wherever its representative is, so a class
+/// whose representative is not live (a discarded weak copy, or a dead
+/// stripped atom) needs a live member to stand in for it, or every live
+/// member would be left without an address.
+pub fn rehome_folds(
+    folds: &mut Folds,
+    live: &bald_macho_live_state::LiveSections,
+    weak_folds: &[(AtomId, AtomId)],
+) {
+    let is_live = |atom: AtomId| {
+        live.get(atom).unwrap_or(true)
+            && weak_folds
+                .binary_search_by_key(&atom, |&(from, _)| from)
+                .is_err()
+    };
+    let mut classes: rustc_hash::FxHashMap<AtomId, Vec<AtomId>> = Default::default();
+    for (&atom, &representative) in folds.iter() {
+        if !is_live(representative) {
+            classes.entry(representative).or_default().push(atom);
+        }
+    }
+    for (representative, mut members) in classes {
+        members.sort_unstable();
+        let Some(&stand_in) = members.iter().find(|&&atom| is_live(atom)) else {
+            continue;
+        };
+        folds.remove(&stand_in);
+        folds.insert(representative, stand_in);
+        for atom in members {
+            if atom != stand_in {
+                folds.insert(atom, stand_in);
+            }
+        }
     }
 }

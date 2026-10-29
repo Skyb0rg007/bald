@@ -85,7 +85,7 @@ pub fn dot_owns_address(sections: &Sections, command: usize) -> bool {
                     .iter()
                     .rev()
                     .take_while(|command| !matches!(command, Command::Output(_)))
-                    .any(|command| matches!(command, Command::Assign(a) if a.is_dot()))
+                    .any(|command| matches!(command, Command::Assign(_)))
         })
 }
 
@@ -98,5 +98,5 @@ pub fn needs_reflow(sections: &Sections) -> bool {
             && sections
                 .commands()
                 .iter()
-                .any(|command| matches!(command, Command::Assign(a) if a.is_dot()))
+                .any(|command| matches!(command, Command::Assign(_)))
 }

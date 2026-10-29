@@ -11,7 +11,7 @@ use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_regions::{
-    RegionChecks, declared_in, insert_dot, needs_insert_placement, needs_region,
+    RegionChecks, declared_in, insert_dot, insert_entry, needs_insert_placement, needs_region,
 };
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, ScriptSymbols,
@@ -158,6 +158,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         match event {
             Event::Command(index) => {
+                self.dot = insert_entry(self.inputs, self.outsecs, index, self.dot)?;
                 let command = &script.commands()[index];
                 if script.insert_trailing().start == index {
                     self.dot = 0;

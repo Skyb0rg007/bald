@@ -138,6 +138,7 @@ fn missing_tls_segment(file: &str) -> anyhow::Error {
 
 pub struct GlobalPrepRequest<'a, 'link> {
     pub crossrefs: bool,
+    pub script: Option<&'a bald_script_sections::Sections>,
     pub vaddr: u64,
     pub base: u64,
     pub outsecs: &'a [OutputSection],
@@ -166,6 +167,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
 pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let GlobalPrepRequest {
         crossrefs,
+        script,
         vaddr,
         base,
         outsecs,
@@ -203,10 +205,18 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let image_end = image.last().map_or(vaddr, end_of);
     // The last initialized section, ahead of the trailing NOBITS run.
     let ordinary = |s: &&OutputSection| arch != Arch::X86_64 || s.flags & (1 << 28) == 0;
-    let file_backed_end = image
-        .iter()
-        .rfind(|s| !s.is_nobits() && ordinary(s))
-        .map_or(base, end_of);
+    let initialized = |s: &&&OutputSection| {
+        !s.is_nobits()
+            && ordinary(s)
+            && !script.is_some_and(|script| {
+                !lld && script.insert_groups().any(|(insert, range)| {
+                    !insert.after
+                        && insert.section.as_bytes() == b".bss"
+                        && s.script_index().is_some_and(|index| range.contains(&index))
+                })
+            })
+    };
+    let file_backed_end = image.iter().rfind(initialized).map_or(base, end_of);
     let bss_start = by_name
         .get(b".bss".as_slice())
         .map(|section| outsecs[*section].addr)
@@ -229,7 +239,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                     .map(OutputSectionId::from_usize_unchecked)
             })
         };
-        let file = image.iter().rfind(|s| !s.is_nobits() && ordinary(s));
+        let file = image.iter().rfind(initialized);
         [
             owner(image.last()),
             owner(file),
