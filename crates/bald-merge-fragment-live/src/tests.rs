@@ -69,6 +69,7 @@ fn large_and_irregular_sections_match_individual_bits() {
 fn concurrent_marks_share_words_without_lost_updates() {
     let counts = [(33, true), (1025, false), (0, true), (65537, false)];
     let live = FragLive::new(counts.into_iter());
+    assert!(!live.all_live());
     let barrier = std::sync::Barrier::new(8);
     std::thread::scope(|scope| {
         for worker in 0..8 {
@@ -88,9 +89,43 @@ fn concurrent_marks_share_words_without_lost_updates() {
             });
         }
     });
+    assert!(live.all_live());
     for (si, &(count, _)) in counts.iter().enumerate() {
         for fi in 0..count {
             assert!(live.get(si, fi));
         }
     }
+}
+
+#[test]
+fn all_live_requires_every_occurrence_and_ignores_only_padding() {
+    assert!(FragLive::new(std::iter::empty()).all_live());
+    for count in [0, 1, 62, 63, 64, 65, 127, 128, 129, 257] {
+        let live = FragLive::new([(1, true), (count, false), (65, true), (0, false)].into_iter());
+        assert_eq!(live.all_live(), count == 0);
+        for fragment in 0..count {
+            live.mark(1, fragment);
+            assert_eq!(live.all_live(), fragment + 1 == count);
+        }
+        assert!(live.all_live());
+        if !live.fragments.is_multiple_of(64) {
+            live.words
+                .last()
+                .unwrap()
+                .fetch_or(1 << 63, Ordering::Relaxed);
+            assert!(live.all_live());
+        }
+    }
+}
+
+#[test]
+fn a_live_duplicate_copy_does_not_prove_other_occurrences_live() {
+    let live = FragLive::new([(2, false), (2, false)].into_iter());
+    live.mark(0, 0);
+    live.mark(0, 1);
+    assert!(!live.all_live());
+    live.mark(1, 0);
+    assert!(!live.all_live());
+    live.mark(1, 1);
+    assert!(live.all_live());
 }
