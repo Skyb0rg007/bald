@@ -176,10 +176,19 @@ class Round7(Audit):
                 self.assertEqual(symbols['__stop_mycst'][0] - symbols['__start_mycst'][0], 8 if flavor == 'ld.lld' else 12)
 
     def test_f1363_mapped_executable_keeps_old_pages(self):
-        child = ('import hashlib,mmap,sys; '
-                 'f=open(sys.argv[1],"rb"); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); f.close(); '
-                 'print(hashlib.sha256(m).hexdigest(),flush=True); '
-                 'sys.stdin.readline(); print(hashlib.sha256(m).hexdigest(),flush=True)')
+        child = """import ctypes,hashlib,os,sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.mmap.restype = ctypes.c_void_p
+libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+with open(sys.argv[1], 'rb') as f:
+    size = os.fstat(f.fileno()).st_size
+    address = libc.mmap(None, size, 1, 2, f.fileno(), 0)
+assert address != ctypes.c_void_p(-1).value
+# Only the mapping retains the inode; no descriptor remains open.
+print(hashlib.sha256(ctypes.string_at(address, size)).hexdigest(), flush=True)
+sys.stdin.readline()
+print(hashlib.sha256(ctypes.string_at(address, size)).hexdigest(), flush=True)
+"""
         for warm in [False, True]:
             obj = self.obj('mapped', '.globl _start\n_start: ret\n.section .rodata\n.asciz "old"\n')
             for _ in range(2):
