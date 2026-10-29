@@ -1,5 +1,4 @@
 use bald_macho_atoms::{Folds, IcfMode};
-use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_symbol_pattern::bytes::BytePattern;
