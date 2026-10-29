@@ -370,6 +370,9 @@ where
     for &section in &pre.pinned {
         let object = &files[section.file().index()];
         let header = &object.sections[section.section().index()];
+        if lld && !object.sec_class[section.section().index()].alloc() {
+            continue;
+        }
         if !bald_section_class::keeps_pin_with_script(
             object.section_name(header),
             header,
@@ -909,7 +912,18 @@ pub fn gc_finish<'link>(
     }
     sweep_pre(&pre, &live, files, discarded);
     bald_gc_state::sweep_link_order(files, discarded);
-    let mut roots = merge_roots_from_pre(&pre, discarded);
+    let mut roots = if lld
+        && pre
+            .pinned
+            .iter()
+            .any(|s| !files[s.file().index()].sec_class[s.section().index()].alloc())
+    {
+        bald_gc_state::merge_roots_from_pre_if(&pre, discarded, |fi, section| {
+            files[fi].sec_class[section.index()].alloc()
+        })
+    } else {
+        merge_roots_from_pre(&pre, discarded)
+    };
     if let Some(markers) = &start_stop {
         for section in markers.targets.iter().flatten().copied() {
             if files[section.file().index()].sec_class[section.section().index()].merge()

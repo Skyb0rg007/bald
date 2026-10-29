@@ -13,12 +13,15 @@ pub struct GcPreParts<'link> {
 }
 
 impl<'link> GcPreParts<'link> {
-    /// Blob layout: 24B header (nsec, nedges, nrefw, npinned, nfdew, pad —
+    /// Blob layout: 24B header (nsec, nedges, nrefw, npinned, nfdew, version —
     /// all u32) then edges u64*, referenced u64*, offsets u32[nsec+1],
     /// rank u32[nrefw+1], pinned u32*, fdes u32*. The u64 arrays come
     /// first so an 8-aligned blob keeps them aligned.
     pub fn decode(blob: &'link [u8], want_nsec: usize, want_nrefw: usize) -> Option<Self> {
-        if blob.len() < 24 || !(blob.as_ptr() as usize).is_multiple_of(8) {
+        // Version one adds intrinsic-note edges. Old input-table records stay
+        // usable, but their earlier GC subgraph must be recomputed once.
+        if blob.len() < 24 || rd_u32(blob, 20)? != 1 || !(blob.as_ptr() as usize).is_multiple_of(8)
+        {
             return None;
         }
         let nsec = rd_u32(blob, 0)? as usize;
@@ -118,6 +121,7 @@ impl GcPreEncodePlan<'_> {
             .copy_from_slice(&self.pinned_count.to_le_bytes());
         buf.get_mut(16..20)?
             .copy_from_slice(&self.fde_word_count.to_le_bytes());
+        buf.get_mut(20..24)?.copy_from_slice(&1u32.to_le_bytes());
         let mut off = 24usize;
         let mut put = |bytes: &[u8], buf: &mut [u8]| -> Option<()> {
             let end = off.checked_add(bytes.len())?;

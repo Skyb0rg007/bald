@@ -525,7 +525,7 @@ pub struct ObjectFile<'link> {
     pub lazy_relas: &'link [LazyRelocations<'link>],
     /// Storage that receives lazily decoded relocation tables.
     pub storage: &'link LinkStorage,
-    /// Number of relocations whose target has SHF_ALLOC. Accumulated while
+    /// Relocations in allocated or ungrouped-note graph sources. Counted while
     /// the parser installs the per-section relocation slices, so GC can size
     /// its edge builder without walking every section a second time.
     pub alloc_rela_count: usize,

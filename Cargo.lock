@@ -3871,6 +3871,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-storage",
  "bald-reloc-records",
+ "bald-section-class",
  "bytemuck",
 ]
 

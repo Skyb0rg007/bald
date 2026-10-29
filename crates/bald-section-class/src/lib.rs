@@ -45,6 +45,12 @@ impl SectionClass {
         if shdr.sh_flags & SHF_MERGE != 0 {
             class |= Self::MERGE;
         }
+        // Without GC_NAMED, GC_PINNED records an intrinsic ungrouped note.
+        if shdr.sh_type == bald_elf_types::SHT_NOTE
+            && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0
+        {
+            class |= Self::GC_PINNED;
+        }
         Self(class)
     }
 
@@ -61,6 +67,12 @@ impl SectionClass {
     #[inline]
     pub fn alloc(self) -> bool {
         self.0 & Self::ALLOC != 0
+    }
+
+    /// A graph source: allocated data/code or an intrinsic note. No new byte.
+    #[inline]
+    pub fn gc_source(self) -> bool {
+        self.alloc() || self.0 & (Self::GC_NAMED | Self::GC_PINNED) == Self::GC_PINNED
     }
 
     /// Contributes file bytes to an output: not NOBITS or linker metadata.
@@ -83,6 +95,9 @@ impl SectionClass {
     /// Record section GC's name facts for an allocated section.
     #[inline]
     pub fn with_gc_name(self, name: &[u8], shdr: &Shdr) -> Self {
+        if !self.alloc() && self.gc_source() {
+            return self;
+        }
         let mut class = self.0 | Self::GC_NAMED;
         if is_pinned(name, shdr) {
             class |= Self::GC_PINNED;
@@ -100,7 +115,7 @@ impl SectionClass {
     /// (`with_gc_name`).
     #[inline]
     pub fn gc_name(self) -> Option<(bool, bool, bool)> {
-        (self.0 & Self::GC_NAMED != 0).then_some((
+        (self.0 & Self::GC_NAMED != 0 || !self.alloc() && self.gc_source()).then_some((
             self.0 & Self::GC_PINNED != 0,
             self.0 & Self::EH_FRAME != 0,
             self.0 & Self::SFRAME != 0,
@@ -187,6 +202,14 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
         || one(b".ctors")
         || one(b".dtors")
         || (!lld && (one(b".fini_array") || name == b".preinit_array"))
+}
+
+/// Header counterpart of the compact graph-source classifier.
+#[inline]
+pub fn gc_source_header(header: &Shdr) -> bool {
+    header.sh_flags & bald_elf_types::SHF_ALLOC != 0
+        || header.sh_type == bald_elf_types::SHT_NOTE
+            && header.sh_flags & bald_elf_types::SHF_GROUP == 0
 }
 
 #[cfg(test)]

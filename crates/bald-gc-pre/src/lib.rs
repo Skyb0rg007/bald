@@ -566,12 +566,12 @@ pub fn precompute<'link>(
                 let mut collectable_bits = PackedBitmapMut::new(collectable, nsec);
                 for si in 0..nsec {
                     offset_writer.begin_section(edge_writer.len());
-                    // Only SHF_ALLOC sections participate in the mark: roots are
-                    // alloc-gated, and the sweep only ever discards alloc
-                    // sections. Test the flag before touching the section-name
+                    // Allocated sections and intrinsic notes supply graph edges;
+                    // only allocated sections are swept. Test the compact flag
+                    // before touching the section-name
                     // table; debug-heavy links otherwise rebuild a name slice for
                     // every non-alloc section merely to skip it below.
-                    if !obj.sec_class[si].alloc() {
+                    if !obj.sec_class[si].gc_source() {
                         continue;
                     }
                     // The parse records these name facts for GC links, so
@@ -593,7 +593,7 @@ pub fn precompute<'link>(
                     if is_sframe {
                         continue;
                     }
-                    if !class.merge() && !is_eh_frame {
+                    if class.alloc() && !class.merge() && !is_eh_frame {
                         collectable_bits.mark(si);
                     }
                     if is_eh_frame {
@@ -727,6 +727,9 @@ pub fn precompute<'link>(
                     // needs its own edges, whichever section eventually lives.
                     let mut filter = EdgeFilter::new();
                     for rela in relas {
+                        if !class.alloc() && rela.rtype() == 0 {
+                            continue;
+                        }
                         let sym_idx = SymbolId::from_u32(rela.sym()).index();
                         if obj.symbols.get(sym_idx).is_none() {
                             continue;

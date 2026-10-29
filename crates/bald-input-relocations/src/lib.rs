@@ -159,6 +159,7 @@ pub fn parse<'link>(
             }) else {
                 bail!("{name}: relocation section names invalid target section {target}");
             };
+            let graph_source = bald_section_class::gc_source_header(target_header);
             if slots[target] != 0 {
                 bail!(
                     "{name}: multiple relocation sections for target section {target} are not supported"
@@ -226,7 +227,7 @@ pub fn parse<'link>(
                         .with_context(|| format!("{name}: bad CREL section"))?;
                     let invalid = || format!("{name}: invalid CREL relocation table");
                     let count = bald_elf_crel::count(bytes).with_context(invalid)?;
-                    if count > 0 && target_header.sh_flags & SHF_ALLOC == 0 {
+                    if count > 0 && !graph_source {
                         // Non-allocated targets skip symbol validation (see
                         // above), so nothing needs the records before use.
                         tables.install(slots, target, Relocations::Full(&[]));
@@ -291,6 +292,8 @@ pub fn parse<'link>(
                         nsyms
                     );
                 }
+            }
+            if graph_source {
                 alloc_rela_count += secrelas.len();
             }
             tables.install(slots, target, secrelas);
