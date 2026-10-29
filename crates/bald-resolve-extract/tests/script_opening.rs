@@ -52,6 +52,7 @@ fn select_scope(
         .zip(&metadata)
         .enumerate()
         .map(|(index, ((syms, lazy), meta))| LtoUnit {
+            grouped: grouped.into(),
             name: if *lazy { "a.a(member)" } else { "regular.bc" },
             archive_name_len: if *lazy { 3 } else { 0 },
             archive_offset: None,
