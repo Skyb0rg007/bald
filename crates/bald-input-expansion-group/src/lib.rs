@@ -126,6 +126,25 @@ impl<'link> RawGroup<'link> {
         self.len() == 0
     }
 
+    /// Layout descriptions are deferred past ordinary inputs in GNU mode;
+    /// EXTERN still enters the archive scan at the script's opening position.
+    pub fn defer_externs(&mut self, offset: usize, output: &mut Vec<ImplicitScript>) {
+        if let Self::Script(_, _, scripts, _) = self {
+            for script in scripts.iter_mut().filter(|s| !s.externs.is_empty()) {
+                output.push(ImplicitScript {
+                    position: script.position,
+                    load_position: offset + script.load_position,
+                    externs: std::mem::take(&mut script.externs),
+                    scan_group: script
+                        .scan_group
+                        .as_ref()
+                        .map(|g| offset + g.start..offset + g.end),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
     pub fn push_into(self, out: &mut Vec<RawInput<'link>>, scripts: &mut Vec<ImplicitScript>) {
         match self {
             RawGroup::One(r, _) => out.push(r),

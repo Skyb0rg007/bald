@@ -404,8 +404,8 @@ fn apply(
                                     references
                                 })
                                 .contains(&id);
-                        let version_conflict = incoming.version.is_some()
-                            && version_type_conflict(kind, incoming.sym_type);
+                        let version_conflict =
+                            incoming.version.is_some() && conflict(kind, incoming.sym_type);
                         if late_common || version_conflict {
                             cache[slot] = None;
                         }
@@ -465,7 +465,9 @@ fn apply(
                     visibility = merge_visibility(visibility, incoming);
                     if let State::Shared(provider) = state {
                         let symbol = libraries[provider].defs[candidate.name];
-                        if (kind == STT_TLS) != (symbol.sym_type == STT_TLS) {
+                        if symbol.version.is_none()
+                            && (kind == STT_TLS) != (symbol.sym_type == STT_TLS)
+                        {
                             return Err(if kind == STT_TLS {
                                 mismatch(
                                     candidate.name,

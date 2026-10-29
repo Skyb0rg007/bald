@@ -2,7 +2,7 @@
 use super::FileSeed;
 use bald_input_name::NameHashKeys;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
-use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_extract_types::ExtractionInput;
 pub fn eager<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
     files: &[T],
@@ -26,7 +26,6 @@ pub fn eager<'link, T: ExtractionInput<'link>>(
     }
     active
 }
-
 /// Grow activation monotonically after a member exposes a new strong demand.
 pub fn update<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
@@ -47,19 +46,23 @@ pub fn update<'link, T: ExtractionInput<'link>>(
     else {
         return false;
     };
-    apply_input(files, seeds, input, shadows);
+    let at_read = !files[input].grouped()
+        || bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(
+            keys, files, input, live, scan,
+        );
+    apply_input(files, seeds, input, shadows, at_read);
     active[input] = true;
     true
 }
-
 fn apply_input<'link, T: ExtractionInput<'link>>(
     files: &[T],
     seeds: &[FileSeed<'link, '_>],
     input: usize,
     shadows: &mut bald_resolve_extract_shadows::DsoShadows,
+    at_read: bool,
 ) {
     let entries = seeds[input].codegen_shadows.iter().map(|entry| entry.key());
-    if matches!(files[input].extraction_view(), ExtractionView::Dso(dso) if dso.grouped) {
+    if !at_read {
         let boundary = files
             .iter()
             .rposition(|file| file.rank() == files[input].rank())
@@ -70,14 +73,12 @@ fn apply_input<'link, T: ExtractionInput<'link>>(
         shadows.activate(input, entries);
     }
 }
-
 pub fn pending(seeds: &[FileSeed<'_, '_>], active: &[bool]) -> bool {
     seeds
         .iter()
         .zip(active)
         .any(|(seed, &active)| !active && seed.as_needed && !seed.codegen_shadows.is_empty())
 }
-
 /// Activation waits until preceding archive definitions have settled.
 pub fn initial(seeds: &[FileSeed<'_, '_>]) -> Vec<bool> {
     if seeds

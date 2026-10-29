@@ -26,7 +26,6 @@ use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
 use bald_resolve_types::{name_confirm, name_hash};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-
 struct Pipeline<'a, 'link> {
     pre: Option<&'a PreParsed<'link>>,
     parsed_scheduled: &'a [AtomicBool],
@@ -101,7 +100,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             wrap_queries.push(format!("__wrap_{name}").into());
         }
     }
-    if let Some(plan) = expressions.filter(|plan| !plan.reads.is_empty()) {
+    if let Some(plan) =
+        expressions.filter(|plan| !plan.reads.is_empty() || !plan.externs.is_empty())
+    {
         if wrap_queries.is_empty() {
             wrap_queries.extend_from_slice(undefined);
         }
