@@ -481,7 +481,8 @@ pub fn apply_section<'link>(
             rtype,
             R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36
         ) {
-            let target = if !layout.lld
+            let target = if s == 0
+                && !layout.lld
                 && matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26)
                 && weak_undef()
             {

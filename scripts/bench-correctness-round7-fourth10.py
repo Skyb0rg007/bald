@@ -22,7 +22,7 @@ def main(extra_cases=None):
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--build-profile', required=True)
-    parser.add_argument('--case')
+    parser.add_argument('--case', help='one case or a comma-separated case list')
     parser.add_argument('--samples', type=int, default=3)
     args = parser.parse_args()
     binaries = [args.baseline.resolve(), args.candidate.resolve()]
@@ -141,7 +141,7 @@ def main(extra_cases=None):
         if extra_cases is not None:
             extra_cases(root, run, cases)
         for case, options in cases.items():
-            if args.case and args.case != case:
+            if args.case and case not in args.case.split(','):
                 continue
             counts = [[], []]
             expected = None
