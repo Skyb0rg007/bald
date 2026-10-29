@@ -34,6 +34,24 @@ class Round7(Audit):
                     self.assertEqual(e.sections['.r2'][3], 0x8000)
                     self.assertEqual(e.sections['.r3'][3], 0x8020)
 
+    def test_f1345_lld_load_region_does_not_choose_runtime_region(self):
+        obj = self.obj('flash', '.globl _start\n_start: ret\n.data\n.quad 1\n.bss\n.zero 3\n')
+        for explicit in ['', '> RAM']:
+            script = self.script('MEMORY { FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 64K '
+                                 'RAM (w) : ORIGIN = 0x20000000, LENGTH = 8K } '
+                                 'SECTIONS { .text : { *(.text) } '
+                                 '.data : { *(.data) } ' + explicit + ' AT> FLASH '
+                                 '.bss : { *(.bss) } }')
+            for flavor in ['ld.lld', 'bald']:
+                for warm in [False, True, True]:
+                    e = self.linked(flavor, [obj], ['-T', script], warm)
+                    load = 0x08000000 + e.sections['.text'][5]
+                    runtime = 0x20000000 if explicit or flavor == 'ld.lld' else load
+                    self.assertEqual(e.sections['.data'][3], runtime)
+                    self.assertEqual(e.sections['.bss'][3], 0x20000000 + (8 if runtime == 0x20000000 else 0))
+                    segment = next(p for p in e.segments if p[0] == 1 and p[3] <= runtime < p[3] + p[6])
+                    self.assertEqual(segment[4] + runtime - segment[3], load)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

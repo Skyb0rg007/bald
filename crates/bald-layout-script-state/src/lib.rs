@@ -795,7 +795,7 @@ pub fn declared_region(
     let load = output
         .lma_region
         .as_deref()
-        .filter(|_| output.addr.is_none());
+        .filter(|_| !sections.lld && output.addr.is_none());
     let name = output.region.as_deref().or(load);
     name.map(|name| region_index(sections, regions, name))
         .transpose()
