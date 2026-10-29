@@ -60,6 +60,11 @@ pub struct SectionCopyRecord {
 }
 
 impl SectionCopyRecord {
+    /// A placed section with layout space but no bytes to copy.
+    pub fn unwritten(section: usize) -> Self {
+        Self::new(SectionId::from_usize_unchecked(section), u64::MAX, 0)
+    }
+
     #[inline]
     pub const fn new(section: SectionId, output_offset: u64, size: u64) -> Self {
         Self {

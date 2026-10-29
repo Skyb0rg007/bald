@@ -2,12 +2,10 @@
 pub mod symbol_metadata;
 use anyhow::{Context, Result, bail};
 use bald_address_domains::FileOffset;
-use bald_error::InternalErrorExt as _;
-use bald_error::implementation::integer_context as int_context;
-use rayon::prelude::*;
-
 use bald_elf_abi::Chdr;
 use bald_elf_types::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
+use bald_error::InternalErrorExt as _;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::{SectionCopyRecord, SectionDeletion};
 use bald_input_storage::LinkStorage;
@@ -20,27 +18,23 @@ use bald_output_apply_types::{Job, JobSpan, OutputRange, RelocationLayout};
 use bald_output_bytes::copy_bytes;
 use bald_parallel_write::{UninitVec, assume_init_prefix};
 use bald_resolve_types::Resolution;
-
+use rayon::prelude::*;
 /// zlib level for --compress-debug-sections. Fixed so the deflate output is
 /// deterministic — the whole link stays byte-identical across runs.
 const DEBUG_COMPRESS_LEVEL: u8 = 6;
-
 /// Compressed contents and the output section that owns them.
 pub struct DebugBlob {
     pub section: OutputSectionId,
     pub bytes: Vec<u8>,
 }
-
 const _: [(); std::mem::size_of::<(OutputSectionId, Vec<u8>)>()] =
     [(); std::mem::size_of::<DebugBlob>()];
-
 #[derive(Clone, Copy)]
 pub struct CompressionLayout<'a, 'link> {
     pub jobs: JobLayout<'a, 'link>,
     pub relocation: RelocationLayout<'a, 'link>,
     pub merge_inputs: &'a [InputSectionId],
 }
-
 /// Compress non-allocated output sections into ELF `SHF_COMPRESSED` blobs.
 /// Runs after `compute` and before `write`; the caller commits the resulting
 /// section geometry with [`apply_compressed_sections`].
@@ -219,7 +213,6 @@ pub fn compress_sections<'link>(
     let blobs: Vec<DebugBlob> = blobs.into_iter().flatten().collect();
     Ok(blobs)
 }
-
 /// The bytes `write` would produce for `osec`: its copy jobs, relocated, and
 /// for a merged section (`.debug_str`) each fragment's owning occurrence.
 /// `None` when any piece cannot be assembled.
@@ -279,7 +272,6 @@ fn assemble<'link>(
     }
     Some(scratch)
 }
-
 pub fn apply_compressed_sections(
     blobs: &[DebugBlob],
     outsecs: &mut [OutputSection],
@@ -332,7 +324,6 @@ pub fn apply_compressed_sections(
     }
     Ok(())
 }
-
 #[derive(Clone, Copy)]
 pub struct JobLayout<'a, 'link> {
     pub outsecs: &'a [OutputSection],
@@ -346,7 +337,6 @@ pub struct JobLayout<'a, 'link> {
     /// fill leaves alone as it does the linker's contents.
     pub script_writes: &'a [bald_layout_script_types::ScriptWrite],
 }
-
 impl<'a, 'link> JobLayout<'a, 'link> {
     pub fn of(layout: &'a bald_layout_types::Layout<'link>) -> Self {
         Self {
@@ -448,6 +438,9 @@ pub fn build_jobs<'link>(
                 let Some(output_section) = p.out_sec.output_section() else {
                     continue;
                 };
+                if record && shdr.sh_size == 0 {
+                    file_jobs.push(SectionCopyRecord::unwritten(shndx));
+                }
                 if shdr.sh_type == SHT_NOBITS
                     || shdr.sh_size == 0
                     // --icf: a folded placement aliases its representative's
@@ -466,6 +459,9 @@ pub fn build_jobs<'link>(
                         "internal error: copy-job placement references missing output section",
                     )?;
                 if osec.is_nobits() || osec.ignores_input_contents() {
+                    if record && osec.is_nobits() {
+                        file_jobs.push(SectionCopyRecord::unwritten(shndx));
+                    }
                     continue;
                 }
                 // A compressed .debug_* section's bytes come from its pre-built

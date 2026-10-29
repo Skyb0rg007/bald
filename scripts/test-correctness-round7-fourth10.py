@@ -40,6 +40,32 @@ class Round7(Audit):
                 self.assertEqual(Elf(image).symbols()['fa'][0] % 128, 0)
                 self.assertEqual(self.checked([image]), b'0 0\n')
 
+    def test_f1365_empty_and_noload_section_growth_is_not_ignored(self):
+        main = self.obj('root', '.globl _start\n_start: ret\n.data\n.quad __start_ids,__stop_ids\n')
+        base = self.obj('base', '.section ids,"a"\n.long 5\n')
+        for flavor in ['bald', 'ld.lld']:
+            for incremental in [False, True]:
+                flags = ['--incremental'] if incremental else []
+                def cached(objects, extra=()):
+                    result = self.tool([self.root / flavor, '--stats', '--no-fork', '--threads=1',
+                                        *flags, *extra, *objects, '-o', 'out'], cache=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    return Elf(self.root / 'out')
+                growing = self.obj('grow', '.globl tx\ntx: ret\n.section ids,"a"\n')
+                cached([main, base, growing])
+                growing = self.obj('grow', '.globl tx\ntx: ret\n.section ids,"a"\n.long 10,20,30\n')
+                for elf in [cached([main, base, growing]), self.linked(flavor, [main, base, growing], flags)]:
+                    self.assertEqual(elf.section_bytes(elf.sections['ids']), bytes.fromhex('050000000a000000140000001e000000'))
+                script = self.script('SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text*) } '
+                                     '.data : { *(.data*) } .keepme (NOLOAD) : { *(.keepme) } after = .; }')
+                root = self.obj('nroot', '.globl _start\n_start: ret\n.data\n.quad nv,after\n')
+                obj = self.obj('noload', '.section .keepme,"aw",@progbits\n.globl nv\nnv: .long 1\n')
+                cached([root, obj], ['-T', script])
+                obj = self.obj('noload', '.section .keepme,"aw",@progbits\n.globl nv\nnv: .long 1,2,3,4,5,6,7,8\n')
+                for elf in [cached([root, obj], ['-T', script]), self.linked(flavor, [root, obj], [*flags, '-T', script])]:
+                    symbols = elf.symbols()
+                    self.assertEqual(symbols['after'][0] - symbols['nv'][0], 32)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
