@@ -1,5 +1,6 @@
 //! Shared definitions can bind or enlarge regular COMMON storage.
 mod exports;
+mod history;
 mod lld;
 mod replay;
 mod simple;
@@ -83,6 +84,7 @@ pub fn finish(
         needed,
         (input.file_positions, input.dso_positions, None),
         (lld, exports_all),
+        input.discarded,
     );
     Ok(())
 }

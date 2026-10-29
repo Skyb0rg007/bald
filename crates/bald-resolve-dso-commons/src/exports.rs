@@ -16,6 +16,7 @@ pub fn prepare(
     needed: &[SharedObject<'_>],
     (file_positions, dso_positions, arrivals): (&[usize], &[usize], Option<&[u32]>),
     (lld, exports_all): (bool, bool),
+    discarded: &[Option<Vec<bool>>],
 ) {
     if lld || exports_all || dsos.is_empty() {
         return;
@@ -25,6 +26,13 @@ pub fn prepare(
         .map(|name| resolution.lookup_idx(name))
         .collect();
     let mut common_owners: Option<FxHashMap<GlobalId, usize>> = None;
+    let mut history = super::history::NativeTypes::default();
+    let native = super::history::Inputs {
+        files,
+        discarded,
+        positions: file_positions,
+        arrivals,
+    };
     let mut cursor = 0;
     for (dso_index, dso) in dsos.iter().chain(needed).enumerate() {
         let at = super::replay::position(
@@ -74,15 +82,29 @@ pub fn prepare(
                     });
                     (STT_OBJECT, owners.get(&id).copied().unwrap_or(usize::MAX))
                 }
-                Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
+                Definition::Common { .. } | Definition::Absolute { .. } => {
+                    if history
+                        .before(resolution, &native, id, at)
+                        .is_some_and(|kind| incompatible(kind, symbol.sym_type))
+                    {
+                        *slot = None;
+                    }
+                    continue;
+                }
+                Definition::LinkerDefined
                 | Definition::WeakUndef
                 | Definition::DeferredUndef
                 | Definition::Dynamic { .. }
                 | Definition::DiscardedCommon { .. } => continue,
             };
-            if before < at && incompatible(kind, symbol.sym_type) {
+            let prior = if before < at && kind != STT_NOTYPE {
+                Some(kind)
+            } else {
+                history
+                    .before(resolution, &native, id, at)
+                    .or((before < at).then_some(kind))
+            };
+            if prior.is_some_and(|kind| incompatible(kind, symbol.sym_type)) {
                 *slot = None;
             }
         }
