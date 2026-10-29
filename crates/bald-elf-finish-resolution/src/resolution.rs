@@ -4,6 +4,9 @@ use bald_elf_common_policy::default_bounds;
 use bald_elf_common_policy::gc_exports::GcOptions;
 use bald_elf_lto_diagnostics::check;
 use bald_input_types::FileRef;
+use bald_layout_bin_core::MergePreparation;
+use bald_layout_bin_merge_dedup::prescan_merge_pipelined;
+use bald_layout_bin_merge_scan::MergePipeline;
 use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
 use bald_resolve_types::{self as resolve_types, Resolution};
 use {bald_gc_pre::GcPre, bald_resolve_shards::ResolveMid};
@@ -55,7 +58,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub force_undefined: &'a [bald_script_name::Name],
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
-    pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
+    pub merge_pipeline: Option<(&'a [usize], &'a MergePipeline<'link>)>,
     pub bin_options: bald_layout_bin_core::BinOptions<'a>,
     pub phase1: bald_resolve_shards::Phase1<'link>,
     pub discarded: Vec<Option<Vec<bool>>>,
@@ -323,22 +326,19 @@ pub fn run<'link>(
             else {
                 return Ok(None);
             };
+            let storage = input_context.storage();
+            let cache = input_context.cache_recorder();
             if pre_layout.prescan_merges {
                 let merge = match merge_pipeline {
-                    Some(pipeline) => bald_layout_bin_merge_dedup::prescan_merge_pipelined(
-                        input_context.storage(),
-                        input_context.cache_recorder(),
+                    Some((loaded_indices, pipeline)) => prescan_merge_pipelined(
+                        storage,
+                        cache,
                         files,
                         &pre,
-                        file_indices,
+                        loaded_indices,
                         pipeline,
                     )?,
-                    _ => bald_layout_bin_merge_dedup::prescan_merge(
-                        input_context.storage(),
-                        input_context.cache_recorder(),
-                        files,
-                        &pre,
-                    )?,
+                    _ => bald_layout_bin_merge_dedup::prescan_merge(storage, cache, files, &pre)?,
                 };
                 Ok(Some(PreLayout::Pre(Box::new(PreLayoutPrescan {
                     class: pre,
@@ -346,8 +346,8 @@ pub fn run<'link>(
                 }))))
             } else {
                 let merge =
-                    merge_pipeline.map(|scans| bald_layout_bin_core::MergePreparation::Pipeline {
-                        loaded_indices: file_indices,
+                    merge_pipeline.map(|(loaded_indices, scans)| MergePreparation::Pipeline {
+                        loaded_indices,
                         scans,
                     });
                 Ok(Some(PreLayout::Core(Box::new(

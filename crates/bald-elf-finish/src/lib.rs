@@ -141,6 +141,8 @@ pub fn finish_link_expanded<'link>(
         .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
+    let merge_indices =
+        (merge_pipeline.is_some() && load_order.is_some()).then(|| file_indices.clone());
     bald_resolve_load_order::positions(load_order, &mut file_indices, &mut dso_indices);
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
@@ -326,7 +328,9 @@ pub fn finish_link_expanded<'link>(
             force_undefined: force_undefined.as_deref().unwrap_or(&undefined),
             file_indices: &file_indices,
             dso_indices: &dso_indices,
-            merge_pipeline: merge_pipeline.as_ref(),
+            merge_pipeline: merge_pipeline
+                .as_ref()
+                .map(|pipeline| (merge_indices.as_deref().unwrap_or(&file_indices), pipeline)),
             bin_options: bald_layout_build_options::bin_options(&opts),
             phase1,
             discarded,

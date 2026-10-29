@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import re
 import shutil
+import struct
 import unittest
 from correctness_completion_support import Audit
 from correctness_elf_support import Elf
@@ -180,6 +181,52 @@ class Scripts(Audit):
                 for oracle in [True, False]:
                     result = self.tool([reference, *emulation, entry, script, '--gc-sections', '-o', self.root / 'oracle']) if oracle or self.reference_only else self.link('bald', [entry], [*emulation, script, '--gc-sections'])[0]
                     self.assertNotEqual(result.returncode, 0, (arch, absent, oracle))
+
+    def test_f1300_headerless_queries_preserve_values_and_payloads(self):
+        obj = self.obj('raw-query', '.globl _start\n_start:mov $60,%eax;mov $42,%edi;syscall\n.data\n.globl keep\nkeep:.quad qa,ql,qs,qn\n')
+        for kind in ['binary', 'ihex', 'srec']:
+            for section in ['.data', '.bss', '.got', '.got.plt', '.interp', '.dynsym', '.dynamic', '.rela.dyn', '.eh_frame', '.debug_info']:
+                script = self.script('qa = ADDR(' + section + '); ql = LOADADDR(' + section + '); qs = SIZEOF(' + section + '); qn = ALIGNOF(' + section + ');')
+                images = []
+                for reference in [True, False]:
+                    output = 'oracle' if reference else 'candidate'
+                    result, path = self.link('bald', [obj], [script, '--gc-sections', '-u', 'keep', '--section-start=.text=0x400000', '--oformat=' + kind], reference=reference or self.reference_only, output=output)
+                    with self.subTest(kind=kind, section=section, reference=reference):
+                        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+                    if result.returncode:
+                        continue
+                    if kind != 'binary':
+                        converted = self.root / (output + '.bin')
+                        self.checked(['objcopy', '-I', kind, '-O', 'binary', path, converted])
+                        path = converted
+                    images.append(path.read_bytes())
+                if len(images) == 2:
+                    with self.subTest(kind=kind, section=section):
+                        normalized = []
+                        code = bytes.fromhex('b83c000000bf2a0000000f05')
+                        for image in images:
+                            self.assertEqual(image[:len(code)], code)
+                            self.assertFalse(any(image[len(code):-32]))
+                            qa, ql, qs, qn = struct.unpack('<4Q', image[-32:])
+                            data_address = 0x400000 + len(image) - 32
+                            if section in ['.data', '.got', '.got.plt', '.dynamic']:
+                                self.assertEqual(qa, data_address)
+                                base = data_address
+                            elif section == '.bss':
+                                self.assertEqual(qa, data_address + 32)
+                                base = data_address
+                            elif section == '.eh_frame':
+                                self.assertEqual(qa, 0x401000)
+                                base = 0x401000
+                            elif section == '.debug_info':
+                                self.assertEqual(qa, 0)
+                                base = 0
+                            else:
+                                self.assertEqual(qa, 0x400000)
+                                base = 0x400000
+                            self.assertEqual(ql, qa)
+                            normalized.append((qa - base, ql - base, qs, qn))
+                        self.assertEqual(normalized[1], normalized[0])
 
     def test_f1300_retained_default_query_edits_match_fresh_and_null(self):
         if self.reference_only:

@@ -88,12 +88,39 @@ class LtoRepro(unittest.TestCase):
 
     def test_F858_nested_thin_archive_backend_outputs(self):
         a=self.obj('main','int b(int);int main(void){return b(41);}',flags=['-flto=thin'])
-        b=self.obj('dir/t','int b(int x){return x+1;}',flags=['-flto=thin'])
+        self.obj('dir/t','int b(int x){return x+1;}',flags=['-flto=thin'])
+        start=self.asm('start','.globl _start\n_start:call main;mov %eax,%edi;mov $60,%eax;syscall\n')
         self.run_tool(['llvm-ar','rcsT','dir/t.a','dir/t.o'])
+        # Read the physical thin-member header coordinate independently. LLD's
+        # ELF module identity keeps that offset and only the member's basename.
+        raw=(self.d/'dir/t.a').read_bytes();self.assertEqual(raw[:8],b'!<thin>\n')
+        offset=8
+        while raw[offset:offset+16].strip() in [b'/',b'//',b'/SYM64/']:
+            size=int(raw[offset+48:offset+58]);offset+=60+size+(size&1)
+        self.assertEqual(raw[offset+58:offset+60],b'`\n')
+        module=f'dir/t.a(t.o at {offset})'
         for i,option in enumerate(['--thinlto-index-only=idx','--thinlto-emit-index-files','-save-temps']):
             for linker,label in [(self.bin/'ld.lld','candidate'),(reference_lld('ld.lld'),'reference')]:
-                self.run_tool([linker,'-e','main',a,'dir/t.a',option,'-o',label+str(i)])
-        self.assertTrue(any(self.d.glob('dir/t.a(t.o)*')))
+                for old in (self.d/'dir').glob('t.a(*'):
+                    if old.is_dir():shutil.rmtree(old)
+                    else:old.unlink()
+                (self.d/'idx').unlink(missing_ok=True)
+                output=self.d/(label+str(i))
+                self.run_tool([linker,'-e','_start',start,a,'dir/t.a',option,'-o',output])
+                if i==0:
+                    self.assertEqual((self.d/'idx').read_text().splitlines(),[str(a),module])
+                    self.assertFalse(output.exists())
+                if i<2:
+                    index=self.d/(module+'.thinlto.bc')
+                    self.assertTrue(index.is_file(),list((self.d/'dir').iterdir()))
+                    self.assertEqual(index.read_bytes()[:2],b'BC')
+                else:
+                    for stage in ['0.preopt','1.promote','2.internalize','3.import','4.opt','5.precodegen']:
+                        path=self.d/(module+'.'+stage+'.bc')
+                        self.assertTrue(path.is_file(),path)
+                        self.assertEqual(path.read_bytes()[:2],b'BC')
+                self.assertFalse(any((self.d/'dir').glob('t.a(dir*')))
+                if i:self.execute(output,42)
 
     def sysroot_fixture(self):
         start=self.asm('cr/start','.globl _start\n_start: call f\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')

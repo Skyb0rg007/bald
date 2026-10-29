@@ -110,7 +110,13 @@ pub(super) fn assign(
                 gnu_insert: (!script.lld).then_some(script),
                 base: &mut base,
                 page: input.page,
-                bss_word: 0,
+                bss_word: if script.lld {
+                    0
+                } else if input.arch.is_32bit() {
+                    4
+                } else {
+                    8
+                },
                 relro_enabled: input.relro_enabled,
                 headerless: input.headerless,
                 separate: input.separate,
@@ -251,9 +257,10 @@ pub(super) fn assign(
             .map(|(index, section)| {
                 (addresses[index].is_some()
                     || builtin_addresses[index] != section.addr
-                    || section
-                        .script_index()
-                        .is_some_and(|command| script.command_owns_address(command)))
+                    || section.script_index().is_some_and(|command| {
+                        script.command_owns_address(command)
+                            || bald_script_inserts::dot_owns_address(script, command)
+                    }))
                 .then_some(section.addr)
             })
             .collect();

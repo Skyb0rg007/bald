@@ -255,7 +255,8 @@ class OldestElf(Audit):
 
     def test_f1297_explicit_keep_metadata_roots_code(self):
         obj = self.obj('kept-metadata', '.globl _start\n_start:mov $42,%edi;mov $60,%eax;syscall\n'
-                       '.section .text.dead,"ax",@progbits\ndead:ret\n'
+                       '.section .text.dead,"ax",@progbits\ndead:call kept_helper;ret\n'
+                       '.section .text.kept_helper,"ax",@progbits\nkept_helper:ret\n'
                        '.section .text.debugdead,"ax",@progbits\ndebugdead:ret\n'
                        '.section .mymeta,"",@progbits\n.quad dead\n'
                        '.section .debug_info,"",@progbits\n.quad debugdead\n')
@@ -266,6 +267,7 @@ class OldestElf(Audit):
             image = Elf(path)
             self.assertIn('.mymeta', image.sections)
             self.assertIn('dead', image.symbols())
+            self.assertIn('kept_helper', image.symbols())
             self.assertNotIn('debugdead', image.symbols())
             self.assertEqual(struct.unpack('<Q', image.section_bytes(image.sections['.mymeta']))[0], image.symbols()['dead'][0])
             self.assertEqual(image.section_bytes(image.sections['.debug_info']), bytes(8))

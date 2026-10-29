@@ -71,8 +71,7 @@ pub fn assign_addresses(
 ) -> Result<AssignedAddresses> {
     if script_plan.is_none()
         && inputs.script.is_some_and(|script| {
-            script.insert().is_some()
-                && (script.has_output_addresses() || !script.regions().is_empty())
+            script.insert().is_some() && bald_script_inserts::needs_reflow(script)
         })
     {
         return insert::assign(
@@ -162,7 +161,7 @@ pub fn assign_addresses(
                 gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
                 base: &mut base,
                 page,
-                bss_word: if control.ld_lld || script.is_some() {
+                bss_word: if control.ld_lld || script.is_some_and(|s| s.insert().is_none()) {
                     0
                 } else if arch.is_32bit() {
                     4
@@ -183,6 +182,12 @@ pub fn assign_addresses(
         )?;
         match script {
             Some(sc) => {
+                bald_layout_default_queries::finish_empty(
+                    outsecs,
+                    order,
+                    (arch, page, control.script_separate_code(arch)),
+                    magic,
+                );
                 let settled = script::symbols(
                     arch,
                     ScriptLayoutInputs {

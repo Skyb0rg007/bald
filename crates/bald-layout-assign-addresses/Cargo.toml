@@ -9,6 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }
+bald-layout-default-queries = { path = "../bald-layout-default-queries" }
+bald-script-inserts = { path = "../bald-script-inserts" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-layout-segments = { path = "../bald-layout-segments" }
 bald-layout-script-segments = { path = "../bald-layout-script-segments" }

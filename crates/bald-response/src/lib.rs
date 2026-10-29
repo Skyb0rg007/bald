@@ -439,6 +439,13 @@ impl Arguments {
     }
 
     fn tokenize_response(&mut self, buffer: usize) -> Result<Vec<Span>> {
+        if self.gnu_response {
+            self.tokenize_posix_response::<true>(buffer)
+        } else {
+            self.tokenize_posix_response::<false>(buffer)
+        }
+    }
+    fn tokenize_posix_response<const GNU: bool>(&mut self, buffer: usize) -> Result<Vec<Span>> {
         // `strcspn` gives the common no-syntax path one optimized search for
         // the special bytes. Its required terminator stays outside every span.
         let data_len = self.buffers[buffer].len();
@@ -453,14 +460,14 @@ impl Arguments {
         let mut index = 0;
         if !needs_general {
             while index < bytes.len() {
-                while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                while index < bytes.len() && response_whitespace(bytes[index], GNU) {
                     index += 1;
                 }
                 if index >= bytes.len() {
                     break;
                 }
                 let start = index;
-                while index < bytes.len() && !bytes[index].is_ascii_whitespace() {
+                while index < bytes.len() && !response_whitespace(bytes[index], GNU) {
                     index += 1;
                 }
                 spans.push(Span::buffer(buffer, start, index));
@@ -476,14 +483,14 @@ impl Arguments {
             bytes
         };
         while index < bytes.len() {
-            while index < bytes.len() && response_whitespace(bytes[index]) {
+            while index < bytes.len() && response_whitespace(bytes[index], GNU) {
                 index += 1;
             }
             if index >= bytes.len() {
                 break;
             }
             let start = index;
-            while index < bytes.len() && !response_whitespace(bytes[index]) {
+            while index < bytes.len() && !response_whitespace(bytes[index], GNU) {
                 if matches!(bytes[index], b'"' | b'\'' | b'\\') {
                     break;
                 }
@@ -499,7 +506,7 @@ impl Arguments {
             let mut quote = None;
             while index < bytes.len() {
                 let byte = bytes[index];
-                if quote.is_none() && response_whitespace(byte) {
+                if quote.is_none() && response_whitespace(byte, GNU) {
                     break;
                 }
                 if byte == b'\\' {
@@ -664,6 +671,7 @@ mod tests {
                 for windows in [false, true] {
                     let mut args = Arguments {
                         buffers: vec![input.clone()],
+                        gnu_response: true,
                         ..Arguments::default()
                     };
                     args.expanded = if windows {
@@ -800,7 +808,7 @@ mod tests {
         let arguments = Arguments::from_strings(&[&response]).unwrap();
         assert_eq!(
             arguments.iter().collect::<Vec<_>>(),
-            ["one", "two three", "four five", "six seven", "eight"]
+            ["one", "two three", "four five", "six seven\x0b", "eight"]
         );
         std::fs::remove_file(path).unwrap();
     }

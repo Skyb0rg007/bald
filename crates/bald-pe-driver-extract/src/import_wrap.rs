@@ -1,7 +1,8 @@
 //! Resolve optional wrapped import roots after every default library is indexed.
 use anyhow::Result;
 use bald_coff_archive::{Member, ShortImport, parse_short_import};
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
+use bald_input_load::InputContext;
 use bald_pe_extract_types::{ExtractionCache, ParsedCoff};
 use rustc_hash::FxHashSet;
 use std::path::PathBuf;
@@ -11,46 +12,71 @@ use std::sync::Arc;
 pub struct Roots {
     decided: FxHashSet<Vec<u8>>,
 }
-pub struct Pending {
-    pub commands: Vec<String>,
+struct Pending {
+    commands: Vec<String>,
     imports: Vec<ShortImport>,
     restart: bool,
 }
 impl Pending {
     /// Short imports have no transitive object references. Attach the selected
     /// provider and alias to the final inputs without replaying extraction.
-    pub fn append<'a>(
+    fn append<'a>(
         mut self,
+        context: &InputContext<'a>,
         objects: &mut Vec<ParsedCoff<'a>>,
         imports: &mut Vec<ShortImport>,
         paths: &mut Vec<PathBuf>,
         datas: &mut Vec<&'a [u8]>,
-        bytes: &'a [u8],
     ) -> Result<bool> {
+        let bytes = if self.commands.is_empty() {
+            None
+        } else {
+            let bytes =
+                bald_pe_driver_directives::object(objects[0].header.machine, &self.commands)?;
+            Some(context.storage().retain(bytes).as_slice())
+        };
         if !self.restart {
             for import in &mut self.imports {
                 import.library =
                     bald_input_file_name::of_path(&paths[import.member.0]).into_owned();
             }
             imports.extend(self.imports);
-            objects.push(Arc::new(bald_coff::CoffObject::parse(
-                "<wrap imports>",
-                bytes,
-            )?));
+            if let Some(bytes) = bytes {
+                objects.push(Arc::new(bald_coff::CoffObject::parse(
+                    "<wrap imports>",
+                    bytes,
+                )?));
+            }
         }
-        paths.push("<wrap imports>".into());
-        datas.push(bytes);
+        if let Some(bytes) = bytes {
+            paths.push("<wrap imports>".into());
+            datas.push(bytes);
+        }
         Ok(self.restart)
     }
 }
 impl Roots {
-    pub fn discover(
+    pub fn apply<'a>(
+        &mut self,
+        context: &InputContext<'a>,
+        (objects, imports): (&mut Vec<ParsedCoff<'a>>, &mut Vec<ShortImport>),
+        (paths, datas): (&mut Vec<PathBuf>, &mut Vec<&'a [u8]>),
+        cache: &ExtractionCache<'_>,
+        (wrap, i386, native_only): (&[String], bool, bool),
+    ) -> Result<bool> {
+        let Some(pending) = self.discover(objects, imports, cache, wrap, i386, native_only)? else {
+            return Ok(false);
+        };
+        pending.append(context, objects, imports, paths, datas)
+    }
+    fn discover(
         &mut self,
         objects: &[ParsedCoff<'_>],
         imports: &[ShortImport],
         cache: &ExtractionCache<'_>,
         wrap: &[String],
         i386: bool,
+        native_only: bool,
     ) -> Result<Option<Pending>> {
         if wrap.is_empty() {
             return Ok(None);
@@ -73,9 +99,12 @@ impl Roots {
             }
             let mut referenced = false;
             let mut defined = false;
+            let mut bare_seen = false;
             for object in objects {
                 for symbol in &object.symbols {
                     if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                        bare_seen |= symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                            && object.symbol_name(symbol) == target.as_bytes();
                         continue;
                     }
                     let spelling = object.symbol_name(symbol);
@@ -83,8 +112,9 @@ impl Roots {
                     if spelling == slot.as_bytes() {
                         referenced |= !definition;
                         defined |= definition;
-                    } else if spelling == target.as_bytes() && definition {
-                        defined = true;
+                    } else if spelling == target.as_bytes() {
+                        bare_seen = true;
+                        defined |= definition;
                     }
                 }
             }
@@ -127,6 +157,22 @@ impl Roots {
                 if !selected && let Some((input, offset, bytes)) = provider {
                     let mut import = parse_short_import(bytes)?;
                     import.member = (input, offset);
+                    let slot_only = native_only
+                        && !bare_seen
+                        && cache.names.lookup(target.as_bytes()).is_none()
+                        && !bald_coff::alternate_names(objects.iter().map(Arc::as_ref))?
+                            .iter()
+                            .any(|&(from, to)| {
+                                from == target.as_bytes() || to == target.as_bytes()
+                            });
+                    if slot_only {
+                        // No bare wrapper demand exists in the closed native
+                        // graph. Alias only its IAT name; the DLL lookup keeps
+                        // the original import name, ordinal and provider.
+                        import.name = target.as_bytes().into();
+                        pending.imports.push(import);
+                        continue;
+                    }
                     pending.imports.push(import);
                 }
                 // A short import has no ordinary foo thunk. GNU-format members
@@ -139,6 +185,6 @@ impl Roots {
                 }
             }
         }
-        Ok((!pending.commands.is_empty()).then_some(pending))
+        Ok((!pending.commands.is_empty() || !pending.imports.is_empty()).then_some(pending))
     }
 }

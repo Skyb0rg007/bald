@@ -276,6 +276,9 @@ fn decoded_ranges(
     let Some(low) = resolve(low) else {
         return Ok(Vec::new());
     };
+    if dead_address(low, unit.addr_size) {
+        return Ok(Vec::new());
+    }
     // DW_AT_high_pc is an address when its form is an address form and a
     // LENGTH when it is a constant — the DWARF 4 change that every reader
     // has to know about. An indexed address (DW_FORM_addrx*) is an address.
@@ -346,7 +349,7 @@ fn traced_ranges(
             base = end;
             continue;
         }
-        if end > start {
+        if end > start && !dead_address(base, addr_size) && !dead_address(start, addr_size) {
             let low = base
                 .checked_add(start)
                 .context("DWARF range start overflows u64")?;
@@ -361,6 +364,17 @@ fn traced_ranges(
         trace(1, r.bytes.position(), usize::from(addr_size) * 2, false);
     }
     Ok(out)
+}
+
+// Linkers use -1/-2 at the unit's address width for discarded code.
+// Recognize them before arithmetic; real malformed ranges must still error.
+fn dead_address(address: u64, width: u8) -> bool {
+    let max = if width == 8 {
+        u64::MAX
+    } else {
+        u64::from(u32::MAX)
+    };
+    address == max || address == max - 1
 }
 
 const DW_RLE_END_OF_LIST: u8 = 0x00;
@@ -406,6 +420,7 @@ fn read_rnglists(
                 let (s, e) = (r.uleb()?, r.uleb()?);
                 if let (Some(s), Some(e)) = (addrx(s), addrx(e))
                     && e > s
+                    && !dead_address(s, addr_size)
                 {
                     out.push((s, e));
                 }
@@ -414,6 +429,7 @@ fn read_rnglists(
                 let (s, len) = (r.uleb()?, r.uleb()?);
                 if let Some(s) = addrx(s)
                     && len > 0
+                    && !dead_address(s, addr_size)
                 {
                     out.push((
                         s,
@@ -424,7 +440,7 @@ fn read_rnglists(
             }
             DW_RLE_OFFSET_PAIR => {
                 let (s, e) = (r.uleb()?, r.uleb()?);
-                if e > s {
+                if e > s && !dead_address(base, addr_size) {
                     out.push((
                         base.checked_add(s)
                             .context("DWARF range-list start overflows u64")?,
@@ -436,14 +452,14 @@ fn read_rnglists(
             DW_RLE_BASE_ADDRESS => base = addr(&mut r)?,
             DW_RLE_START_END => {
                 let (s, e) = (addr(&mut r)?, addr(&mut r)?);
-                if e > s {
+                if e > s && !dead_address(s, addr_size) {
                     out.push((s, e));
                 }
             }
             DW_RLE_START_LENGTH => {
                 let s = addr(&mut r)?;
                 let len = r.uleb()?;
-                if len > 0 {
+                if len > 0 && !dead_address(s, addr_size) {
                     out.push((
                         s,
                         s.checked_add(len)

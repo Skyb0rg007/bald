@@ -269,9 +269,10 @@ pub fn needs_insert_placement(
 ) -> bool {
     let script = inputs.layout.sections;
     !script.regions().is_empty()
-        || output
-            .script_index()
-            .is_some_and(|command| script.command_owns_address(command))
+        || output.script_index().is_some_and(|command| {
+            script.command_owns_address(command)
+                || bald_script_inserts::dot_owns_address(script, command)
+        })
         || inputs.lld
             && loads
                 .recent

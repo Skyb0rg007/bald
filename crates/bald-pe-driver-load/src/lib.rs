@@ -775,16 +775,17 @@ pub fn load<'link>(
         )?
         else {
             if (pe_args.lld_link || request.ld_lld)
-                && let Some(pending) =
-                    import_wrap.discover(&objects, &imports, &extraction_cache, wrap, i386)?
+                && import_wrap.apply(
+                    input_context,
+                    (&mut objects, &mut imports),
+                    (&mut paths, &mut datas),
+                    &extraction_cache,
+                    (wrap, i386, !lto.has_ir()),
+                )?
             {
-                let bytes = directives::object(objects[0].header.machine, &pending.commands)?;
-                let bytes = input_context.storage().retain(bytes).as_slice();
-                if pending.append(&mut objects, &mut imports, &mut paths, &mut datas, bytes)? {
-                    extraction_cache.reset();
-                    eager_entry_definitions = None;
-                    continue;
-                }
+                extraction_cache.reset();
+                eager_entry_definitions = None;
+                continue;
             }
             if (i386
                 || !pe_args.lld_link

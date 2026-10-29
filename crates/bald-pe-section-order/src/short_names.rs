@@ -3,7 +3,7 @@ use bald_coff::CoffObject;
 use bald_pe_section_plan::Contribution;
 
 pub(super) fn sort(
-    contributions: &mut [Contribution],
+    contributions: &mut Vec<Contribution>,
     objects: &[CoffObject<'_>],
     groups: &[Option<Vec<u8>>],
     roles: &[u8],
@@ -33,17 +33,31 @@ pub(super) fn sort(
             rank * 3 + usize::from(*role)
         })
         .collect();
-    contributions.sort_by_key(|&(input, output, key)| {
-        let group = if matches!(
+    let group = |&(_, _, key): &Contribution, object: usize| {
+        if matches!(
             key,
             super::IDATA_2_KEY | super::IDATA_4_KEY | super::IDATA_5_KEY
         ) {
-            order[input.object().index()]
+            order[object]
         } else {
             0
-        };
-        (output, key, group)
-    });
+        }
+    };
+    let group_key = |value: &Contribution| group(value, value.0.object().index());
+    let first = group_key(&contributions[0]);
+    let difference = contributions[1..]
+        .iter()
+        .fold(0, |diff, value| diff | (group_key(value) ^ first));
+    let mut scratch = vec![contributions[0]; contributions.len()];
+    for shift in (0..usize::BITS).step_by(8) {
+        if (difference >> shift) as u8 != 0 {
+            super::radix_pass(contributions, &mut scratch, |value| {
+                (group_key(value) >> shift) as u8
+            });
+            std::mem::swap(contributions, &mut scratch);
+        }
+    }
+    super::stable_radix_sort_reusing(contributions, &mut scratch);
     true
 }
 
@@ -78,20 +92,17 @@ mod tests {
     #[test]
     fn cached_order_matches_full_names_groups_roles_and_stable_ties() {
         let data = object_bytes(&[b".idata$4", b".idata$5", b".text", b".rdata"]);
-        let objects: Vec<_> = (0..4)
+        let objects: Vec<_> = (0..300)
             .map(|i| CoffObject::parse(i.to_string(), &data).unwrap())
             .collect();
-        let groups = [
-            Some(b"b.dll".to_vec()),
-            Some(b"a.dll".to_vec()),
-            None,
-            Some(b"a.dll".to_vec()),
-        ];
-        let roles = [1, 2, 1, 0];
-        let mut actual: Vec<_> = (0..256)
+        let groups: Vec<_> = (0..300)
+            .map(|i| (i % 17 != 0).then(|| format!("{:03}.dll", i / 2).into_bytes()))
+            .collect();
+        let roles: Vec<_> = (0..300).map(|i| (i % 3) as u8).collect();
+        let mut actual: Vec<_> = (0..1200)
             .map(|i| {
-                let object = i % 4;
-                let section = (i / 4) % 4;
+                let object = i % 300;
+                let section = (i / 300) % 4;
                 let name = objects[object].section_name_at(section);
                 (
                     InputSectionRef::from_indices_unchecked(object, section),

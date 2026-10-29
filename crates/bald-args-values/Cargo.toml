@@ -20,7 +20,6 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-args-state = { path = "../bald-args-state" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-control = { path = "../bald-layout-control" }
-getrandom = "0.4.3"
 
 [lints]
 workspace = true

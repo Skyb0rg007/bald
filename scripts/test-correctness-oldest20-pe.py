@@ -216,6 +216,24 @@ class Pe(Audit):
                             image = self.good('lld-link', objects, flags, reference)
                             self.execute(image, 2 if mode == 'absent' else 77)
 
+        flags = ['/entry:entry', '/subsystem:console', '/nodefaultlib', '/wrap:foo']
+        for root in ['/include:__wrap_foo', '/export:__wrap_foo']:
+            for reference in ([True] if options.reference_only else [True, False]):
+                with self.subTest(missing_root=root, reference=reference):
+                    result, _ = self.image('lld-link', [caller, 'short.lib'], [*flags, root], reference)
+                    self.assertNotEqual(result.returncode, 0, result.stderr.decode())
+        alias = self.obj('alias-caller', '.text\n.globl entry\nentry:call missing_alias;call *__imp_foo(%rip);ret\n.section .drectve,"yn"\n.ascii " /alternatename:missing_alias=__wrap_foo"\n', 'x86_64-pc-windows-msvc')
+        for reference in ([True] if options.reference_only else [True, False]):
+            result, _ = self.image('lld-link', [alias, 'short.lib'], flags, reference)
+            self.assertNotEqual(result.returncode, 0, result.stderr.decode())
+        for weak in [False, True]:
+            (self.root / 'optional.c').write_text('__declspec(dllimport) int foo(void);' + ('extern int __wrap_foo(void) __attribute__((weak));' if weak else '') + 'int entry(void){return foo()' + ('+(__wrap_foo?100:0)' if weak else '') + ';}\n')
+            self.checked(['clang', '--target=x86_64-w64-mingw32', '-O1', *([] if weak else ['-flto']), '-c', 'optional.c', '-o', 'optional.obj'])
+            for reference in ([True] if options.reference_only else [True, False]):
+                with self.subTest(weak_wrapper=weak, ir=not weak, reference=reference):
+                    image = self.good('lld-link', ['optional.obj', 'short.lib'], flags, reference)
+                    self.execute(image, 2)
+
     def test_F1293_dllimport_local_definition_bitcode_matrix(self):
         for target in ['x86_64-pc-windows-msvc', 'i686-pc-windows-msvc']:
             for exported in [False, True]:
