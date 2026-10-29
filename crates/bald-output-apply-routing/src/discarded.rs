@@ -23,8 +23,7 @@ pub fn value(
     if obj.sections[section].sh_flags & SHF_ALLOC != 0
         || !layout.lld && !gnu_ignored(obj.section_name(&obj.sections[section]))
     {
-        check(obj, job, layout, symbol, offset)?;
-        return Ok(if crate::opd_tombstone(obj, section) {
+        return Ok(if check(obj, job, layout, symbol, offset)? {
             0
         } else {
             addend as u64
@@ -134,27 +133,23 @@ pub fn gnu_ignored(name: &[u8]) -> bool {
         || matches!(name, b".eh_frame" | b".gcc_except_table")
 }
 
-/// GNU ignores discarded references in its designated metadata sections.
+/// Validate a discarded reference and report whether to clear its whole S+A.
 pub fn check(
     obj: &ObjectFile<'_>,
     job: &Job,
     layout: &RelocationLayout<'_, '_>,
     symbol: usize,
     offset: u64,
-) -> Result<()> {
+) -> Result<bool> {
     let section = job.section.section().index();
-    if layout.lld || !gnu_ignored(obj.section_name(&obj.sections[section])) {
-        crate::discarded_target(
-            obj,
-            section,
-            symbol,
-            offset,
-            layout.symbol_flags[job.section.file().index()][symbol]
-                & bald_input_types::symbol_flags::RECOVER_DISCARDED
-                != 0,
-        )?;
+    let ignored = gnu_ignored(obj.section_name(&obj.sections[section]));
+    let recovered = layout.symbol_flags[job.section.file().index()][symbol]
+        & bald_input_types::symbol_flags::RECOVER_DISCARDED
+        != 0;
+    if layout.lld || !ignored {
+        crate::discarded_target(obj, section, symbol, offset, recovered)?;
     }
-    Ok(())
+    Ok(crate::opd_tombstone(obj, section) || !layout.lld && (ignored || recovered))
 }
 
 #[cfg(test)]

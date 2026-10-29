@@ -291,10 +291,14 @@ impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
     #[inline]
     pub fn find(&mut self, symbol: usize, offset: u64) -> anyhow::Result<Option<u64>> {
         if self.symbol != symbol {
-            if !self.layout.lld {
-                discarded::check(self.obj, self.job, self.layout, symbol, offset)?;
-            }
-            self.value = kept_twin(self.obj, self.layout, self.job, symbol);
+            let source = &self.obj.sections[self.job.section.section().index()];
+            self.value =
+                if !self.layout.lld && !discarded::gnu_ignored(self.obj.section_name(source)) {
+                    discarded::check(self.obj, self.job, self.layout, symbol, offset)?;
+                    None // GNU retains an error's null value, never a COMDAT twin.
+                } else {
+                    kept_twin(self.obj, self.layout, self.job, symbol)
+                };
             self.symbol = symbol;
         }
         Ok(self.value)

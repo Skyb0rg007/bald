@@ -88,9 +88,15 @@ pub fn compute<'link>(
         layout = compute_impl(diagnostics, cache, inputs, resolution, None, Some(&far))
             .with_kind(malformed)?;
     }
-    if inputs.options.image.noinhibit_exec && inputs.options.dynamic.lld_exports {
-        bald_reloc_recovery::preflight::discarded(diagnostics, inputs.storage, files, &mut layout)
-            .with_kind(malformed)?;
+    if inputs.options.image.noinhibit_exec {
+        bald_reloc_recovery::preflight::discarded(
+            diagnostics,
+            inputs.options.dynamic.lld_exports,
+            inputs.storage,
+            files,
+            &mut layout,
+        )
+        .with_kind(malformed)?;
     }
     if branch_to_branch || !layout.relocations.x86_jump_flips.is_empty() {
         bald_branch_chain::optimize(files, resolution, &mut layout, branch_to_branch)

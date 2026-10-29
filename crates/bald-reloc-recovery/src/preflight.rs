@@ -1,4 +1,4 @@
-//! Diagnose allocated local discarded references once, before writing or chaining.
+//! Diagnose recoverable discarded references once, before writing or chaining.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
@@ -10,6 +10,7 @@ use bald_layout_types::Layout;
 #[cold]
 pub fn discarded<'link>(
     diagnostics: &Diagnostics,
+    lld: bool,
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     layout: &mut Layout<'link>,
@@ -21,7 +22,11 @@ pub fn discarded<'link>(
         }
         let mut recovered = Vec::new();
         for (section, header) in object.sections.iter().enumerate() {
-            if header.sh_flags & SHF_ALLOC == 0
+            if (lld && header.sh_flags & SHF_ALLOC == 0)
+                || (!lld
+                    && bald_output_apply_routing::discarded::gnu_ignored(
+                        object.section_name(header),
+                    ))
                 || header.sh_type == SHT_NOBITS
                 || header.sh_size == 0
             {
@@ -43,6 +48,9 @@ pub fn discarded<'link>(
                 continue;
             }
             for relocation in object.relas_for(section)? {
+                if !lld && relocation.rtype() == 0 {
+                    continue;
+                }
                 let symbol = relocation.sym() as usize;
                 if flags
                     .get(symbol)
@@ -55,7 +63,11 @@ pub fn discarded<'link>(
                         false,
                     )
                 {
-                    diagnostics.warn(format_args!("{error}"));
+                    if lld {
+                        diagnostics.warn(format_args!("{error}"));
+                    } else {
+                        diagnostics.recovered_error(format_args!("{error}"));
+                    }
                     recovered.push(symbol);
                 }
             }

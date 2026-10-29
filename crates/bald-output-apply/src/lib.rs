@@ -449,11 +449,8 @@ fn apply_relocations_loop<
                         a = bald_output_apply_util::narrow_tombstone(layout.arch, rtype, tombstone)
                     }
                 }
-            } else if !unallocated {
-                discarded::check(obj, job, layout, sym_idx, rela.r_offset)?;
-                if bald_output_apply_routing::opd_tombstone(obj, shndx) {
-                    a = 0;
-                }
+            } else if !unallocated && discarded::check(obj, job, layout, sym_idx, rela.r_offset)? {
+                a = 0;
             }
         }
         if tls_offsets && tls::absolute(layout.arch, rtype) {
