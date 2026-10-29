@@ -16,6 +16,14 @@ def cross_controls(root, run, cases):
         # PPC with no GOT demand and ARM typed branches retain identical output.
         # LoongArch GNU base remains unchanged.
         cases[name + '-plain-gnu'] = [name + '.o']
+    branches = root / 'loong-dense.s'
+    branches.write_text('.globl _start\n_start:\n' + 'bl helper\n' * 1024 + '.section .text.helper,"ax",@progbits\n.globl helper\nhelper: ret\n')
+    run(['clang', '--target=loongarch64-linux-gnu', '-c', branches, '-o', 'loong-dense.o'])
+    cases['loongarch-defined-branches'] = ['loong-dense.o']
+    native = root / 'native-dso.s'
+    native.write_text('.globl _start\n_start: ret\n' + ''.join(f'.globl p{i}\n.type p{i},@function\np{i}: ret\n' for i in range(2048)))
+    run(['as', native, '-o', 'native-dso.o'])
+    cases['gnu-native-dso-nominations'] = ['native-dso.o', 'libprovider.so']
     grouped = root / 'grouped.s'
     grouped.write_text('.option rvc\n.section .text.unlikely,"ax",@progbits\n.globl _start\n_start:\n' + 'call helper\n' * 256 + 'ret\n.globl helper\nhelper: ret\n')
     run(['clang', '--target=riscv64-linux-gnu', '-c', grouped, '-o', 'grouped.o'])
@@ -25,7 +33,6 @@ def cross_controls(root, run, cases):
     run(['clang', '--target=thumbv7a-linux-gnueabihf', '-c', arm, '-o', 'arm-dense.o'])
     cases['arm-typed-branches'] = ['arm-dense.o']
     implicit = root / 'search.ld'
-    implicit.write_text('SEARCH_DIR("=/libs") INPUT(-lprovider)')
     (root / 'libs').mkdir()
     (root / 'libs/libprovider.so').write_bytes((root / 'libprovider.so').read_bytes())
     # Plain -L path control measures implicit-script handling without the repaired marker.
