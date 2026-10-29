@@ -133,7 +133,7 @@ pub(super) fn assign(
                             outputs,
                             input.order,
                             input.now,
-                            true,
+                            (true, Some(script)),
                         )
                     } else {
                         bald_layout_builtin_segments::has_insert_relro(
