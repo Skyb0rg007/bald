@@ -128,6 +128,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
     let mut rva = checked_align_up(headers_size, prepared.sect_align)?;
     let mut file_offset = headers_size;
     let mut image_end = rva;
+    let mut file_end = headers_size;
     for &index in &prepared.order {
         let section = prepared.outsecs.get_mut(index.index()).with_context(|| {
             format!(
@@ -186,6 +187,9 @@ fn place_sections_impl<const EXPLICIT: bool>(
             )?;
             section.file_off = addresses[0];
             file_offset = end;
+            if EXPLICIT {
+                file_end = file_end.max(end);
+            }
         } else {
             section.file_off = 0;
         }
@@ -194,6 +198,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
         checked_pe_size(section.file_off, "section file offset")?;
     }
     if EXPLICIT {
+        file_offset = file_end;
         prepared
             .order
             .sort_by_key(|id| prepared.outsecs[id.index()].rva);
@@ -214,7 +219,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
     bald_pe_directory_merge::place_virtual(prepared)?;
     Ok(ImageLayout {
         headers_size,
-        next_rva: rva,
+        next_rva: if EXPLICIT { image_end } else { rva },
         next_file_offset: file_offset,
         image_end,
     })

@@ -124,6 +124,21 @@ class Policy(Audit):
             self.assertEqual(pe.base + pe.sections[b'.text'][1], address)
         self.assertIn('null-link:', stderr)
 
+    def test_small_alignment_reverse_placements_preserve_file_extent(self):
+        for target, base in [('x64', 0x140000000), ('x86', 0x400000)]:
+            entry = self.entry(target)
+            flags = [entry, '--section-alignment', '0x200', '--file-alignment', '0x200',
+                     '-Ttext', hex(base+0x1000), '-Tdata', hex(base+0x400)]
+            for reference in [True, False]:
+                image, _ = self.pe_link(target, flags, reference)
+                self.assertEqual(image.sections[b'.text'][1], 0x1000)
+                self.assertEqual(image.sections[b'.data'][1], 0x400)
+                for name in [b'.text', b'.data']:
+                    if not reference:
+                        self.assertEqual(image.sections[name][1], image.sections[name][3])
+                self.assertEqual(image.memory[0x1000], 0xc3)
+                self.assertEqual(image.memory[0x400], 1)
+
     def test_section_addresses_relocations_and_rebasing(self):
         for target, base, width in [('x64', 0x140000000, 8), ('x86', 0x400000, 4)]:
             source = '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.globl pointer\npointer: ' + ('.quad' if width == 8 else '.long') + ' mainCRTStartup\n'
@@ -134,6 +149,8 @@ class Policy(Audit):
                 self.assertEqual(image.integer(pointer), base+0x8000)
                 self.assertIn(pointer, image.rebase(0x200000))
                 self.assertEqual(image.integer(pointer), base+0x208000)
+                addresses = [row[1] for row in image.sections.values()]
+                self.assertEqual(addresses, sorted(addresses))
 
     def test_binary_input_with_explicit_section_address(self):
         for target, base, width in [('x64', 0x140000000, 8), ('x86', 0x400000, 4)]:
