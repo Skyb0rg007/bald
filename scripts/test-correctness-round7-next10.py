@@ -141,6 +141,24 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
                 result, _ = self.link('bald', [library, regular], ['-shared', '--as-needed'])
                 self.assertEqual(result.returncode == 0, reference.returncode == 0, (tls, typed, result.stderr, reference.stderr))
 
+    def test_f1350_gnu_archive_names_only_match_literal_file_selectors(self):
+        self.obj('entry', '.globl _start\n_start: call foo\n')
+        self.obj('foo', '.globl foo\n.section .text.foo,"ax"\nfoo: ret\n')
+        self.checked(['ar', 'rc', 'libfoo.a', 'foo.o'])
+        selectors = [p + '(.text.foo)' for p in ['*libfoo.a', 'lib*', '*foo.a', 'libfoo.a', '*foo.o', 'lib*:foo*']]
+        selectors += ['*(EXCLUDE_FILE(*libfoo.a) .text.foo)',
+                      'EXCLUDE_FILE(*libfoo.a) *(.text.foo)']
+        for selector in selectors:
+            script = self.script('SECTIONS { . = 0x400000; .special : { ' + selector + ' } .text : { *(.text*) } }')
+            for flavor, reference in [('bald', 'ld'), ('ld.lld', 'ld.lld')]:
+                result = self.tool([reference, '-u', 'foo', '-T', script, 'entry.o', 'libfoo.a', '-o', 'reference'])
+                self.assertEqual(result.returncode, 0, (selector, flavor, result.stderr))
+                expected = Elf(self.root / 'reference')
+                e = self.linked(flavor, ['entry.o', 'libfoo.a'], ['-u', 'foo', '-T', script])
+                def owner(image):
+                    return list(image.sections)[image.symbols()['foo'][4]]
+                self.assertEqual(owner(e), owner(expected), (selector, flavor))
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
