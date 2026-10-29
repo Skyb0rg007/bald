@@ -11,6 +11,7 @@ mod tests;
 pub struct FragLive {
     base: Vec<usize>,
     words: Vec<AtomicU64>,
+    fragments: usize,
 }
 
 impl FragLive {
@@ -26,7 +27,11 @@ impl FragLive {
             total += count;
         }
         let words: Vec<AtomicU64> = (0..total.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
-        let mut live = Self { base, words };
+        let mut live = Self {
+            base,
+            words,
+            fragments: total,
+        };
         if !whole.is_empty() {
             live.initialize_whole(&whole);
         }
@@ -65,6 +70,23 @@ impl FragLive {
         }
         if pending != 0 {
             *self.words[at].get_mut() = pending;
+        }
+    }
+
+    /// Every represented occurrence is live; unused final-word bits do not count.
+    /// Call after marking workers have joined, like individual `get` reads.
+    pub fn all_live(&self) -> bool {
+        let full = self.fragments / 64;
+        if !self.words[..full]
+            .iter()
+            .all(|word| word.load(Ordering::Relaxed) == u64::MAX)
+        {
+            return false;
+        }
+        let tail = self.fragments % 64;
+        tail == 0 || {
+            let mask = (1u64 << tail) - 1;
+            self.words[full].load(Ordering::Relaxed) & mask == mask
         }
     }
 
