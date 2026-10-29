@@ -28,6 +28,24 @@ class Round7(Audit):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b'cannot find', result.stderr)
 
+    def test_f1335_g_selects_shared_unless_followed_by_a_number(self):
+        entry = self.obj('entry', '.globl _start\n_start: ret\n')
+        other = self.obj('other', '.globl extra\nextra: ret\n')
+        for tail, shared, extra in [(['-G', other], True, True),
+                                    (['-G'], True, False),
+                                    (['-G', '--build-id=none'], True, False),
+                                    (['-G', '8', other], False, True),
+                                    (['-G', '0x10', other], False, True),
+                                    (['-G', '010', other], False, True)]:
+            with self.subTest(tail=tail):
+                result, image = self.link('bald', [entry, *tail])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                e = Elf(image)
+                self.assertEqual(int.from_bytes(e.data[16:18], 'little'), 3 if shared else 2)
+                self.assertEqual('extra' in e.symbols(), extra)
+        result, _ = self.link('bald', [entry, '-r', '-G'])
+        self.assertNotEqual(result.returncode, 0)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

@@ -205,6 +205,19 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         if pe_gnu && bald_args_pe_defaults::gnu::option(&mut state, arg, || argv.next())? {
             continue;
         }
+        // GNU's optional -G operand is numeric; otherwise this is the
+        // Solaris spelling of -shared and the next argument stays in argv.
+        let arg = if arg == "-G" && !lld && !state.macho.ld64_syntax {
+            if let Some(value) = argv.next() {
+                if bald_args_values::parse_c_u64(value).is_some() {
+                    continue;
+                }
+                argv.prepend(value);
+            }
+            "-shared"
+        } else {
+            arg
+        };
         match bald_args_parse_a::handle(
             diagnostics,
             arg,
