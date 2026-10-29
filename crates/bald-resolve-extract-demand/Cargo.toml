@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-name = { path = "../bald-script-name" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }

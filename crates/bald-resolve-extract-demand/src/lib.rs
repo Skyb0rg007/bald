@@ -171,6 +171,53 @@ pub struct DemandScan {
 }
 
 impl DemandScan {
+    /// Command-line extraction roots retain archive DSOs, even though they
+    /// do not retain ordinary --as-needed libraries.
+    pub fn force_archive_roots<'link, T: ExtractionInput<'link>>(
+        scan: &mut Option<Self>,
+        files: &[T],
+        undefined: &[bald_script_name::Name],
+        forced: &[bald_script_name::Name],
+        (keys, lazy): (&NameHashKeys, &LazyTable),
+    ) {
+        if undefined.is_empty() && forced.is_empty() {
+            return;
+        }
+        let Some(scan) = scan else {
+            return;
+        };
+        for (index, file) in files.iter().enumerate() {
+            if let ExtractionView::Dso(dso) = file.extraction_view()
+                && dso.archive_mode.is_some()
+                && !scan.kept.contains(&index)
+            {
+                let Some(position) = scan.position(index) else {
+                    continue;
+                };
+                let rooted = dso
+                    .defs
+                    .keys()
+                    .zip(&scan.slots[position])
+                    .any(|(&name, &slot)| {
+                        scan.seen.definition[slot] >= index
+                            && undefined
+                                .iter()
+                                .chain(forced)
+                                .any(|root| root.as_bytes() == name)
+                            && lazy
+                                .entry_by_name(keys, name)
+                                .is_none_or(|entry| entry.as_match(lazy).member.index() >= index)
+                            && !files[..index].iter().enumerate().any(|(prior, file)| {
+                                matches!(file.extraction_view(), ExtractionView::Dso(other)
+                                    if (!other.as_needed || scan.kept.contains(&prior)) && other.defs.contains_key(name))
+                            })
+                    });
+                if rooted {
+                    scan.kept.push(index);
+                }
+            }
+        }
+    }
     fn new<'a, 'link: 'a, T: ExtractionInput<'link>>(
         demand: &Demand<'a, T>,
         libraries: Vec<usize>,

@@ -120,6 +120,13 @@ their own sections below.
   defines: GNU ld drops a library nothing needed
   at its position together with its references (lld instead keeps the
   library when such a member binds to it).
+- GNU mode can select ELF shared-library archive members lazily, respecting
+  member order, command-line roots and archive/group rescans. They add
+  `DT_NEEDED` dependencies using the library's SONAME, or its member name
+  when there is none; the shared library must still be deployed separately
+  for runtime loading. Static executables and relocatable links reject
+  selected dynamic members; unselected members add no dependency. LLD mode
+  warns and skips these members, including under `--whole-archive`.
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention), each at its own position in the scan above; `--whole-archive`
   does not take them, as in ld.lld and gold (it applies to archives). An

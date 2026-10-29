@@ -32,7 +32,7 @@ pub fn check<'link>(
             // GNU dependency decisions precede GC. Reuse the same selector and
             // its recorded strong-reference chronology only on this cold path.
             let selection = dynamic.selection;
-            let (needed, _) = bald_layout_dyn_select::selection::select_needed(
+            let needed = bald_layout_dyn_select::selection::select_needed(
                 files,
                 dsos,
                 resolution,
@@ -41,7 +41,7 @@ pub fn check<'link>(
                 &[],
                 &[],
             )?;
-            Ok(needed.is_empty())
+            Ok(needed.used_dsos.is_empty())
         },
     )
 }

@@ -87,6 +87,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         mark_plt,
     } = request;
     let DynamicSelection {
+        archive_order,
         used_dsos,
         dso_identities,
         retained_dsos,
@@ -180,6 +181,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         &used_dsos,
         &dso_identities,
         strings::LoaderStrings {
+            archive_order: archive_order.as_deref(),
+            shared: options.shared,
             soname: options.soname,
             rpath: options.rpath,
             audit: options.audit,

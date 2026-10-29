@@ -108,11 +108,18 @@ pub struct EffectiveDynamic {
 const _: [(); 16] = [(); std::mem::size_of::<EffectiveDynamic>()];
 
 pub struct DynamicSelection {
+    pub archive_order: Option<Vec<DsoId>>,
     pub used_dsos: FxHashSet<DsoId>,
     pub dso_identities: Vec<DsoId>,
     pub retained_dsos: Vec<DsoId>,
     pub participating_naked: Vec<GlobalId>,
     pub effective_dynamic: FxHashMap<GlobalId, EffectiveDynamic>,
+}
+
+pub struct NeededSelection {
+    pub used_dsos: FxHashSet<DsoId>,
+    pub dso_identities: Vec<DsoId>,
+    pub archive_order: Option<Vec<DsoId>>,
 }
 
 #[derive(Clone, Copy)]
@@ -142,7 +149,11 @@ pub fn select_dynamic_inputs<'link>(
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<DynamicSelection> {
-    let (used_dsos, dso_identities) = selection::select_needed(
+    let NeededSelection {
+        used_dsos,
+        dso_identities,
+        archive_order,
+    } = selection::select_needed(
         files,
         dsos,
         resolution,
@@ -151,7 +162,7 @@ pub fn select_dynamic_inputs<'link>(
         import_order,
         naked_dynamic_imports,
     )?;
-    let loader_scope = bald_layout_dyn_loader::loader_scope(
+    let mut loader_scope = bald_layout_dyn_loader::loader_scope(
         dsos,
         resolution,
         options.unresolved.shared,
@@ -159,6 +170,15 @@ pub fn select_dynamic_inputs<'link>(
         &used_dsos,
         &dso_identities,
     );
+    if let Some(order) = &archive_order {
+        let mut ranks = vec![usize::MAX; dsos.len()];
+        for (rank, id) in order.iter().enumerate() {
+            ranks[id.index()] = rank;
+        }
+        loader_scope
+            .retained_dsos
+            .sort_by_key(|id| ranks[id.index()]);
+    }
     let effective_dynamic = metadata::effective_dynamic(
         files,
         dsos,
@@ -169,6 +189,7 @@ pub fn select_dynamic_inputs<'link>(
         options,
     );
     Ok(DynamicSelection {
+        archive_order,
         used_dsos,
         dso_identities,
         retained_dsos: loader_scope.retained_dsos,

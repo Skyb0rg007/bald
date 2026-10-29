@@ -3711,6 +3711,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-parse",
  "bald-input-scan",
+ "bald-input-shared",
  "bald-input-storage",
  "bald-input-types",
  "bald-performance-policy",
@@ -5156,6 +5157,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-dyn-demand"
+version = "1.0.0"
+dependencies = [
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-dyn-gnu-order"
 version = "1.0.0"
 dependencies = [
@@ -5382,6 +5391,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-dyn-common",
+ "bald-layout-dyn-demand",
  "bald-layout-dyn-loader",
  "bald-rayon",
  "bald-resolve-types",
@@ -13830,6 +13840,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
+ "bald-script-name",
  "rustc-hash",
 ]
 

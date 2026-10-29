@@ -938,26 +938,23 @@ fn expand_path<'link>(
             0,
         );
     }
-    match detect_kind(data) {
+    let kind = detect_kind(data);
+    match kind {
         Kind::Object | Kind::Bitcode if lazy => {
             lazy_object(context.input.storage(), path, data, rank)
         }
         Kind::Object => expand_object(context.input, path, data, time, rank, !file_path.native()),
-        Kind::Archive => bald_input_expansion_units::archive::expand(
+        Kind::Archive | Kind::ThinArchive => bald_input_expansion_units::archive::expand(
             context.input,
             path,
             data,
-            false,
-            whole_archive,
-            (rank, grouped),
-            (file_path.as_path(), context.remap_position),
-        ),
-        Kind::ThinArchive => bald_input_expansion_units::archive::expand(
-            context.input,
-            path,
-            data,
-            true,
-            whole_archive,
+            matches!(kind, Kind::ThinArchive),
+            (
+                whole_archive,
+                as_needed,
+                copy_needed,
+                context.static_mode || link_static,
+            ),
             (rank, grouped),
             (file_path.as_path(), context.remap_position),
         ),

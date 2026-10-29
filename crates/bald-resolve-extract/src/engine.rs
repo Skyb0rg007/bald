@@ -212,6 +212,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         scan.absorb(hits, &live);
     }
     let active = bald_resolve_extract_seeds::activation::initial(&file_seeds);
+    DemandScan::force_archive_roots(&mut scan, files, undefined, forced, (name_hash_keys, &lazy));
     let mut shadows = dso_shadows(
         name_hash_keys,
         &lazy,

@@ -1,0 +1,37 @@
+//! Positional shared-library demand and regular-input event schedules.
+#![forbid(clippy::pub_use)]
+use bald_input_types::{DsoId, GlobalId};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+#[derive(Default)]
+pub struct Demand {
+    pub archive: bool,
+    pub regular: bool,
+    pub regular_diagnostic: bool,
+    pub dso: bool,
+    pub common: bool,
+}
+#[derive(Clone, Copy)]
+pub enum RegularEvent<'link> {
+    Demand(&'link [u8], bool),
+    Definition(&'link [u8]),
+    CommonDefinition(&'link [u8]),
+}
+#[derive(Default)]
+pub struct DemandState<'link> {
+    pub used_dsos: FxHashSet<DsoId>,
+    pub direct_identities: Option<FxHashSet<DsoId>>,
+    pub available_dsos: FxHashSet<DsoId>,
+    pub unresolved: FxHashMap<&'link [u8], Demand>,
+    pub available_regular_defs: FxHashSet<&'link [u8]>,
+    pub archive_order: Option<Vec<DsoId>>,
+}
+#[derive(Default)]
+pub struct RegularSchedule<'link> {
+    pub events: Vec<(usize, RegularEvent<'link>)>,
+    pub next: usize,
+    pub scheduled_definitions: FxHashSet<GlobalId>,
+    pub definitions: BinaryHeap<Reverse<(usize, GlobalId)>>,
+}

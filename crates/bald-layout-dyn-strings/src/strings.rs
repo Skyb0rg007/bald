@@ -8,6 +8,8 @@ use crate::base::append_string as append;
 
 #[derive(Clone, Copy)]
 pub struct LoaderStrings<'a> {
+    pub archive_order: Option<&'a [DsoId]>,
+    pub shared: bool,
     pub soname: Option<&'a str>,
     pub rpath: Option<&'a str>,
     pub audit: Option<&'a str>,
@@ -34,7 +36,7 @@ pub fn append_loader_strings(
     strings: LoaderStrings<'_>,
 ) -> Result<LoaderMetadata> {
     let mut emitted = FxHashSet::default();
-    let needed_dsos: Vec<_> = dsos
+    let mut needed_dsos: Vec<_> = dsos
         .iter()
         .enumerate()
         .filter(|(index, dso)| {
@@ -43,6 +45,20 @@ pub fn append_loader_strings(
         .filter(|(index, _)| emitted.insert(identities[*index]))
         .map(|(_, dso)| dso)
         .collect();
+    if let Some(order) = strings.archive_order {
+        let mut ranks = rustc_hash::FxHashMap::default();
+        for (rank, id) in order.iter().enumerate() {
+            ranks
+                .entry(dsos[id.index()].soname.as_slice())
+                .or_insert(rank);
+        }
+        needed_dsos.sort_by_key(|dso| {
+            ranks
+                .get(dso.soname.as_slice())
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+    }
     // GNU ld inherits audits even from a dropped as-needed DSO. Merge the
     // colon-separated names in encounter order without duplicates.
     let inherited = dsos.iter().any(|dso| !dso.audit.is_empty()).then(|| {
@@ -87,6 +103,11 @@ pub fn append_loader_strings(
     )?;
     let mut needed = Vec::new();
     for dso in needed_dsos {
+        anyhow::ensure!(
+            dso.archive_mode != Some(true) || strings.shared,
+            "attempted static link of dynamic object `{}`",
+            dso.name
+        );
         needed.push(append(dynstr, dso.soname.as_slice()));
     }
     let soname = strings.soname.map(|name| append(dynstr, name.as_bytes()));

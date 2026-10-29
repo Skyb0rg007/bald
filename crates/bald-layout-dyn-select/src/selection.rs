@@ -6,40 +6,12 @@ use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::groups::{Event, InputBoundary};
 use bald_layout_dyn_common::{NameFilter, mark_available_dsos};
+use bald_layout_dyn_demand::{Demand, DemandState, RegularEvent, RegularSchedule};
 use bald_layout_dyn_loader::defined_by;
 use bald_resolve_types::{Definition, PositionalHistory, Resolution, StrongReference};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-#[derive(Default)]
-struct Demand {
-    regular: bool,
-    regular_diagnostic: bool,
-    dso: bool,
-    common: bool,
-}
-#[derive(Clone, Copy)]
-enum RegularEvent<'link> {
-    Demand(&'link [u8], bool),
-    Definition(&'link [u8]),
-    CommonDefinition(&'link [u8]),
-}
-#[derive(Default)]
-struct DemandState<'link> {
-    used_dsos: FxHashSet<DsoId>,
-    direct_identities: Option<FxHashSet<DsoId>>,
-    available_dsos: FxHashSet<DsoId>,
-    unresolved: FxHashMap<&'link [u8], Demand>,
-    available_regular_defs: FxHashSet<&'link [u8]>,
-}
-#[derive(Default)]
-struct RegularSchedule<'link> {
-    events: Vec<(usize, RegularEvent<'link>)>,
-    next: usize,
-    scheduled_definitions: FxHashSet<GlobalId>,
-    definitions: BinaryHeap<Reverse<(usize, GlobalId)>>,
-}
 pub fn select_needed<'link>(
     files: &[FileRef<'link>],
     dsos: &[SharedObject<'link>],
@@ -48,7 +20,7 @@ pub fn select_needed<'link>(
     import_flags: &crate::ImportFlags,
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
-) -> Result<(FxHashSet<DsoId>, Vec<DsoId>)> {
+) -> Result<crate::NeededSelection> {
     // GNU as-needed decisions precede GC, but these names do not join dynsym.
     let naked_dynamic_imports = if options.gc_sections && !options.lld {
         resolution.strong_dynamic_references.as_slice()
@@ -57,6 +29,10 @@ pub fn select_needed<'link>(
     };
     let identities = bald_layout_dyn_common::groups::identities(dsos);
     let mut state = DemandState {
+        archive_order: dsos
+            .iter()
+            .any(|dso| dso.archive_mode.is_some())
+            .then(Vec::new),
         direct_identities: (!options.lld
             && identities.iter().enumerate().any(|(i, id)| id.index() != i))
         .then(FxHashSet::default),
@@ -88,6 +64,19 @@ pub fn select_needed<'link>(
     } else if !options.lld && !options.order.positional && resolution.has_common {
         collect_nonpositional_common(dsos, resolution, &mut state);
     }
+    for (index, dso) in dsos
+        .iter()
+        .enumerate()
+        .filter(|(_, dso)| dso.archive_mode.is_some())
+    {
+        for &name in dso.defs.keys() {
+            if resolution.lookup(name).is_some_and(|global| {
+                bald_dso_selection_policy::forced_archive_root(global, options.order, index)
+            }) {
+                state.unresolved.entry(name).or_default().archive = true;
+            }
+        }
+    }
     schedule.events.sort_unstable_by_key(|event| event.0);
     walk_occurrences(
         (files, dsos),
@@ -106,7 +95,11 @@ pub fn select_needed<'link>(
         options.require_defined,
         &state.used_dsos,
     )?;
-    Ok((state.used_dsos, identities))
+    Ok(crate::NeededSelection {
+        used_dsos: state.used_dsos,
+        dso_identities: identities,
+        archive_order: state.archive_order,
+    })
 }
 fn collect_initial_demands<'link>(
     resolution: &Resolution<'link>,
@@ -422,7 +415,10 @@ fn walk_occurrences<'link>(
                 return state.used_dsos.len();
             }
             let answers = |d: &Demand, symbol| {
-                d.regular || d.dso && !already_available || d.common && dso.displaces_common(symbol)
+                d.regular
+                    || d.dso && !already_available
+                    || d.common && dso.displaces_common(symbol)
+                    || d.archive && dso.archive_mode.is_some()
             };
             let demanded_directly = if dso.defs.len() < state.unresolved.len() {
                 (dso.defs.iter()).any(|(name, symbol)| {
@@ -557,7 +553,11 @@ fn retain_direct_dso(
     identities: &[DsoId],
     state: &mut DemandState,
 ) {
-    state.used_dsos.insert(DsoId::from_usize_unchecked(index));
+    if state.used_dsos.insert(DsoId::from_usize_unchecked(index))
+        && let Some(order) = &mut state.archive_order
+    {
+        order.push(DsoId::from_usize_unchecked(index));
+    }
     if let Some(seen) = &mut state.direct_identities {
         seen.insert(identities[index]);
     }

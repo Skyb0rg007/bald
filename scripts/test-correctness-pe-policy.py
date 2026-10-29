@@ -135,6 +135,20 @@ class Policy(Audit):
                 self.assertIn(pointer, image.rebase(0x200000))
                 self.assertEqual(image.integer(pointer), base+0x208000)
 
+    def test_binary_input_with_explicit_section_address(self):
+        for target, base, width in [('x64', 0x140000000, 8), ('x86', 0x400000, 4)]:
+            source = '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.globl pointer\npointer: ' + ('.quad' if width == 8 else '.long') + ' _binary_blob_bin_start\n'
+            entry = self.obj('combined', source, 'x86_64-windows-gnu' if width == 8 else 'i686-windows-gnu')
+            (self.root / 'blob.bin').write_bytes(b'combined-payload')
+            for reference in [True, False]:
+                image, _ = self.pe_link(target, [entry, '-Tdata', hex(base+0x9000), '-b', 'binary', 'blob.bin'], reference)
+                values = symbols(image)
+                start = values[b'_binary_blob_bin_start'][0] - image.base
+                pointer = values[b'pointer'][0] - image.base
+                self.assertEqual(image.sections[b'.data'][1], 0x9000)
+                self.assertEqual(bytes(image.memory[start:start+16]), b'combined-payload')
+                self.assertEqual(image.integer(pointer), start+base)
+
     def test_section_overlap_and_below_base_fail_without_publishing_image(self):
         entry = self.entry('x64')
         output = self.root / 'out'
