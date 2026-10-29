@@ -1,6 +1,4 @@
 //! Shared definitions can bind or enlarge regular COMMON storage.
-mod exports;
-mod history;
 mod lld;
 mod replay;
 mod simple;
@@ -77,15 +75,34 @@ pub fn finish(
             anyhow::bail!("{}", errors.join("\n"));
         }
     }
-    exports::prepare(
+    let exports = bald_resolve_dso_exports::prepare(
         resolution,
         files,
         dsos,
         needed,
         (input.file_positions, input.dso_positions, None),
-        (lld, exports_all),
+        (lld, exports_all, None),
         input.discarded,
     );
+    if exports.is_err() && dsos.iter().any(|dso| dso.as_needed) {
+        let kept = shared_selection(
+            resolution,
+            files,
+            dsos,
+            (input.file_positions, input.dso_positions),
+        )?;
+        bald_resolve_dso_exports::prepare(
+            resolution,
+            files,
+            dsos,
+            needed,
+            (input.file_positions, input.dso_positions, None),
+            (lld, exports_all, Some(&kept)),
+            input.discarded,
+        )?;
+    } else {
+        exports?;
+    }
     Ok(())
 }
 

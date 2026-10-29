@@ -6,6 +6,7 @@ use bald_elf_types::{
 };
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolId};
 use bald_layout_dyn_select::{ImportFlags, SelectionOptions, UnresolvedPolicy};
+use bald_resolve_dso_exports::position;
 use bald_resolve_types::{
     Definition, DynamicSource, PositionalHistory, RANK_COMMON, RANK_UNDEF, RANK_WEAK, Resolution,
 };
@@ -36,15 +37,7 @@ struct Candidate {
     global: GlobalId,
     events: Vec<(usize, usize, Event)>,
 }
-pub(crate) fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
-    arrivals.map_or(index, |order| {
-        order
-            .get(index)
-            .copied()
-            .filter(|&p| p != 0)
-            .map_or(usize::MAX, |p| p as usize)
-    })
-}
+
 fn alignment(value: u64) -> u64 {
     value.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
 }

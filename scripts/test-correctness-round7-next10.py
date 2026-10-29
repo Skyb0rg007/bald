@@ -117,6 +117,30 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
                                         '--unresolved-symbols=ignore-all'])
         self.assertIn('missing_fn', e.symbols(dynamic=True))
 
+    def test_f1349_displaced_dso_tls_definitions_obey_input_order(self):
+        for tls in [False, True]:
+            source = self.root / 'provider.c'
+            source.write_text(('__thread ' if tls else '') + 'int xv=9; int lib_get(void){return xv;}')
+            self.checked(['gcc', '-fPIC', '-c', source, '-o', 'provider.o'])
+            library = self.root / 'libprovider.so'
+            self.checked(['ld', '-shared', 'provider.o', '-o', library])
+            for typed in [False, True]:
+                regular = self.obj('regular', '.data\n.globl xv\nxv: .long 5\n' if not typed else
+                                   ('.data' if tls else '.section .tdata,"awT",@progbits') +
+                                   '\n.globl xv\n.type xv,@' + ('object' if tls else 'tls_object') + '\nxv: .long 5\n')
+                for first in [False, True]:
+                    objects = [regular, library] if first else [library, regular]
+                    reference = self.tool(['ld', '-shared', *objects, '-o', 'reference'])
+                    result, _ = self.link('bald', objects, ['-shared'])
+                    self.assertEqual(result.returncode == 0, reference.returncode == 0,
+                                     (tls, typed, first, result.stderr, reference.stderr))
+                    if reference.returncode:
+                        self.assertIn(b'TLS', result.stderr)
+                        self.assertIn(b'xv', result.stderr)
+                reference = self.tool(['ld', '-shared', '--as-needed', library, regular, '-o', 'reference'])
+                result, _ = self.link('bald', [library, regular], ['-shared', '--as-needed'])
+                self.assertEqual(result.returncode == 0, reference.returncode == 0, (tls, typed, result.stderr, reference.stderr))
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

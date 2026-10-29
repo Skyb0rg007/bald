@@ -55,7 +55,7 @@ impl NativeTypes {
         let events = self.events.get_or_insert_with(|| {
             let mut events: FxHashMap<GlobalId, Vec<Event>> = FxHashMap::default();
             for (file_index, file) in input.files.iter().enumerate() {
-                let position = super::replay::position(
+                let position = super::position(
                     input
                         .positions
                         .get(file_index)

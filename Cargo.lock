@@ -13609,7 +13609,21 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-select",
  "bald-rayon",
+ "bald-resolve-dso-exports",
  "bald-resolve-tls",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-dso-exports"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",
 ]

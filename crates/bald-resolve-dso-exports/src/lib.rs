@@ -1,4 +1,6 @@
-//! GNU ignores an incompatible shared definition read after a regular one.
+//! GNU DSO nominations and native definition type compatibility.
+#![forbid(clippy::pub_use)]
+mod history;
 use bald_dynamic::SharedObject;
 use bald_elf_types::{STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
@@ -15,19 +17,23 @@ pub fn prepare(
     dsos: &[SharedObject<'_>],
     needed: &[SharedObject<'_>],
     (file_positions, dso_positions, arrivals): (&[usize], &[usize], Option<&[u32]>),
-    (lld, exports_all): (bool, bool),
+    (lld, exports_all, kept): (
+        bool,
+        bool,
+        Option<&rustc_hash::FxHashSet<bald_input_types::DsoId>>,
+    ),
     discarded: &[Option<Vec<bool>>],
-) {
-    if lld || exports_all || dsos.is_empty() {
-        return;
+) -> anyhow::Result<()> {
+    if lld || dsos.is_empty() {
+        return Ok(());
     }
     let mut found: Vec<_> = bald_dynamic::export_candidate_names(dsos, needed)
         .par_iter()
         .map(|name| resolution.lookup_idx(name))
         .collect();
     let mut common_owners: Option<FxHashMap<GlobalId, usize>> = None;
-    let mut history = super::history::NativeTypes::default();
-    let native = super::history::Inputs {
+    let mut history = history::NativeTypes::default();
+    let native = history::Inputs {
         files,
         discarded,
         positions: file_positions,
@@ -35,7 +41,7 @@ pub fn prepare(
     };
     let mut cursor = 0;
     for (dso_index, dso) in dsos.iter().chain(needed).enumerate() {
-        let at = super::replay::position(
+        let at = position(
             dso_positions.get(dso_index).copied().unwrap_or(usize::MAX),
             arrivals,
         );
@@ -50,7 +56,7 @@ pub fn prepare(
             let (kind, before) = match global.def {
                 Definition::Section(reference) => (
                     files[reference.file.index()].symbols[reference.sym.index()].sym_type(),
-                    super::replay::position(
+                    position(
                         file_positions
                             .get(reference.file.index())
                             .copied()
@@ -62,7 +68,7 @@ pub fn prepare(
                     let owners = common_owners.get_or_insert_with(|| {
                         let mut owners: FxHashMap<GlobalId, usize> = FxHashMap::default();
                         for (index, file) in files.iter().enumerate() {
-                            let at = super::replay::position(
+                            let at = position(
                                 file_positions.get(index).copied().unwrap_or(index),
                                 arrivals,
                             );
@@ -97,6 +103,32 @@ pub fn prepare(
                 | Definition::Dynamic { .. }
                 | Definition::DiscardedCommon { .. } => continue,
             };
+            if let Definition::Section(reference) = global.def
+                && !(dso.as_needed
+                    && kept.is_some_and(|kept| {
+                        !kept.contains(&bald_input_types::DsoId::from_usize_unchecked(dso_index))
+                    }))
+            {
+                let file = files[reference.file.index()];
+                let regular_tls = kind == bald_elf_types::STT_TLS
+                    || kind == STT_NOTYPE
+                        && file
+                            .sym_real_section(reference.sym.index())
+                            .is_some_and(|section| {
+                                file.sections[section.index()].sh_flags & bald_elf_types::SHF_TLS
+                                    != 0
+                            });
+                if regular_tls != (symbol.sym_type == bald_elf_types::STT_TLS)
+                    && (before >= at || kind == STT_NOTYPE)
+                {
+                    anyhow::bail!(
+                        "{}: TLS definition in {} mismatches non-TLS definition in {}",
+                        String::from_utf8_lossy(global.name),
+                        if regular_tls { file.name } else { &dso.name },
+                        if regular_tls { &dso.name } else { file.name }
+                    );
+                }
+            }
             let prior = if before < at && kind != STT_NOTYPE {
                 Some(kind)
             } else {
@@ -114,5 +146,19 @@ pub fn prepare(
             .filter(|reference| reference.kind != bald_dynamic::DsoRefKind::Needed)
             .count();
     }
-    resolution.dso_name_globals = found;
+    if !exports_all {
+        resolution.dso_name_globals = found;
+    }
+    Ok(())
+}
+
+#[inline]
+pub fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
+    arrivals.map_or(index, |order| {
+        order
+            .get(index)
+            .copied()
+            .filter(|&p| p != 0)
+            .map_or(usize::MAX, |p| p as usize)
+    })
 }
