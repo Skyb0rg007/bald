@@ -236,7 +236,11 @@ fn shared_references_demand_provide_definitions() {
         &[],
     );
     let script = t.path("provide.ld");
-    std::fs::write(&script, "PROVIDE(provided=42);").unwrap();
+    std::fs::write(
+        &script,
+        "SECTIONS { PROVIDE(provided = 42); } INSERT AFTER .text;",
+    )
+    .unwrap();
     let image = cc_link(
         &t,
         &[&main, &shared],
