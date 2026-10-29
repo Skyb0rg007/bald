@@ -8,6 +8,8 @@ use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use bald_script_name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
+mod facts;
+use facts::FactTable;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
@@ -30,6 +32,7 @@ fn earlier<T: Ord + Copy>(slot: &mut Option<T>, at: T) {
 }
 struct Provider {
     key: Key,
+    at: Visit,
     position: usize,
     scan_position: usize,
     external: Option<Name>,
@@ -56,7 +59,7 @@ pub struct Commands<'a> {
 }
 pub struct State {
     providers: Vec<Provider>,
-    facts: FxHashMap<Key, Facts>,
+    facts: FactTable,
     active: FxHashMap<Key, usize>,
     names: FxHashMap<Vec<u8>, Key>,
     suppressed: FxHashSet<usize>,
@@ -90,7 +93,7 @@ impl State {
         }
         let mut state = Self {
             providers: Vec::new(),
-            facts: FxHashMap::default(),
+            facts: FactTable::default(),
             active: FxHashMap::default(),
             names: FxHashMap::default(),
             suppressed: FxHashSet::default(),
@@ -106,6 +109,9 @@ impl State {
                     .ok()
                     .map(|at| &positions[at]);
                 state.providers.push(Provider {
+                    at: lazy
+                        .order()
+                        .boundary(*position, descriptor.filter(|p| p.group).map(|p| p.start)),
                     key: Key::Table(entry.key()),
                     position: *position,
                     scan_position: descriptor.map_or(*position, |p| p.start),
@@ -117,7 +123,7 @@ impl State {
                     cause: None,
                 });
                 state.names.insert(name.clone(), Key::Table(entry.key()));
-                state.facts.entry(Key::Table(entry.key())).or_default();
+                state.facts.ensure(Key::Table(entry.key()));
             }
         }
         for (index, (read, expression)) in externs
@@ -138,8 +144,14 @@ impl State {
                 .names
                 .entry(read.name.as_bytes().to_vec())
                 .or_insert(key);
-            state.facts.entry(key).or_default();
+            state.facts.ensure(key);
             state.providers.push(Provider {
+                at: lazy.order().boundary(
+                    read.position,
+                    descriptor
+                        .map_or(read.scan_position != read.position, |p| p.group)
+                        .then_some(descriptor.map_or(read.scan_position, |p| p.start)),
+                ),
                 key,
                 position: read.position,
                 scan_position: descriptor.map_or(read.scan_position, |p| p.start),
@@ -154,15 +166,9 @@ impl State {
         if state.providers.is_empty() {
             return None;
         }
-        state.providers.sort_by_key(|p| {
-            (
-                lazy.order()
-                    .boundary(p.position, p.group.then_some(p.scan_position)),
-                p.position,
-                p.order,
-                p.external.is_none(),
-            )
-        });
+        state
+            .providers
+            .sort_by_key(|p| (p.at, p.position, p.order, p.external.is_none()));
         for (name, position, provide) in definitions {
             if !provide
                 && let Some(entry) = lazy.entry_by_name(keys, name)
@@ -310,16 +316,13 @@ impl State {
         }
         seeds
     }
-    fn process(&mut self, order: &ScanOrder, final_pass: bool, visit: Visit) {
+    fn process(&mut self, _order: &ScanOrder, final_pass: bool, visit: Visit) {
         while let Some(provider) = self.providers.get(self.next) {
-            let at = order.boundary(
-                provider.position,
-                provider.group.then_some(provider.scan_position),
-            );
+            let at = provider.at;
             if !final_pass && at > visit {
                 break;
             }
-            let fact = &self.facts[&provider.key];
+            let fact = self.facts.get(&provider.key).unwrap();
             let strong = fact.reference.is_some_and(|p| p < provider.position)
                 || fact.member_reference.is_some_and(|read| read < at)
                 || fact
