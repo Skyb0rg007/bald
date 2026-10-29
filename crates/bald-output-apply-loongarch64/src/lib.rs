@@ -481,7 +481,14 @@ pub fn apply_section<'link>(
             rtype,
             R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36
         ) {
-            let target = calls.address(sym, sa, a);
+            let target = if !layout.lld
+                && matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26)
+                && weak_undef()
+            {
+                p
+            } else {
+                calls.address(sym, sa, a)
+            };
             let d = target.wrapping_sub(p) as i64;
             let d = if obj.elf32 { i64::from(d as i32) } else { d };
             let in_range = match rtype {

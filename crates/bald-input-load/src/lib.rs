@@ -117,12 +117,18 @@ impl<'a> InputContext<'a> {
     pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
         &self.native_sources
     }
+    pub fn expand_search_dir(&self, path: &Path) -> PathBuf {
+        bald_args_values::expand_sysroot_path(path, self.sysroot.as_deref())
+    }
     pub fn note_search_dirs(&self, rank: u32, position: usize, dirs: &[PathBuf]) {
         if dirs.is_empty() {
             return;
         }
         let mut noted = self.search_dirs.lock_ignoring_poison();
-        noted.extend(dirs.iter().map(|dir| (rank, position, dir.clone())));
+        noted.extend(
+            dirs.iter()
+                .map(|dir| (rank, position, self.expand_search_dir(dir))),
+        );
     }
     pub fn forget_search_dirs(&self, position: usize) {
         let mut noted = self.search_dirs.lock_ignoring_poison();
@@ -274,7 +280,6 @@ impl<'a> InputContext<'a> {
         self.output = output;
         self
     }
-
     /// Fail if the script input `name`, found at `path`, is the output file.
     pub fn check_not_output(&self, name: &str, path: &Path) -> Result<()> {
         match &self.output {
@@ -284,13 +289,11 @@ impl<'a> InputContext<'a> {
             _ => Ok(()),
         }
     }
-
     /// Where the filesystem finds the logical `path` (see `bald_chroot`).
     #[inline]
     pub fn resolve<'p>(&self, path: &'p Path) -> std::borrow::Cow<'p, Path> {
         bald_chroot::resolve(self.chroot.as_deref(), path)
     }
-
     /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there.
     /// Explicit `=` and `$SYSROOT` names request this even in outside scripts.
     pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
@@ -301,14 +304,12 @@ impl<'a> InputContext<'a> {
             input,
         )
     }
-
     /// Retain a completed link's executor so input cleanup can reuse its workers.
     pub fn retain_executor(&self, pool: rayon::ThreadPool) -> &'a rayon::ThreadPool {
         let pool = self.storage.retain(pool);
         *self.cleanup_pool.lock_ignoring_poison() = Some(pool);
         pool
     }
-
     /// Reuse Darwin's link workers without starting a global teardown pool.
     pub fn mac_cleanup_executor(&self) -> Option<&'a rayon::ThreadPool> {
         #[cfg(target_os = "macos")]
@@ -320,7 +321,6 @@ impl<'a> InputContext<'a> {
             None
         }
     }
-
     /// The mapped inputs as page-discard ranges, or nothing when they are too
     /// small for parallel discard to beat ordinary teardown.
     #[cfg(target_os = "linux")]

@@ -193,7 +193,6 @@ impl<'link> SharedObject<'link> {
     /// zero-sized labels. Nonempty NOBITS data only enlarges its storage.
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
         self.enlarges_common(symbol)
-            && (symbol.sym_type != STT_NOTYPE || symbol.size != 0)
             && (self.sections.headers.get(usize::from(symbol.shndx)))
                 .is_none_or(|section| symbol.size == 0 || section.sh_type != SHT_NOBITS)
     }

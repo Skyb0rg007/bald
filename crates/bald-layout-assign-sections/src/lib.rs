@@ -240,7 +240,7 @@ pub fn prepare<'link>(
     let pic = pie || shared;
     let default_base = match opts.arch {
         Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be if opts.lld && opts.headerless => 0x20_0000,
-        Arch::LoongArch64 if opts.lld && opts.headerless => 0x1_0000,
+        Arch::LoongArch64 if opts.lld => 0x1_0000,
         Arch::X86 if opts.lld => BASE_ADDR,
         Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be if opts.lld => 0x20_0000,
         Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
@@ -501,6 +501,11 @@ pub fn prepare<'link>(
             dyn_info.as_ref().map(|dynamic| dynamic.layout.dynamic_sec),
             &mut script_objsyms,
         );
+        if let Some(bald_layout_script_state::ObjSym::Output(_, offset)) =
+            script_objsyms.get_mut(b"_GLOBAL_OFFSET_TABLE_".as_slice())
+        {
+            *offset += got.ppc32_base;
+        }
     }
     bald_layout_script_state::add_common_symbols(
         opts.script,
@@ -794,7 +799,7 @@ pub fn prepare<'link>(
             .map(|section| outsecs[section].addr)
             .unwrap_or(got_addr)
     } else {
-        got_addr
+        got_addr + got.ppc32_base
     };
     let iplt_addr = ifunc_sections
         .map(|sections| outsecs[sections.iplt].addr | u64::from(metadata.arm_thumb(arch)))

@@ -665,7 +665,12 @@ fn expand_input_script<'link>(
         true => context,
         false => {
             dirs = (context.libraries.dirs().iter().cloned())
-                .chain(script.search_dirs.iter().map(PathBuf::from))
+                .chain(
+                    script
+                        .search_dirs
+                        .iter()
+                        .map(|dir| context.input.expand_search_dir(dir)),
+                )
                 .collect::<Vec<_>>();
             libraries = LibrarySearch::new(&dirs).with_target(context.libraries.target());
             searched = ExpansionContext {

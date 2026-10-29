@@ -135,13 +135,22 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     }
     // A place has no Thumb bit: a local, or a global defined in an object,
     // that is no function or IFUNC (lld: "interworking not performed").
-    let place_symbol = match global.map(|global| &resolution.globals[global.index()].def) {
-        None => !matches!(obj.symbols[sym_idx].sym_type(), STT_FUNC | STT_GNU_IFUNC),
-        Some(bald_resolve_types::Definition::Section(id)) => !matches!(
-            layout.files[id.file.index()].symbols[id.sym.index()].sym_type(),
-            STT_FUNC | STT_GNU_IFUNC
-        ),
-        Some(_) => false,
+    let place_symbol = if let Some(symbol) = global.and_then(|id| resolution.script_symbol(id)) {
+        !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)
+    } else {
+        match global.map(|global| &resolution.globals[global.index()].def) {
+            None => !matches!(obj.symbols[sym_idx].sym_type(), STT_FUNC | STT_GNU_IFUNC),
+            Some(bald_resolve_types::Definition::Section(id)) => !matches!(
+                layout.files[id.file.index()].symbols[id.sym.index()].sym_type(),
+                STT_FUNC | STT_GNU_IFUNC
+            ),
+            Some(
+                bald_resolve_types::Definition::Absolute { sym_type, .. }
+                | bald_resolve_types::Definition::Dynamic { sym_type, .. },
+            ) => !matches!(*sym_type, STT_FUNC | STT_GNU_IFUNC),
+            Some(bald_resolve_types::Definition::LinkerDefined) => true,
+            Some(_) => false,
+        }
     };
     // An import's plain PLT entry (calls only) is no address the word
     // could hold: the loader fills it, as the dynamic writer decided.

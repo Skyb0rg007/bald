@@ -431,17 +431,22 @@ fn is_place(files: &[FileRef], layout: VeneerLayout<'_, '_>, file_idx: usize, sy
         return false;
     };
     let global = resolution.file_globals[file_idx][global];
+    if let Some(symbol) = resolution.script_symbol(global) {
+        return !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC);
+    }
     match resolution.globals[global.index()].def {
         bald_resolve_types::Definition::Section(id) => !matches!(
             files[id.file.index()].symbols[id.sym.index()].sym_type(),
             STT_FUNC | STT_GNU_IFUNC
         ),
+        bald_resolve_types::Definition::Absolute { sym_type, .. }
+        | bald_resolve_types::Definition::Dynamic { sym_type, .. } => {
+            !matches!(sym_type, STT_FUNC | STT_GNU_IFUNC)
+        }
+        bald_resolve_types::Definition::LinkerDefined => true,
         bald_resolve_types::Definition::Common { .. }
-        | bald_resolve_types::Definition::LinkerDefined
-        | bald_resolve_types::Definition::Absolute { .. }
         | bald_resolve_types::Definition::WeakUndef
         | bald_resolve_types::Definition::DeferredUndef
-        | bald_resolve_types::Definition::Dynamic { .. }
         | bald_resolve_types::Definition::DiscardedCommon { .. } => false,
     }
 }
