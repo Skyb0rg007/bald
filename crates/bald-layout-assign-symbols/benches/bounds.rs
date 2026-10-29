@@ -272,7 +272,6 @@ fn main() {
         prepare_globals(GlobalPrepRequest {
             script: None,
             crossrefs: false,
-            script: None,
             vaddr: 0x900000,
             base: 0x400000,
             outsecs: &sections,
