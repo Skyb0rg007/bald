@@ -21,6 +21,7 @@ fn driver_policy_classifies_function_common_providers_before_partitioning() {
             ];
             let member = MemberUnit {
                 has_deplibs: false,
+                grouped: false,
                 name: "a.a(x.o)",
                 archive_name_len: 3,
                 rank: 2,

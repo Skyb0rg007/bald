@@ -77,7 +77,6 @@ pub fn apply(
         .collect();
     concat(results)
 }
-
 fn concat(results: Vec<Result<Applied>>) -> Result<Applied> {
     let mut applied = Applied::default();
     for result in results {
@@ -394,7 +393,6 @@ fn apply_section(
     }
     Ok(())
 }
-
 fn apply_by_section(
     file: &mut [u8],
     objects: &[CoffObject<'_>],

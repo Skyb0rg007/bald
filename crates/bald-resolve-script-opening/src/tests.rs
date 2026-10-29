@@ -43,6 +43,7 @@ fn deferred_opening_keeps_actual_reads_and_late_extern_cause_suppression() {
     }];
     let member = MemberUnit {
         has_deplibs: false,
+        grouped: false,
         name: "lib.a(x)",
         archive_name_len: 5,
         rank: 2,
