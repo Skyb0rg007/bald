@@ -790,9 +790,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else {
             (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma))
         });
-        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
-            return Ok(());
-        }
         pass::note_input_load(
             (script, self.plan(section)),
             &mut self.loads,
@@ -830,6 +827,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.loads.previous = Some((tracking_region, lma_region));
         }
 
+        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
+            return Ok(());
+        }
         if let Some(index) = lma_region
             && (!self.inputs.lld || lma_region != vma_region)
             && size != 0

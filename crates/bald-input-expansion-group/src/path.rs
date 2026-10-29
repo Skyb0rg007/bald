@@ -86,3 +86,38 @@ pub fn searched_library<'link>(
         Some(storage.retain(identity).as_str()),
     )
 }
+
+/// Report a retained remap once when its resolved opening bypasses the loader lookup.
+#[inline]
+#[expect(clippy::ptr_arg, reason = "Only owned remaps produce this diagnostic")]
+pub fn note_remap(context: &InputContext<'_>, path: &Path, mapped: &std::borrow::Cow<'_, Path>) {
+    if context.verbose()
+        && let std::borrow::Cow::Owned(to) = mapped
+    {
+        eprintln!("bald: remapping {} to {}", path.display(), to.display());
+    }
+}
+
+/// Resolve GNU opening names once while retaining their separate logical identity.
+#[inline]
+pub fn opening_path<'a>(
+    context: &InputContext<'_>,
+    path: &'a Path,
+    already_remapped: bool,
+    position: usize,
+) -> Option<std::borrow::Cow<'a, Path>> {
+    use std::borrow::Cow;
+    let mapped = if !context.lld() && !already_remapped {
+        context.remap_path_at(path, position)
+    } else {
+        Cow::Borrowed(path)
+    };
+    if !context.lld()
+        && ((already_remapped && path.as_os_str().is_empty())
+            || matches!(&mapped, Cow::Owned(to) if to == Path::new("NUL")))
+    {
+        None
+    } else {
+        Some(mapped)
+    }
+}

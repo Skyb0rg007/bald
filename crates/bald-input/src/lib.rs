@@ -900,32 +900,31 @@ fn expand_path<'link>(
             path.as_path().display()
         );
     }
-    if !context.input.lld() {
-        if input.remapped && path.as_path().as_os_str().is_empty() {
-            return Ok(RawGroup::Many(Vec::new(), 0));
-        }
-        if !input.remapped
-            && let Cow::Owned(mapped) = context
-                .input
-                .remap_path_at(path.as_path(), context.remap_position)
-            && mapped == Path::new("NUL")
-        {
-            return Ok(RawGroup::Many(Vec::new(), 0));
-        }
-    }
+    let gnu_remap = !context.input.lld() && !input.remapped;
+    let Some(mapped) = bald_input_expansion_group::path::opening_path(
+        context.input,
+        path.as_path(),
+        input.remapped,
+        context.remap_position,
+    ) else {
+        return Ok(RawGroup::Many(Vec::new(), 0));
+    };
     if input.binary {
         return binary_input(context.input, path, rank, context.remap_position);
     }
     // Named inputs cannot be the output; -l is exempt and scripts use checks_entries.
     let named = depth == 0 && dso_name.is_none();
-    let load = if input.remapped {
+    if gnu_remap {
+        bald_input_expansion_group::path::note_remap(context.input, path.as_path(), &mapped);
+    }
+    let load = if input.remapped || gnu_remap {
         bald_input_load::mmap_resolved_input
     } else {
         mmap_input_meta_mode
     };
     let (data, time) = load(
         context.input,
-        path.as_path(),
+        &mapped,
         context.prefer_known_len,
         named,
         context.remap_position,
