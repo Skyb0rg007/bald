@@ -349,7 +349,7 @@ class Families(unittest.TestCase):
                             elf = Elf(image)
                             got = elf.sections['.got']
                             slots = elf.data[got[4]:got[4]+got[5]]
-                            reserved = 8 if (arch == 'riscv64' and driver == 'lld') or (arch == 'aarch64' and driver == 'bald-lld') else 0
+                            reserved = 8 if arch == 'riscv64' or (arch == 'aarch64' and driver == 'bald-lld') else 0
                             self.assertEqual(slots, bytes(reserved) + struct.pack('<Q', elf.symbols()['target'][0]))
                             runner = [] if arch == 'x86_64' else ['qemu-' + arch + '-static']
                             self.assertEqual(self.tool([*runner, image], success=False).returncode, value)
@@ -364,7 +364,7 @@ class Families(unittest.TestCase):
                                         self.root/('warm-'+arch), cache=True)
                     elf = Elf(warm)
                     got = elf.sections['.got']
-                    reserved = 8 if arch == 'aarch64' else 0
+                    reserved = 8 if arch in ['aarch64', 'riscv64'] else 0
                     self.assertEqual(elf.section_bytes(got)[reserved:], struct.pack('<Q', elf.symbols()['target'][0]))
                     runner = [] if arch == 'x86_64' else ['qemu-'+arch+'-static']
                     self.assertEqual(self.tool([*runner, warm], success=False).returncode, value)
@@ -382,6 +382,24 @@ class Families(unittest.TestCase):
                               '.reloc negative,R_AARCH64_GOTPCREL32,target-8\n'+('' if '.set target' in declaration else declaration),
                               ['--target=aarch64-linux-gnu'])
             definitions = [self.source('absolute.s', declaration, ['--target=aarch64-linux-gnu'])] if '.set target' in declaration else []
+            # An explicit .reloc can fold a local label to its section plus
+            # input offset. GOT(S)+A then addresses the section's GOT slot plus
+            # that offset, not a separate slot containing the label's address.
+            source = Elf(obj)
+            relocations = source.sections['.rela.data']
+            _, info, positive_addend = struct.unpack_from('<QQq', source.data, relocations[4])
+            symbols = source.headers[relocations[6]]
+            symbol = struct.unpack_from('<IBBHQQ', source.data,
+                                        symbols[4] + (info >> 32) * symbols[9])
+            section_offset = source.symbols()['target'][0] if symbol[1] & 15 == 3 else 0
+            if symbol[1] & 15 == 3:
+                self.assertEqual(symbol[3], source.symbols()['target'][4])
+                self.assertEqual(symbol[4], 0)
+            self.assertEqual(positive_addend, section_offset + 8)
+            _, negative_info, negative_addend = struct.unpack_from(
+                '<QQq', source.data, relocations[4] + relocations[9])
+            self.assertEqual(negative_info, info)
+            self.assertEqual(negative_addend, section_offset - 8)
             for flags in [[], ['-shared'], ['-shared', '-Bsymbolic']]:
                 with self.subTest(declaration=declaration, flags=flags):
                     outcomes = []
@@ -399,13 +417,13 @@ class Families(unittest.TestCase):
                         for name, addend in [('positive', 8), ('negative', -8)]:
                             place = elf.symbols()[name][0]
                             delta = struct.unpack('<i', elf.bytes_at(place, 4))[0]
-                            self.assertEqual(place+delta, slot+addend)
+                            self.assertEqual(place+delta, slot+section_offset+addend)
                         address = struct.unpack('<Q', values)[0]
                         if address:
                             # Normalize layout-dependent addresses while preserving
                             # absolute symbol and TLS-block coordinate identities.
                             symbol = elf.symbols()['target']
-                            expected = symbol[0]
+                            expected = symbol[0] - section_offset
                             if symbol[2] == 6:
                                 expected += next(p[3] for p in elf.segments if p[0] == 7)
                             self.assertEqual(address, expected)
@@ -413,6 +431,31 @@ class Families(unittest.TestCase):
                         kinds = [line.split()[2] for line in reloc.splitlines() if ' R_AARCH64_' in line]
                         outcomes.append((True, kinds))
                     self.assertEqual(*outcomes)
+
+    def test_f231_named_local_got_load_executes(self):
+        import struct
+        for value in [42, 57]:
+            obj = self.source('local-got.s', '.text\n.globl _start\n'
+                '_start:adrp x1,:got:target; ldr x1,[x1,:got_lo12:target]; '
+                'ldr x0,[x1]; mov x8,#93; svc #0\n'
+                '.data\n.quad 0\n.local target\ntarget:.quad '+str(value)+'\n',
+                ['--target=aarch64-linux-gnu'])
+            self.assertEqual(Elf(obj).symbols()['target'][:4], (8, 0, 0, 0))
+            # Instruction fixups keep the named local, unlike explicit .reloc.
+            relocations = self.tool(['llvm-readelf', '-rW', obj]).stdout
+            self.assertEqual(relocations.count(' target + 0'), 2)
+            for flags in [[], ['--section-start=.text=0x500000',
+                               '--section-start=.data=0x700000',
+                               '--section-start=.got=0x580000']]:
+                for driver in ['lld', 'bald-lld']:
+                    with self.subTest(value=value, flags=flags, driver=driver):
+                        image, _ = self.link(driver, [obj], ['--no-relax', *flags])
+                        elf = Elf(image)
+                        reserved = 8 if driver == 'bald-lld' else 0
+                        self.assertEqual(elf.section_bytes(elf.sections['.got']),
+                            bytes(reserved) + struct.pack('<Q', elf.symbols()['target'][0]))
+                        self.assertEqual(self.tool(['qemu-aarch64-static', image],
+                                                   success=False).returncode, value)
 
     def test_f232_current_providers_and_archive_selection_trace(self):
         import re
