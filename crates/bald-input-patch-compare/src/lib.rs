@@ -1,13 +1,14 @@
 //! Compare input contributions against existing output outside relocation fields.
 #![forbid(unsafe_code)]
 use bald_input_fingerprint::SecFp;
-use bald_input_fingerprint::relocation_windows;
-use bald_input_patch_spans::{gap_copies, merged_windows};
+use bald_input_patch_spans::{PatchWindow, gap_copies};
 /// Whether a placed section's new bytes equal the output's outside its
 /// relocation windows, whose input bytes the window hash covers. Anything
 /// unprovable counts as a change, which a window patch then rewrites.
+/// `windows` must be the sorted union retained by `fingerprint_for_patch`
+/// for this section and these input bytes.
 pub fn matches_output(
-    arch: bald_elf_types::Arch,
+    windows: &[(usize, usize)],
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,
@@ -16,7 +17,7 @@ pub fn matches_output(
 ) -> bool {
     let len = sec.body.len;
     if let Some(deletions) = deletions {
-        return matches_relaxed_output(arch, sec, data, job, deletions, output).unwrap_or(false);
+        return matches_relaxed_output(windows, sec, data, job, deletions, output).unwrap_or(false);
     }
     let Some(&(out_off, _)) = job.filter(|&&(_, size)| size == len as u64) else {
         return false;
@@ -29,17 +30,8 @@ pub fn matches_output(
     ) else {
         return false;
     };
-    let windows = match &sec.rela {
-        Some(rela) => rela
-            .bytes(data)
-            .and_then(|records| relocation_windows(arch, records, len, sec.alloc)),
-        None => Some(Vec::new()),
-    };
-    let Some(windows) = windows else {
-        return false;
-    };
     let mut at = 0;
-    for (start, end) in windows {
+    for &(start, end) in windows {
         if start > at && input[at..start] != out[at..start] {
             return false;
         }
@@ -51,7 +43,7 @@ pub fn matches_output(
 /// `matches_output` for a section relaxation shrank: each gap between
 /// windows is compared where the deletions moved it.
 fn matches_relaxed_output(
-    arch: bald_elf_types::Arch,
+    windows: &[(usize, usize)],
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,
@@ -62,12 +54,13 @@ fn matches_relaxed_output(
     let &(out_off, size) = job?;
     let input = data.get(sec.body.offset..sec.body.offset.checked_add(len)?)?;
     let out = output.get(usize::try_from(out_off).ok()?..)?;
-    let windows = merged_windows(relocation_windows(
-        arch,
-        sec.rela.as_ref()?.bytes(data)?,
-        len,
-        sec.alloc,
-    )?);
+    // A deletion proof belongs to a relocated section. Its retained windows
+    // have already been decoded, bounded and merged during fingerprinting.
+    sec.rela.as_ref()?;
+    let windows: Vec<_> = windows
+        .iter()
+        .map(|&(start, end)| PatchWindow { start, end })
+        .collect();
     let copies = gap_copies(&windows, deletions, len)?;
     let removed: u64 = deletions.iter().map(|&(_, count)| u64::from(count)).sum();
     if size != (len as u64).checked_sub(removed)? {
@@ -79,3 +72,6 @@ fn matches_relaxed_output(
             == Some(&input[copy.input_start..copy.input_end])
     }))
 }
+
+#[cfg(test)]
+mod tests;

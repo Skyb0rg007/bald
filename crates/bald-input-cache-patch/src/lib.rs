@@ -433,7 +433,7 @@ pub fn build_patch_file(
                 !size_drift
                     && sec.winhash == pb.winhash[i]
                     && matches_output(
-                        fp.arch,
+                        &windows,
                         sec,
                         &data,
                         pb.jobs.get(&section),
