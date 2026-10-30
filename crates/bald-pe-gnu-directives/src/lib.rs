@@ -3,7 +3,7 @@ use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_pe_definition::parse_module_definition;
 use bald_pe_definition_types::ModuleDefinition;
-use bald_pe_export_request::{ExportRequest, parse_export};
+use bald_pe_export_request::ExportRequest;
 
 fn commands(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let mut offset = 0;
@@ -56,9 +56,6 @@ pub fn exports(object: &CoffObject<'_>) -> Result<Vec<ExportRequest>> {
             continue;
         }
         if !source.gnu_export {
-            if let Some(value) = source.value.1.as_deref() {
-                result.push(parse_export(value, &object.name)?);
-            }
             continue;
         }
         let mut raw = source.raw_tail;

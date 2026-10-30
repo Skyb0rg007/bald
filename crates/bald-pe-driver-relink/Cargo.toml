@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-image = { path = "../bald-pe-incr-image" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
 bald-pe-driver-relink-commit = { path = "../bald-pe-driver-relink-commit" }

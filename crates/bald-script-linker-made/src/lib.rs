@@ -2,9 +2,21 @@ const SHF_WRITE: u64 = 1;
 const SHF_ALLOC: u64 = 2;
 const SHF_EXECINSTR: u64 = 4;
 
-/// Linker-generated inputs in GNU ld's internal input order, with their flags.
-/// Script patterns claim these like ordinary inputs.
-pub const LINKER_MADE: &[(&[u8], u64)] = &[
+// One catalog supplies both input order and constant-time flag dispatch.
+macro_rules! linker_made {
+    ($(($name:literal, $flags:expr)),* $(,)?) => {
+        /// Linker-generated inputs in GNU ld's internal input order.
+        pub const LINKER_MADE: &[(&[u8], u64)] = &[$(($name, $flags)),*];
+        /// Flags of an internal input; ordinary output names miss directly.
+        pub fn input_flags(name: &[u8]) -> Option<u64> {
+            match name {
+                $($name => Some($flags),)*
+                _ => None,
+            }
+        }
+    };
+}
+linker_made! {
     (b".riscv.attributes", 0),
     (b".ARM.attributes", 0),
     (b".gnu.attributes", 0),
@@ -41,7 +53,7 @@ pub const LINKER_MADE: &[(&[u8], u64)] = &[
     (b".got.plt", SHF_ALLOC | SHF_WRITE),
     (b".igot", SHF_ALLOC | SHF_WRITE),
     (b".igot.plt", SHF_ALLOC | SHF_WRITE),
-];
+}
 
 pub fn default_input(name: &[u8]) -> bool {
     bald_script_decls::default_script_section(name)

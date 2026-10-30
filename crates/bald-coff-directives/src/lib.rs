@@ -231,6 +231,15 @@ fn token(data: &[u8], start: usize) -> (usize, Cow<'_, [u8]>) {
     }
 }
 
+/// The dash directives understood by BFD's PE DEF/common-alignment readers.
+pub fn gnu_supported(source: &SourceDirective<'_>) -> bool {
+    source.raw_tail.first() == Some(&b'-')
+        && matches!(
+            source.value.0.as_ref(),
+            b"export" | b"aligncomm" | b"exclude-symbols" | b"heap" | b"stack" | b"attr"
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -375,7 +375,10 @@ impl<'a> TopParser for Parser<'a> {
                         .offer(&mut self.st.entry, name);
                     self.expect(")")?;
                 }
-                "/DISCARD/" => out.push(Command::Discard(discard_section(self)?)),
+                "/DISCARD/" => {
+                    let specs = discard_section(self, out)?;
+                    out.push(Command::Discard(specs));
+                }
                 "INCLUDE" => {
                     let path = self.file_word()?;
                     let mut acc = Acc::default();
@@ -603,9 +606,18 @@ impl<'a> TopParser for Parser<'a> {
 }
 
 /// Discard input patterns while validating optional section layout clauses.
-fn discard_section(p: &mut Parser<'_>) -> Result<Vec<bald_script_sections::InputSpec>> {
-    let only_input = |item| match item {
-        SecCommand::Input(spec) => Ok(spec),
+fn discard_section(
+    p: &mut Parser<'_>,
+    out: &mut Vec<Command>,
+) -> Result<Vec<bald_script_sections::InputSpec>> {
+    let lld = p.st.lld;
+    let mut only_input = |item| match item {
+        SecCommand::Input(spec) => Ok(Some(spec)),
+        SecCommand::Assign(mut assign) if lld => {
+            assign.expr = bald_script_expr::Expr::Num(0);
+            out.push(Command::Assign(assign));
+            Ok(None)
+        }
         SecCommand::Assign(_) | SecCommand::Data(_) | SecCommand::Fill(_) => {
             Err("/DISCARD/ takes input section patterns, nothing else".into())
         }
@@ -621,7 +633,9 @@ fn discard_section(p: &mut Parser<'_>) -> Result<Vec<bald_script_sections::Input
             if p.eat(";") {
                 continue;
             }
-            specs.push(only_input(p.section_body_command()?)?);
+            if let Some(spec) = only_input(p.section_body_command()?)? {
+                specs.push(spec);
+            }
         }
         p.skip_ws();
         if matches!(p.peek(), Some(b'>' | b'=' | b':')) || p.src[p.pos..].starts_with(b"AT") {
@@ -636,7 +650,7 @@ fn discard_section(p: &mut Parser<'_>) -> Result<Vec<bald_script_sections::Input
     p.output_section("/DISCARD/".into())?
         .body
         .into_iter()
-        .map(only_input)
+        .filter_map(|item| only_input(item).transpose())
         .collect()
 }
 

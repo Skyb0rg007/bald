@@ -1,19 +1,18 @@
 //! Zero-copy COFF (Windows object) definitions and reader.
 //!
 //! Mapped headers use Pod; packed symbols/relocations are decoded without unaligned references.
+mod gnu;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
-use bald_error::implementation::integer_context as int_context;
-use bald_error::{ErrorKind, ResultExt as _};
-use std::collections::HashMap;
-
 use bald_coff_types::{
     FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
     IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_REMOVE,
     IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader, Reloc, RelocationTable,
     RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId, SymbolRecord,
 };
-
+use bald_error::implementation::integer_context as int_context;
+use bald_error::{ErrorKind, ResultExt as _};
+use std::collections::HashMap;
 #[derive(Clone)]
 pub struct CoffObject<'a> {
     pub name: String,
@@ -36,22 +35,17 @@ pub struct CoffObject<'a> {
     raw_directives: RawSectionsCache<'a>,
     relocations: Vec<RelocationTable<'a>>,
 }
-
 use bald_coff_directives::{RawSectionsCache, SourceDirective as Directive};
-
 #[derive(Clone, Copy)]
 struct SectionName {
     start: usize,
     end: usize,
 }
-
 use bald_coff_types::sections::long_name_offset;
-
 impl<'a> CoffObject<'a> {
     pub fn parse(name: impl Into<String>, data: &'a [u8]) -> bald_error::Result<CoffObject<'a>> {
         Self::parse_impl(name.into(), data).with_kind(ErrorKind::MalformedInput)
     }
-
     fn parse_impl(name: String, data: &'a [u8]) -> Result<CoffObject<'a>> {
         if data.len() < std::mem::size_of::<FileHeader>() {
             bail!("{name}: too small for a COFF header");
@@ -367,7 +361,6 @@ impl<'a> CoffObject<'a> {
             relocations,
         })
     }
-
     /// Resolve inline or string-table names, borrowed from sym or mapped input.
     pub fn symbol_name<'s>(&'s self, sym: &'s Symbol) -> &'s [u8] {
         let raw = &sym.name_raw;
@@ -378,7 +371,6 @@ impl<'a> CoffObject<'a> {
             &raw[..sym.name_len as usize]
         }
     }
-
     /// Borrow names directly from validated input, surviving decoded metadata.
     pub fn symbol_name_at(&self, index: SymbolId) -> &'a [u8] {
         let sym = &self.symbols[index.index()];
@@ -389,7 +381,6 @@ impl<'a> CoffObject<'a> {
         };
         &self.data[at..at + sym.name_len as usize]
     }
-
     /// A weak external's auxiliary target, used when no strong definition exists.
     pub fn weak_fallback_index(&self, index: SymbolId) -> Option<SymbolId> {
         let sym = self.symbols.get(index.index())?;
@@ -401,7 +392,6 @@ impl<'a> CoffObject<'a> {
             aux[0], aux[1], aux[2], aux[3],
         ])))
     }
-
     #[inline(always)]
     pub fn weak_external(&self, index: SymbolId) -> Option<(SymbolId, u32)> {
         let sym = self.symbols.get(index.index())?;
@@ -414,12 +404,10 @@ impl<'a> CoffObject<'a> {
             u32::from_le_bytes([aux[4], aux[5], aux[6], aux[7]]),
         ))
     }
-
     #[inline]
     pub fn weak_search(&self, index: SymbolId) -> Option<u32> {
         self.weak_external(index).map(|(_, search)| search)
     }
-
     /// Borrow the first auxiliary record following a decoded primary symbol.
     pub fn first_aux_record(&self, index: usize) -> Option<&[u8]> {
         let symbol = self.symbols.get(index)?;
@@ -430,11 +418,9 @@ impl<'a> CoffObject<'a> {
         self.symbol_records
             .get(start..start.checked_add(self.symbol_size)?)
     }
-
     pub fn defined_external_count(&self) -> usize {
         self.defined_external_count
     }
-
     /// Section names use inline bytes or decimal/base64 string-table offsets.
     pub fn section_name<'s>(&'s self, sh: &'s SectionHeader) -> &'s [u8] {
         if sh.name[0] == b'/' {
@@ -450,7 +436,6 @@ impl<'a> CoffObject<'a> {
         let end = sh.name.iter().position(|&c| c == 0).unwrap_or(8);
         &sh.name[..end]
     }
-
     /// Resolve a section name from metadata cached while parsing the object.
     #[inline]
     pub fn section_name_at(&self, index: usize) -> &[u8] {
@@ -461,12 +446,10 @@ impl<'a> CoffObject<'a> {
             &self.data[name.start..name.end]
         }
     }
-
     #[inline]
     pub fn is_droppable_section(&self, index: usize) -> bool {
         self.droppable_sections[index] != 0
     }
-
     /// Keep this object's DWARF `.debug_*` sections in the image, as GNU ld
     /// does. They stay droppable to COMDAT selection, GC and ICF, so debug
     /// information keeps nothing else alive.
@@ -477,11 +460,9 @@ impl<'a> CoffObject<'a> {
             }
         }
     }
-
     pub fn is_kept_dwarf(&self, index: usize) -> bool {
         self.droppable_sections[index] == 3
     }
-
     pub fn discard_section(&mut self, index: usize) {
         self.droppable_sections[index] = 1;
     }

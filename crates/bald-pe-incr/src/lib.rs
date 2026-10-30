@@ -781,6 +781,7 @@ fn finish(
         image.write(at, &guid)?;
     }
     image.discard_unchanged_pages();
+    let _ = image.refresh_pe_checksum()?;
     state.image_hash = image.digest(tables.chunks);
     let (writes, len) = image.into_writes();
     state.revision = bald_cache_generation::fresh();

@@ -102,6 +102,9 @@ pub fn patch<D: AsRef<[u8]>>(
             .extend(bald_pe_incr_metadata::fixed::repair(&mut state, headers, &mut image).ok()?);
     }
     image.discard_unchanged_pages();
+    if let Some(write) = image.refresh_pe_checksum().ok()? {
+        plan.writes.push(write);
+    }
     if !plan.writes.is_empty() {
         state.image_hash = image.digest(&[]);
     }

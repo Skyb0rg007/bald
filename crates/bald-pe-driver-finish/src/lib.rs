@@ -187,10 +187,23 @@ pub fn finish<'link>(
             objects.push(coff::CoffObject::parse("<auto-import refptr>", bytes)?);
         }
     }
+    if pe_args.support_old_code
+        && !matches!(
+            machine,
+            bald_coff_types::IMAGE_FILE_MACHINE_AMD64
+                | bald_coff_types::IMAGE_FILE_MACHINE_I386
+                | bald_coff_types::IMAGE_FILE_MACHINE_ARM64
+        )
+    {
+        return Err(bald_error::unsupported(
+            "--support-old-code requires ARM/Thumb interworking support for this target",
+        ));
+    }
     // GNU ld's own naming, where these change nothing, is all Bald has:
     // i386 C names with a leading underscore, other machines' without.
     if let Some(underscore) = pe_args.leading_underscore
         && underscore != i386
+        && machine != bald_coff_types::IMAGE_FILE_MACHINE_AMD64
     {
         return Err(bald_error::unsupported(format!(
             "--{}leading-underscore is not supported: Bald names {} C symbols {} a leading underscore",
@@ -244,10 +257,8 @@ pub fn finish<'link>(
     }
     let mut stack_reserve = settings.stack_reserve.unwrap_or(header.stack_reserve);
     let mut stack_commit = settings.stack_commit.unwrap_or(pe_args.stack_commit);
-    // GNU ld checksums every image; bald does so for native images (drivers),
-    // whose loader checks it, sparing other links a pass over the output.
-    let gnu_native = !pe_args.lld_link && !ld_lld && subsystem == 1;
-    let release = pe_args.release || settings.release || gnu_native;
+    // BFD writes a checksum for every GNU-personality image.
+    let release = pe_args.release || settings.release || (!pe_args.lld_link && !ld_lld);
     let mut heap_reserve = pe_args.heap_reserve;
     let mut heap_commit = pe_args.heap_commit;
     let mut image_version = header.image_version;
@@ -291,7 +302,7 @@ pub fn finish<'link>(
     // A patch would leave the checksum, hashed timestamp, function order and
     // hot-patch padding stale: these links are always full.
     let incremental = incremental
-        && !release
+        && !(pe_args.release || settings.release)
         && !pe_args.repro
         && pe_args.order.is_empty()
         && function_pad_min == 0;
@@ -424,6 +435,7 @@ pub fn finish<'link>(
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),
         gnu_symbols: !pe_args.lld_link && !ld_lld,
         gnu_ld: !pe_args.lld_link && !ld_lld,
+        leading_underscore: pe_args.leading_underscore,
         mingw_driver: !pe_args.lld_link,
         // MinGW's PDB replaces the COFF symtab unless -S requests it too.
         // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF or SYMTAB.
@@ -697,7 +709,8 @@ pub fn finish<'link>(
                 definition_file(
                     dll.then_some(opts.dll_name.as_slice()),
                     &linked.exports,
-                    (!ld_lld && !pe_args.lld_link).then_some(i386),
+                    (!ld_lld && !pe_args.lld_link)
+                        .then_some(pe_args.leading_underscore.unwrap_or(i386)),
                 )
             },
             output_transaction,
@@ -715,7 +728,11 @@ pub fn finish<'link>(
             } else {
                 let modules =
                     bald_pe_option_files::implib_modules(&objects, &pe_args.excluded_modules);
-                let extras = bald_pe_implib::GnuExtras { objects: &modules };
+                let extras = bald_pe_implib::GnuExtras {
+                    objects: &modules,
+                    compat: pe_args.compat_implib,
+                    leading_underscore: pe_args.leading_underscore == Some(true),
+                };
                 bald_pe_implib::gnu_import_library(
                     opts.machine,
                     &opts.dll_name,

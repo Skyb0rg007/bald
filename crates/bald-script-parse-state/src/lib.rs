@@ -214,7 +214,10 @@ impl Acc {
             // symbols. Nothing is placed, so it behaves like an INSERT with
             // no anchor — the layout is the linker's, and the values come
             // from the walk over it.
-            let inserts = if self.saw_sections || memory_only {
+            let overwrite_only = self.commands.iter().any(|command| {
+                matches!(command, Command::Output(output) if output.overwrite_orphan)
+            });
+            let inserts = if self.saw_sections || memory_only || overwrite_only {
                 self.inserts
             } else {
                 vec![Insert {
@@ -245,6 +248,7 @@ impl Acc {
             sections.classes =
                 (!st.classes.is_empty()).then(|| Box::new(std::mem::take(&mut st.classes)));
             sections.lld = st.lld;
+            sections.default_precedes = overwrite_only && !self.saw_sections && !memory_only;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
             if self.sane_expr {
                 sections.set_sane_expr();

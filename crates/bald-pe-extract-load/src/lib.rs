@@ -171,7 +171,7 @@ pub fn prepare<'a>(
     }
     // Indexed parallel collection preserves command-line order, which keeps
     // first-definition and section-layout semantics deterministic.
-    let objects: Vec<ParsedCoff> = par_collect_ok(object_slots.par_iter().map(|&i| {
+    let mut objects: Vec<ParsedCoff> = par_collect_ok(object_slots.par_iter().map(|&i| {
         if let Some(object) = cached_objects.get(&(i, u64::MAX)) {
             return Ok(object.clone());
         }
@@ -182,7 +182,11 @@ pub fn prepare<'a>(
             .map(Arc::new)
             .map_err(bald_error::Error::into_anyhow)
     }))?;
-    for (&slot, object) in object_slots.iter().zip(&objects) {
+    let gnu = lto.gnu_ld();
+    for (&slot, object) in object_slots.iter().zip(&mut objects) {
+        if gnu && object.has_non_gnu_directives() {
+            Arc::make_mut(object).retain_gnu_directives();
+        }
         cached_objects
             .entry((slot, u64::MAX))
             .or_insert_with(|| object.clone());

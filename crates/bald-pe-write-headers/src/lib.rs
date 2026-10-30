@@ -571,13 +571,20 @@ pub fn write_dependent_load_flags(
 pub fn write_checksum(file: &mut [u8]) {
     let at = recorded_pe_offset(file) + 4 + 20 + 64;
     file[at..at + 4].fill(0);
-    let mut sum: u64 = 0;
-    let (words, rest) = file.as_chunks::<2>();
-    for word in words {
-        sum += u64::from(u16::from_le_bytes(*word));
+    // Sum wide words in u128, retaining carries across 64-bit additions.
+    // Modulo 65535, every 16-bit lane has the same weight. This avoids four
+    // widening additions per u64 while preserving the PE one's-complement sum.
+    let mut sum: u128 = 0;
+    let (wide, tail) = file.as_chunks::<8>();
+    for word in wide {
+        sum += u128::from(u64::from_le_bytes(*word));
     }
-    if let [byte] = rest {
-        sum += u64::from(*byte);
+    let (words, tail) = tail.as_chunks::<2>();
+    for word in words {
+        sum += u128::from(u16::from_le_bytes(*word));
+    }
+    if let [byte] = tail {
+        sum += u128::from(*byte);
     }
     while sum >> 16 != 0 {
         sum = (sum & 0xffff) + (sum >> 16);

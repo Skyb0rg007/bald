@@ -175,6 +175,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         resolution,
         relocatable,
         scripted,
+        opts.lld,
         if opts.lld { &mut script_plans } else { &mut [] },
         opts.symbol_order,
         opts.warn_symbol_ordering,
@@ -391,6 +392,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 None
             })
             .collect();
+        if opts.lld {
+            bald_layout_bin_order::sort_commons(&mut commons, files, resolution, opts.symbol_order);
+        }
         match if opts.lld {
             bald_args_elf::SortCommon::None
         } else {
@@ -465,7 +469,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             plan.items.push(ScriptItem::Advance(bytes));
         }
     }
-    // Before the linker's own notes take their sizes.
     let hosted = if relocatable {
         Vec::new()
     } else if scripted {
@@ -490,7 +493,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             !property_inputs.is_empty(),
         );
     }
-    // Merge attributes before choosing the frontend-specific output bytes.
     let mut arm_attributes = None;
     let riscv_attributes = if riscv_attribute_inputs.is_empty() {
         None
@@ -498,7 +500,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let first = riscv_attribute_inputs[0];
         let machine = files[first.file().index()].e_machine;
         let (attributes, name) = if machine == bald_elf_types::EM_AARCH64 {
-            // Rebuild the understood feature bits from the merged property, as GNU does.
             let big = files[first.file().index()].big_endian;
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
@@ -543,7 +544,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 })?;
             (merged, b".riscv.attributes".as_slice())
         };
-        // SHT_GNU_ATTRIBUTES, or the processor-specific type both others use.
         let sh_type = if name == b".gnu.attributes" {
             0x6fff_fff5
         } else {

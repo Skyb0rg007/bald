@@ -9,6 +9,7 @@ pub fn apply(commands: &mut Vec<Command>, overwrite: Vec<Command>, saw_sections:
         };
         output.overwrite = true;
         if !saw_sections {
+            output.overwrite_orphan = true;
             commands.push(Command::Output(output));
             continue;
         }

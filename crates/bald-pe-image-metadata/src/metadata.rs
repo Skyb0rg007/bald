@@ -555,7 +555,11 @@ pub fn pdb(
     })
 }
 
-pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<ExportSymbol> {
+pub fn exported_symbols(
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    gnu: bool,
+) -> Vec<ExportSymbol> {
     prepared
         .export_requests
         .iter()
@@ -564,7 +568,8 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
             // export as code: a client naming it without dllimport would
             // read its thunk's bytes. As DATA, MinGW auto-imports it and an
             // MSVC-style link reports it undefined.
-            let inferred_data = !request.forwarder
+            let inferred_data = !gnu
+                && !request.forwarder
                 && symbols
                     .definitions
                     .get(request.target.as_slice())

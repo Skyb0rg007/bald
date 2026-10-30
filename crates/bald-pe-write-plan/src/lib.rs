@@ -307,6 +307,7 @@ pub struct PeOptions {
     /// GNU ld's personality (`ld`, not ld.lld's MinGW driver or lld-link):
     /// BFD's relocation overflow checks and absolute SECREL and SECTION.
     pub gnu_ld: bool,
+    pub leading_underscore: Option<bool>,
     /// GNU ld or ld.lld MinGW frontend, which defines `__image_base__`.
     pub mingw_driver: bool,
     /// x86 `/noseh`.
@@ -444,6 +445,7 @@ impl Default for PeOptions {
             writable_text: false,
             gnu_symbols: false,
             gnu_ld: false,
+            leading_underscore: None,
             mingw_driver: true,
             no_seh: false,
             guard_cf: false,

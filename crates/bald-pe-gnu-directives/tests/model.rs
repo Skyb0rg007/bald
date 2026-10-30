@@ -102,7 +102,7 @@ fn bfd_size_scanner_uses_c_prefixes_and_int_narrowing() {
 }
 
 #[test]
-fn windows_producer_exports_keep_their_grammar_under_gnu_frontend() {
+fn gnu_frontend_ignores_windows_producer_exports() {
     for text in [
         b" /EXPORT:foo,@3,NONAME".as_slice(),
         b" /export:foo,@3,NONAME",
@@ -111,9 +111,7 @@ fn windows_producer_exports_keep_their_grammar_under_gnu_frontend() {
         let bytes = object(text);
         let object = CoffObject::parse("windows.obj", &bytes).unwrap();
         let requests = exports(&object).unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].ordinal, Some(3));
-        assert!(requests[0].noname);
+        assert!(requests.is_empty());
         assert_eq!(object.export_directives(true).count(), 1);
     }
     let bytes = object(b"-export:foo,@3");
@@ -130,11 +128,10 @@ fn mixed_producer_directives_preserve_order_and_independent_grammars() {
     let requests = exports(&object).unwrap();
     assert_eq!(
         requests.iter().map(|r| r.ordinal).collect::<Vec<_>>(),
-        [Some(3), Some(4), Some(5)]
+        [Some(3), Some(5)]
     );
     assert!(requests[0].noname);
-    assert_eq!(requests[1].name.as_slice(), b"bar");
-    assert_eq!(requests[2].name.as_slice(), b"baz");
+    assert_eq!(requests[1].name.as_slice(), b"baz");
 }
 
 fn sections(parts: &[&[u8]]) -> Vec<u8> {
@@ -182,12 +179,7 @@ fn multiple_directive_sections_keep_all_settings_and_producer_order() {
         let requests = exports(&object).unwrap();
         assert_eq!(requests[0].name.as_slice(), b"gnu");
         assert_eq!(requests[0].ordinal, Some(3));
-        if tail.starts_with(b" /EXPORT") {
-            assert_eq!(requests[1].name.as_slice(), b"windows");
-            assert_eq!(requests[1].ordinal, Some(5));
-        } else {
-            assert_eq!(requests.len(), 1);
-        }
+        assert_eq!(requests.len(), 1);
     }
 }
 

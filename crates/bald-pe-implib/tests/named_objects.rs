@@ -62,7 +62,10 @@ fn gnu_extra_objects_keep_names_bodies_and_index_targets() {
             machine,
             b"example.dll",
             &exports,
-            GnuExtras { objects: &objects },
+            GnuExtras {
+                objects: &objects,
+                ..Default::default()
+            },
         )
         .unwrap();
         let archive = Archive::parse(&bytes).unwrap();

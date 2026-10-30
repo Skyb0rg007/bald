@@ -12,6 +12,27 @@ pub fn validate(
 ) -> Result<()> {
     let mut unsupported = std::collections::BTreeMap::new();
     for object in objects {
+        if gnu
+            && !matches!(
+                object.name.as_str(),
+                "<command line>" | "<stdcall-fixup>" | "<auto-import>"
+            )
+        {
+            for bytes in object.raw_directives() {
+                let mut sources = Vec::new();
+                bald_coff_directives::append_sources(bytes, &mut sources);
+                for source in sources.iter().filter(|source| {
+                    !source.value.0.is_empty() && !bald_coff_directives::gnu_supported(source)
+                }) {
+                    diagnostics.warn(format_args!(
+                        "unrecognized .drectve {} in {}",
+                        String::from_utf8_lossy(source.raw_tail),
+                        object.name
+                    ));
+                }
+            }
+            continue;
+        }
         for (name, value) in object.directives() {
             if name.is_empty()
                 && let Some(value) = value
