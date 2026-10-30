@@ -54,6 +54,7 @@ pub struct SectionOptions<'a> {
     pub section_start: &'a [(String, u64)],
     pub execute_only: bool,
     pub spare_program_headers: u64,
+    pub s390_pgste: bool,
     pub gnu_stack: bool,
     pub headerless: bool,
     pub now: bool,
@@ -460,6 +461,7 @@ pub fn prepare<'link>(
     let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = mbind_phdrs
         + opts.gnu_stack as u64
+        + opts.s390_pgste as u64
         + attribute_phdrs
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64

@@ -146,6 +146,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             section_start: opts.script.section_start,
             execute_only: opts.image.execute_only,
             spare_program_headers: opts.image.spare_program_headers,
+            s390_pgste: opts.image.s390_pgste,
             gnu_stack: opts.image.gnu_stack.is_some(),
             headerless: opts.image.headerless,
             now: opts.dynamic.now,
@@ -174,6 +175,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
                 && opts.target.arm.bare_metal
                 && opts.script.sections.is_none(),
             noinhibit_exec: opts.image.noinhibit_exec,
+            s390_pgste: opts.image.s390_pgste,
             gnu_stack: opts.image.gnu_stack,
             dead_reloc: opts.image.dead_reloc,
             android_relr_tags: opts.dynamic.android_relr_tags,

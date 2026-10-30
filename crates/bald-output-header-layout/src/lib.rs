@@ -55,6 +55,7 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
         sframe_sec: layout.metadata.sframe.as_ref().map(|sframe| sframe.section),
         tls: layout.synthetic.tls,
         stack_exec: layout.image.stack_exec,
+        s390_pgste: layout.image.s390_pgste,
         gnu_stack: layout.image.gnu_stack,
     }
 }

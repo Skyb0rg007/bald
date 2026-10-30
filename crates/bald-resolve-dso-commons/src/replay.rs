@@ -435,6 +435,7 @@ pub fn bind(
             provider: Some(source),
             ..
         } = state
+            && !dsos[source].enlarges_common(dsos[source].defs[name])
         {
             state = Binding::Dynamic {
                 source,
