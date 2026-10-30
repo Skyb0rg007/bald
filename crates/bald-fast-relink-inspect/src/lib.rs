@@ -1,3 +1,4 @@
+//! Bounded changed-input inspection shared by fast-relink backends.
 use bald_elf_archive_patch::resize::rejects_ordinary_resize;
 use bald_fast_relink_plan::input::{Candidate, CandidateKind, FileCheck};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
@@ -10,20 +11,22 @@ use bald_performance_policy::fast_relink::{
     InspectionRoute, PRODUCTION as FAST_RELINK_POLICY, PatchBackend,
 };
 
-pub(crate) struct Inspection<P> {
+pub struct Inspection<P> {
     pub repairs: Vec<CacheMtimeRepair>,
     pub patch_files: Vec<P>,
 }
 
 /// Build a proved patch from a candidate, or decline with `None`.
-pub(crate) type Build<'a, P> =
+pub type Build<'a, P> =
     dyn Fn(&FileCheck<'_>, InputBytes, u64, Option<NoteTime>) -> Option<P> + Sync + 'a;
 
 /// Bounded changed-input reads, mapped rather than copied when `map`.
 #[derive(Clone, Copy)]
-pub(crate) struct Reads<'proof> {
+pub struct Reads<'proof> {
     pub limit: u64,
     pub map: bool,
+    /// Medium-input mapping after a changed prefix, disabled by any repair.
+    pub map_medium: bool,
     pub requires_patch_entry: bool,
     pub fixed_macho_inputs: Option<&'proof dyn bald_fast_relink_plan::ResizeProof>,
     /// The most changed files the proof takes.
@@ -59,8 +62,17 @@ fn read_candidate(
 ) -> Option<(InputBytes, Option<NoteTime>)> {
     // Small private reads avoid mmap and late borrowed-source checks on Darwin.
     let small = cfg!(target_os = "macos") && observed.map_or(check.size, |id| id.size) <= 16 << 10;
-    let (data, time) =
-        InputBytes::read(&check.disk_path, observed, reads.limit, reads.map && !small)?;
+    let size = observed.map_or(check.size, |id| id.size);
+    let medium_batch = cfg!(target_os = "linux")
+        && reads.requires_patch_entry
+        && reads.map_medium
+        && size >= 64 << 10;
+    let (data, time) = InputBytes::read(
+        &check.disk_path,
+        observed,
+        reads.limit,
+        (reads.map || medium_batch) && !small,
+    )?;
     // A thin archive moved to another directory names different member paths.
     if check.renamed
         && data.starts_with(b"!<thin>\n")
@@ -86,7 +98,7 @@ fn inspection_bytes(candidates: &[Candidate<'_, '_>]) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-pub(crate) fn inspect<P: Send>(
+pub fn inspect<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
     file_count: usize,
@@ -234,22 +246,51 @@ fn inspect_parallel<P: Send>(
     // plan. One failed read or build rejects the whole proof.
     use rayon::prelude::*;
     let stable_reads = FAST_RELINK_POLICY.stable_reads(candidates.len());
-    let inspected: Result<Vec<Inspected<P>>, FastRelinkMiss> = candidates
+    let eligible = cfg!(target_os = "linux")
+        && limit.requires_patch_entry
+        && !limit.map
+        && stable_reads
+        && candidates.iter().any(|c| {
+            (64 << 10..=256 << 10).contains(&c.observed.map_or(c.check.size, |id| id.size))
+        });
+    let prefix = if eligible { candidates.len().min(8) } else { 0 };
+    let inspect = |candidate: &Candidate<'_, '_>, reads| {
+        inspect_candidate(
+            loaded,
+            candidate,
+            true,
+            candidates.len(),
+            stable_reads.then_some(candidate.observed).flatten(),
+            reads,
+            build,
+        )
+    };
+    // Private prefix reads retain the cheap timestamp-only path. Sampling
+    // changes only I/O; every candidate still needs the complete proof.
+    let first: Vec<_> = candidates[..prefix]
         .par_iter()
-        .map(|candidate| {
-            inspect_candidate(
-                loaded,
-                candidate,
-                true,
-                candidates.len(),
-                stable_reads.then_some(candidate.observed).flatten(),
-                limit,
-                build,
-            )
+        .map(|c| inspect(c, limit))
+        .collect::<Result<_, _>>()?;
+    let enable = prefix != 0 && first.iter().all(|item| matches!(item, Inspected::Patch(_)));
+    let mapping = std::sync::atomic::AtomicBool::new(enable);
+    let rest: Vec<_> = candidates[prefix..]
+        .par_iter()
+        .map(|c| {
+            let reads = Reads {
+                map_medium: enable && mapping.load(std::sync::atomic::Ordering::Relaxed),
+                ..limit
+            };
+            let item = inspect(c, reads)?;
+            if reads.map_medium && matches!(&item, Inspected::Repair(_)) {
+                // A mixed batch stops mapping after the first timestamp
+                // repair, apart from candidates already in flight.
+                mapping.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(item)
         })
-        .collect();
+        .collect::<Result<_, FastRelinkMiss>>()?;
     let mut result = Inspection::empty();
-    for item in inspected? {
+    for item in first.into_iter().chain(rest) {
         result.push(item);
     }
     Ok(result)
@@ -341,7 +382,7 @@ fn cache_repair(
     }
 }
 
-pub(crate) fn build_patch_file(
+pub fn build_patch_file(
     loaded: &Loaded<'_>,
     output: &[u8],
     candidate: &FileCheck<'_>,
@@ -401,5 +442,67 @@ mod tests {
             }),
         };
         assert_eq!(inspection_bytes(&[candidate]), 5);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn medium_batch_mapping_keeps_the_opened_generation_and_read_budget() {
+        use super::{Reads, read_candidate};
+        use bald_input_patch_bytes::InputBytes;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.o");
+        let bytes = vec![0x5a; 80 << 10];
+        std::fs::write(&path, &bytes).unwrap();
+        let observed = bald_input_cache_io::stat_id(&std::fs::metadata(&path).unwrap());
+        let check = FileCheck {
+            cache_path: "input.o",
+            path: "input.o",
+            disk_path: path.to_str().unwrap().into(),
+            renamed: false,
+            size: bytes.len() as u64,
+            mtime_ns: observed.mtime_ns,
+            stamp: 0,
+            chash: 0,
+            size_field_off: 0,
+            mtime_field_off: 0,
+            chash_field_off: 0,
+            path_field_off: 0,
+        };
+        let reads = Reads {
+            limit: 1 << 20,
+            map: false,
+            map_medium: false,
+            requires_patch_entry: true,
+            fixed_macho_inputs: None,
+            max_files: 1024,
+        };
+        let (local, _) = read_candidate(&check, Some(observed), reads).unwrap();
+        let mapped_reads = Reads {
+            map_medium: true,
+            ..reads
+        };
+        let (batch, _) = read_candidate(&check, Some(observed), mapped_reads).unwrap();
+        assert!(matches!(&local, InputBytes::Read(_)));
+        assert!(matches!(&batch, InputBytes::Mapped(..)));
+        assert_eq!(&*batch, &bytes);
+        assert!(
+            read_candidate(
+                &check,
+                Some(observed),
+                Reads {
+                    limit: 32,
+                    ..mapped_reads
+                }
+            )
+            .is_none()
+        );
+        let replacement = dir.path().join("replacement.o");
+        std::fs::write(&replacement, vec![0xa5; bytes.len()]).unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        // An atomic replacement cannot redirect either retained generation,
+        // and a new read cannot claim the previous observation's identity.
+        assert_eq!(&*local, &bytes);
+        assert_eq!(&*batch, &bytes);
+        assert!(read_candidate(&check, Some(observed), mapped_reads).is_none());
     }
 }

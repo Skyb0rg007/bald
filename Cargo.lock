@@ -2929,6 +2929,7 @@ version = "1.0.0"
 dependencies = [
  "bald-chroot",
  "bald-elf-archive-patch",
+ "bald-fast-relink-inspect",
  "bald-fast-relink-plan",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -2962,6 +2963,23 @@ dependencies = [
  "bald-input-storage",
  "bald-performance-policy",
  "memmap2",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-fast-relink-inspect"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-archive-patch",
+ "bald-fast-relink-plan",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-patch",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-input-patch-bytes",
+ "bald-performance-policy",
+ "bald-rayon",
  "tempfile",
 ]
 
