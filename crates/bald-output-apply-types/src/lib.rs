@@ -254,6 +254,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub report_errors: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub arch: Arch,
+    pub segments: &'a [bald_layout_placement::Segment],
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
     /// Discarded debug COMDAT members and their kept twins.
@@ -315,6 +316,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             suppress_textrel: false,
             report_errors: None,
             arch: layout.target.arch,
+            segments: &layout.image.segments,
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
             icf_folded: &layout.sections.icf_folded,
@@ -620,5 +622,31 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         } else {
             None
         })
+    }
+}
+
+impl RelocationLayout<'_, '_> {
+    /// Static-base lookup is confined to ARM SB relocations.
+    pub fn arm_static_base(&self, rtype: u32, symbol: i64) -> i64 {
+        if !matches!(rtype, 9 | 70..=89) {
+            return 0;
+        }
+        if !self.lld {
+            return if (70..=83).contains(&rtype) {
+                self.outsecs
+                    .iter()
+                    .find(|section| {
+                        (section.addr..section.addr.saturating_add(section.size))
+                            .contains(&(symbol as u64))
+                    })
+                    .map_or(0, |section| section.addr as i64)
+            } else {
+                0
+            };
+        }
+        self.segments
+            .iter()
+            .find(|seg| (seg.vaddr..seg.vaddr.saturating_add(seg.memsz)).contains(&(symbol as u64)))
+            .map_or(0, |seg| seg.vaddr as i64)
     }
 }

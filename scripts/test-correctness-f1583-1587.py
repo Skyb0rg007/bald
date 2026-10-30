@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as tmp:
             'foo: .quad .Lfoo,.TOC.@tocbase,0\n.text\n.Lfoo: li 3,42\nblr\n')
     m = obj("m", "powerpc64-linux-gnu",
             '.abiversion 1\n.text\n.globl _start\n_start: bl .foo\nnop\nblr\n')
+    self_call = obj("self", "powerpc64-linux-gnu",
+                    pathlib.Path(f).with_suffix(".s").read_text() +
+                    ".text\n.globl _start\n_start: bl .foo\nnop\nblr\n")
+    link("ld", "self", "-m", "elf64ppc", self_call)
     archive = str(root / "libf.a")
     run("llvm-ar", "rcs", archive, f)
     for source in [f, archive]:

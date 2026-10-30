@@ -109,6 +109,7 @@ fn collect_initial_demands<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
+    let mut forced_files = None;
     for &global_index in import_order {
         let global = &resolution.globals[global_index.index()];
         if let Definition::Dynamic {
@@ -125,7 +126,16 @@ fn collect_initial_demands<'link>(
                     }
                     None if resolution.positional_history.iter().any(|event| matches!(
                         event, PositionalHistory::CommonDefinition { global, .. } if *global == global_index)) => continue,
-                    Some(StrongReference::Forced) | None => {
+                    Some(StrongReference::Forced) => {
+                        let map = forced_files.get_or_insert_with(|| {
+                            bald_dso_selection_policy::forced::files(files, resolution)
+                        });
+                        let Some(&file) = map.get(global.name) else {
+                            continue;
+                        };
+                        order.file_positions.get(file).copied().unwrap_or(0)
+                    }
+                    None => {
                         let demand = state.unresolved.entry(global.name).or_default();
                         demand.regular = true;
                         demand.regular_diagnostic = true;
@@ -147,7 +157,6 @@ fn collect_initial_demands<'link>(
             }
         }
     }
-    let mut forced_files = None;
     for &global_index in naked_dynamic_imports {
         let global = &resolution.globals[global_index.index()];
         let Definition::Dynamic { source, .. } = global.def else {
@@ -161,20 +170,7 @@ fn collect_initial_demands<'link>(
                 Some(StrongReference::File(file)) => file.index(),
                 Some(StrongReference::Forced) => {
                     let map = forced_files.get_or_insert_with(|| {
-                        let mut map = rustc_hash::FxHashMap::default();
-                        for (index, o) in files.iter().enumerate() {
-                            for s in &o.symbols[o.first_global..] {
-                                if s.is_undef() && s.binding() != bald_elf_types::STB_WEAK {
-                                    let name = o.sym_name(s);
-                                    if resolution.lookup(name).is_some_and(|g| {
-                                        g.strong_reference() == Some(StrongReference::Forced)
-                                    }) {
-                                        map.entry(name).or_insert(index);
-                                    }
-                                }
-                            }
-                        }
-                        map
+                        bald_dso_selection_policy::forced::files(files, resolution)
                     });
                     let Some(&file) = map.get(global.name) else {
                         continue;

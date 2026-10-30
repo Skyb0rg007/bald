@@ -133,7 +133,10 @@ fn script_symbols_observed(
                 bald_resolve_types::merge_visibility(symbol.visibility(), visibility);
         }
         if last[name] == index
-            && (sym_type != STT_NOTYPE || section != ScriptSection::Evaluated || choices.is_some())
+            && (sym_type != STT_NOTYPE
+                || section != ScriptSection::Evaluated
+                || choices.is_some()
+                || matches!(expr, Expr::Sym(target) if !ld_lld && target != name))
         {
             // GNU ld copies the rest of a bare symbol's st_other too
             // (ppc64's local entry); ld.lld does not.
