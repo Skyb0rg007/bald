@@ -30,7 +30,23 @@ pub fn rewrite(
     let first_global = usize::try_from(section.info).map_err(|_| "bad .symtab")?;
     let replaced_spans = replaced(objects, false);
     let in_old = |address: u64| replaced_spans.contains(address);
+    let globals: rustc_hash::FxHashSet<&[u8]> = objects
+        .iter()
+        .flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice))
+        .collect();
+    let locals: rustc_hash::FxHashSet<&[u8]> = objects
+        .iter()
+        .flat_map(|(object, _)| {
+            object
+                .symbols
+                .iter()
+                .enumerate()
+                .filter(|(_, symbol)| symbol.in_section() && symbol.binding() == STB_LOCAL)
+                .map(|(i, _)| object.symbol_name(i))
+        })
+        .collect();
     let replaced = |symbol: &Symbol| {
+        let name = string(&strtab, symbol.name).unwrap_or_default();
         symbol.in_section()
             && !matches!(symbol.kind(), STT_FILE | STT_SECTION)
             && if symbol.kind() == STT_TLS {
@@ -59,6 +75,11 @@ pub fn rewrite(
                     })
             } else {
                 in_old(symbol.value)
+                    && if symbol.binding() == STB_LOCAL {
+                        locals.contains(name)
+                    } else {
+                        globals.contains(name)
+                    }
             }
     };
     let section_of = headers::section_of(image, state);

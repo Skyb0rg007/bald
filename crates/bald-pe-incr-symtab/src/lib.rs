@@ -299,11 +299,13 @@ fn capture(state: &State, headers: &Headers, image: &[u8]) -> Result<Option<Over
                 .sections
                 .get(section as usize - 1)
                 .ok_or("bad COFF symbol section")?;
-            old_owner(&owners, u64::from(header.rva) + u64::from(value)).or_else(|| {
-                (row[16] == IMAGE_SYM_CLASS_EXTERNAL)
-                    .then(|| pins.get(&name_key(&name)).copied())
-                    .flatten()
-            })
+            if row[16] == IMAGE_SYM_CLASS_EXTERNAL {
+                // External ownership is a definition/name relation. Boundary
+                // labels can share the next object's first byte.
+                pins.get(&name_key(&name)).copied()
+            } else {
+                old_owner(&owners, u64::from(header.rva) + u64::from(value))
+            }
         } else {
             None
         };
