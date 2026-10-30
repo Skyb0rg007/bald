@@ -19,7 +19,7 @@ use bald_resolve_extract_types::{
 };
 use bald_resolve_extract_worklist::{
     CodegenSeeds, HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds,
-    hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
+    held, hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
     seed_command_line,
 };
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
@@ -544,13 +544,6 @@ where
     }
     apply_definitions(file_seeds);
     let mut held = hold_as_needed_libraries((shadows, lazy), file_seeds);
-    bald_resolve_extract_worklist::release_eager_libraries(
-        name_hash_keys,
-        files,
-        &worklist.live,
-        &mut scan,
-        &mut held,
-    );
     let mut conditional = if !chosen.lld_order && shadows.has_conditional() {
         bald_resolve_extract_worklist::conditional::References::new(
             files, file_seeds, shadows, lazy,
@@ -708,12 +701,11 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
 ) -> bool {
     let lazy = worklist.lazy;
     let order = lazy.order();
+    let commons = held::commons(name_hash_keys, files, held, worklist);
     held.retain(|library| {
-        library
-            .seed
-            .queue
-            .iter()
-            .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, library.library, order))
+        library.seed.queue.iter().any(|entry| {
+            held::keeps(lazy, entry, &commons) && !shadows.hides(entry, library.library, order)
+        })
     });
     if held.is_empty() {
         return false;
@@ -730,7 +722,7 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
         for (index, entry) in library.seed.queue.iter().enumerate() {
-            if keeps_seed(lazy, entry)
+            if held::keeps(lazy, entry, &commons)
                 && !shadows.hides(entry, library.library, worklist.lazy.order())
             {
                 worklist.queue.push(*entry);

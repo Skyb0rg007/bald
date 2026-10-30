@@ -39,13 +39,14 @@ class SecondSeven(Audit):
 
     def test_f1526_unique_script_claim(self):
         obj = self.obj('unique', '.text\n.globl _start\n_start: ret\n.section .text.hot,"ax"\n.balign 4\nnop\nnop\n')
-        for body in ['*(.text*)','*(.text) *(.text.hot)','*(.text .text.hot)']:
-            script = self.root/'unique.ld'
-            script.write_text('SECTIONS { .text : { '+body+' } }')
-            out = self.linked([obj], ['-T',script,'--unique=.text.*'])
-            p=elf(out)
-            self.assertEqual(p['sections']['.text'][0][5],1)
-            self.assertEqual(p['sections']['.text.hot'][0][5],2)
+        for output in ['.text','.foo']:
+            for body in ['*(.text*)','*(.text) *(.text.hot)','*(.text .text.hot)']:
+                script = self.root/'unique.ld'
+                script.write_text('SECTIONS { '+output+' : { '+body+' } }')
+                out = self.linked([obj], ['-T',script,'--unique=.text.*'])
+                p=elf(out)
+                self.assertEqual(p['sections'][output][0][5],1)
+                self.assertEqual(p['sections']['.text.hot'][0][5],2)
 
     def test_f1527_default_statement_mixed_types(self):
         for name, flags in [('.data','aw'),('.tdata','awT'),('.rodata','a')]:
@@ -117,7 +118,15 @@ class SecondSeven(Audit):
         later=self.cobj('later','int s0=5; int s1;',['-fcommon'])
         for name,obj in [('early.a',strong),('later.a',later)]:self.checked(['ar','rcs',name,obj])
         main=self.obj('entry','.text\n.globl _start\n_start: call use3; mov s1(%rip),%edi; add s0(%rip),%edi; mov $60,%eax; syscall\n.weak s1\n')
-        out=self.linked([main,'--as-needed',saved,'--no-as-needed',self.root/'early.a',self.root/'later.a'],['--dynamic-linker','/lib64/ld-linux-x86-64.so.2'])
+        unused=self.cobj('unused','int unused;')
+        self.checked(['ar','rcs','unused.a',unused])
+        proxy=self.obj('proxy','.text\n.globl proxy\n.type proxy,@function\nproxy: jmp use3\n')
+        self.checked(['ar','rcs','proxy.a',proxy])
+        proxy_main=self.obj('proxy-entry','.text\n.globl _start\n_start: call proxy; mov s1(%rip),%edi; add s0(%rip),%edi; mov $60,%eax; syscall\n.weak s1\n')
+        for entry,prefix in [(main,[]),(main,[self.root/'unused.a']),(proxy_main,[self.root/'proxy.a'])]:
+            out=self.linked([entry,*prefix,'--as-needed',saved,'--no-as-needed',self.root/'early.a',self.root/'later.a'],['--dynamic-linker','/lib64/ld-linux-x86-64.so.2'])
+            self.assertEqual(self.tool([out]).returncode,46)
+        out=self.linked([main,later,'--as-needed',saved,'--no-as-needed',self.root/'early.a',self.root/'later.a'],['--dynamic-linker','/lib64/ld-linux-x86-64.so.2'])
         self.assertEqual(self.tool([out]).returncode,46)
 
     def test_f1529_unused_library_does_not_extract(self):
