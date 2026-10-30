@@ -14,6 +14,7 @@ import resource
 import runpy
 import shutil
 import statistics
+import struct
 import time
 
 helpers = runpy.run_path(str(Path(__file__).with_name("bench-relink-vs-cold.py")))
@@ -49,6 +50,7 @@ def main():
     p.add_argument("--cpu", type=int, default=3)
     p.add_argument("--settle-ms", type=float, default=40)
     p.add_argument("--sequence", choices=["broad", "phase-shift", "burst", "unchanged"], default="broad")
+    p.add_argument("--unique-inputs", action="store_true", help="Give each staged object a fixed distinct data word")
     p.add_argument("--same-size", action="store_true", help="Change object bodies without resizing")
     args = p.parse_args()
     if min(args.rounds, args.train, args.objects, args.bytes) < 1 or args.settle_ms < 0 or args.relocations < 0:
@@ -74,9 +76,33 @@ def main():
             "-e", "entry", "entry.o", "@inputs.rsp", "-o", "out"]
     hashes, rows = {}, []
 
+    data_word = None
+    if args.unique_inputs:
+        data = (work / "base.o").read_bytes()
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        section_size, count, names_index = struct.unpack_from("<HHH", data, 58)
+        names_at, names_size = struct.unpack_from("<QQ", data, section_table + section_size * names_index + 24)
+        names = data[names_at:names_at + names_size]
+        for index in range(count):
+            at = section_table + section_size * index
+            name = struct.unpack_from("<I", data, at)[0]
+            if names[name:names.find(b"\0", name)] == b".data":
+                data_word = struct.unpack_from("<Q", data, at + 24)[0] + args.relocations * 8
+                break
+        if data_word is None or data[data_word:data_word + 8] != bytes(8):
+            raise RuntimeError("unique input marker does not fit the staged data gap")
+
+    def stage_file(variant, index):
+        if data_word is None:
+            shutil.copyfile(work / f"{variant}.o", work / inputs[index])
+        else:
+            data = bytearray((work / f"{variant}.o").read_bytes())
+            struct.pack_into("<Q", data, data_word, index + 1)
+            (work / inputs[index]).write_bytes(data)
+
     def stage(variant):
-        for path in inputs:
-            shutil.copyfile(work / f"{variant}.o", work / path)
+        for index in range(len(inputs)):
+            stage_file(variant, index)
         time.sleep(args.settle_ms / 1000)
 
     rng = random.Random(7089)
@@ -92,7 +118,7 @@ def main():
             variants = edit_sequence(args.train, args.sequence)
             for index, (phase, variant) in enumerate(variants):
                 if variant == "local":
-                    shutil.copyfile(work / "local.o", work / inputs[0])
+                    stage_file("local", 0)
                     time.sleep(args.settle_ms / 1000)
                 elif variant != "null":
                     stage(variant)
@@ -123,6 +149,7 @@ def main():
                     involuntary_switches=after.ru_nivcsw-before.ru_nivcsw,
                     minor_faults=after.ru_minflt-before.ru_minflt,
                     major_faults=after.ru_majflt-before.ru_majflt,
+                    cold_layout_bytes=(work / "cache.null.layout").stat().st_size if (work / "cache.null.layout").is_file() else 0,
                     null_proof_bytes=(work / "cache.null").stat().st_size if (work / "cache.null").is_file() else 0,
                     resources_before=resources_before, resources_after=resources_after,
                     input_sha256=input_hashes, output_sha256=output_hash, route_log=log))

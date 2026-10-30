@@ -920,6 +920,8 @@ fn write_inner(
             .filter(|d| final_bytes && !tail_follows && (d.required() || needed(&file))),
     });
 
+    bald_relink_lazy_capture::capture(cache, files, layout, out, final_bytes && !tail_follows);
+
     // No msync: coherent page-cache bytes are written back by the kernel;
     // an explicit flush would serialize I/O for no correctness benefit.
     //

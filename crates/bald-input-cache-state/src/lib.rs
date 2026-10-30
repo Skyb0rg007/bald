@@ -63,6 +63,12 @@ impl<'link> CacheHandles<'link> {
         self
     }
 
+    pub fn inputs_and_placements(self) -> Self {
+        if let Some(session) = self.recorder.0 {
+            session.configuration.enable_capture();
+        }
+        self.inputs_only()
+    }
     #[inline]
     pub fn recorder(self) -> CacheRecorder<'link> {
         self.recorder
@@ -75,6 +81,9 @@ impl<'link> CacheHandles<'link> {
 }
 
 impl<'link> CacheRead<'link> {
+    pub fn cold_layout(self) -> Option<&'link bald_relink_lazy_layout::Capture<'link>> {
+        self.0?.configuration.capture()
+    }
     pub fn recovery(self) -> Option<&'link Recovery> {
         self.0.and_then(|s| s.configuration.recovery())
     }

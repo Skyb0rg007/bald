@@ -131,10 +131,7 @@ fn measured_slow_patches_route_cold_at_the_patch_ceiling_then_recover() {
     assert!(link(dir, false).contains("null-link"));
     std::fs::copy(dir.join("base.o"), dir.join("input-0.o")).unwrap();
     let recovery = link(dir, false);
-    assert!(
-        !recovery.contains("patch-link") && !recovery.contains("null-link"),
-        "{recovery}"
-    );
+    assert!(recovery.contains("lazy data patch"), "{recovery}");
     fresh_equal(dir);
     std::fs::copy(dir.join("body.o"), dir.join("input-0.o")).unwrap();
     assert!(link(dir, false).contains("patch-link"));
@@ -164,10 +161,7 @@ fn three_consistently_slow_patches_can_route_cold_and_recover() {
     assert!(link(dir, false).contains("null-link"));
     std::fs::copy(dir.join("body.o"), dir.join("input-0.o")).unwrap();
     let recovery = link(dir, false);
-    assert!(
-        !recovery.contains("patch-link") && !recovery.contains("null-link"),
-        "{recovery}"
-    );
+    assert!(recovery.contains("lazy data patch"), "{recovery}");
     fresh_equal(dir);
     std::fs::copy(dir.join("base.o"), dir.join("input-0.o")).unwrap();
     assert!(link(dir, false).contains("patch-link"));

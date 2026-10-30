@@ -9,6 +9,7 @@ pub struct Recovery {
     pub path: PathBuf,
     pub arguments: ArgumentIdentity,
     pub work: u64,
+    pub lazy: bool,
 }
 
 pub struct Configuration<'a> {
@@ -17,6 +18,7 @@ pub struct Configuration<'a> {
     loaded: Option<Loaded<'a>>,
     recovery: Option<Box<Recovery>>,
     recovering: AtomicBool,
+    capture: std::sync::OnceLock<bald_relink_lazy_layout::Capture<'a>>,
     pub output_path: PathBuf,
     pub name_hash_keys: &'a NameHashKeys,
     pub incremental: bool,
@@ -41,7 +43,14 @@ impl<'a> Configuration<'a> {
             chroot: None,
             recovery: None,
             recovering: AtomicBool::new(false),
+            capture: std::sync::OnceLock::new(),
         }
+    }
+    pub fn enable_capture(&self) {
+        self.capture.get_or_init(Default::default);
+    }
+    pub fn capture(&self) -> Option<&bald_relink_lazy_layout::Capture<'a>> {
+        self.capture.get()
     }
     pub fn set_recovery(&mut self, recovery: Recovery) {
         self.recovery = Some(Box::new(recovery));

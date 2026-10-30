@@ -116,7 +116,7 @@ fn fresh_equal(dir: &Path) {
     );
 }
 #[test]
-fn cold_records_only_null_proofs_then_recovers_localized_patching() {
+fn cold_records_null_and_lazy_data_proofs_then_recovers_structural_edits() {
     let temp = fixture();
     let dir = temp.path();
     train(dir);
@@ -162,19 +162,15 @@ fn cold_records_only_null_proofs_then_recovers_localized_patching() {
     );
     assert_eq!(before, std::fs::read(dir.join("cache")).unwrap());
     std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
-    let recovery = link(dir, false, &[]);
+    let patch = link(dir, false, &[]);
     assert!(
-        !recovery.contains("null-link") && !recovery.contains("patch-link"),
-        "{recovery}"
+        patch.contains("lazy data patch") && patch.contains("patch-link"),
+        "{patch}"
     );
-    assert!(!history(dir).skipped);
+    assert_eq!(before, std::fs::read(dir.join("cache")).unwrap());
     assert_eq!(
-        (
-            history(dir).samples,
-            history(dir).full_samples,
-            history(dir).outcomes
-        ),
-        (1, 0, 1)
+        advice,
+        std::fs::read(dir.join("cache.relink-policy")).unwrap()
     );
     fresh_equal(dir);
     std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
@@ -184,9 +180,12 @@ fn cold_records_only_null_proofs_then_recovers_localized_patching() {
     stage(dir, "resize");
     assert!(!link(dir, false, &[]).contains("cold execution"));
     assert_eq!(
-        history(dir).samples,
-        0,
-        "a full link after a fast episode resets stale odds"
+        (
+            history(dir).samples,
+            history(dir).full_samples,
+            history(dir).outcomes
+        ),
+        (1, 0, 1)
     );
 }
 #[test]
@@ -257,10 +256,7 @@ fn measured_broad_same_size_edits_stay_cold_then_recover_local_reuse() {
     assert!(link(dir, false, &[]).contains("null-link"));
     std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
     let log = link(dir, false, &[]);
-    assert!(
-        !log.contains("patch-link") && !log.contains("null-link"),
-        "{log}"
-    );
+    assert!(log.contains("lazy data patch"), "{log}");
     fresh_equal(dir);
     std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
     assert!(link(dir, false, &[]).contains("patch-link"));
@@ -325,7 +321,7 @@ fn lost_cold_summary_rearms_and_localized_edit_after_cold_recovers() {
         }
         let rearm = link(dir, false, &[]);
         assert!(!rearm.contains("cold execution"), "{damage}: {rearm}");
-        assert!(!history(dir).skipped);
+        assert_eq!(history(dir).skipped, damage == "localized");
         fresh_equal(dir);
         if damage == "localized" {
             std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
@@ -430,8 +426,8 @@ fn strong_early_evidence_still_charges_a_short_burst_and_rearms_fast_links() {
         !recovery.contains("cache preparation deferred") && !recovery.contains("null-link"),
         "{recovery}"
     );
-    assert_eq!(history(dir).full_samples, 0);
-    assert_eq!(history(dir).outcomes, 1);
+    assert!(recovery.contains("lazy data patch"));
+    assert!(history(dir).skipped);
     assert!(link(dir, false, &[]).contains("null-link"));
     std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
     let local = link(dir, false, &[]);
@@ -616,15 +612,21 @@ fn forked_cold_publication_and_repeated_nulls_keep_the_content_seal() {
     // Forked mode releases the caller and closes its diagnostics before cache
     // teardown. Wait for the atomic publication rather than racing that child.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !dir.join("cache.null").is_file() && std::time::Instant::now() < deadline {
+    while (!dir.join("cache.null").is_file() || !dir.join("cache.null.layout").is_file())
+        && std::time::Instant::now() < deadline
+    {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert!(dir.join("cache.null").is_file());
+    assert!(dir.join("cache.null.layout").is_file());
     for _ in 0..3 {
         let log = forked();
         assert!(log.contains("null-link"), "{log}");
         assert_ne!(std::fs::read(dir.join("cache.null")).unwrap()[160], 0);
     }
+    std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+    let patch = forked();
+    assert!(patch.contains("lazy data patch"), "{patch}");
     fresh_equal(dir);
 }
 
@@ -697,4 +699,191 @@ fn cold_null_recreates_the_complete_dependency_report() {
         }
     }
     fresh_equal(dir);
+}
+
+#[test]
+fn missing_corrupt_or_wrong_generation_lazy_layout_recovers_once() {
+    for damage in ["missing", "truncated", "checksum", "generation"] {
+        let temp = cold_fixture();
+        let dir = temp.path();
+        let path = dir.join("cache.null.layout");
+        assert!(path.is_file());
+        match damage {
+            "missing" => std::fs::remove_file(path).unwrap(),
+            "truncated" => std::fs::write(path, b"short").unwrap(),
+            _ => {
+                let mut data = std::fs::read(&path).unwrap();
+                if damage == "generation" {
+                    data[8] ^= 1;
+                } else {
+                    *data.last_mut().unwrap() ^= 1;
+                }
+                std::fs::write(path, data).unwrap();
+            }
+        }
+        std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+        let recovery = link(dir, false, &[]);
+        assert!(
+            !recovery.contains("patch-link") && !recovery.contains("null-link"),
+            "{damage}: {recovery}"
+        );
+        fresh_equal(dir);
+        let null = link(dir, false, &[]);
+        assert!(null.contains("null-link"), "{damage}: {null}");
+    }
+}
+
+#[test]
+fn lazy_data_patch_rejects_changed_relocations_and_preserves_applied_windows() {
+    let temp = cold_fixture();
+    let dir = temp.path();
+    for variant in ["local", "local-next", "base", "local"] {
+        std::fs::copy(dir.join(format!("{variant}.o")), dir.join("input-0.o")).unwrap();
+        let patch = link(dir, false, &[]);
+        assert!(patch.contains("lazy data patch"), "{patch}");
+        fresh_equal(dir);
+        assert!(link(dir, false, &[]).contains("null-link"));
+    }
+    // RELA's explicit addend supplies the complete applied word. Its raw
+    // source bytes can differ, but must never overwrite the relocated output.
+    let path = dir.join("input-0.o");
+    let mut data = std::fs::read(&path).unwrap();
+    let view = bald_elf64_view::Elf64View::parse(&data).unwrap();
+    let section = view
+        .sections()
+        .find(|s| view.section_name(*s) == Some(b".data"))
+        .unwrap();
+    let start = section.file_range(data.len()).unwrap().start;
+    data[start..start + 8].fill(0x7f);
+    std::fs::write(path, data).unwrap();
+    let patch = link(dir, false, &[]);
+    assert!(patch.contains("lazy data patch"), "{patch}");
+    fresh_equal(dir);
+    assert!(link(dir, false, &[]).contains("null-link"));
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "relocation",
+        ".data\n.quad entry+1\n.fill 32,1,0\n.fill 16384,1,3\n.section .note.GNU-stack,\"\",@progbits\n",
+    );
+    std::fs::copy(dir.join("relocation.o"), dir.join("input-0.o")).unwrap();
+    let recovery = link(dir, false, &[]);
+    assert!(
+        !recovery.contains("patch-link") && !recovery.contains("null-link"),
+        "{recovery}"
+    );
+    fresh_equal(dir);
+    assert!(link(dir, false, &[]).contains("null-link"));
+}
+
+#[test]
+fn lazy_data_patch_retains_full_recovery_for_content_build_ids() {
+    let extra = &["--build-id=sha1"];
+    let temp = fixture_with(extra);
+    let dir = temp.path();
+    train(dir);
+    stage(dir, "base");
+    assert!(link(dir, false, extra).contains("cache preparation deferred"));
+    assert!(!dir.join("cache.null.layout").exists());
+    std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+    let recovery = link(dir, false, extra);
+    assert!(
+        !recovery.contains("patch-link") && !recovery.contains("null-link"),
+        "{recovery}"
+    );
+    link(dir, true, extra);
+    assert_eq!(
+        std::fs::read(dir.join("out")).unwrap(),
+        std::fs::read(dir.join("reference")).unwrap()
+    );
+    assert!(link(dir, false, extra).contains("null-link"));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_lazy_data_edit_changes_the_running_program_without_replacing_its_code() {
+    let temp = fixture();
+    let dir = temp.path();
+    let source = |value| {
+        format!(
+            ".text\n.globl entry\nentry: mov value(%rip),%edi; mov $60,%eax; syscall\n.data\n.globl value\nvalue: .long {value}\n.section .debug_blob,\"\",@progbits\n.fill 8192,1,7\n.section .note.GNU-stack,\"\",@progbits\n"
+        )
+    };
+    compile_asm(dir, "x86_64-linux-gnu", "entry", &source(7));
+    link(dir, false, &[]);
+    train(dir);
+    stage(dir, "base");
+    assert!(link(dir, false, &[]).contains("cache preparation deferred"));
+    assert_eq!(
+        Command::new(dir.join("out")).status().unwrap().code(),
+        Some(7)
+    );
+    compile_asm(dir, "x86_64-linux-gnu", "entry", &source(9));
+    let patch = link(dir, false, &[]);
+    assert!(patch.contains("lazy data patch"), "{patch}");
+    assert_eq!(
+        Command::new(dir.join("out")).status().unwrap().code(),
+        Some(9)
+    );
+    fresh_equal(dir);
+    assert!(link(dir, false, &[]).contains("null-link"));
+}
+
+#[test]
+fn lazy_data_patch_does_not_reuse_layout_when_zero_data_can_become_bss() {
+    let extra = &["--zero-to-bss"];
+    let temp = fixture_with(extra);
+    let dir = temp.path();
+    let source = |value| {
+        format!(
+            ".text\n.globl entry\nentry: ret\n.data\n.quad {value}\n.section .note.GNU-stack,\"\",@progbits\n"
+        )
+    };
+    compile_asm(dir, "x86_64-linux-gnu", "entry", &source(1));
+    link(dir, false, extra);
+    train(dir);
+    stage(dir, "base");
+    assert!(link(dir, false, extra).contains("cache preparation deferred"));
+    assert!(!dir.join("cache.null.layout").exists());
+    compile_asm(dir, "x86_64-linux-gnu", "entry", &source(0));
+    let recovery = link(dir, false, extra);
+    assert!(!recovery.contains("lazy data patch"), "{recovery}");
+    link(dir, true, extra);
+    assert_eq!(
+        std::fs::read(dir.join("out")).unwrap(),
+        std::fs::read(dir.join("reference")).unwrap()
+    );
+    assert!(link(dir, false, extra).contains("null-link"));
+}
+
+#[test]
+fn lazy_data_patch_keeps_every_supported_rela_field_and_copies_its_raw_gaps() {
+    let temp = fixture();
+    let dir = temp.path();
+    train(dir);
+    stage(dir, "base");
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "fields",
+        ".data\n.quad entry\n.quad entry-.\n.long entry\n.long entry-.\n.long 0\n.reloc .-4,R_X86_64_32S,entry\n.fill 64,1,7\n.section .note.GNU-stack,\"\",@progbits\n",
+    );
+    let path = dir.join("input-0.o");
+    std::fs::copy(dir.join("fields.o"), &path).unwrap();
+    let cold = link(dir, false, &[]);
+    assert!(cold.contains("cache preparation deferred"), "{cold}");
+    let mut data = std::fs::read(&path).unwrap();
+    let view = bald_elf64_view::Elf64View::parse(&data).unwrap();
+    let section = view
+        .sections()
+        .find(|s| view.section_name(*s) == Some(b".data"))
+        .unwrap();
+    let start = section.file_range(data.len()).unwrap().start;
+    data[start..start + 28].fill(0x7f);
+    data[start + 28..start + 92].fill(8);
+    std::fs::write(path, data).unwrap();
+    let patch = link(dir, false, &[]);
+    assert!(patch.contains("lazy data patch"), "{patch}");
+    fresh_equal(dir);
+    assert!(link(dir, false, &[]).contains("null-link"));
 }
