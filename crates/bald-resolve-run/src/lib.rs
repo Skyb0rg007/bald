@@ -275,6 +275,7 @@ fn diagnose_undefined<'link>(
         }
         let referenced_by = match reference {
             StrongReference::Forced => "--require-defined",
+            StrongReference::Expression => "linker script expression",
             StrongReference::File(file) => inputs.files[file.index()].name,
         };
         // Like ld and lld: a shared library has no version requirement to record an
@@ -659,7 +660,10 @@ pub fn diagnose_live_undefined<'link>(
             }
             if inputs.ld_lld
                 && global.lost_copy == bald_resolve_types::LostCopy::Weak
-                && global.strong_ref != Some(StrongReference::Forced)
+                && !matches!(
+                    global.strong_ref,
+                    Some(StrongReference::Forced | StrongReference::Expression)
+                )
             {
                 return None;
             }

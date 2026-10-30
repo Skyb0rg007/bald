@@ -38,6 +38,13 @@ pub struct RegularSchedule<'link> {
 }
 
 impl<'link> DemandState<'link> {
+    pub fn forgive_dso_demands(&mut self, names: impl Iterator<Item = &'link [u8]>) {
+        for name in names {
+            if let Some(demand) = self.unresolved.get_mut(name) {
+                demand.dso = false;
+            }
+        }
+    }
     pub fn dso_demand(&mut self, name: &'link [u8]) {
         self.unresolved
             .entry(name)
