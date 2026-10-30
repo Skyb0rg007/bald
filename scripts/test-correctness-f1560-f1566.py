@@ -96,5 +96,25 @@ class Regressions(unittest.TestCase):
             self.assertLess(sizes[0], sizes[1])
 
 
+    def test_f1566_discarded_archive_weak(self):
+        self.source('h.h', 'inline int twice(int x){ return x*2; }\n')
+        for name, body in [('a', '#include "h.h"\nint (*member())(int);\nint (*lib())(int){ return member()==&twice ? &twice : 0; }'), ('x', '#include "h.h"\nint (*member())(int){ return &twice; }')]:
+            src = self.source(name + '.cpp', body)
+            self.run_cmd(['g++', '-O1', '-fPIC', '-c', src, '-o', name + '.o'])
+        self.run_cmd(['ar', 'rcs', 'libx.a', 'x.o'])
+        for flavor in ['ld', 'ld.lld']:
+            self.link(['a.o', 'libx.a'], ['-shared', '--exclude-libs=ALL'], flavor)
+            self.assertIn('_Z5twicei', Elf(self.root / 'out').symbols(True))
+            main = self.source('main.cpp', '#include "h.h"\nint (*lib())(int);\nint main(){return &twice == lib() ? 0 : 1;}')
+            self.run_cmd(['g++', main, '-L', self.root, '-l:out', '-Wl,-rpath,' + str(self.root), '-o', 'app'])
+            self.run_cmd([self.root / 'app'])
+        # A kept weak declaration still constrains visibility (F592).
+        a = self.asm('strong', '.text\n.globl foo\nfoo: ret\n')
+        x = self.asm('weak', '.text\n.weak foo\nfoo: ret\n.globl member\nmember: ret\n')
+        self.run_cmd(['ar', 'rcs', 'libw.a', x])
+        self.link([a, 'libw.a'], ['-shared', '-u', 'member', '--exclude-libs=ALL'])
+        self.assertNotIn('foo', Elf(self.root / 'out').symbols(True))
+
+
 if __name__ == '__main__':
     unittest.main(argv=[__file__, *rest])

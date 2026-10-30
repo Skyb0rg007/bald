@@ -236,6 +236,7 @@ pub fn run<'link>(
                 files,
                 &mut result,
                 policy.libraries,
+                &discarded,
                 policy.lto_symbols,
                 resolve.symbols.ld_lld,
             );
