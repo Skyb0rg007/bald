@@ -142,6 +142,9 @@ class Inputs(Audit):
                         self.assertEqual(struct.unpack_from('<I', dyld, 12)[0], 0, 'imported weak pointers must not rebase')
                         dump = self.checked(['llvm-objdump', '--macho', '--weak-bind', image]).decode()
                         self.assertEqual('_foo' in dump, weak)
+                    else:
+                        dump = self.checked(['llvm-objdump', '--macho', '--chained-fixups', image]).decode()
+                        self.assertEqual('lib_ordinal = -3' in dump, weak)
 
     def test_macho_F419_bundle_loader_weak_definitions_bind_and_refresh(self):
         got = '.text\n.globl _root\n_root: adrp x0,_foo@GOTPAGE\nldr x0,[x0,_foo@GOTPAGEOFF]\nret\n'
@@ -161,6 +164,9 @@ class Inputs(Audit):
                     if version == '11':
                         dump = self.checked(['llvm-objdump', '--macho', '--weak-bind', image]).decode()
                         self.assertEqual('_foo' in dump, weak)
+                    else:
+                        dump = self.checked(['llvm-objdump', '--macho', '--chained-fixups', image]).decode()
+                        self.assertEqual('lib_ordinal = -3' in dump, weak)
 
     def test_macho_F420_multiple_roots_and_final_slash(self):
         obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', 'arm64-apple-macos11')

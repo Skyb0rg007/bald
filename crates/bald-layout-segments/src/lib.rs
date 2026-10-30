@@ -462,6 +462,9 @@ pub fn validate_section_addresses(
             )));
         }
     }
+    if lld {
+        placed.retain(|&id| outsecs[id].flags & SHF_TLS == 0);
+    }
     placed.sort_by_key(|section| outsecs[*section].addr);
     // Two sections starting at one address are overlays, hand-written or
     // not, and ld then checks no addresses at all.

@@ -104,6 +104,13 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             canonical_option(arg, lld)
         };
         let arg = canonical.as_deref().unwrap_or(arg);
+        if pe_gnu && !lld && (arg == "-Ttext-segment" || arg.starts_with("-Ttext-segment=")) {
+            if arg == "-Ttext-segment" {
+                argv.next()
+                    .ok_or_else(|| anyhow::anyhow!("-Ttext-segment requires an argument"))?;
+            }
+            continue;
+        }
         if pe_gnu && lld && pe_lld::handle(arg, original_arg, &mut mingw_build_id)? {
             continue;
         }
@@ -313,6 +320,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     );
     bald_args_script_command::finish_default(&mut state)?;
     slash::finish(&mut state, pe_flags)?;
+    if state.pe.lld_link && !state.pe.lld_mingw {
+        state.pe.export_all_symbols = false;
+    }
     if pe_gnu {
         bald_args_pe_defaults::gnu::finish(&mut state);
     }

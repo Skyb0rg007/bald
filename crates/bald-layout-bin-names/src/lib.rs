@@ -199,7 +199,6 @@ fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
     ];
     KEPT.into_iter().find(|&stem| section_prefix(name, stem))
 }
-
 /// The output section of an input section no script places: its built-in
 /// name, or with `keep_text_prefix` the kept `.text.hot`-style prefix.
 #[inline(always)]
@@ -226,7 +225,6 @@ pub fn orphan_output_name<'link>(
         None => output_name_from(obj_name, name),
     }
 }
-
 /// How the link names an orphan's output section: GNU ld renames nothing
 /// under a replacing `SECTIONS` script, and otherwise (no script, or an
 /// INSERT one) the built-in names apply.
@@ -238,7 +236,6 @@ pub struct OrphanNaming {
     pub shared: bool,
     pub relocatable: bool,
 }
-
 impl OrphanNaming {
     pub fn with_relocatable(mut self, relocatable: bool) -> Self {
         self.relocatable = relocatable;
@@ -272,7 +269,6 @@ impl OrphanNaming {
         }
     }
 }
-
 /// The output section of an input section no script description claims:
 /// under a replacing script the input's own name, except that allocated
 /// relocations join `.rel(a).dyn` and ARM's unwind tables `.ARM.exidx`, the
@@ -894,6 +890,7 @@ pub fn refresh_metadata_offsets(
 #[cold]
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn mark_metadata_storage(
+    files: &[bald_input_types::FileRef<'_>],
     metadata: &bald_layout_types::MetadataLayout,
     plans: &mut [bald_layout_script_types::ScriptSecPlan],
     outsecs: &mut [bald_layout_merge_types::OutputSection],
@@ -912,8 +909,11 @@ pub fn mark_metadata_storage(
     }
     for plan in plans {
         let allocated = plan.items.iter().any(|item| match item {
-            bald_layout_script_types::ScriptItem::Input { .. }
-            | bald_layout_script_types::ScriptItem::Merged { .. } => plan.memory_eligible,
+            bald_layout_script_types::ScriptItem::Input { section, .. } => {
+                let input = &files[section.file().index()].sections[section.section().index()];
+                input.sh_flags & SHF_ALLOC != 0 && input.sh_type != bald_elf_types::SHT_NOBITS
+            }
+            bald_layout_script_types::ScriptItem::Merged { .. } => plan.memory_eligible,
             bald_layout_script_types::ScriptItem::Synthetic { name } => {
                 let allocated = name.starts_with(b".note")
                     && sections

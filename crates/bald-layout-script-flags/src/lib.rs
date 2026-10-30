@@ -16,7 +16,7 @@ pub fn apply(
     lld: bool,
 ) {
     section.inputs.set_binary_only(description.raw_contents);
-    if writes_bytes || description.raw_contents {
+    if writes_bytes || (description.raw_contents && section.sh_type != SHT_NOBITS) {
         section.flags |= SHF_ALLOC;
         if section.sh_type == SHT_NOBITS && (!lld || !section.inputs.any()) {
             section.sh_type = SHT_PROGBITS;

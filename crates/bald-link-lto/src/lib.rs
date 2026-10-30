@@ -336,7 +336,7 @@ fn claim_inputs<'link: 'names, 'names>(
                         symbol_options.exclude_libs,
                         symbol_options.extraction.ld_lld,
                     );
-                    if excluded {
+                    if excluded && !symbol_options.extraction.ld_lld {
                         let defined = [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON];
                         for symbol in symbols.iter().filter(|s| defined.contains(&s.kind)) {
                             if !symbol_options.version_script.is_some_and(|script| {
@@ -624,7 +624,7 @@ pub fn run<'link: 'options, 'options>(
         kept_positions,
         claimed,
         claimed_member,
-        excluded_symbols,
+        mut excluded_symbols,
         claimed_bytes,
         mut native,
         comdats,
@@ -705,6 +705,17 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
+    if options.symbols.extraction.ld_lld {
+        excluded_symbols = bald_lto_symbols::order::excluded(&claimed, &resolutions)
+            .into_iter()
+            .filter(|name| {
+                !options
+                    .symbols
+                    .version_script
+                    .is_some_and(|script| script.overrides_archive_exclusion(name))
+            })
+            .collect();
+    }
     if options.symbols.extraction.ld_lld && options.symbols.version_script.is_some() {
         version_definitions.extend(version_definitions_of_claims(
             storage,

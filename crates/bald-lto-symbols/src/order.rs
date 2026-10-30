@@ -12,10 +12,23 @@ use rustc_hash::FxHashSet;
 use std::sync::atomic::Ordering;
 
 pub fn prevailing(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxHashSet<Vec<u8>> {
+    selected(claimed, resolutions, false)
+}
+
+/// Prevailing IR definitions whose owner is an excluded archive member.
+pub fn excluded(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxHashSet<Vec<u8>> {
+    selected(claimed, resolutions, true)
+}
+
+fn selected(
+    claimed: &[ClaimedFile<'_>],
+    resolutions: &Resolutions,
+    excluded: bool,
+) -> FxHashSet<Vec<u8>> {
     let mut result = FxHashSet::default();
     for (file, (handle, answers)) in claimed.iter().zip(&resolutions.values) {
         debug_assert_eq!(file.handle, *handle);
-        {
+        if !excluded || file.excluded {
             for (symbol, answer) in file.symbols.iter().zip(answers) {
                 if matches!(
                     *answer,

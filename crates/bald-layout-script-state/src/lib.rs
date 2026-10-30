@@ -793,7 +793,8 @@ impl PassInputs<'_> {
     }
     #[inline]
     pub fn resumes_counter(&self, index: usize, outputs: &[OutputSection]) -> bool {
-        outputs[index].flags & bald_elf_types::SHF_ALLOC == 0
+        (outputs[index].flags & bald_elf_types::SHF_ALLOC == 0
+            || (!self.lld && outputs[index].inputs.binary_only()))
             && (self.lld || !outputs[index].allocated_script_inputs())
     }
     #[inline]

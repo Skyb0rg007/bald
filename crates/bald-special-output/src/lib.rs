@@ -258,7 +258,11 @@ impl OutputFile {
     /// the invocation's fault, wherever the link finds it.
     pub fn error(input: &str) -> anyhow::Error {
         let message = format!("input file '{input}' is the same as output file");
-        bald_error::message(bald_error::ErrorKind::InvalidInvocation, message).into_anyhow()
+        bald_error::categorize(
+            bald_error::ErrorKind::InvalidInvocation,
+            anyhow::Error::new(InputIsOutput).context(message),
+        )
+        .into_anyhow()
     }
 }
 
@@ -329,4 +333,25 @@ fn write_through(from: &Path, to: &Path) -> Result<std::fs::File> {
     std::io::copy(&mut source, &mut sink)
         .with_context(|| format!("cannot write output {}", to.display()))?;
     Ok(sink)
+}
+
+/// A failed link must never remove the input refused as its output.
+#[derive(Debug)]
+struct InputIsOutput;
+impl std::fmt::Display for InputIsOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the input must be preserved")
+    }
+}
+impl std::error::Error for InputIsOutput {}
+pub fn input_is_output(mut error: &(dyn std::error::Error + 'static)) -> bool {
+    loop {
+        if error.is::<InputIsOutput>() {
+            return true;
+        }
+        match error.source() {
+            Some(source) => error = source,
+            None => return false,
+        }
+    }
 }

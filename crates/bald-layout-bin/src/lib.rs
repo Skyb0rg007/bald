@@ -16,7 +16,7 @@ use bald_layout_bin_merge_core::{
 use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
 use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
-use bald_layout_bin_names::discarded_note;
+use bald_layout_bin_names::{discarded_note, mark_metadata_storage};
 use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::FragMap;
 use bald_layout_placement::Deletions;
@@ -669,7 +669,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         arm_attributes,
         sframe,
     };
-    bald_layout_bin_names::mark_metadata_storage(&metadata, &mut script_plans, &mut outsecs.secs);
+    mark_metadata_storage(files, &metadata, &mut script_plans, &mut outsecs.secs);
     if script_plans
         .iter()
         .any(|plan| plan.input_policy & (16 | 64) != 0)

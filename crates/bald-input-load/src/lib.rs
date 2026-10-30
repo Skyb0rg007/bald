@@ -464,7 +464,6 @@ pub struct InputTime {
     pub time: NoteTime,
     pub racy: bool,
 }
-
 /// Load bytes and cache timestamps, reusing fd metadata for mmap sizing.
 pub fn mmap_input_meta<'link>(
     context: &InputContext<'link>,
@@ -472,7 +471,6 @@ pub fn mmap_input_meta<'link>(
 ) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl::<true>(context, path, false, None, false, 0)
 }
-
 /// `named`: the command line names `path`, which must not be the existing
 /// output file (see `bald_special_output::OutputFile`).
 pub fn mmap_input_meta_mode<'link>(
@@ -484,7 +482,6 @@ pub fn mmap_input_meta_mode<'link>(
 ) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl::<true>(context, path, prefer_known_len, None, named, position)
 }
-
 /// Load an input whose GNU statement name was already remapped before search.
 pub fn mmap_resolved_input<'link>(
     context: &InputContext<'link>,
@@ -681,11 +678,12 @@ pub fn mmap_input_at<'link>(
     path: &Path,
     position: usize,
 ) -> Result<&'link [u8]> {
-    if context.cache_recorder().is_enabled()
+    if context.output.is_some()
+        || context.cache_recorder().is_enabled()
         || context.cache_paths.is_some()
         || !context.opened.is_empty()
     {
-        return mmap_input_meta_mode(context, path, false, false, position).map(|(data, _)| data);
+        return mmap_input_meta_mode(context, path, false, true, position).map(|(data, _)| data);
     }
     let path = &*remapped(context, path, position);
     let file = File::open(context.resolve(path))

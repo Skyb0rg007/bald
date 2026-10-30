@@ -550,6 +550,14 @@ fn decorate_targets(
             request.target.clone()
         };
         if exact.contains(symbol.as_bytes()) {
+            if !stdcall.msvc
+                && let Some((_, target)) =
+                    aliases.iter().find(|(from, _)| *from == symbol.as_bytes())
+                && find_mangle(&symbol, i386, true, std::iter::once(*target)).is_some()
+            {
+                request.target = BString::from(*target);
+                continue;
+            }
             request.target = symbol;
             continue;
         }

@@ -834,7 +834,11 @@ fn run(
         }
         Ok(handoff)
     })();
-    if linked.is_ok() {
+    if linked.is_ok()
+        || linked
+            .as_ref()
+            .is_err_and(|failure| bald_special_output::input_is_output(failure.error()))
+    {
         failure_cleanup.commit();
     } else if linked
         .as_ref()

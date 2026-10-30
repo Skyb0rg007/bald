@@ -36,6 +36,13 @@ pub fn import_symbol(
     // the loader. An `--add-stdcall-alias` alias, whose decorated name is
     // exported too, is the plain C name's.
     if let Some(symbol) = &export.symbol {
+        if machine == IMAGE_FILE_MACHINE_I386
+            && decorated_base(symbol, true).is_some()
+            && renames::applied(IMPORT_NAME_UNDECORATE, symbol) == *name
+            && !names.contains(symbol.as_slice())
+        {
+            return (symbol.clone(), IMPORT_NAME_UNDECORATE);
+        }
         let c_name = symbol.strip_prefix(b"_").unwrap_or(symbol);
         if kill_at(c_name) == Some(name.as_slice()) && !names.contains(c_name) {
             return (symbol.clone(), IMPORT_NAME_UNDECORATE);

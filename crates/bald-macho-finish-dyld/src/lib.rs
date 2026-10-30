@@ -308,8 +308,8 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             }
             rebase_blob = macho_dyld::encode_rebase(rebases)?;
         }
-        // Imported weak definitions keep their provider bind. Classic dyld
-        // additionally coalesces each location, without rebasing its initial zero.
+        // Classic dyld keeps the provider bind and additionally coalesces
+        // each weak location, without rebasing its initial zero.
         let imported_weak = |bind: &Bind| {
             names
                 .find(&bind.name)
@@ -327,6 +327,15 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                     auth: bind.auth,
                 }
             }));
+        }
+        if chained && !imported_weak_defs.is_empty() {
+            for bind in binds.iter_mut().filter(|bind| {
+                imported_weak(bind)
+                    && bind.dylib_ordinal.raw() != i64::from(BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
+            }) {
+                bind.dylib_ordinal =
+                    DylibOrdinal::from_raw(i64::from(BIND_SPECIAL_DYLIB_WEAK_LOOKUP));
+            }
         }
         if chained {
             // A chained import with the weak-lookup ordinal is the analogue
