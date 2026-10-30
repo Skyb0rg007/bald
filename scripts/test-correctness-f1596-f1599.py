@@ -48,6 +48,29 @@ for mode,expected in [('ld','3000 3000 3000'),('ld.lld','3000 4000 3000')]:
   assert symbols.index(' s0\n') < symbols.index(' s0@V1')
  assert output==expected,(mode,output,expected)
  print(mode,'version binding PASS')
+# Verify both hash styles and both library/regular-object command-line orders.
+for mode in ['ld', 'ld.lld']:
+ for style in ['gnu','sysv']:
+  for library_first in [False,True]:
+   inputs=['-Wl,--no-as-needed','-L.','-ll','m.o'] if library_first else ['m.o','-L.','-ll']
+   common=['-no-pie',*inputs,'-Wl,-rpath,.','-Wl,--hash-style='+style]
+   run('gcc','-B'+str(d/mode)+'/','-fuse-ld='+('bfd' if mode=='ld' else 'lld'),*common,'-o','m')
+   ref_flags=['-B'+str(d/'reference')+'/','-fuse-ld=lld'] if mode=='ld.lld' else []
+   run('gcc',*ref_flags,*common,'-o','ref')
+   assert run('./m')==run('./ref'),(mode,style,library_first,run('./m'),run('./ref'))
+print('hash styles and library order PASS')
+write('definition.c','long s0=3000;')
+write('split.c',pathlib.Path('m.c').read_text().replace('long s0=3000;', 'extern long s0;'))
+run('gcc','-fPIE','-c','split.c','-o','split.o')
+run('gcc','-fPIE','-c','definition.c','-o','definition.o')
+for mode in ['ld','ld.lld']:
+ for objects in [['definition.o','split.o'],['split.o','definition.o']]:
+  common=['-pie',*objects,'-L.','-ll','-Wl,-rpath,.']
+  run('gcc','-B'+str(d/mode)+'/','-fuse-ld='+('bfd' if mode=='ld' else 'lld'),*common,'-o','m')
+  ref_flags=['-B'+str(d/'reference')+'/','-fuse-ld=lld'] if mode=='ld.lld' else []
+  run('gcc',*ref_flags,*common,'-o','ref')
+  assert run('./m')==run('./ref'),(mode,objects,run('./m'),run('./ref'))
+print('separate definitions and PIE PASS')
 write('l.ver','V1 { }; V2 { global: s0; lib_get; } V1;')
 write('l.c','long old=4000,new=5000; asm(".symver old,s0@V1"); asm(".symver new,s0@@V2"); long lib_get(void){return new;}')
 run('gcc','-fPIC','-shared','l.c','-Wl,--version-script=l.ver','-o','libl.so')
