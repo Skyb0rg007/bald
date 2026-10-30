@@ -118,12 +118,14 @@ pub fn publish(working: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> 
 }
 
 #[cfg(windows)]
-fn exchange(_a: &Path, _b: &Path) -> std::io::Result<()> {
+/// Atomically exchange two path entries where supported; never emulates a swap.
+pub fn exchange(_a: &Path, _b: &Path) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(unix)]
-fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
+/// Atomically exchange two path entries where supported; never emulates a swap.
+pub fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt as _;
     let c = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
     let (a, b) = (c(a)?, c(b)?);

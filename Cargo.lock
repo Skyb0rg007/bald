@@ -847,6 +847,7 @@ dependencies = [
 name = "bald-atomic-write"
 version = "1.0.0"
 dependencies = [
+ "bald-output-stage",
  "tempfile",
 ]
 
