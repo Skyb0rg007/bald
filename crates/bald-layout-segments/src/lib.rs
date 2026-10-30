@@ -305,6 +305,7 @@ pub fn drop_empty_sections(
     script: Option<&bald_script_sections::Sections>,
     named: &[bool],
     keep_inputs: bool,
+    provided: impl Fn(&[u8]) -> bool,
     fed: impl FnOnce() -> (Vec<bool>, Vec<bool>),
 ) {
     if order.iter().all(|s| outsecs[*s].size != 0) {
@@ -340,7 +341,9 @@ pub fn drop_empty_sections(
                     spec.keep && fed().1.get(s.index()).copied().unwrap_or(false)
                 }
                 bald_script_sections::SecCommand::Assign(assignment)
-                    if assignment.is_dot_marker() || keep_inputs && !assignment.provide =>
+                    if assignment.is_dot_marker()
+                        || keep_inputs
+                            && (!assignment.provide || provided(assignment.name.as_bytes())) =>
                 {
                     true
                 }
