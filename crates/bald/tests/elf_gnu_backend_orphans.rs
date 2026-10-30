@@ -58,3 +58,40 @@ fn gnu_backend_orphans_follow_target_and_output_kind() {
         }
     }
 }
+
+#[test]
+fn kernel_pie_script_places_backend_tables_without_iplt_patterns() {
+    let t = TestDir::new();
+    let source = t.path("start.s");
+    std::fs::write(&source, ".text\n.globl _start\n_start: ret\n").unwrap();
+    let object = t.path("start.o");
+    assert!(
+        Command::new("as")
+            .arg(&source)
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let script = t.path("kernel.ld");
+    std::fs::write(&script, "SECTIONS { .text : { *(.text) } .got.plt : { *(.got.plt) } .got : { *(.got) } .plt : { *(.plt) *(.plt.*) } .rela.dyn : { *(.rela.*) } .data : { *(.data) } .bss : { *(.bss) } /DISCARD/ : { *(.dynamic) *(.dynsym) *(.dynstr) *(.dynbss) *(.hash) *(.gnu.hash) *(.gnu.version*) *(.note.*) *(.eh_frame) *(.sframe) *(.data.rel.ro) *(.interp) *(.comment) } }").unwrap();
+    for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
+        for mode in ["-pie", "-shared"] {
+            let out = Command::new(&linker)
+                .env("BALD_CACHE", "0")
+                .args([mode, "--no-dynamic-linker", "--orphan-handling=error", "-T"])
+                .arg(&script)
+                .arg(&object)
+                .arg("-o")
+                .arg(t.path("out"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{linker:?} {mode}: {out:?}");
+            assert!(
+                !String::from_utf8_lossy(&out.stderr).contains("orphan section"),
+                "{out:?}"
+            );
+        }
+    }
+}

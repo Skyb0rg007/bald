@@ -1,7 +1,7 @@
 //! Orphan diagnostics include backend-created sections and late ELF tables.
 #![forbid(unsafe_code)]
 use bald_args_elf::OrphanHandling;
-use bald_elf_types::{Arch, SHF_ALLOC};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR};
 use bald_error::implementation::message;
 use bald_layout_merge_types::OutputSection;
 use bald_script_sections::{Command, Sections};
@@ -21,12 +21,20 @@ fn named(sc: &Sections, name: &[u8]) -> bool {
     }) || sc.claim_linker_made(name).is_some()
         || matches!(
             name,
-            b".rela.got" | b".rel.got" | b".comment" | b".symtab" | b".strtab" | b".shstrtab"
+            b".rela.got"
+                | b".rel.got"
+                | b".plt.got"
+                | b".comment"
+                | b".symtab"
+                | b".strtab"
+                | b".shstrtab"
         ) && sc
             .place(
                 sc.linker_file(),
                 name,
-                if name.starts_with(b".rel") {
+                if name == b".plt.got" {
+                    SHF_ALLOC | SHF_EXECINSTR
+                } else if name.starts_with(b".rel") {
                     SHF_ALLOC
                 } else {
                     0
