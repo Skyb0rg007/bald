@@ -1,5 +1,5 @@
 use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
-use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
+use bald_input_cache_fingerprint::decode_patch_blob;
 use bald_input_cache_format::{
     CacheEntryRecord, CacheHeader, CacheOutputIdentity, Key, MergeScanSec, OUTPUT_DIGEST_LEN,
 };
@@ -10,6 +10,7 @@ use bald_input_cache_io::{
     touch_modified, write_at,
 };
 use bald_input_cache_notes::{CacheNoteRecord, cache_notes_encoded_len, encode_cache_notes};
+use bald_input_cache_prepare::{OutputGeometry, Prepared, fresh};
 use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
@@ -17,7 +18,7 @@ use bald_input_cache_state::{
     record_settled_output, recorded_build_id, set_recent_fast_relink_best_effort, set_record_gcpre,
     settled_output,
 };
-use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
+use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, probe_hash};
 use bald_input_name::NoteTime;
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
 use std::path::Path;
@@ -461,6 +462,12 @@ fn try_persist(
     let symtab_off = symbol_tables.symtab_offset().unwrap_or(0);
     let has_dynsym = symbol_tables.dynsym_offset().is_some();
     let dynsym_off = symbol_tables.dynsym_offset().unwrap_or(0);
+    let geometry = OutputGeometry {
+        incremental,
+        has_dynsym,
+        symtab_off,
+        dynsym_off,
+    };
     let paths_off = CacheHeader::data_offset(count)
         .ok_or_else(|| std::io::Error::other("cache entry table size overflow"))?;
     let paths_len = records.iter().try_fold(0usize, |total, record| {
@@ -485,64 +492,23 @@ fn try_persist(
         threads,
         &records,
         |r| r.data.len(),
-        |r| -> std::io::Result<Option<Vec<u8>>> {
+        |r| -> std::io::Result<Option<Prepared>> {
             if r.data.starts_with(b"!<arch>\n") || r.data.starts_with(b"!<thin>\n") {
-                return Ok(archives.record_blob(r));
+                return Ok(archives.record_blob(r).map(Prepared::Encoded));
             }
             let hash = memo.prepare(r.path, r.data, r.size, (r.mtime_ns, r.stamp));
             let blob = if let Some(blob) = refresh
                 .as_ref()
                 .and_then(|f| f.record(r, hash.map(|h| h.1)))
             {
-                blob
+                Prepared::Encoded(blob)
             } else {
-                let fresh = || -> std::io::Result<Option<Vec<u8>>> {
-                    let mut placed = Vec::new();
-                    for job in r.jobs.iter() {
-                        let index = job.section.index();
-                        if placed.len() <= index {
-                            placed.resize(index + 1, false);
-                        }
-                        placed[index] = true;
-                    }
-                    let placed = |i: usize| placed.get(i) == Some(&true);
-                    let Some(fingerprint) = fingerprint_for_cache(
-                        archives.stable_data(r),
-                        incremental,
-                        &placed,
-                        &r.opaque,
-                    ) else {
-                        if bald_input_fingerprint::size_dependencies(r.data) != Some(false) {
-                            size_relocations.store(true, Ordering::Relaxed);
-                        }
-                        return Ok(None);
-                    };
-                    if fingerprint.size_relocations {
-                        size_relocations.store(true, Ordering::Relaxed);
-                    }
-                    let Some(plan) = PatchBlobPlan::new(PatchBlobInputs {
-                        fingerprint: &fingerprint,
-                        jobs: &r.jobs,
-                        deletions: &r.deletions,
-                        symtab_slots: &r.sym_slots,
-                        dynsym_slots: &r.dynsym_slots,
-                        fde_slots: &r.fde_slots,
-                        incremental,
-                        data: r.data,
-                        has_dynsym,
-                        symtab_off,
-                        dynsym_off,
-                    }) else {
-                        // Unencodable patch geometry must not disable parse/null reuse.
-                        return Ok(None);
-                    };
-                    let mut blob = vec![0; plan.encoded_len()];
-                    plan.encode_into(&mut blob).ok_or_else(|| {
-                        std::io::Error::other("patch cache write diverged from its plan")
-                    })?;
-                    Ok(Some(blob))
-                };
-                let Some(blob) = fresh()? else {
+                let (prepared, sized) =
+                    fresh(r, archives.stable_data(r), geometry, memo.stable(hash))?;
+                if sized {
+                    size_relocations.store(true, Ordering::Relaxed);
+                }
+                let Some(blob) = prepared else {
                     return Ok(None);
                 };
                 blob
@@ -630,7 +596,7 @@ fn try_persist(
         let mergescan_len = mergescan_plan.encoded_len();
         let mergescan = layout.take(mergescan_len)?;
         layout.align(8)?;
-        let patch_len = blob.as_ref().map_or(0, Vec::len);
+        let patch_len = blob.as_ref().map_or(0, Prepared::encoded_len);
         let patch = layout.take(patch_len)?;
         plans.push(EntryPlan {
             meta,
@@ -758,7 +724,12 @@ fn try_persist(
                 std::io::Error::other("merge-scan cache write diverged from its plan")
             })?;
         if let Some(blob) = blob {
-            cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?.copy_from_slice(blob);
+            blob.encode_into(
+                r,
+                geometry,
+                cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?,
+            )
+            .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
         }
     }
     let key_seed = bald_input_cache_check::key_check(name_hash_keys.words());

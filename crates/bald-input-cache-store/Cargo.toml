@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-prepare = { path = "../bald-input-cache-prepare" }
 bald-atomic-write = { path = "../bald-atomic-write" }
 bald-output-stage = { path = "../bald-output-stage" }
 bald-input-snapshots = { path = "../bald-input-snapshots" }

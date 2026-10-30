@@ -3542,6 +3542,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-cache-prepare"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-state",
+ "bald-input-cache-types",
+ "bald-input-fingerprint",
+ "bald-input-types",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-input-cache-refresh"
 version = "1.0.0"
 dependencies = [
@@ -3596,6 +3608,7 @@ dependencies = [
  "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-notes",
+ "bald-input-cache-prepare",
  "bald-input-cache-refresh",
  "bald-input-cache-state",
  "bald-input-cache-types",
