@@ -67,9 +67,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
              IMPORTED from a library that has no version definitions, and \
              guessing which version to name would be worse than saying so"
         ),
-        "--version-exports-section" => bail!(
-            "{arg} is not implemented: bald does not emit a PE export-version section"
-        ),
         "--enable-non-contiguous-regions" => bail!(
             "--enable-non-contiguous-regions is not implemented: it lets an \
              output section spill from a full MEMORY region into the next one, \

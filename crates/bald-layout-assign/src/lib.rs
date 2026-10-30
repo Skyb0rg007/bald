@@ -8,8 +8,7 @@ use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_link_order::prepare;
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
-    alias_records, bulk_copy_records, filter_global_records, localize_script_records,
-    script_symbol_records, symtab_record,
+    alias_records, bulk_copy_records, filter_global_records, localize_script_records, symtab_record,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::SectionOptions;
@@ -422,21 +421,11 @@ pub fn assign_addresses<'link>(
         }
         GlobalRecords::General(Vec::new())
     };
-    if !resolution.script_symbols.is_empty() {
-        script_symbol_records(&mut global_records, resolution, &resolve_context);
-    }
-    if !resolve_context.layout().synthetic.iplt.canonical.is_empty() {
-        bald_layout_assign_records::canonical_ifunc_records(
-            &mut global_records,
-            resolution,
-            &resolve_context,
-        );
-    }
+    bald_layout_assign_records::finish_records(&mut global_records, resolution, &resolve_context);
     if let Some(copies) = &bulk_copies {
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }
     drop(resolve_context);
-    // Preserve evaluated owners outside their sections; allocate only when needed.
     if layout.synthetic.dyn_info.is_some() && !symbols.script_sym_sections.is_empty() {
         use bald_script_env::SectionRef;
         use bald_script_expr::eval::SymbolSection;
@@ -620,6 +609,9 @@ pub fn assign_addresses<'link>(
     {
         localize_script_records(&mut global_records, resolution, script);
     }
+    if let Some(dynamic) = layout.synthetic.dyn_info.as_ref() {
+        bald_layout_assign_records::imported_version_names(&mut global_records, dynamic, storage);
+    }
     let file_symbol_context = FileSymbolContext {
         storage,
         files,
@@ -633,7 +625,6 @@ pub fn assign_addresses<'link>(
         retain: retain_set.as_ref(),
         folded,
     };
-    // Parsed input metadata keeps ordinary symbol tables off the name-scan path.
     let versions = options.sections.lld && files.iter().any(|file| file.versioned_globals);
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
@@ -751,6 +742,13 @@ pub fn assign_addresses<'link>(
         values: &values,
         symbol_flags: &symbol_flags,
         global_flags: &layout.synthetic.global_flags,
+        iplt: (
+            &layout.synthetic.iplt,
+            layout
+                .synthetic
+                .ifunc_sections
+                .map(|sections| sections.iplt),
+        ),
         x86_relax: options.finish.x86_relax,
         lld: options.sections.lld,
         pic: options.finish.pie || options.finish.shared,

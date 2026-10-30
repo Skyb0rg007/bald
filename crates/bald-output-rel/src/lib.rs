@@ -385,7 +385,6 @@ fn write_payload_tables(
 }
 
 fn write_elf_header(
-    files: &[FileRef<'_>],
     layout: &OutputLayout,
     (arch, output_machine, e_flags, osabi): (Arch, u16, u32, u8),
     out: &mut Image,
@@ -400,9 +399,6 @@ fn write_elf_header(
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
     ident[EI_OSABI] = osabi;
-    if osabi == 0 && files.iter().any(|file| file.name_flags.gnu()) {
-        ident[EI_OSABI] = ELFOSABI_GNU;
-    }
     let header = Ehdr {
         e_ident: ident,
         e_type: ET_REL,
@@ -850,12 +846,19 @@ pub fn write<'link>(
     }
     bald_output_rel_metadata::write(bin, &layout.sections, note_offsets, arch, &mut output)?;
     write_payload_tables(&plan, &layout, &bin.outsecs.secs, &mut output)?;
-    write_elf_header(
-        files,
-        &layout,
-        (arch, output_machine, e_flags, osabi),
-        &mut output,
-    )?;
+    let osabi = if !options.lld
+        && osabi == 0
+        && (plan.syms.iter().any(|sym| {
+            sym.sym_type() == bald_elf_types::STT_GNU_IFUNC
+                || sym.binding() == bald_elf_types::STB_GNU_UNIQUE
+        }) || bin.outsecs.secs.iter().enumerate().any(|(index, section)| {
+            plan.shndx_of[index] != 0 && section.flags & bald_section_class::SHF_GNU_RETAIN != 0
+        })) {
+        ELFOSABI_GNU
+    } else {
+        osabi
+    };
+    write_elf_header(&layout, (arch, output_machine, e_flags, osabi), &mut output)?;
     write_section_headers(files, bin, &plan, &layout, arch, options.lld, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;

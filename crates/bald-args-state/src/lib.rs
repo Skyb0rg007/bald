@@ -187,13 +187,11 @@ impl<'arg> InputState<'arg> {
             },
         }
     }
-
     #[inline]
     pub fn push_file(&mut self, path: &'arg str) {
         self.inputs
             .push(self.input(InputKind::File(path.into()), true));
     }
-
     pub fn push_transported_file(&mut self, path: &str) -> anyhow::Result<bool> {
         if let Some(path) = self.native_argv.file(path).map_err(anyhow::Error::msg)? {
             self.inputs
@@ -202,12 +200,10 @@ impl<'arg> InputState<'arg> {
         }
         Ok(false)
     }
-
     pub fn push(&mut self, kind: InputKind<'arg>) {
         self.inputs.push(self.input(kind, false));
     }
 }
-
 pub struct CommonState {
     pub output: PathBuf,
     pub output_explicit: bool,
@@ -257,7 +253,6 @@ pub struct CommonState {
     pub cross_driver_options: bool,
     pub information: bald_args_gnu_defaults::Information,
 }
-
 pub struct ElfLayoutState {
     pub xosegment: bool,
     pub gc_sections: bool,
@@ -336,7 +331,6 @@ pub struct ElfLinkState {
     pub plugin_opts: Vec<String>,
     pub fat_lto_objects: bool,
 }
-
 impl ElfLinkState {
     /// GNU options belong to the most recently named plugin. ld.lld accepts the compiler driver's plugin selection without loading it.
     pub fn set_plugin(&mut self, path: String, lld: bool) {
@@ -348,7 +342,6 @@ impl ElfLinkState {
                 .push((previous, std::mem::take(&mut self.plugin_opts)));
         }
     }
-
     pub fn push_plugin_option(&mut self, option: String, lld: bool) {
         if lld
             && (option.ends_with("lto-wrapper")
@@ -531,6 +524,7 @@ pub struct ElfDynamicState {
     pub filter: Vec<String>,
     pub auxiliary: Vec<String>,
     pub version_script: Option<bald_version_script::VersionScript>,
+    pub version_exports_section: Option<String>,
     pub version_text: Vec<Vec<u8>>,
     pub dynamic_list: Option<bald_version_script::DynamicList>,
     pub dynamic_list_symbolic: bool,
@@ -867,6 +861,7 @@ impl Default for ElfDynamicState {
             filter: Vec::new(),
             auxiliary: Vec::new(),
             version_script: None,
+            version_exports_section: None,
             version_text: Vec::new(),
             dynamic_list: None,
             dynamic_list_symbolic: false,

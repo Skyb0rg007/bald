@@ -27,6 +27,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
+        "--version-exports-section" => {
+            state.elf_dynamic.version_exports_section = Some(next(arg)?.to_owned())
+        }
+        s if s.starts_with("--version-exports-section=") => {
+            state.elf_dynamic.version_exports_section =
+                Some(s["--version-exports-section=".len()..].to_owned());
+        }
+
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
             state

@@ -252,7 +252,7 @@ pub fn write_symbols<'link>(
                 // The size shrinks with the bytes relaxation deleted inside
                 // the symbol, as in `.symtab` (GNU ld shrinks both).
                 let mut size = sym.st_size;
-                let shndx = if sym.is_abs() {
+                let mut shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
                     let section = obj.sym_real_section(r.sym.index()).internal_context(
@@ -331,6 +331,7 @@ pub fn write_symbols<'link>(
                 // descriptor during eager binding would copy unfilled words.
                 if resolver.is_some_and(|resolver| value != resolver) {
                     info = (info & 0xf0) | STT_FUNC;
+                    shndx = section_of_value(value).unwrap_or(shndx);
                 }
                 // An alias is its own GLOBAL, zero-sized symbol. Inheriting
                 // UNIQUE would coalesce unrelated RTLD_LOCAL plugin groups.

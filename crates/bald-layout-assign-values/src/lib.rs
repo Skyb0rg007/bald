@@ -654,7 +654,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 // Canonical PLT entry for functions, .bss copy for data with
                 // direct references, 0 (GLOB_DAT slot) otherwise.
                 global.value = SymbolValue::ZERO;
-                // Copies and canonical PLT entries define imported addresses.
                 let (mut copied, mut canonical, mut sym_type, mut size) =
                     (false, false, sym_type, size);
                 // Only an import live code names: one --gc-sections left
@@ -663,7 +662,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let mut listed = true;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
-                    listed = dynamic.metadata.dynsym_map.get(global_id).is_some()
+                    listed = (!self.lld
+                        && self.shared
+                        && global.strong_ref == Some(StrongReference::Forced))
+                        || dynamic.metadata.dynsym_map.get(global_id).is_some()
                         || self.relocation_needed.get(global_index).copied() == Some(true);
                     // A weak call-only x86 import keeps the loader's address, zero.
                     let calls_only = weak
@@ -712,8 +714,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         (sym_type, size) = (t, s);
                     }
                 }
-                // An import is listed in .symtab too, as GNU ld, lld and Mold list it (and a
-                // relocation --emit-relocs keeps names it), without a version.
                 (self.prep.emit_symtab && listed).then(|| {
                     let value = global.value.resolved_value();
                     let (st_shndx, st_name, st_value, st_size) =

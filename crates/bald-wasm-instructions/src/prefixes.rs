@@ -49,6 +49,7 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
                 self.reader.u32()?;
             }
             9 => self.index(Kind::Data)?,
+            0x30 | 0x31 => self.memarg()?,
             10 => self.skip_indices(2)?,
             14 => {
                 self.table_use()?;
@@ -90,7 +91,7 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
             12 | 13 => {
                 self.reader.take(16)?;
             }
-            0x15..=0x22 => {
+            0x15..=0x22 | 0x121 | 0x122 => {
                 self.reader.byte()?;
             }
             0x54..=0x5b => {
@@ -111,7 +112,9 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
             | 0xd1
             | 0xd5..=0xe1
             | 0xe3..=0xed
-            | 0xef..=0x113 => {}
+            | 0xef..=0x113
+            | 0x120
+            | 0x130..=0x14f => {}
             _ => bail!("unknown SIMD opcode"),
         }
         Ok(())

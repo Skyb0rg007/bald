@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-section-class = { path = "../bald-section-class" }
 bald-error = { path = "../bald-error" }
 bald-output-rel-tables = { path = "../bald-output-rel-tables" }
 bald-elf-partial-align = { path = "../bald-elf-partial-align" }

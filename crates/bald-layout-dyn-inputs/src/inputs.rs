@@ -253,6 +253,35 @@ pub fn collect(
             .filter(|gidx| !import_flags.contains_key(gidx))
             .collect(),
     };
+    if !scan_options.prepare.lld_exports && scan_options.prepare.shared {
+        let forced: rustc_hash::FxHashSet<_> = naked_dynamic_imports
+            .iter()
+            .copied()
+            .filter(|id| {
+                resolution.globals[id.index()].strong_ref
+                    == Some(bald_resolve_types::StrongReference::Forced)
+            })
+            .collect();
+        if !forced.is_empty() {
+            let regular: rustc_hash::FxHashSet<_> = resolution
+                .file_globals
+                .iter()
+                .flat_map(|globals| globals.iter())
+                .copied()
+                .filter(|id| forced.contains(id))
+                .collect();
+            let dso_refs: rustc_hash::FxHashSet<_> = dsos
+                .iter()
+                .flat_map(|dso| &dso.refs)
+                .map(|reference| reference.name)
+                .collect();
+            naked_dynamic_imports.retain(|id| {
+                !forced.contains(id)
+                    || regular.contains(id)
+                    || dso_refs.contains(resolution.globals[id.index()].name)
+            });
+        }
+    }
     // Undefined classification precedes direct --defsym binding. A reference
     // that became a regular definition is no longer a naked import: exports
     // already select it, or intentionally keep it private.

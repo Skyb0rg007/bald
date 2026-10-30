@@ -14,6 +14,12 @@ fn opcode_catalogues_and_immediates_match_previous_walk() {
     }
     for prefix in [0xfb, 0xfc, 0xfd, 0xfe] {
         for opcode in 0..=512 {
+            // The pinned previous-walk oracle predates the FP16 proposal.
+            if (prefix == 0xfc && matches!(opcode, 0x30 | 0x31))
+                || (prefix == 0xfd && matches!(opcode, 0x120..=0x122 | 0x130..=0x14f))
+            {
+                continue;
+            }
             for fill in [0, 1, 0x40, 0x7f, 0x80, 0xff] {
                 let mut bytes = vec![0, prefix];
                 uint(&mut bytes, opcode);
@@ -52,5 +58,58 @@ fn control_locals_and_reference_encodings_match_previous_walk() {
             support::compare(&[0, 2, prefix, value, 0, 0x0b]);
             support::compare(&[0, 0xd0, prefix, value, 0, 0x0b]);
         }
+    }
+}
+
+#[test]
+fn fp16_immediates_preserve_following_relocation_operands() {
+    use bald_wasm_instructions::{Kind, scan};
+    for opcode in [0x120, 0x121, 0x122].into_iter().chain(0x130..=0x14f) {
+        let mut body = vec![0, 0xfd];
+        uint(&mut body, opcode);
+        if matches!(opcode, 0x121 | 0x122) {
+            body.push(7);
+        }
+        let start = body.len() + 1;
+        body.extend([0xd2, 5, 0x0b]);
+        let mut operands = Vec::new();
+        scan(&body, |operand| {
+            operands.push(operand);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(operands.len(), 1);
+        assert_eq!(
+            (operands[0].kind, operands[0].index, operands[0].start),
+            (Kind::Function, 5, start)
+        );
+    }
+    for opcode in [0x30, 0x31] {
+        for memarg in [vec![1, 0], vec![0x41, 3, 0x80, 1]] {
+            let mut body = vec![0, 0xfc, opcode];
+            body.extend(&memarg);
+            let start = body.len() + 1;
+            body.extend([0xd2, 5, 0x0b]);
+            let mut operands = Vec::new();
+            scan(&body, |operand| {
+                operands.push(operand);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(operands[0].start, start);
+            for end in 3..3 + memarg.len() {
+                assert!(scan(&body[..end], |_| Ok(())).is_err());
+            }
+        }
+    }
+    for opcode in 0x123..0x130 {
+        let mut body = vec![0, 0xfd];
+        uint(&mut body, opcode);
+        assert!(scan(&body, |_| Ok(())).is_err());
+    }
+    for opcode in [0x121, 0x122] {
+        let mut body = vec![0, 0xfd];
+        uint(&mut body, opcode);
+        assert!(scan(&body, |_| Ok(())).is_err());
     }
 }

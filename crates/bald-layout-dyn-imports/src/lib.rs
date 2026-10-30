@@ -524,6 +524,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
         if candidate.is_import
             && candidate.symbol_type == STT_NOTYPE
             && candidate.flags.direct()
+            && !candidate.flags.plt_call()
             && !(arch == Arch::M68k || arch.is_sh4())
         {
             // Neither a function, whose canonical PLT entry would stand in

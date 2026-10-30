@@ -9,6 +9,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-version-script = { path = "../bald-version-script" }
 bald-error = { path = "../bald-error" }
 bald-script-targets = { path = "../bald-script-targets" }
 bald-args-common = { path = "../bald-args-common" }

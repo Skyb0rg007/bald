@@ -117,3 +117,60 @@ pub fn validate(
     }
     Ok(())
 }
+
+/// Lower GNU .exports sections after lazy input selection, before GC/layout.
+pub fn version_exports<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    args: &bald_args_elf::ElfArgs,
+    files: &mut [bald_input_types::FileRef<'link>],
+) -> anyhow::Result<Option<bald_args_elf::ElfArgs>> {
+    let Some(version) = args.dynamic.version_exports_section.as_ref() else {
+        return Ok(None);
+    };
+    let quote = |text: &[u8], output: &mut Vec<u8>| {
+        output.push(b'"');
+        for &byte in text {
+            if matches!(byte, b'"' | b'\\') {
+                output.push(b'\\');
+            }
+            output.push(byte);
+        }
+        output.push(b'"');
+    };
+    let mut script = Vec::new();
+    quote(version.as_bytes(), &mut script);
+    script.extend_from_slice(b" { global: ");
+    for file in files {
+        let mut sections = None;
+        for (index, section) in file.sections.iter().enumerate() {
+            if file.section_name(section) != b".exports" {
+                continue;
+            }
+            let bytes = file.section_bytes(index)?;
+            for name in bytes
+                .split(|&byte| byte == 0)
+                .filter(|name| !name.is_empty())
+            {
+                quote(name, &mut script);
+                script.push(b';');
+            }
+            sections.get_or_insert_with(|| file.sections.to_vec())[index].sh_flags |=
+                bald_elf_types::SHF_EXCLUDE;
+        }
+        if let Some(sections) = sections {
+            let mut object = (**file).clone();
+            // SAFETY: all borrowed input slices and the replacement headers
+            // belong to this storage, which outlives both retained containers.
+            object.sections = unsafe { storage.retain_borrowed(sections) }.as_slice();
+            *file = unsafe { storage.retain_borrowed(object) };
+        }
+    }
+    script.extend_from_slice(b" local: *; };");
+    let mut output = args.clone();
+    let versions = output
+        .dynamic
+        .version_script
+        .get_or_insert_with(Default::default);
+    versions.append_bytes(&script)?;
+    Ok(Some(output))
+}

@@ -314,6 +314,7 @@ pub enum Location {
 }
 pub struct MapSymbol {
     pub location: Location,
+    pub tls_offset: Option<u64>,
     pub size: u64,
     pub name: String,
     pub source: String,
@@ -326,6 +327,7 @@ impl MapSymbol {
     pub fn internal(name: String, location: Location) -> Self {
         Self {
             location,
+            tls_offset: None,
             input: name.clone(),
             name,
             source: "<internal>".into(),
@@ -349,6 +351,7 @@ impl MapSymbol {
         let segment = s.index as usize;
         Self {
             location,
+            tls_offset: None,
             size: s.size,
             name: s.name.to_owned(),
             source: object.name.clone(),
@@ -533,6 +536,7 @@ pub fn map(
                         let Location::Data { address, .. } = row.location else {
                             unreachable!()
                         };
+                        let address = row.tls_offset.unwrap_or(address);
                         let file = offset(row);
                         writeln!(
                             text,

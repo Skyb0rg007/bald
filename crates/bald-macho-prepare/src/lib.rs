@@ -14,6 +14,7 @@ use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Prepared<'link> {
+    pub alias_warnings: Vec<String>,
     pub init_offsets: bald_macho_init_offsets::Plan,
     pub arch: Arch,
     pub page: u64,
@@ -252,6 +253,7 @@ pub fn prepare<'link>(
     )?;
     phase("macho-merge");
     let symbols::Plan {
+        alias_warnings,
         mut globals,
         commons,
         alias_common_targets,
@@ -319,6 +321,7 @@ pub fn prepare<'link>(
     phase("macho-resolve");
 
     Ok(Prepared {
+        alias_warnings,
         init_offsets,
         arch,
         page: arch.page(),

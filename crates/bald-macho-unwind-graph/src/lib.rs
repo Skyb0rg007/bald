@@ -113,6 +113,63 @@ fn index_eh_frame(
     }
 }
 
+/// Relocations reached through each live function's FDE and its selected CIE.
+/// Keep symbolic edges unresolved until reachability visits that function.
+pub fn named_dependencies(
+    objects: &[MachoObject],
+) -> std::collections::HashMap<AtomId, Vec<RelocationInfo>> {
+    let mut result: std::collections::HashMap<AtomId, Vec<RelocationInfo>> =
+        std::collections::HashMap::new();
+    for (oi, object) in objects.iter().enumerate() {
+        for section in object
+            .sections
+            .iter()
+            .filter(|s| s.sectname == "__eh_frame")
+        {
+            let ordered = ordered_relocations(&section.relocs);
+            let mut remaining = ordered.as_ref();
+            let mut cies = std::collections::BTreeMap::new();
+            let mut references = Vec::new();
+            for entry in bald_eh_frame_read::records(object.section_bytes(section)) {
+                let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
+                    break;
+                };
+                let relocs = take_before(&mut remaining, record.end() as u64);
+                if record.is_cie() {
+                    cies.insert(record.offset(), relocs);
+                    continue;
+                }
+                let Some(cie) = record
+                    .id_offset()
+                    .checked_sub(record.id() as usize)
+                    .and_then(|offset| cies.get(&offset))
+                else {
+                    continue;
+                };
+                // Local LSDA edges were already indexed by add_lsda_edges.
+                // Without CIE relocations there is no personality to resolve.
+                if cie.is_empty() {
+                    continue;
+                }
+                frame_references(object, relocs, subtractor_type(object), &mut references);
+                let Some(&(_, function)) = references.first() else {
+                    continue;
+                };
+                result
+                    .entry(AtomId::from_indices_unchecked(oi, function.index()))
+                    .or_default()
+                    .extend(
+                        cie.iter()
+                            .chain(relocs)
+                            .copied()
+                            .filter(|r| r.r_type() != subtractor_type(object)),
+                    );
+            }
+        }
+    }
+    result
+}
+
 fn frame_references(
     object: &MachoObject,
     relocs: &[RelocationInfo],

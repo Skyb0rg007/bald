@@ -47,6 +47,7 @@ pub struct LinkedImage<'link> {
     pub early: Option<bald_macho_finish_emit::EarlyWrite>,
     pub map: Option<String>,
     pub unused_dylibs: Vec<String>,
+    pub alias_warnings: Vec<String>,
     pub signature: bald_macho_finish_emit::PendingSignature,
     pub patch: Option<PatchSource<'link>>,
 }
@@ -136,6 +137,7 @@ pub fn link<'link>(
         &effective
     };
     let Prepared {
+        alias_warnings,
         init_offsets,
         arch,
         page,
@@ -696,6 +698,7 @@ pub fn link<'link>(
         early: emitted.early,
         map: emitted.map,
         unused_dylibs,
+        alias_warnings,
         signature: emitted.signature,
         patch,
     })

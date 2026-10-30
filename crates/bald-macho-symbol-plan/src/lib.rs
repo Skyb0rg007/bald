@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 
 pub struct Plan {
+    pub alias_warnings: Vec<String>,
     pub globals: FxHashMap<NameId, Def>,
     pub commons: FxHashMap<NameId, CommonDefinition>,
     pub import_aliases: FxHashMap<NameId, NameId>,
@@ -94,7 +95,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     if let Some(live) = live {
         commons.retain(|name, _| live.name_is_referenced(name.index()));
     }
-    let aliases = bald_macho_aliases::resolve::resolve(
+    let aliases = bald_macho_aliases::resolve::resolve_with_warnings(
         aliases,
         &commons,
         &mut globals,
@@ -103,9 +104,11 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         demangle,
         |name| live.is_none_or(|live| live.name_is_referenced(name.index())),
     )?;
+    let alias_warnings = aliases.warnings;
     let alias_common_targets = aliases.commons;
     let import_aliases = aliases.imports;
     Ok(Plan {
+        alias_warnings,
         globals,
         commons,
         alias_common_targets,

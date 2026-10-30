@@ -23,6 +23,7 @@ fn fixture(count: usize, aliases: usize, shape: &str) -> (Vec<u8>, Vec<MapSymbol
     for alias in 0..aliases {
         for i in 0..count {
             rows.push(MapSymbol {
+                tls_offset: None,
                 location: Location::Function(3 + i as u32),
                 size: 2,
                 name: if shape == "long" {
@@ -41,6 +42,7 @@ fn fixture(count: usize, aliases: usize, shape: &str) -> (Vec<u8>, Vec<MapSymbol
     if shape == "mixed" {
         for i in 0..count {
             rows.push(MapSymbol {
+                tls_offset: None,
                 location: if i % 2 == 0 {
                     Location::Index(i as u64)
                 } else {
@@ -68,6 +70,7 @@ fn fixture(count: usize, aliases: usize, shape: &str) -> (Vec<u8>, Vec<MapSymbol
 fn clone_rows(rows: &[MapSymbol]) -> Vec<MapSymbol> {
     rows.iter()
         .map(|r| MapSymbol {
+            tls_offset: None,
             location: match r.location {
                 Location::Function(i) => Location::Function(i),
                 Location::Index(i) => Location::Index(i),

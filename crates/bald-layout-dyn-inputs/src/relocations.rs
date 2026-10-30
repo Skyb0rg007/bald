@@ -1,8 +1,6 @@
 use anyhow::Result;
-use bald_got_types::{GotTable, GotTarget};
-use rayon::prelude::*;
-
 use bald_elf_types::SHF_WRITE;
+use bald_got_types::{GotTable, GotTarget};
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
@@ -13,7 +11,7 @@ use bald_layout_types::GlobalSet;
 use bald_reloc::{BaseRelativeDynamic, base_relative_site, irelative_site, symbolic_word_gidx};
 use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::{Definition, Resolution};
-
+use rayon::prelude::*;
 #[derive(Clone, Copy, Default)]
 pub struct DynamicRelocCounts {
     pub relative: u64,
@@ -25,7 +23,6 @@ pub struct DynamicRelocCounts {
     /// the output needs DT_TEXTREL, or `-z text` rejects it.
     pub first_textrel: Option<(usize, SectionRelocationId)>,
 }
-
 pub fn finalize_global_flags(
     _files: &[FileRef],
     resolution: &Resolution,
@@ -72,7 +69,6 @@ pub fn finalize_global_flags(
             }
         }
     }
-
     #[cfg(debug_assertions)]
     for gidx in (0..resolution.globals.len()).map(GlobalId::from_usize_unchecked) {
         debug_assert_eq!(
@@ -83,7 +79,6 @@ pub fn finalize_global_flags(
         );
     }
 }
-
 #[expect(clippy::too_many_arguments)]
 pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     files: &[FileRef],
@@ -101,7 +96,6 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     if !pic && !dynamic_present {
         return Ok(DynamicRelocCounts::default());
     }
-
     // The scan already collected precisely the placed, allocated abs64 sites.
     // Count both possible dynamic forms while that compact list is hot.
     let per_file: Vec<DynamicRelocCounts> = par_collect_ok(files.par_iter().enumerate().map(
@@ -245,7 +239,6 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
             Ok(counts)
         },
     ))?;
-
     let mut counts = DynamicRelocCounts::default();
     for file in per_file {
         counts.relative += file.relative;

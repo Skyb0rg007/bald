@@ -338,11 +338,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     crate::reports::Location::Data {
                         segment: index,
                         offset,
-                        address: if s.flags & 0x100 != 0 {
-                            value.wrapping_sub(tls_base)
-                        } else {
-                            value
-                        },
+                        address: value,
                     }
                 } else {
                     crate::reports::Location::Index(value)
@@ -352,6 +348,9 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                         .containing(value)
                         .map_or(".bss", |i| output_segments[i].name.as_str())
                 });
+                if s.kind == 1 && s.flags & 0x100 != 0 {
+                    row.tls_offset = Some(value.wrapping_sub(tls_base));
+                }
                 if let Some(name) = row.name.strip_prefix("signature_mismatch:") {
                     row.source = "<internal>".into();
                     row.input = name.to_owned();

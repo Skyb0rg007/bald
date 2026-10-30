@@ -2268,11 +2268,14 @@ dependencies = [
  "bald-args-elf",
  "bald-elf-types",
  "bald-error",
+ "bald-input-storage",
+ "bald-input-types",
  "bald-output-rel-metadata",
  "bald-resolve-types",
  "bald-script-name",
  "bald-script-targets",
  "bald-symbol-pattern",
+ "bald-version-script",
 ]
 
 [[package]]
@@ -4543,6 +4546,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-got-types",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-values",
  "bald-layout-placement",
@@ -4565,6 +4569,7 @@ dependencies = [
  "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-folded-sections",
+ "bald-got-types",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-state",
@@ -10419,6 +10424,7 @@ dependencies = [
  "bald-output-rel-tables",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-section-class",
  "bald-sframe",
  "bytemuck",
  "memmap2",

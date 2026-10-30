@@ -225,12 +225,35 @@ pub fn canonical_ifunc_records(
     resolution: &Resolution<'_>,
     context: &GlobalResolveContext<'_, '_>,
 ) {
-    for &target in &context.layout().synthetic.iplt.canonical {
+    let dynamic = context.layout().synthetic.dyn_info.as_ref().filter(|info| {
+        !info.metadata.lld
+            && !info.metadata.shared
+            && info.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0
+    });
+    let canonical = dynamic
+        .into_iter()
+        .flat_map(|info| info.metadata.dynsyms.iter().copied().map(GotTarget::global));
+    for target in context
+        .layout()
+        .synthetic
+        .iplt
+        .canonical
+        .iter()
+        .copied()
+        .chain(canonical)
+    {
         if let GotTarget::Global(global) = target
             && let Some(record) = record_mut(records, global.index())
+            && record.sym_type() == STT_GNU_IFUNC
         {
+            let value = resolution.globals[global.index()].value.resolved_value();
+            if !context.layout().synthetic.iplt.canonical.contains(&target)
+                && value == record.st_value
+            {
+                continue;
+            }
             record.st_info = (record.st_info & 0xf0) | STT_FUNC;
-            record.st_value = resolution.globals[global.index()].value.resolved_value();
+            record.st_value = value;
             if let Some(section) = context.section_of_value(record.st_value) {
                 (record.st_shndx, record.st_name) = symbol_section(section);
             }
@@ -253,4 +276,72 @@ pub fn symtab_record(mut symbol: Sym, name: &[u8], local: bool, lld: bool) -> (S
         name
     };
     (symbol, name)
+}
+
+/// GNU static symbol tables spell imported definitions with their bound version.
+pub fn imported_version_names<'link>(
+    records: &mut GlobalRecords<'link>,
+    dynamic: &bald_layout_types::DynInfo,
+    storage: &'link bald_input_storage::LinkStorage,
+) {
+    let metadata = &dynamic.metadata;
+    if metadata.lld || metadata.verneeds.is_empty() {
+        return;
+    }
+    let count = metadata
+        .verneeds
+        .iter()
+        .flat_map(|need| &need.auxes)
+        .map(|aux| usize::from(aux.index) + 1)
+        .max()
+        .unwrap_or(0);
+    let mut versions = vec![None; count];
+    for auxiliary in metadata.verneeds.iter().flat_map(|need| &need.auxes) {
+        versions[usize::from(auxiliary.index)] = Some(auxiliary.name);
+    }
+    for (index, global) in metadata.dynsyms.iter().enumerate() {
+        let version = metadata.versym.get(index + 1).copied().unwrap_or(0) & 0x7fff;
+        let Some(Some(version_name)) = versions.get(usize::from(version)) else {
+            continue;
+        };
+        let name = match records {
+            GlobalRecords::General(records) => records
+                .get_mut(global.index())
+                .and_then(Option::as_mut)
+                .map(|record| &mut record.name),
+            GlobalRecords::Fast(records) => records
+                .get_mut(global.index())
+                .and_then(Option::as_mut)
+                .map(|record| &mut record.name),
+        };
+        let Some(name) = name.filter(|name| !name.contains(&b'@')) else {
+            continue;
+        };
+        let version = &metadata.dynstr[version_name.index()..];
+        let version = &version[..version
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(version.len())];
+        *name = storage.with_arena(|arena| {
+            let bytes = arena.alloc(name.len() + 1 + version.len());
+            bytes[..name.len()].copy_from_slice(name);
+            bytes[name.len()] = b'@';
+            bytes[name.len() + 1..].copy_from_slice(version);
+            &*bytes
+        });
+    }
+}
+
+/// Finalize the symbol records while assignment still owns the prepared layout.
+pub fn finish_records<'link>(
+    records: &mut GlobalRecords<'link>,
+    resolution: &Resolution<'link>,
+    context: &GlobalResolveContext<'_, 'link>,
+) {
+    if !resolution.script_symbols.is_empty() {
+        script_symbol_records(records, resolution, context);
+    }
+    if !context.layout().synthetic.iplt.keys.is_empty() {
+        canonical_ifunc_records(records, resolution, context);
+    }
 }

@@ -2,7 +2,6 @@ use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_types::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64, RelocationInfo};
-use bald_macho_unwind_graph::subtractor_type;
 use bald_ragged_table::RaggedTable;
 
 use crate::unwind;
@@ -169,14 +168,9 @@ pub fn add_dependencies(
     let object = &objects[source.object().index()];
     let section = &object.sections[source.section().index()];
     match section.sectname.as_str() {
-        "__eh_frame" => add_eh_frame_dependencies(
-            object,
-            source.object(),
-            definitions,
-            object_names,
-            section,
-            dependencies,
-        ),
+        // The table remains available for emission, but only live FDEs
+        // reach its personality and LSDA references (see named_dependencies).
+        "__eh_frame" => {}
         "__compact_unwind" => add_compact_unwind_dependencies(
             object,
             source.object(),
@@ -193,34 +187,6 @@ pub fn add_dependencies(
             section,
             dependencies,
         ),
-    }
-}
-
-fn add_eh_frame_dependencies(
-    object: &MachoObject,
-    object_id: ObjectId,
-    definitions: &Taken<'_>,
-    object_names: &ObjectNames,
-    section: &MachoSection,
-    dependencies: &mut Vec<AtomId>,
-) {
-    let subtractor = subtractor_type(object);
-    let mut index = 0;
-    while index < section.relocs.len() {
-        let reloc = section.relocs[index];
-        if reloc.r_type() == subtractor {
-            index += 2;
-            continue;
-        }
-        index += 1;
-        add_named_target(
-            object,
-            object_id,
-            definitions,
-            object_names,
-            &reloc,
-            dependencies,
-        );
     }
 }
 
@@ -311,7 +277,7 @@ fn add_section_dependencies(
     }
 }
 
-fn add_named_target(
+pub(crate) fn add_named_target(
     object: &MachoObject,
     object_id: ObjectId,
     definitions: &Taken<'_>,

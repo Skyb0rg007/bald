@@ -300,6 +300,22 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             opts.e_flags
         );
     }
+    let osabi = if opts.lld || opts.osabi != 0 {
+        opts.osabi
+    } else {
+        use bald_elf_types::{STB_GNU_UNIQUE, STT_GNU_IFUNC};
+        let static_gnu = symtab
+            .local_chunks
+            .iter()
+            .flat_map(|chunk| chunk.iter())
+            .chain(symtab.global_syms.iter())
+            .any(|(sym, _)| sym.sym_type() == STT_GNU_IFUNC || sym.binding() == STB_GNU_UNIQUE);
+        if static_gnu {
+            bald_elf_types::ELFOSABI_GNU
+        } else {
+            0
+        }
+    };
     Ok(Layout {
         target: TargetLayout {
             arch,
@@ -312,7 +328,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 }
                 _ => opts.e_flags,
             },
-            osabi: opts.osabi,
+            osabi,
             x86_call_nop: opts.x86_call_nop,
             x86_relax: opts.x86_relax,
             ppc64_power10_stubs: opts.ppc64_power10_stubs,

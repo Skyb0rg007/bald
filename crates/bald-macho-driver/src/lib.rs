@@ -818,6 +818,9 @@ fn link_inner(
             reuse.report();
         }
     }
+    for warning in &linked.alias_warnings {
+        diagnostics.warn(format_args!("{warning}"));
+    }
     for name in &linked.unused_dylibs {
         if explicit_install_names.contains(name) {
             diagnostics.warn(format_args!(

@@ -45,6 +45,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub values: &'a [&'link [bald_input_types::SymbolValue]],
     pub symbol_flags: &'a [&'link [u8]],
     pub global_flags: &'a [u8],
+    pub iplt: (&'a bald_layout_types::IpltTable, Option<OutputSectionId>),
     pub x86_relax: bool,
     pub lld: bool,
     pub pic: bool,
@@ -80,6 +81,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         values,
         symbol_flags,
         global_flags,
+        iplt,
         x86_relax,
         lld,
         pic,
@@ -354,6 +356,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         }
                     }
                     let mut addend = rela.r_addend;
+                    let mut relaxed_ifunc = None;
                     if obj.e_machine == EM_X86_64 && x86_relax {
                         use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
                         let global = si
@@ -371,8 +374,28 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             if kind != GotUse::Slot {
                                 let absolute = global
                                     .map_or_else(|| obj.symbols[si].is_abs(), absolute_global);
-                                let symbol =
-                                    values[fi][si].get(symbol_flags[fi][si]).unwrap_or(0) as i64;
+                                let target = if si < obj.first_global {
+                                    bald_got_types::GotTarget::Local(
+                                        FileId::from_usize_unchecked(fi),
+                                        SymbolId::from_usize_unchecked(si),
+                                    )
+                                } else {
+                                    bald_got_types::GotTarget::global(
+                                        resolution.file_globals[fi][si - obj.first_global],
+                                    )
+                                };
+                                let stub = iplt.1.and_then(|section| {
+                                    iplt.0.slots.get(&target).map(|slot| {
+                                        (
+                                            section,
+                                            slot.byte_offset(bald_layout_types::IPLT_ENTRY_SIZE),
+                                        )
+                                    })
+                                });
+                                let symbol = stub.map_or_else(
+                                    || values[fi][si].get(symbol_flags[fi][si]).unwrap_or(0),
+                                    |(section, offset)| outsecs[section].addr + offset,
+                                ) as i64;
                                 match gotpcrel_reach(
                                     kind,
                                     pic,
@@ -382,6 +405,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 ) {
                                     GotReach::PcRelative => {
                                         rtype = R_X86_64_PC32;
+                                        relaxed_ifunc = stub;
                                         if kind == GotUse::RelaxJumpToDirect
                                             || kind == GotUse::RelaxCallToDirect && call_nop_suffix
                                         {
@@ -526,6 +550,9 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         let gidx = resolution.file_globals[fi][si - obj.first_global];
                         (global_sym[gidx.index()], 0)
                     };
+                    let (sym, extra) = relaxed_ifunc.map_or((sym, extra), |(section, offset)| {
+                        (section_sym[section.index()], offset as i64)
+                    });
                     buckets[slot].push(Rela {
                         r_offset: sec_addr + p.offset + r_offset,
                         r_info: ((sym as u64) << 32) | rtype as u64,

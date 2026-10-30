@@ -51,6 +51,13 @@ pub fn finish_link_expanded<'link>(
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
+    let version_args =
+        bald_elf_partial_policy::version_exports(input_context.storage(), args.elf, &mut files)?;
+    let local_args = version_args.as_ref().map(|elf| LinkArgs {
+        common: args.common,
+        elf,
+    });
+    let args = local_args.as_ref().unwrap_or(args);
     if !args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty() {
         let rename =
             bald_resolve_types::build_wrap_rename(input_context.storage(), &args.elf.dynamic.wrap);
@@ -774,7 +781,6 @@ pub fn finish_link_expanded<'link>(
                 },
                 warn_textrel: args.elf.diagnostics.warn_textrel,
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
-                    // SPARC's loader rewrites RWX PLTs; only explicit errors apply.
                     warn: args.elf.diagnostics.warn_rwx_segments
                         && (args.elf.script.script_sections.is_none()
                             || args.elf.script.defsyms_only
@@ -866,7 +872,6 @@ pub fn finish_link_expanded<'link>(
             .as_ref()
             .is_some_and(LayoutPrepopulate::streaming_supported),
     );
-    // Hash only the index step's edits so the build ID covers .gdb_index.
     let retained_build_id = std::sync::OnceLock::new();
     let write = || {
         bald_elf_replan::write(
@@ -898,7 +903,6 @@ pub fn finish_link_expanded<'link>(
                 tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
                 retained_build_id: Some(&retained_build_id),
                 final_bytes: bald_elf_link_options::output_final_at_write(args),
-                // Close large macOS mappings now; otherwise exit pays a slower writeback.
                 defer_close: cfg!(target_os = "macos")
                     && args.common.fork
                     && input_context.storage().is_one_shot(),
@@ -906,7 +910,6 @@ pub fn finish_link_expanded<'link>(
             args.common.stats,
         )
     };
-    // Read omitted input pubnames beside the writer using final symbol values.
     let collect_pubs = || {
         bald_elf_link_options::omit_gnu_pubnames(args, arch)
             .then(|| {
@@ -932,7 +935,6 @@ pub fn finish_link_expanded<'link>(
     };
     let pending_unmap = written?;
     let input_pubs = input_pubs?;
-    // Convert staged ELF to the requested raw format before publication.
     let staged = output_transaction.resolve(&args.common.output);
     let outsecs = &layout.sections.outsecs;
     let placements = &layout.sections.placements;
@@ -977,7 +979,6 @@ pub fn finish_link_expanded<'link>(
         )?;
         timer.phase("debug-split");
     }
-    // Drop the output mapping before reporting completion; without a fork parent, exit reports it and teardown runs beside the arena discard.
     if let Some(pending) = pending_unmap {
         if !args.common.fork && input_context.storage().is_one_shot() {
             bald_output_unmap::defer_until_exit(pending);
@@ -992,7 +993,6 @@ pub fn finish_link_expanded<'link>(
         plugin.cleanup()?;
         timer.phase("lto-cleanup");
     }
-    // Embedded callers need teardown; one-shot links defer it to avoid delaying the fork parent.
     if input_context.storage().is_one_shot() {
         let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
     }

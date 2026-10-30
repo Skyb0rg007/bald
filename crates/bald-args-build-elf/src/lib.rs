@@ -114,6 +114,7 @@ pub fn build_elf_args(
         filter,
         auxiliary,
         version_script,
+        version_exports_section,
         version_text: _,
         dynamic_list,
         dynamic_list_symbolic,
@@ -315,6 +316,7 @@ pub fn build_elf_args(
             filter,
             auxiliary,
             version_script,
+            version_exports_section,
             dynamic_list,
             dynamic_data: dynamic_data
                 || (matches!(

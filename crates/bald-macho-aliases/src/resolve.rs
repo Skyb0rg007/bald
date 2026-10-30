@@ -7,6 +7,7 @@ use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Resolved {
+    pub warnings: Vec<String>,
     pub commons: FxHashMap<NameId, NameId>,
     pub imports: FxHashMap<NameId, NameId>,
 }
@@ -20,6 +21,47 @@ pub fn resolve(
     demangle: bool,
     required: impl Fn(NameId) -> bool,
 ) -> Result<Resolved> {
+    resolve_inner::<false>(
+        aliases,
+        commons,
+        globals,
+        names,
+        import_ordinal,
+        demangle,
+        required,
+    )
+}
+
+pub fn resolve_with_warnings(
+    aliases: &[(String, String)],
+    commons: &FxHashMap<NameId, CommonDefinition>,
+    globals: &mut FxHashMap<NameId, Def>,
+    names: &mut NameTable,
+    import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
+    demangle: bool,
+    required: impl Fn(NameId) -> bool,
+) -> Result<Resolved> {
+    resolve_inner::<true>(
+        aliases,
+        commons,
+        globals,
+        names,
+        import_ordinal,
+        demangle,
+        required,
+    )
+}
+
+fn resolve_inner<const WARN_MISSING: bool>(
+    aliases: &[(String, String)],
+    commons: &FxHashMap<NameId, CommonDefinition>,
+    globals: &mut FxHashMap<NameId, Def>,
+    names: &mut NameTable,
+    import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
+    demangle: bool,
+    required: impl Fn(NameId) -> bool,
+) -> Result<Resolved> {
+    let mut warnings = Vec::new();
     let mut import_targets = FxHashMap::default();
     let mut common_targets = FxHashMap::default();
     let mut alias_names = FxHashSet::default();
@@ -74,6 +116,17 @@ pub fn resolve(
             }
             false
         });
+        if !progressed && WARN_MISSING {
+            for (index, _, _) in &pending {
+                let (real, alias) = &aliases[*index];
+                warnings.push(format!(
+                    "undefined base symbol '{}' for alias '{}'",
+                    diagnostic_symbol(real.as_bytes(), demangle),
+                    diagnostic_symbol(alias.as_bytes(), demangle)
+                ));
+            }
+            break;
+        }
         if !progressed {
             let (real, alias) = &aliases[pending[0].0];
             bail!(
@@ -85,6 +138,7 @@ pub fn resolve(
         }
     }
     Ok(Resolved {
+        warnings,
         commons: common_targets,
         imports: import_targets,
     })

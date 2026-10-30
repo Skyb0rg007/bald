@@ -85,7 +85,6 @@ pub enum DebugCompress {
     /// `SHF_COMPRESSED` with `ELFCOMPRESS_ZSTD` (`=zstd`).
     Zstd,
 }
-
 impl BuildId {
     /// Descriptor length in bytes.
     pub fn len(&self) -> usize {
@@ -107,7 +106,6 @@ impl BuildId {
         self.len() == 0
     }
 }
-
 /// --unresolved-symbols=<mode>: which undefined references are errors.
 ///
 /// Measured against GNU ld on a reference from a regular object: ignore-all
@@ -123,13 +121,11 @@ pub enum Unresolved {
     IgnoreInObjectFiles,
     IgnoreInSharedLibs,
 }
-
 impl Unresolved {
     /// Whether shared libraries' undefined references are left alone.
     pub fn ignores_shared_libs(self) -> bool {
         matches!(self, Self::IgnoreAll | Self::IgnoreInSharedLibs)
     }
-
     /// This mode after a later `--allow-shlib-undefined` (`allow`) or
     /// `--no-allow-shlib-undefined`: GNU ld keeps one setting for shared
     /// libraries' references, so the later option replaces that half.
@@ -143,7 +139,6 @@ impl Unresolved {
         }
     }
 }
-
 /// How a shared library binds references to its own exported symbols.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bsymbolic {
@@ -161,7 +156,6 @@ pub enum Bsymbolic {
     /// interposable as under -Bsymbolic-functions.
     NonWeakFunctions,
 }
-
 /// Loader symbol-hash tables requested by `--hash-style`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum HashStyle {
@@ -504,6 +498,7 @@ pub struct DynamicArgs {
     /// Parsed --version-script: controls which defined globals are exported and
     /// assigns them symbol versions.
     pub version_script: Option<bald_version_script::VersionScript>,
+    pub version_exports_section: Option<String>,
     /// Symbols named by --dynamic-list / --export-dynamic-symbol and their
     /// variants: an executable adds them to .dynsym, and a shared library
     /// keeps them interposable even under symbolic binding.

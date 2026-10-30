@@ -233,6 +233,7 @@ fn reachable(
     record_parents: bool,
 ) -> LiveSections {
     use rayon::prelude::*;
+    let named = unwind::named_dependencies(objects);
     let mut starts = Vec::with_capacity(edges.row_count() + 1);
     let mut atoms = 0;
     for row in edges.iter() {
@@ -252,6 +253,16 @@ fn reachable(
     let expand = |atom: &AtomId| {
         let mut dependencies = edges[atom.object().index()][atom.section().index()].clone();
         graph::add_dependencies(objects, *atom, definitions, object_names, &mut dependencies);
+        for reloc in named.get(atom).into_iter().flatten() {
+            graph::add_named_target(
+                &objects[atom.object().index()],
+                atom.object(),
+                definitions,
+                object_names,
+                reloc,
+                &mut dependencies,
+            );
+        }
         dependencies.retain(|dependency| claim(dependency));
         for dependency in dependencies.iter().filter(|_| record_parents) {
             let at = starts[dependency.object().index()] + dependency.section().index();

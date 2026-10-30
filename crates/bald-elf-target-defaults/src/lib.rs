@@ -71,8 +71,6 @@ pub fn osabi(
                 .filter(|&(_, abi)| abi != 0)
                 .min_by_key(|&(i, _)| i)
                 .map_or(0, |(_, abi)| abi)
-        } else if files.iter().any(|f| f.name_flags.gnu()) {
-            bald_elf_types::ELFOSABI_GNU
         } else {
             0
         }
