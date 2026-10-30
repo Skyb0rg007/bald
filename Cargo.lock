@@ -4984,11 +4984,16 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-classify",
  "bald-layout-bin-merge-dedup",
+ "bald-layout-bin-names",
+ "bald-layout-default-names",
  "bald-layout-merge-types",
+ "bald-layout-orphan-diagnostics",
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-rayon",
+ "bald-script-sections",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -5009,6 +5014,7 @@ dependencies = [
  "bald-layout-bin",
  "bald-layout-bin-core",
  "bald-layout-bin-names",
+ "bald-layout-bin-types",
  "bald-layout-default-names",
  "bald-layout-dyn",
  "bald-layout-dyn-common",
@@ -13749,6 +13755,7 @@ dependencies = [
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
+ "bald-resolve-types",
 ]
 
 [[package]]

@@ -154,3 +154,29 @@ pub fn lld_inputless_header(
         output.sh_type = SHT_NOBITS;
     }
 }
+
+/// Canonical payload statements of the GNU built-in script. Their inputs
+/// share statement order rather than the orphan payload-type partition.
+#[inline]
+pub fn default_statement(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b".text"
+            | b".data"
+            | b".data1"
+            | b".data.rel.ro"
+            | b".rodata"
+            | b".rodata1"
+            | b".tdata"
+            | b".tbss"
+            | b".bss"
+            | b".srodata"
+            | b".ldata"
+            | b".lrodata"
+            | b".lbss"
+            | b".init_array"
+            | b".fini_array"
+            | b".preinit_array"
+            | b".gcc_except_table"
+    )
+}

@@ -144,7 +144,7 @@ pub fn apply_site<const BE: bool>(
     let got_slot = match rtype {
         // The scan keeps no slot for a target it relaxed every pair of.
         R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
-            if !layout.lld && rtype != R_AARCH64_LD64_GOTPAGE_LO15 {
+            if !layout.lld {
                 addend = 0;
             }
             let target = got_target(obj, resolution, target_id)?;
@@ -382,7 +382,9 @@ fn rare_form(
         rtype,
         symbol,
         // A kept descriptor without the addend, as for the small model.
-        addend: if layout.shared && rtype >= rare::R_AARCH64_TLSDESC_LD_PREL19 {
+        addend: if !layout.lld && rtype < rare::R_AARCH64_TLSDESC_LD_PREL19
+            || layout.shared && rtype >= rare::R_AARCH64_TLSDESC_LD_PREL19
+        {
             0
         } else {
             site.addend

@@ -6,8 +6,17 @@ use rustc_hash::FxHashMap;
 type ChunkKey<'link> = (&'link [u8], u64);
 
 #[inline]
-fn rank_key(rank: ContribRank, sh_type: u32, flags: u64, lld: bool) -> u64 {
-    let class = if lld {
+fn rank_key(
+    name: &[u8],
+    default_script: bool,
+    rank: ContribRank,
+    sh_type: u32,
+    flags: u64,
+    lld: bool,
+) -> u64 {
+    let class = if default_script && bald_layout_section_init::default_statement(name) {
+        0
+    } else if lld {
         u8::from(sh_type == SHT_NOTE)
     } else {
         bald_layout_section_init::compatibility(flags, sh_type)
@@ -18,13 +27,18 @@ const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
 #[derive(Default)]
 pub struct ChunkLookup<'link> {
     lld: bool,
+    default_script: bool,
     hashed: Option<FxHashMap<ChunkKey<'link>, usize>>,
 }
 
 impl<'link> ChunkLookup<'link> {
     #[inline(always)]
-    pub fn new(lld: bool) -> Self {
-        Self { lld, hashed: None }
+    pub fn new(lld: bool, default_script: bool) -> Self {
+        Self {
+            lld,
+            default_script: default_script && !lld,
+            hashed: None,
+        }
     }
     #[inline(always)]
     pub fn find(
@@ -37,7 +51,10 @@ impl<'link> ChunkLookup<'link> {
     ) -> Option<usize> {
         if let Some(hashed) = &self.hashed {
             return hashed
-                .get(&(name, rank_key(rank, sh_type, flags, self.lld)))
+                .get(&(
+                    name,
+                    rank_key(name, self.default_script, rank, sh_type, flags, self.lld),
+                ))
                 .copied();
         }
         chunks.as_slice().iter().position(|chunk| {
@@ -51,7 +68,7 @@ impl<'link> ChunkLookup<'link> {
                         chunk.sh_type,
                         flags,
                         sh_type,
-                    )
+                    ) || self.default_script && bald_layout_section_init::default_statement(name)
                 }
         })
     }
@@ -69,7 +86,14 @@ impl<'link> ChunkLookup<'link> {
             hashed.insert(
                 (
                     chunk.name,
-                    rank_key(chunk.rank, chunk.sh_type, chunk.first_flags, self.lld),
+                    rank_key(
+                        chunk.name,
+                        self.default_script,
+                        chunk.rank,
+                        chunk.sh_type,
+                        chunk.first_flags,
+                        self.lld,
+                    ),
                 ),
                 index,
             );
@@ -93,7 +117,14 @@ impl<'link> ChunkLookup<'link> {
             (
                 (
                     chunk.name,
-                    rank_key(chunk.rank, chunk.sh_type, chunk.first_flags, self.lld),
+                    rank_key(
+                        chunk.name,
+                        self.default_script,
+                        chunk.rank,
+                        chunk.sh_type,
+                        chunk.first_flags,
+                        self.lld,
+                    ),
                 ),
                 index,
             )

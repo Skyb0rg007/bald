@@ -360,3 +360,41 @@ mod topology_tests {
         }
     }
 }
+
+/// Release libraries whose first-read demand no preceding lazy input can change.
+pub fn release_eager_libraries<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
+    name_hash_keys: &NameHashKeys,
+    files: &[T],
+    live: &[bool],
+    scan: &mut Option<bald_resolve_extract_demand::DemandScan>,
+    held: &mut Vec<HeldReferences<'_, 'link, '_>>,
+) {
+    if held.is_empty() {
+        return;
+    }
+    // With no preceding lazy member, eager inputs already prove whether
+    // GNU keeps the library at first read. Queue those references with the
+    // ordinary roots, before a later archive's COMMON can settle them.
+    if let Some(first_lazy) = live.iter().position(|&live| !live) {
+        let libraries: Vec<_> = held
+            .iter()
+            .filter(|h| h.library < first_lazy)
+            .map(|h| h.library)
+            .collect();
+        if !libraries.is_empty() {
+            let demanded = bald_resolve_extract_demand::as_needed_libraries_demanded(
+                name_hash_keys,
+                files,
+                &libraries,
+                live,
+                scan,
+            );
+            held.retain(|h| {
+                libraries
+                    .binary_search(&h.library)
+                    .ok()
+                    .is_none_or(|i| !demanded[i])
+            });
+        }
+    }
+}

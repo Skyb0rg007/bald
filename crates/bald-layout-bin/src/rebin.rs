@@ -9,8 +9,8 @@ use crate::BinFinishOptions;
 use anyhow::Result;
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
-use bald_layout_bin_core::{BinOptions, MergePreparation, bin_core};
-use bald_layout_bin_types::Bin;
+use bald_layout_bin_core::{MergePreparation, bin_core};
+use bald_layout_bin_types::{Bin, options::BinOptions};
 use bald_layout_merge_types::MergeWritePlan;
 use bald_layout_placement::Deletions;
 /// Re-bins code for the relaxed layout (see the module comment).

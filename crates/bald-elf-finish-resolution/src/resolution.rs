@@ -59,7 +59,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
     pub merge_pipeline: Option<(&'a [usize], &'a MergePipeline<'link>)>,
-    pub bin_options: bald_layout_bin_core::BinOptions<'a>,
+    pub bin_options: bald_layout_bin_types::options::BinOptions<'a>,
     pub phase1: bald_resolve_shards::Phase1<'link>,
     pub discarded: Vec<Option<Vec<bool>>>,
     pub gc_work: GcWork<'link>,

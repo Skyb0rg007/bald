@@ -59,6 +59,7 @@ pub fn bind(
     let (file_positions, dso_positions, arrivals) =
         (input.file_positions, input.dso_positions, None);
     let mut candidates = Vec::new();
+    let mut copy_references = None;
     let mut by_global = FxHashMap::default();
     for (index, global) in resolution.globals.iter().enumerate() {
         if !matches!(global.def, Definition::Common { .. }) {
@@ -295,7 +296,13 @@ pub fn bind(
                         state = if referenced
                             && ignored.weak
                             && !matches!(ignored.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
-                        {
+                            && super::references::needs_copy(
+                                &mut copy_references,
+                                files,
+                                resolution,
+                                candidate.global,
+                                input.discarded,
+                            )? {
                             Binding::Dynamic {
                                 source: binding,
                                 binding,

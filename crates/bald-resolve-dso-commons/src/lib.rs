@@ -1,5 +1,6 @@
 //! Shared definitions can bind or enlarge regular COMMON storage.
 mod lld;
+mod references;
 mod replay;
 mod simple;
 use bald_dynamic::SharedObject;

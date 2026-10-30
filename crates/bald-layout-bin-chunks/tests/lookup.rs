@@ -127,7 +127,7 @@ fn compatibility_classes_survive_hash_promotion_and_lld_keeps_merging() {
     ];
     for lld in [false, true] {
         let mut chunks = Chunks::new();
-        let mut lookup = ChunkLookup::new(lld);
+        let mut lookup = ChunkLookup::new(lld, false);
         for n in 0..40 {
             let name: &'static [u8] =
                 Box::leak(format!(".classes.{n}").into_bytes().into_boxed_slice());

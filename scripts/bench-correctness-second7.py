@@ -17,5 +17,26 @@ def controls(root,run,cases):
     (root/'claim.ld').write_text('SECTIONS { . = 0x10000; .text : { *(.text*) } .data : { *(.data*) } }')
     cases['second7-script-no-unique']=['-T','claim.ld','types.o']
 
+    for name, source in [
+        ('weak-lib','.data\n.weak counter\n.type counter,@object\n.size counter,8\ncounter: .quad 5\n'),
+        ('common','.comm counter,8,8\n'),
+        ('direct','.text\n.globl _start\n_start: mov counter(%rip),%edi; ret\n')]:
+        path=root/(name+'.s');path.write_text(source)
+        run(['clang','-c',path,'-o',name+'.o'])
+    run(['ld','-shared','weak-lib.o','-o','libweak.so'])
+    cases['second7-common-direct-copy']=['direct.o','libweak.so','common.o']
+
+    for name,source in [
+        ('needed-lib','.text\n.globl use3\n.type use3,@function\nuse3: ret\n.data\n.quad s1\n'),
+        ('early','.data\n.globl s1\n.type s1,@object\n.size s1,8\ns1: .quad 41\n'),
+        ('later','.data\n.globl s0\ns0: .quad 5\n'),
+        ('need-main','.text\n.globl _start\n_start: call use3; mov s0(%rip),%eax; ret\n'),
+        ('unused-main','.text\n.globl _start\n_start: mov s0(%rip),%eax; ret\n')]:
+        path=root/(name+'.s');path.write_text(source);run(['clang','-c',path,'-o',name+'.o'])
+    run(['ld','-shared','needed-lib.o','-o','libneeded.so'])
+    for name in ['early','later']:run(['ar','rcs',name+'.a',name+'.o'])
+    for name in ['need','unused']:
+        cases['second7-'+name+'-dso-archive']=[name+'-main.o','--as-needed','libneeded.so','--no-as-needed','early.a','later.a']
+
 if __name__=='__main__':
     runpy.run_path(str(Path(__file__).with_name('bench-correctness-round7-fourth10.py')))['main'](controls)

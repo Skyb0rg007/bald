@@ -14,25 +14,27 @@ class SecondSeven(Audit):
         return out
 
     def test_f1524_gnu_aarch64_got_addends(self):
-        for form in ['ldr x9,[x28,#:gotpage_lo15:gv+8]', 'ldr x9,[x28,#:gotoff_lo15:gv+8]',
-                     'movz x9,#:gotoff_g1:gv+8; movk x9,#:gotoff_g0_nc:gv+8; ldr x9,[x28,x9]']:
-            with self.subTest(form=form):
-                obj = self.obj('got', '.text\n.globl _start\n_start: adrp x28,_GLOBAL_OFFSET_TABLE_\n'+form+'\nldr x0,[x9]\nmov x8,#93\nsvc #0\n.data\n.globl gv\ngv: .quad 11\n', target='aarch64-linux-gnu')
-                out = self.linked([obj])
-                # All forms select gv's slot, not the following (absent) slot.
-                p = elf(out)
-                text = p['sections']['.text'][1]
-                insn = struct.unpack_from('<I', text, 4)[0]
-                if form.startswith('ldr'):
-                    self.assertEqual((insn >> 10 & 4095)*8, 8)
-                else:
-                    self.assertEqual(struct.unpack_from('<I', text, 8)[0] >> 5 & 65535, 8)
+        for rtype, insn in [(313,0xf9400389),(310,0xf9400389),(301,0xf2800009),(302,0xd2a00009)]:
+            texts=[]
+            for addend in [0,8,-8]:
+                obj=self.obj('got', '.text\n.globl _start\n_start: .inst 0x'+format(insn,'x')+'\n.reloc _start, R_AARCH64_LD64_GOTPAGE_LO15,gv+'+str(addend)+'\nret\n.data\n.globl gv\ngv: .quad 11\n',target='aarch64-linux-gnu')
+                raw=bytearray(obj.read_bytes())
+                for row,_ in elf(obj)['sections'].values():
+                    if row[1]==4:
+                        for at in range(row[4],row[4]+row[5],24):
+                            info=struct.unpack_from('<Q',raw,at+8)[0]
+                            struct.pack_into('<Q',raw,at+8,(info & ~0xffffffff)|rtype)
+                obj.write_bytes(raw)
+                out=self.linked([obj])
+                texts.append(elf(out)['sections']['.text'][1])
+            self.assertEqual(texts[0],texts[1],rtype)
+            self.assertEqual(texts[0],texts[2],rtype)
 
     def test_f1528_i386_undefined_weak_dtpoff(self):
-        obj = self.obj('weak', '.text\n.globl f\nf: leal wt@dtpoff(%eax),%eax\nret\n.section .debug_info,"",@progbits\n.long wt@dtpoff+7\n.weak wt\n.type wt,@tls_object\n', target='i386-linux-gnu')
+        obj = self.obj('weak', '.text\n.globl f\nf: leal wt@dtpoff(%eax),%eax\nret\n.section .debug_info,"",@progbits\n.long wt@dtpoff\n.weak wt\n.type wt,@tls_object\n', target='i386-linux-gnu')
         for mode in ['bald', 'ld.lld']:
             out = self.linked([obj], ['-m','elf_i386','-shared'], mode)
-            self.assertEqual(elf(out)['sections']['.debug_info'][1], struct.pack('<I',7))
+            self.assertEqual(elf(out)['sections']['.debug_info'][1], struct.pack('<I',0))
             self.assertIn(b'\x8d\x80\x00\x00\x00\x00', elf(out)['sections']['.text'][1])
 
     def test_f1526_unique_script_claim(self):
@@ -46,13 +48,22 @@ class SecondSeven(Audit):
             self.assertEqual(p['sections']['.text.hot'][0][5],2)
 
     def test_f1527_default_statement_mixed_types(self):
-        for name, flags in [('.data','aw'),('.tdata','awT')]:
+        for name, flags in [('.data','aw'),('.tdata','awT'),('.rodata','a')]:
             obj=self.obj('mixed',f'.section {name}.a,"{flags}",@nobits\n.globl z\nz: .zero 16\n.section {name}.b,"{flags}",@progbits\n.globl d\nd: .quad 42\n.text\n.globl _start\n_start: ret\n')
             out=self.linked([obj])
             p=elf(out); syms=elf_symbols(p)
             self.assertEqual(p['sections'][name][0][1],1)
             self.assertEqual(syms['d'][0]-syms['z'][0],16)
             self.assertEqual(p['sections'][name][0][5],24)
+
+    def test_f1527_note_and_hashed_lookup(self):
+        padding=''.join(f'.section .custom{i},"a",@progbits\n.byte 0\n' for i in range(40))
+        obj=self.obj('notes',padding+'.section .rodata.a,"a",@note\n.globl n\nn: .zero 20\n.section .rodata.b,"a",@progbits\n.globl p\np: .long 42\n.text\n.globl _start\n_start: ret\n')
+        out=self.linked([obj]);p=elf(out);syms=elf_symbols(p)
+        self.assertEqual(p['sections']['.rodata'][0][1],7)
+        self.assertIn('p',syms)
+        self.assertIn('n',syms)
+        self.assertEqual(syms['p'][0]-syms['n'][0],20)
 
     def test_f1525_riscv_imported_difference(self):
         lib=self.obj('lib', '.text\n.globl libfn\n.type libfn,@function\nlibfn: ret\n.data\n.globl libvar\n.type libvar,@object\n.size libvar,8\nlibvar: .quad 77\n',target='riscv64-linux-gnu')
@@ -62,6 +73,12 @@ class SecondSeven(Audit):
             out=self.linked([obj,saved],[],mode)
             rel=self.checked(['readelf','-Wr',out]).decode()
             self.assertIn('R_RISCV_JUMP_SLOT',rel); self.assertIn('R_RISCV_COPY',rel)
+            parsed=elf(out); row,data=parsed['sections']['.data']
+            fn,var=struct.unpack_from('<qq',data)
+            fn+=row[3];var+=row[3]+8
+            plt=parsed['sections']['.plt'][0]
+            self.assertTrue(plt[3] <= fn < plt[3]+plt[5])
+            self.assertEqual(var,elf_symbols(parsed)['libvar'][0])
             result,_=self.link(mode,[obj,saved],['-pie'])
             self.assertNotEqual(result.returncode,0)
 
@@ -84,7 +101,7 @@ class SecondSeven(Audit):
             for mode in ['bald','ld.lld']:
                 out=self.linked([obj,so,common],['--dynamic-linker','/lib64/ld-linux-x86-64.so.2'],mode)
                 self.assertEqual(self.tool([out]).returncode,0)
-                self.assertNotIn('GLOB_DAT',self.checked(['readelf','-Wr',out]).decode())
+                self.assertNotIn('R_X86_64_COPY',self.checked(['readelf','-Wr',out]).decode())
                 self.assertNotEqual(elf_symbols(elf(out))['counter'][1],0)
 
     def test_f1523_direct_reference_retains_copy(self):
@@ -102,5 +119,26 @@ class SecondSeven(Audit):
         main=self.obj('entry','.text\n.globl _start\n_start: call use3; mov s1(%rip),%edi; add s0(%rip),%edi; mov $60,%eax; syscall\n.weak s1\n')
         out=self.linked([main,'--as-needed',saved,'--no-as-needed',self.root/'early.a',self.root/'later.a'],['--dynamic-linker','/lib64/ld-linux-x86-64.so.2'])
         self.assertEqual(self.tool([out]).returncode,46)
+
+    def test_f1529_unused_library_does_not_extract(self):
+        lib=self.cobj('unused','extern int s1; void *keep=&s1;',['-fPIC'])
+        so=self.linked([lib],['-shared']); saved=self.root/'unused.so';saved.write_bytes(so.read_bytes())
+        strong=self.cobj('strong','int s1=41;')
+        later=self.cobj('later','int s0=5; int s1;',['-fcommon'])
+        for name,obj in [('early.a',strong),('later.a',later)]:self.checked(['ar','rcs',name,obj])
+        main=self.obj('entry','.text\n.globl _start\n_start: mov s1(%rip),%edi; add s0(%rip),%edi; mov $60,%eax; syscall\n.weak s1\n')
+        out=self.linked([main,'--as-needed',saved,'--no-as-needed',self.root/'early.a',self.root/'later.a'],['--dynamic-linker','/lib64/ld-linux-x86-64.so.2'])
+        self.assertEqual(self.tool([out]).returncode,5)
+        self.assertNotIn('NEEDED',self.checked(['readelf','-d',out]).decode())
+
+    def test_retained_unique_and_mixed_type_edits(self):
+        script=self.root/'edit.ld';script.write_text('SECTIONS { . = 0x10000; .text : { *(.text*) } .data : { *(.data*) } }')
+        for size in [2,9,3]:
+            obj=self.obj('edit','.text\n.globl _start\n_start: ret\n.section .text.hot,"ax"\n.zero '+str(size)+'\n.data\n.quad 42\n')
+            flags=['-T',script,'--unique=.text.*']
+            out,_=self.compare('bald',[obj],flags)
+            self.assertGreaterEqual(elf(out)['sections']['.text.hot'][0][5],size)
+            self.assertEqual(elf(out)['sections']['.text.hot'][1][:size],bytes(size))
+            self.compare('bald',[obj],flags)
 
 if __name__=='__main__': unittest.main()

@@ -58,7 +58,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         ..roots
     };
     u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
-
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
     if live.iter().all(|is_live| *is_live) && roots.expressions.is_none_or(|p| p.externs.is_empty())
@@ -90,7 +89,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             wrap_rename.remove(name.as_bytes());
         }
     }
-
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -455,7 +453,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     Ok(selected)
 }
-/// What extraction reads besides the table.
 struct Link<'a, 'link, 'table, T, R> {
     load_order: bool,
     storage: &'link bald_input_storage::LinkStorage,
@@ -547,6 +544,13 @@ where
     }
     apply_definitions(file_seeds);
     let mut held = hold_as_needed_libraries((shadows, lazy), file_seeds);
+    bald_resolve_extract_worklist::release_eager_libraries(
+        name_hash_keys,
+        files,
+        &worklist.live,
+        &mut scan,
+        &mut held,
+    );
     let mut conditional = if !chosen.lld_order && shadows.has_conditional() {
         bald_resolve_extract_worklist::conditional::References::new(
             files, file_seeds, shadows, lazy,
@@ -608,7 +612,6 @@ where
             worklist.causes.push((name, referrer));
         }
     }
-    // The references read before these commons extract their own pick.
     if !chosen.in_order() {
         for common in &deferred_commons {
             common.apply();
@@ -703,8 +706,6 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     scan: &mut Option<DemandScan>,
     worklist: &mut Worklist<'link, 'table>,
 ) -> bool {
-    // A library whose references the drain has since settled extracts
-    // nothing either way.
     let lazy = worklist.lazy;
     let order = lazy.order();
     held.retain(|library| {
