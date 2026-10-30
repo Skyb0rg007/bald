@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use bald_env::CacheMode;
-use bald_fast_relink_plan::FastVerdict;
+use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_state::{
     CacheHandles, finish_recording, note_input_with_size, note_miss, note_warning, open_for_output,
 };
@@ -65,6 +65,9 @@ fn recording(change: impl FnOnce(&Path), probe: Option<String>, private: bool) -
     }
 }
 fn proof(f: &Fixture, arguments: u64) -> Option<FastVerdict> {
+    proof_kind(f, arguments, false)
+}
+fn proof_kind(f: &Fixture, arguments: u64, null_only: bool) -> Option<FastVerdict> {
     let storage = LinkStorage::new();
     let side = bald_relink_null::path(&f.dir.path().join("cache"));
     let session = open_for_output(
@@ -78,10 +81,15 @@ fn proof(f: &Fixture, arguments: u64) -> Option<FastVerdict> {
     )
     .unwrap();
     let handles = CacheHandles::new(Some(&session));
-    Some(bald_fast_relink_cache::fast_relink(
-        handles.commit().read(),
-        &Vec::new,
-    ))
+    Some(if null_only {
+        bald_fast_relink_cache::null_relink(
+            handles.commit().read(),
+            &Vec::new,
+            FastRelinkMiss::OrderingInputsChanged,
+        )
+    } else {
+        bald_fast_relink_cache::fast_relink(handles.commit().read(), &Vec::new)
+    })
 }
 #[test]
 fn compact_manifest_has_no_patch_tables_and_reuses_the_existing_null_verifier() {
@@ -183,4 +191,33 @@ fn borrowed_racy_generations_cannot_certify_output_even_when_paths_still_match()
     let f = recording(|_| {}, None, false);
     assert!(!f.published);
     assert!(!f.dir.path().join("cache.null").exists());
+}
+
+#[test]
+fn null_only_proof_repairs_identical_bytes_without_patch_tables_and_declines_edits() {
+    let f = fixture(|_| {}, None);
+    assert!(f.published);
+    let side = f.dir.path().join("cache.null");
+    let output = f.dir.path().join("out");
+    let cache_bytes = std::fs::read(&side).unwrap();
+    let output_bytes = std::fs::read(&output).unwrap();
+    let input = f.dir.path().join("0.o");
+    let mut data = std::fs::read(&input).unwrap();
+    for churn in [false, true] {
+        if churn {
+            std::fs::write(&input, &data).unwrap();
+        }
+        match proof_kind(&f, f.arguments, true).unwrap() {
+            FastVerdict::Null(plan) => assert_eq!(plan.warnings, ["replay this warning"]),
+            FastVerdict::Patch(_) | FastVerdict::Full(_) => panic!("expected null-only proof"),
+        }
+    }
+    data[0] ^= 0x20;
+    std::fs::write(&input, data).unwrap();
+    assert!(matches!(
+        proof_kind(&f, f.arguments, true),
+        Some(FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged))
+    ));
+    assert_eq!(std::fs::read(side).unwrap(), cache_bytes);
+    assert_eq!(std::fs::read(output).unwrap(), output_bytes);
 }

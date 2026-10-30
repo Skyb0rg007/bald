@@ -106,6 +106,29 @@ pub fn fast_relink_with_routes<'arg>(
     })
 }
 
+/// Prove null reuse for a backend that must rebuild after any content drift.
+/// Keep the ELF inspection limits and timestamp repairs without building patches.
+pub fn null_relink<'arg>(
+    cache: CacheRead<'_>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+    changed: FastRelinkMiss,
+) -> FastVerdict {
+    let reads = inspect::Reads {
+        limit: FAST_RELINK_POLICY.max_rehash_bytes(),
+        map: false,
+        map_medium: false,
+        requires_patch_entry: true,
+        fixed_macho_inputs: None,
+        max_files: FAST_RELINK_POLICY.patch_count_limit(),
+    };
+    match prove::<std::convert::Infallible>(cache, current_direct_inputs, reads, &|_, _, _, _| {
+        Err(changed)
+    }) {
+        Ok((plan, _)) => FastVerdict::Null(plan),
+        Err(reason) => FastVerdict::Full(reason),
+    }
+}
+
 /// [`fast_relink`] for a format that proves and writes its own patches:
 /// the same argument, rename, output and input proofs, but each changed
 /// input comes back with its new bytes instead of an ELF patch.

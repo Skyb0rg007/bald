@@ -3,7 +3,9 @@ use anyhow::{Context as _, Result};
 use bald_args_common::IcfArg;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
-use bald_fast_relink_probe::{cached_fast_relink_with_routes, renames_are_name_free};
+use bald_fast_relink_probe::{
+    cached_fast_relink_with_routes, cached_null_relink, renames_are_name_free,
+};
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_output_io::OutputTransaction;
@@ -174,11 +176,19 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
 
 #[expect(clippy::wildcard_enum_match_arm)]
 fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
-    let verdict = cached_fast_relink_with_routes(
-        cache,
-        &args.common.inputs,
-        args.elf.linking.z_flags.cet.rewrite_endbr && !args.elf.output_kind.is_relocatable(),
-    );
+    let verdict = if args.elf.optimization.balanced_order.enabled() {
+        cached_null_relink(
+            cache,
+            &args.common.inputs,
+            FastRelinkMiss::OrderingInputsChanged,
+        )
+    } else {
+        cached_fast_relink_with_routes(
+            cache,
+            &args.common.inputs,
+            args.elf.linking.z_flags.cet.rewrite_endbr && !args.elf.output_kind.is_relocatable(),
+        )
+    };
     if !renames_are_name_free(&verdict, cache.chroot()) {
         return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
     }
