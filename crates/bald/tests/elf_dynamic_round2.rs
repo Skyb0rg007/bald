@@ -275,3 +275,38 @@ fn lld_executable_weak_reference_covers_a_library_reference() {
         assert!(error.contains("foo"), "lld={lld}: {error}");
     }
 }
+
+#[test]
+fn gnu_export_dynamic_preserves_explicit_shared_versions() {
+    if !elf_x86_64_host() { return; }
+    let mut t = TestDir::new();
+    let object = t.obj("versions.s",
+        ".text\n.globl old, new\nold: ret\nnew: ret\n.symver old,foo@V1\n.symver new,foo@@V2\n", &[]);
+    let ver = script(&t, "hidden.ver", "V1 { local: *; }; V2 { local: *; } V1;");
+    for lld in [false, true] {
+        for export in [false, true] {
+            let mut args = vec!["-shared", &ver];
+            if export { args.push("-E"); }
+            success(&link(&t, lld, "versions.so", &args, &[&object]));
+            let syms = dynsym(&t, "versions.so");
+            for name in ["foo@V1", "foo@@V2"] {
+                assert_eq!(syms.contains(name), (!lld && export) || (lld && name == "foo@@V2"), "{syms}");
+            }
+        }
+    }
+}
+
+#[test]
+fn gnu_anonymous_script_hides_explicit_executable_versions() {
+    if !elf_x86_64_host() { return; }
+    let mut t = TestDir::new();
+    let object = t.obj("anon.s",
+        ".text\n.globl _start,old,bar\n_start: ret\nold: ret\nbar: ret\n.symver old,foo@V0\n", &[]);
+    let ver = script(&t, "anon.ver", "{ global: bar; local: *; };");
+    success(&link(&t, false, "anon", &["-pie", "-E", &ver], &[&object]));
+    let syms = dynsym(&t, "anon");
+    assert!(syms.contains("bar"), "{syms}");
+    assert!(!syms.contains("foo"), "{syms}");
+    let versions = readelf_stdout(&["-V"], &t.path("anon"));
+    assert!(!versions.contains("Name: V0"), "{versions}");
+}

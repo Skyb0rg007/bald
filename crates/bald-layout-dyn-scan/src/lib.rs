@@ -390,6 +390,16 @@ pub fn scan_prepare(
                             .iter()
                             .position(|node| node.name().is_some_and(|name| name == g.name))?,
                     )
+                } else if !lld_exports && symver.is_some() && shared && export_dynamic {
+                    // GNU -E preserves explicit versions even if their node
+                    // would otherwise localize them.
+                    bald_version_script::ExportVersion::Base
+                } else if !lld_exports
+                    && symver.is_some()
+                    && !shared
+                    && vs.nodes.first().is_some_and(|node| node.name().is_none())
+                {
+                    vs.classify(split_symver(g.name).0)?
                 } else {
                     vs.classify_global(&resolution.globals, gidx, g.name, false)?
                 };
