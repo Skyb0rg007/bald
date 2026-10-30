@@ -340,8 +340,7 @@ pub struct ElfLinkState {
 }
 
 impl ElfLinkState {
-    /// GNU options belong to the most recently named plugin. ld.lld accepts
-    /// the compiler driver's plugin selection without loading it.
+    /// GNU options belong to the most recently named plugin. ld.lld accepts the compiler driver's plugin selection without loading it.
     pub fn set_plugin(&mut self, path: String, lld: bool) {
         if lld {
             return;
@@ -700,6 +699,7 @@ pub struct OptimizationState {
     /// Explicit `--[no-]branch-to-branch`; unset follows lld: on at `-O2`.
     pub branch_to_branch: Option<bool>,
     pub opt_level: Option<u8>,
+    pub merge_sections: bool,
     pub optimize_bb_jumps: bool,
     pub fix_cortex_a53_843419: bool,
     pub fix_cortex_a53_843419_adr: bool,
@@ -928,6 +928,7 @@ impl Default for OptimizationState {
             relax_gp: true,
             branch_to_branch: None,
             opt_level: None,
+            merge_sections: true,
             optimize_bb_jumps: false,
             fix_cortex_a53_843419: false,
             fix_cortex_a53_843419_adr: false,

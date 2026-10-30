@@ -23,6 +23,7 @@ pub fn validate_lld(
     script: Option<&Sections>,
     relocatable: bool,
     keep_text_prefix: bool,
+    merge_sections: bool,
 ) -> Result<()> {
     // Plain PROGBITS/NOBITS contributors are mutually compatible. Keep
     // ordinary links out of the indexed validation path entirely.
@@ -51,8 +52,11 @@ pub fn validate_lld(
                 continue;
             }
             let name = file.section_name(section);
-            if section.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE)
-                == bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE
+            if merge_sections
+                && section.sh_size != 0
+                && section.sh_entsize != 0
+                && section.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE)
+                    == bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE
             {
                 bail!(
                     "{}: ({}): writable SHF_MERGE section is not supported",
@@ -63,7 +67,10 @@ pub fn validate_lld(
             if !relocatable
                 && section.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
                 && let Some(target) = file.sections.get(section.sh_link as usize)
-                && (target.sh_flags & bald_elf_types::SHF_MERGE != 0
+                && (merge_sections
+                    && target.sh_size != 0
+                    && target.sh_entsize != 0
+                    && target.sh_flags & bald_elf_types::SHF_MERGE != 0
                     || bald_layout_bin_names::is_eh_frame_section(file.section_name(target)))
             {
                 bail!(

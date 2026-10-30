@@ -86,7 +86,7 @@ pub fn settle_dropped<'link>(
     mut options: bald_layout_dyn_select::SelectionOptions<'_>,
     dynamic_weak: Option<bool>,
 ) -> anyhow::Result<()> {
-    if options.lld || dynamic_weak.is_some() || !dsos.iter().any(|dso| dso.as_needed) {
+    if (!options.lld && dynamic_weak.is_some()) || !dsos.iter().any(|dso| dso.as_needed) {
         return Ok(());
     }
     let candidates: Vec<GlobalId> = resolution

@@ -185,6 +185,7 @@ pub fn build_elf_args(
         relax_gp,
         branch_to_branch,
         opt_level,
+        merge_sections,
         optimize_bb_jumps,
         fix_cortex_a53_843419,
         fix_cortex_a53_843419_adr,
@@ -369,6 +370,7 @@ pub fn build_elf_args(
             replaces_default_script,
         },
         optimization: OptimizationArgs {
+            merge_sections,
             android_relr_tags,
             memtag,
             execute_only,

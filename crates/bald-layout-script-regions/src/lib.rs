@@ -76,7 +76,9 @@ impl RegionChecks {
         overlay: bool,
     ) -> Result<()> {
         use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
-        if let Some(index) = index.filter(|_| lld || output.flags & SHF_ALLOC != 0) {
+        if let Some(index) = index
+            .filter(|_| lld || output.flags & SHF_ALLOC != 0 || output.allocated_script_inputs())
+        {
             self.place(
                 &mut regions[index],
                 index,

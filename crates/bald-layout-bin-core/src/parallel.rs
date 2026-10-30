@@ -114,8 +114,7 @@ pub(super) fn bin<'link>(
         outsecs.secs.reserve(maximum_file_names.next_power_of_two());
         outsecs.by_name.reserve(maximum_file_names);
     }
-    // Fold chunks in file order. A fixed pointer cache resolves canonical
-    // names without hashing; per-file custom names never recur in it.
+    // Fold chunks in file order. A fixed pointer cache resolves canonical names without hashing; per-file custom names never recur in it.
     let mut has_eh_frame = false;
     let mut chunk_places: Vec<&'link mut [(OutputSectionId, u64)]> =
         Vec::with_capacity(files.len());

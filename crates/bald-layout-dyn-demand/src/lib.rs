@@ -21,6 +21,7 @@ pub enum RegularEvent<'link> {
 }
 #[derive(Default)]
 pub struct DemandState<'link> {
+    pub dso_undefined_generation: usize,
     pub used_dsos: FxHashSet<DsoId>,
     pub direct_identities: Option<FxHashSet<DsoId>>,
     pub available_dsos: FxHashSet<DsoId>,
@@ -34,4 +35,16 @@ pub struct RegularSchedule<'link> {
     pub next: usize,
     pub scheduled_definitions: FxHashSet<GlobalId>,
     pub definitions: BinaryHeap<Reverse<(usize, GlobalId)>>,
+}
+
+impl<'link> DemandState<'link> {
+    pub fn dso_demand(&mut self, name: &'link [u8]) {
+        self.unresolved
+            .entry(name)
+            .or_insert_with(|| {
+                self.dso_undefined_generation += 1;
+                Demand::default()
+            })
+            .dso = true;
+    }
 }

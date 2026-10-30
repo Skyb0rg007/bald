@@ -141,7 +141,7 @@ impl CachePaths {
     #[cold]
     fn check_dangling(&self, path: &Path) -> Result<()> {
         let mut path = path.to_owned();
-        for _ in 0..40 {
+        for _ in 0..=40 {
             let target = match std::fs::read_link(&path) {
                 Ok(target) => target,
                 Err(error)

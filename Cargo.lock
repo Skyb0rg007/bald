@@ -1209,6 +1209,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-dso-group-rescan"
+version = "1.0.0"
+dependencies = [
+ "bald-dso-selection-policy",
+ "bald-dynamic",
+ "bald-input-types",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-dso-selection-policy"
 version = "1.0.0"
 dependencies = [
@@ -5498,6 +5508,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-dso-group-rescan",
  "bald-dso-selection-policy",
  "bald-dynamic",
  "bald-elf-types",
@@ -5950,6 +5961,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf-types",
  "bald-error",
+ "bald-gc-edges",
  "bald-input-storage",
  "bald-input-types",
  "bald-join",
@@ -5959,6 +5971,7 @@ dependencies = [
  "bald-merge-eligibility",
  "bald-output-section-bits",
  "bald-rayon",
+ "bald-resolve-types",
  "bald-script-sections",
  "hashbrown 0.15.5",
  "memchr",

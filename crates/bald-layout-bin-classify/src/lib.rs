@@ -370,6 +370,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         // merge pipeline's built-in names would not: it is placed whole, as
         // the sections the script names are.
         let class = if !claimed
+            && naming.merge_sections
             && !naming.replacing_script
             && shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(
@@ -724,6 +725,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
         }
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         if !claimed
+            && naming.merge_sections
             && !naming.replacing_script
             && shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(

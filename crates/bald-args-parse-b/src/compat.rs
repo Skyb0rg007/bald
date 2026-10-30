@@ -11,9 +11,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
         | "--strip-discarded" | "--no-strip-discarded"
         | "--no-warn-search-mismatch" | "--check-uleb128" | "--no-check-uleb128"
-        // Compatibility spellings from other linkers' command lines that
-        // describe what bald does anyway, or ask for nothing it can act
-        // on: a.out archive selection, SunOS assertions, the small-data
+        // Compatibility spellings from other linkers' command lines that describe what bald does anyway, or ask for nothing it can act on: a.out archive selection, SunOS assertions, the small-data
         // threshold on architectures with no small data, the driver's own
         // -fuse-ld/-flto leaking through, debug flags ld also ignores.
         | "-g" | "-Qy" | "-qmagic"

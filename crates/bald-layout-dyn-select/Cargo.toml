@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-dso-group-rescan = { path = "../bald-dso-group-rescan" }
 bald-layout-dyn-demand = { path = "../bald-layout-dyn-demand" }
 bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
 rayon.workspace = true

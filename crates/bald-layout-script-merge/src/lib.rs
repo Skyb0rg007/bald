@@ -21,6 +21,7 @@ use rustc_hash::FxHashMap;
 use std::cmp::Ordering;
 
 mod dedup;
+mod live;
 
 /// A block whose contents are known but not yet its offset.
 pub struct PendingBlock<'link> {
@@ -43,6 +44,13 @@ struct Class<'link> {
 /// placement names its fragment map, numbered from `first_map` in the
 /// order [`finish`] builds them. `script` is `None` in a relocatable
 /// link, which merges nothing, as in ld.
+pub struct Policy<'a, 'link> {
+    pub script: Option<&'a bald_script_sections::Sections>,
+    pub gc: Option<(
+        &'a bald_resolve_types::Resolution<'link>,
+        &'a [bald_gc_edges::merge::MergeRoot],
+    )>,
+}
 pub fn plan<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -50,8 +58,9 @@ pub fn plan<'link>(
     plans: &mut Vec<ScriptSecPlan>,
     placements: &mut [&mut [Placement]],
     first_map: usize,
-    script: Option<&bald_script_sections::Sections>,
+    policy: Policy<'_, 'link>,
 ) -> Result<Vec<PendingBlock<'link>>> {
+    let Policy { script, gc } = policy;
     let mut blocks = Vec::new();
     let Some(script) = script else {
         return Ok(blocks);
@@ -61,6 +70,29 @@ pub fn plan<'link>(
     if script.insert().is_none() {
         orphan_plans(files, outsecs, plans, placements);
     }
+    let mut live = gc
+        .map(|(resolution, roots)| live::Live::new(files, resolution, placements, roots))
+        .transpose()?;
+    if let Some(live) = &mut live {
+        for plan in plans.iter() {
+            for item in &plan.items {
+                if let ScriptItem::Input { section, .. } = item {
+                    let obj = files[section.file().index()];
+                    let header = &obj.sections[section.section().index()];
+                    if matches!(
+                        script.place(
+                            obj.origin.source(obj.name),
+                            obj.section_name(header),
+                            header.sh_flags
+                        ),
+                        Some(bald_script_sections::Place::Into { keep: true, .. })
+                    ) {
+                        live.whole(*section);
+                    }
+                }
+            }
+        }
+    }
     let mut next_map = first_map;
     for plan in plans.iter_mut() {
         if outsecs[plan.out_sec].is_nobits() {
@@ -69,6 +101,7 @@ pub fn plan<'link>(
         let mut classes: FxHashMap<(u64, u64, u64), usize> = FxHashMap::default();
         let mut found: Vec<Class<'link>> = Vec::new();
         let mut gone = vec![false; plan.items.len()];
+        let mut compact = false;
         for (index, item) in plan.items.iter().enumerate() {
             let ScriptItem::Input {
                 section, advance, ..
@@ -83,6 +116,18 @@ pub fn plan<'link>(
                 continue;
             }
             let data = obj.section_bytes(shndx)?;
+            if live
+                .as_ref()
+                .is_some_and(|live| !live.keeps(files, section, 0, data.len() as u64, script.lld))
+            {
+                gone[index] = true;
+                compact = true;
+                placements[section.file().index()][shndx] = Placement {
+                    out_sec: bald_layout_placement::DROPPED,
+                    offset: 0,
+                };
+                continue;
+            }
             let align = obj.section_geometry(shndx).1;
             let entsize = shdr.sh_entsize;
             let strings = shdr.sh_flags & SHF_STRINGS != 0;
@@ -112,7 +157,6 @@ pub fn plan<'link>(
             });
             found[class].members.push((index, section, data));
         }
-        let mut compact = false;
         for mut class in found {
             // ld merges a class in input order, files then sections, into
             // the first of them, wherever the script placed that one.
@@ -122,7 +166,14 @@ pub fn plan<'link>(
                 gone[other] = true;
                 compact = true;
             }
-            let (block, size) = merge(storage, plan.out_sec, &class)?;
+            let (block, size) = merge(
+                storage,
+                plan.out_sec,
+                &class,
+                files,
+                live.as_ref(),
+                script.lld,
+            )?;
             for &(_, section, _) in &class.members {
                 let placement = placements
                     .get_mut(section.file().index())
@@ -249,6 +300,9 @@ fn merge<'link>(
     storage: &'link LinkStorage,
     out_sec: OutputSectionId,
     class: &Class<'link>,
+    files: &[FileRef<'link>],
+    live: Option<&live::Live>,
+    lld: bool,
 ) -> Result<(PendingBlock<'link>, u64)> {
     let Class {
         ref members,
@@ -274,17 +328,42 @@ fn merge<'link>(
             tail_of: None,
         })
         .collect();
+    let live = live.filter(|live| {
+        members
+            .iter()
+            .any(|&(_, section, _)| !live.whole_input(files, section, lld))
+    });
+    let mut kept = vec![live.is_none(); entries.len()];
+    if let Some(live) = live {
+        for segment in &found.segments {
+            for (&(offset, len), &entry) in segment.copies.iter().zip(&segment.entries) {
+                kept[entry as usize] |= live.keeps(
+                    files,
+                    members[segment.input].1,
+                    offset as u64,
+                    len as u64,
+                    lld,
+                );
+            }
+        }
+    }
     if strings {
-        merge_tails(&mut entries, entsize);
+        merge_tails(&mut entries, entsize, &kept);
     }
     let mut size = 0;
-    for entry in entries.iter_mut().filter(|e| e.tail_of.is_none()) {
+    for (_, entry) in entries
+        .iter_mut()
+        .enumerate()
+        .filter(|(i, e)| kept[*i] && e.tail_of.is_none())
+    {
         size = align_up(size, entry.align);
         entry.offset = size;
         size += entry.bytes.len() as u64;
     }
     for i in 0..entries.len() {
-        if let Some(whole) = entries[i].tail_of {
+        if kept[i]
+            && let Some(whole) = entries[i].tail_of
+        {
             entries[i].offset = entries[whole].offset
                 + (entries[whole].bytes.len() - entries[i].bytes.len()) as u64;
         }
@@ -322,11 +401,13 @@ fn merge<'link>(
         for ((i, (&(in_off, len), &entry)), frag) in copies.zip(piece.iter_mut()) {
             let entry = entry as usize;
             *frag = MergeFrag {
-                discarded: false,
+                discarded: !kept[entry],
                 in_off,
                 out_off: entries_ref[entry].offset as u32,
                 len,
-                owned: entries_ref[entry].tail_of.is_none() && firsts[entry] == segment.base + i,
+                owned: kept[entry]
+                    && entries_ref[entry].tail_of.is_none()
+                    && firsts[entry] == segment.base + i,
                 shard: 0,
             };
         }
@@ -338,8 +419,9 @@ fn merge<'link>(
         .collect();
     let writes = entries
         .iter()
-        .filter(|e| e.tail_of.is_none())
-        .map(|e| MergeWrite::new(e.bytes, e.offset as u32))
+        .enumerate()
+        .filter(|(i, e)| kept[*i] && e.tail_of.is_none())
+        .map(|(_, e)| MergeWrite::new(e.bytes, e.offset as u32))
         .collect();
     Ok((
         PendingBlock {
@@ -354,7 +436,7 @@ fn merge<'link>(
 /// ld's `merge_strings`: sort the strings by their reversed text, and a
 /// string that ends the one after it, at an offset its alignment allows,
 /// becomes that one's tail.
-fn merge_tails<'link>(entries: &mut [Entry<'link>], entsize: u64) {
+fn merge_tails<'link>(entries: &mut [Entry<'link>], entsize: u64, kept: &[bool]) {
     if entries.is_empty() {
         return;
     }
@@ -362,7 +444,7 @@ fn merge_tails<'link>(entries: &mut [Entry<'link>], entsize: u64) {
     let common = entries.iter().all(|e| e.align == first);
     let by_tail_alignment = common && first > entsize;
     let text = |e: &Entry<'link>| -> &'link [u8] { &e.bytes[..e.bytes.len() - entsize as usize] };
-    let mut order: Vec<usize> = (0..entries.len()).collect();
+    let mut order: Vec<usize> = (0..entries.len()).filter(|&i| kept[i]).collect();
     order.par_sort_by(|&a, &b| {
         let (a, b) = (&entries[a], &entries[b]);
         let (ta, tb) = (text(a), text(b));
@@ -467,7 +549,6 @@ pub fn rebase<'link>(
                 .fragments()
                 .iter()
                 .map(|f| MergeFrag {
-                    discarded: false,
                     out_off: f.out_off - block.base as u32,
                     ..*f
                 })

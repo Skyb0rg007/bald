@@ -11,12 +11,13 @@ pub enum InputBoundary {
 }
 
 pub enum Event {
+    Begin,
     Library(usize),
     /// Consume the group's remaining regular inputs before reconsidering DSOs.
     Advance(InputBoundary),
 }
 
-/// The callback returns the number of retained dependencies. A rescan ends
+/// The callback returns retained dependencies and a DSO-undefined generation. A rescan ends
 /// once no library joins that monotonically growing set. Ordinary links do
 /// no group planning when no as-needed DSO shares an input rank.
 pub fn walk(
@@ -24,7 +25,8 @@ pub fn walk(
     dsos: &[SharedObject<'_>],
     positions: (&[usize], &[usize]),
     positional: bool,
-    mut visit: impl FnMut(Event) -> usize,
+    rescan: impl Fn(u32) -> bool,
+    mut visit: impl FnMut(Event) -> (usize, usize),
 ) {
     let grouped = positional && dsos.iter().any(|dso| dso.as_needed && dso.grouped);
     if !grouped {
@@ -54,6 +56,7 @@ pub fn walk(
                 end += 1;
             }
         }
+        let (_, generation) = visit(Event::Begin);
         for index in first..end {
             visit(Event::Library(index));
         }
@@ -65,16 +68,18 @@ pub fn walk(
             let boundary = last
                 .checked_add(1)
                 .map_or(InputBoundary::End, InputBoundary::At);
-            let mut kept = visit(Event::Advance(boundary));
-            loop {
-                let mut now = kept;
-                for index in first..end {
-                    now = visit(Event::Library(index));
+            let (mut kept, now_generation) = visit(Event::Advance(boundary));
+            if now_generation != generation || rescan(rank) {
+                loop {
+                    let mut now = kept;
+                    for index in first..end {
+                        now = visit(Event::Library(index)).0;
+                    }
+                    if now == kept {
+                        break;
+                    }
+                    kept = now;
                 }
-                if now == kept {
-                    break;
-                }
-                kept = now;
             }
         }
         first = end;
@@ -82,9 +87,7 @@ pub fn walk(
 }
 
 pub fn identities(dsos: &[SharedObject]) -> Vec<DsoId> {
-    // Repeated occurrences with one SONAME are one dependency identity. A
-    // later occurrence can activate an earlier one, but DT_NEEDED appears at
-    // most once.
+    // Repeated SONAMEs share one DT_NEEDED identity; a later occurrence may activate an earlier one.
     let mut identity_by_soname = FxHashMap::default();
     dsos.iter()
         .enumerate()

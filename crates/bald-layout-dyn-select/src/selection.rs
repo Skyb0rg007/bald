@@ -387,12 +387,17 @@ fn walk_occurrences<'link>(
         dsos,
         (order.file_positions, order.dso_positions),
         order.positional,
+        |rank| {
+            lld || !resolution.has_common
+                || bald_dso_group_rescan::required(files, dsos, resolution, order, rank)
+        },
         |event| {
             let index = match event {
+                Event::Begin => return (state.used_dsos.len(), state.dso_undefined_generation),
                 Event::Advance(before) => {
                     apply_regular_before(before, dsos, state, schedule);
                     apply_definitions_before(before, dsos, resolution, state, schedule);
-                    return state.used_dsos.len();
+                    return (state.used_dsos.len(), state.dso_undefined_generation);
                 }
                 Event::Library(index) => index,
             };
@@ -412,7 +417,7 @@ fn walk_occurrences<'link>(
                 .as_ref()
                 .is_some_and(|seen| seen.contains(&identities[index]))
             {
-                return state.used_dsos.len();
+                return (state.used_dsos.len(), state.dso_undefined_generation);
             }
             let answers = |d: &Demand, symbol| {
                 d.regular
@@ -436,7 +441,7 @@ fn walk_occurrences<'link>(
                 if already_available {
                     activate_indirect_dependencies(index, dsos, identities, state);
                 }
-                return state.used_dsos.len();
+                return (state.used_dsos.len(), state.dso_undefined_generation);
             }
             let retained = if lld {
                 identities[index].index()
@@ -454,7 +459,7 @@ fn walk_occurrences<'link>(
                     schedule,
                 );
             }
-            state.used_dsos.len()
+            (state.used_dsos.len(), state.dso_undefined_generation)
         },
     );
 }
@@ -600,7 +605,7 @@ fn record_strong_references<'link>(
         );
         let available_dso = defined_by(dsos, &state.used_dsos, reference.name);
         if !regular && !available_dso {
-            state.unresolved.entry(reference.name).or_default().dso = true;
+            state.dso_demand(reference.name);
         }
     }
 }
