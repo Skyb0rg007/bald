@@ -8,6 +8,8 @@
 //! keeps its identity, and a patch writes through to the uplifted copy cargo
 //! is about to replace with the same bytes anyway.
 
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod side;
 
 use std::path::{Path, PathBuf};
@@ -38,20 +40,11 @@ fn clone(from: &Path, to: &Path) -> bool {
     std::fs::hard_link(from, to).is_ok()
 }
 
-/// An independent copy (`copy_file_range`, a reflink where the file system
-/// shares extents) keeping the source's modification time, as `clonefile`
-/// does: the kept copy's own stamp then guards it like any other.
+/// An independent copy keeping the source's modification time: the kept
+/// copy's own stamp then guards it like any other.
 #[cfg(target_os = "linux")]
 fn clone(from: &Path, to: &Path) -> bool {
-    let copied = std::fs::metadata(from)
-        .and_then(|metadata| metadata.modified())
-        .and_then(|mtime| {
-            std::fs::copy(from, to)?;
-            std::fs::File::options()
-                .write(true)
-                .open(to)?
-                .set_modified(mtime)
-        });
+    let copied = linux::copy(from, to);
     if copied.is_err() {
         let _ = std::fs::remove_file(to);
     }

@@ -59,7 +59,8 @@ the optional sample hash, so subsequent edits compare with the last cold
 invocation rather than the old cache. Its checksum is bound into the
 history record; its output metadata must still match before use. Consecutive
 broad edits can therefore remain cold, including edits returning to the old
-cache's input sizes or bytes. Localized edits prepare again. Null invocations
+cache's input sizes or bytes. Unsupported localized edits prepare again. Null
+invocations
 can use the compact correctness record described below; without it they also
 prepare. Missing, stale or corrupt summaries also prepare. The summary never
 authorizes reuse.
@@ -84,9 +85,33 @@ unwritable compact records safely leave full recovery available. Selection check
 performs the complete proof once and commits its owned plan through the normal
 null transaction. A late proof miss switches to the primary namespace before
 full input expansion, so one full recovery republishes the primary cache. Null links update only the compact record; they do
-not re-own the invalidated patch cache. The first later localized edit still
-requires full recovery before patches resume. A null link's timestamp update
-can also expire the advisory cold summary, causing the next broad edit to
+not re-own the invalidated patch cache.
+
+Eligible static x86-64 links without build IDs, zero-to-BSS conversion or
+content-dependent section ordering also retain a bounded
+`<cache>.null.layout` record. It binds final
+writable `.data` placements and a structural fingerprint to the compact
+ledger's generation and strict namespace identity. Fingerprints are captured
+before releasing the caller; publication matches the actual source views and
+rechecks input generations. Outputs have at most 4,096 sections. Each record
+covers at most 4 MiB and 256 sections;
+the auxiliary file is bounded to 16 MiB. No symbol or relocation cache is built.
+A localized edit to at most 128 recorded files runs the complete input/output
+proof once, copies changed inputs privately, and checks their structural
+fingerprints. Code, symbols, strings, headers and relocation records (including
+explicit addends) stay exact. Only on an edit does the patcher derive relocation
+windows: it accepts RELA kinds that overwrite their complete fields and copies
+only the raw gaps, retaining the existing applied output fields. Raw source
+bytes overwritten by those relocations do not affect a full link's output.
+The existing
+transactional patch protocol writes those gaps and refreshes the mandatory
+output seal. Following nulls and data edits retain this compact ledger.
+Missing, corrupt or mismatched placements, changed structure, resized inputs,
+unsupported relocation kinds, dynamic/TLS outputs and compressed or aliased
+data decline to full primary recovery. The metadata is correctness evidence,
+never policy advice. Capturing and sealing it count in cold-link costs.
+
+A null link's timestamp update can also expire the advisory cold summary, causing the next broad edit to
 prepare again. Compact publication and content sealing cost real work and
 count in cold observations and complete-sequence benchmarks.
 

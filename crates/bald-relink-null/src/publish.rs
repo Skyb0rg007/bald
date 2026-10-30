@@ -26,6 +26,16 @@ pub fn publish(finalized: FinalizedCache<'_>) -> Result<()> {
     // Both the primary and compact namespaces join the strict proof identity.
     let args = namespace::bind(&side, ArgumentIdentity::new(main_args.args_hash(), 1, 0))
         .ok_or_else(reject)?;
+    // Hashes were captured before release. Bind their exact source views
+    // before the existing final identity checks; never read mutable inputs here.
+    let blueprint = cache.read().cold_layout().and_then(|capture| {
+        bald_relink_lazy_layout::codec::prepare(
+            pending.generation,
+            args.args_hash(),
+            capture.take(),
+            &pending.notes,
+        )
+    });
     let keys = cache.name_hash_keys().ok_or_else(reject)?;
     pending.notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     let mut notes: Vec<CacheNoteRecord<'_>> = Vec::with_capacity(pending.notes.len());
@@ -123,5 +133,8 @@ pub fn publish(finalized: FinalizedCache<'_>) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(&data)?;
     file.persist(&side).map_err(|e| e.error)?;
+    if let Some(bytes) = blueprint {
+        let _ = bald_relink_lazy_layout::codec::publish(&side, &bytes);
+    }
     Ok(())
 }

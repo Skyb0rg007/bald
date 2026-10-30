@@ -1039,6 +1039,7 @@ dependencies = [
  "bald-cache-metadata-types",
  "bald-input-cache-format",
  "bald-input-name",
+ "bald-relink-lazy-layout",
 ]
 
 [[package]]
@@ -2405,6 +2406,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-output-io",
  "bald-relink-artifact",
+ "bald-relink-lazy-patch",
  "bald-relink-reuse",
  "bald-relink-state-map",
  "bald-script-sections",
@@ -3618,6 +3620,7 @@ dependencies = [
  "bald-input-snapshots",
  "bald-input-storage",
  "bald-input-types",
+ "bald-relink-lazy-layout",
  "tempfile",
 ]
 
@@ -8971,6 +8974,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-pauth-relr",
  "bald-rayon",
+ "bald-relink-lazy-capture",
  "bald-resolve-types",
  "libc",
 ]
@@ -13393,6 +13397,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-relink-lazy-capture"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-elf64-view",
+ "bald-input-cache-state",
+ "bald-input-cache-types",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-relink-lazy-layout",
+]
+
+[[package]]
+name = "bald-relink-lazy-layout"
+version = "1.0.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-elf-types",
+ "bald-elf64-view",
+ "bald-input-cache-io",
+ "bald-input-cache-types",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-input-note",
+ "bald-input-types",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-relink-lazy-patch"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-elf64-view",
+ "bald-fast-relink-cache",
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-fast-relink-probe",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-output-io",
+ "bald-relink-lazy-layout",
+ "memmap2",
+]
+
+[[package]]
 name = "bald-relink-null"
 version = "1.0.0"
 dependencies = [
@@ -13414,6 +13466,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-note",
  "bald-input-storage",
+ "bald-relink-lazy-layout",
  "tempfile",
 ]
 
@@ -13461,6 +13514,7 @@ dependencies = [
 name = "bald-relink-strategy"
 version = "1.0.0"
 dependencies = [
+ "bald-args-elf",
  "bald-args-types",
  "bald-cache-metadata-types",
  "bald-cache-path-policy",

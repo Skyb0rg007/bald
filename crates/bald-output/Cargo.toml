@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-relink-lazy-capture = { path = "../bald-relink-lazy-capture" }
 bald-output-content-tables = { path = "../bald-output-content-tables" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-pauth-relr = { path = "../bald-pauth-relr" }

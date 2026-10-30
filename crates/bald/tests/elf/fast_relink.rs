@@ -781,7 +781,11 @@ fn rustc_shaped_relinks_restore_the_deleted_output() {
     // rustc puts `symbols.o` and an empty `raw-dylibs` search directory in a
     // fresh `rustcXXXXXX` directory, and deletes the output, before each link.
     let mut t = TestDir::new();
-    t.compile("a.s", FAST_A_ASM, &[]);
+    // Exercise the large-output retention path while keeping a Cargo uplift
+    // hard link alive across deletion, null restoration and a body patch.
+    let assembly =
+        format!("{FAST_A_ASM}\n.section .debug_retention,\"\",@progbits\n.zero 20971520\n");
+    t.compile("a.s", &assembly, &[]);
     t.compile("start.s", FAST_START_ASM, &[]);
     let symbols = t.obj("symbols.s", "", &[]);
     let link = |t: &mut TestDir, temp: &str| {
@@ -797,16 +801,20 @@ fn rustc_shaped_relinks_restore_the_deleted_output() {
         std::fs::remove_dir_all(dir).unwrap();
         out
     };
-    let (_, out) = link(&mut t, "rustcAAAAAA");
+    let (exe, out) = link(&mut t, "rustcAAAAAA");
     assert_verdict(&out, "full");
+    let peer = t.path("cargo-uplift");
+    std::fs::hard_link(&exe, &peer).unwrap();
+    let original = std::fs::read(&peer).unwrap();
     let (exe, out) = link(&mut t, "rustcBBBBBB");
     assert_verdict(&out, "null");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
-    t.obj("a.s", &FAST_A_ASM.replace("$0x2a", "$0x4d"), &[]);
+    t.obj("a.s", &assembly.replace("$0x2a", "$0x4d"), &[]);
     let (exe, out) = link(&mut t, "rustcCCCCCC");
     assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x4d));
+    assert_eq!(std::fs::read(&peer).unwrap(), original);
     let image = std::fs::read(&exe).unwrap();
     t.objects.retain(|o| !o.ends_with("symbols.o"));
     t.objects.push(symbols);

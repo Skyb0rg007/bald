@@ -14,7 +14,7 @@ pub fn path(cache: &Path) -> PathBuf {
 
 /// Select a prospective compact record; the backend owns its single full proof.
 /// A declined proof switches to primary recording in the same invocation.
-/// Changed inputs keep the primary cache and its recovery/learning path.
+/// Unsupported changed inputs keep the primary recovery/learning path.
 #[inline]
 pub fn prefer<'a>(
     storage: &'a LinkStorage,
@@ -70,16 +70,18 @@ fn select<'a>(
         0,
         true,
     )?;
-    let work = prefilter(
+    let (work, lazy) = prefilter(
         session.loaded()?,
         &args.common.output,
         session.arguments().args_hash(),
         paths,
+        session.cache_path(),
     )?;
     Some(session.with_recovery(Recovery {
         path: main.cache_path().to_owned(),
         arguments,
         work,
+        lazy,
     }))
 }
 
@@ -88,7 +90,8 @@ fn prefilter(
     output: &Path,
     arguments: u64,
     paths: Option<&bald_cache_path_policy::CachePaths>,
-) -> Option<u64> {
+    compact: &Path,
+) -> Option<(u64, bool)> {
     if proof.args_hash != arguments
         || !proof.index.is_empty()
         || proof.args_hash == 0
@@ -105,6 +108,7 @@ fn prefilter(
     // Refuse changed generations cheaply before the full verifier. This
     // is only a prefilter; stamp-zero/racy files still require content proof.
     let mut work = (notes.counts.notes as u64).checked_mul(4096)?;
+    let mut changed = Vec::new();
     for _ in 0..notes.counts.notes {
         let note = notes.cursor.next_note()?;
         work = work.checked_add(note.size)?;
@@ -124,10 +128,22 @@ fn prefilter(
                 .ok()?;
         }
         let time = bald_input_name::note_time(&metadata);
-        if !metadata.is_file()
-            || metadata.len() != note.size
-            || time.mtime_ns != note.mtime_ns
-            || (note.stamp != 0 && time.stamp != note.stamp)
+        if !metadata.is_file() || metadata.len() != note.size {
+            return None;
+        }
+        if time.mtime_ns != note.mtime_ns || (note.stamp != 0 && time.stamp != note.stamp) {
+            changed.push(note.path);
+            if changed.len() > 128 {
+                return None;
+            }
+        }
+    }
+    if !changed.is_empty() {
+        let blueprint =
+            bald_relink_lazy_layout::codec::load(compact, proof.generation, proof.args_hash)?;
+        if changed
+            .iter()
+            .any(|name| !blueprint.records.contains_key(*name))
         {
             return None;
         }
@@ -138,5 +154,5 @@ fn prefilter(
     {
         return None;
     }
-    Some(work)
+    Some((work, !changed.is_empty()))
 }

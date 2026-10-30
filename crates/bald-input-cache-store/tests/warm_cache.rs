@@ -557,6 +557,7 @@ fn declined_compact_proof_publishes_a_complete_primary_binding_once() {
         path: primary.clone(),
         arguments,
         work: 8192,
+        lazy: false,
     });
     let handles = CacheHandles::new(Some(&session));
     assert_eq!(handles.commit().cache_path(), Some(compact.as_path()));

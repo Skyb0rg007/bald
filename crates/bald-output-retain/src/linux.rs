@@ -1,0 +1,270 @@
+//! Retain sparse image extents without writing their reserved zero-filled gaps.
+use std::fs::{File, Metadata};
+use std::io;
+use std::os::fd::AsRawFd as _;
+use std::path::Path;
+
+const SPARSE_ABOVE: u64 = 16 << 20;
+
+fn identity(metadata: &Metadata) -> (bald_input_name::MetadataIdentity, u64) {
+    (
+        bald_input_name::metadata_identity(metadata),
+        bald_input_name::change_time_ns(metadata),
+    )
+}
+
+pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    let source = File::open(from)?;
+    let before = source.metadata()?;
+    let modified = before.modified()?;
+    if before.len() < SPARSE_ABOVE || !before.is_file() {
+        std::fs::copy(from, to)?;
+        File::options()
+            .write(true)
+            .open(to)?
+            .set_modified(modified)?;
+        return Ok(());
+    }
+    let len = before.len();
+    let extents = data_extents(&source, len);
+    if extents.as_slice() == [(0, len)] {
+        std::fs::copy(from, to)?;
+        File::options()
+            .write(true)
+            .open(to)?
+            .set_modified(modified)?;
+        return Ok(());
+    }
+    let result = bald_atomic_write::replace_with(to, |destination| {
+        // Preserve cheap extent sharing on file systems with reflinks.
+        // SAFETY: FICLONE takes two valid file descriptors and no pointers.
+        let cloned =
+            unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) == 0 };
+        if !cloned {
+            for &(start, end) in &extents {
+                copy_extent(&source, destination, start, end)?;
+            }
+            destination.set_len(before.len())?;
+        }
+        // A consumer may strip the released output. Kernel reads return errors
+        // on truncation; never map that mutable source or certify a torn copy.
+        if identity(&source.metadata()?) != identity(&before) {
+            return Err(io::Error::other("output changed while retaining it"));
+        }
+        destination.set_permissions(before.permissions())?;
+        destination.set_modified(modified)
+    });
+    if result.as_ref().is_err_and(|error| {
+        matches!(
+            error.raw_os_error(),
+            Some(libc::EINVAL | libc::EXDEV | libc::ENOSYS | libc::EOPNOTSUPP)
+        )
+    }) {
+        // Some kernels/file systems lack copy_file_range. Keep the ordinary
+        // copy backend, whose own fallback can still retain this output.
+        std::fs::copy(from, to)?;
+        File::options().write(true).open(to)?.set_modified(modified)
+    } else {
+        result
+    }
+}
+
+/// SEEK_DATA may conservatively report holes as data. Unsupported queries use
+/// a dense copy; an ENXIO from SEEK_DATA means the rest is a hole.
+fn data_extents(file: &File, len: u64) -> Vec<(u64, u64)> {
+    let query = |at: u64, kind| {
+        let offset = libc::off64_t::try_from(at).ok()?;
+        // SAFETY: lseek changes only this private handle's cursor. Copy uses explicit offsets.
+        let result = unsafe { libc::lseek64(file.as_raw_fd(), offset, kind) };
+        (result >= 0).then_some(result as u64)
+    };
+    let mut extents = Vec::new();
+    let mut at = 0;
+    while at < len {
+        let Some(start) = query(at, libc::SEEK_DATA) else {
+            if io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO) {
+                return extents;
+            }
+            return vec![(0, len)];
+        };
+        let Some(end) = query(start, libc::SEEK_HOLE).filter(|&end| end > start) else {
+            return vec![(0, len)];
+        };
+        extents.push((start.min(len), end.min(len)));
+        at = end;
+    }
+    extents
+}
+
+fn copy_extent(source: &File, destination: &File, start: u64, end: u64) -> io::Result<()> {
+    let mut input = libc::loff_t::try_from(start).map_err(io::Error::other)?;
+    let mut output = input;
+    let mut remaining = end - start;
+    while remaining != 0 {
+        // SAFETY: live file descriptors and pointers to independent scalar
+        // offsets; the kernel copies at most the requested extent bytes.
+        let copied = unsafe {
+            libc::copy_file_range(
+                source.as_raw_fd(),
+                &mut input,
+                destination.as_raw_fd(),
+                &mut output,
+                remaining.min(1 << 30) as usize,
+                0,
+            )
+        };
+        if copied < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if copied == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "retained output was truncated",
+            ));
+        }
+        remaining -= copied as u64;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{copy, copy_extent, data_extents};
+    use std::fs::File;
+    use std::os::unix::fs::{FileExt as _, MetadataExt as _, PermissionsExt as _};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn sparse_snapshots_keep_bytes_mode_time_and_independent_storage() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("output");
+        let destination = directory.path().join("kept");
+        let file = File::create(&source).unwrap();
+        let len = 24 << 20;
+        file.set_len(len).unwrap();
+        for offset in [123, (8 << 20) - 3, 12 << 20, (20 << 20) + 5] {
+            file.write_all_at(b"nonzero bytes crossing page boundaries", offset)
+                .unwrap();
+        }
+        file.set_permissions(std::fs::Permissions::from_mode(0o751))
+            .unwrap();
+        let modified = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+        file.set_modified(modified).unwrap();
+        let peer = directory.path().join("cargo-peer");
+        std::fs::hard_link(&source, &peer).unwrap();
+        copy(&source, &destination).unwrap();
+        let kept = std::fs::metadata(&destination).unwrap();
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            std::fs::read(&destination).unwrap()
+        );
+        assert_eq!(kept.len(), len);
+        assert_eq!(kept.permissions().mode() & 0o777, 0o751);
+        assert_eq!(kept.modified().unwrap(), modified);
+        assert_ne!(kept.ino(), file.metadata().unwrap().ino());
+        let read = File::open(&source).unwrap();
+        if data_extents(&read, len).as_slice() != [(0, len)] {
+            assert!(kept.blocks() * 512 < len / 2);
+        }
+        // Writing either generation cannot write through Cargo's hard link.
+        file.write_all_at(b"next", 123).unwrap();
+        let mut bytes = [0; 4];
+        File::open(&destination)
+            .unwrap()
+            .read_exact_at(&mut bytes, 123)
+            .unwrap();
+        assert_eq!(&bytes, b"nonz");
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            std::fs::read(&peer).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_all_hole_output_retains_its_logical_length() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("holes");
+        let destination = directory.path().join("kept");
+        File::create(&source).unwrap().set_len(20 << 20).unwrap();
+        copy(&source, &destination).unwrap();
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            std::fs::read(&destination).unwrap()
+        );
+    }
+
+    #[test]
+    fn sparse_restorations_and_edits_preserve_the_cargo_peer() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("output");
+        let cache = directory.path().join("cache");
+        let peer = directory.path().join("cargo-peer");
+        let file = File::create(&output).unwrap();
+        file.set_len(20 << 20).unwrap();
+        file.write_all_at(b"previous", 123).unwrap();
+        std::fs::hard_link(&output, &peer).unwrap();
+        for body in [b"previous".as_slice(), b"current!"] {
+            let expected = bald_input_name::metadata_identity(&std::fs::metadata(&output).unwrap());
+            crate::retain(&output, &cache);
+            std::fs::remove_file(&output).unwrap();
+            assert!(crate::restore(&output, &cache, expected));
+            let mut bytes = [0; 8];
+            File::open(&output)
+                .unwrap()
+                .read_exact_at(&mut bytes, 123)
+                .unwrap();
+            assert_eq!(&bytes, body);
+            File::open(&peer)
+                .unwrap()
+                .read_exact_at(&mut bytes, 123)
+                .unwrap();
+            assert_eq!(&bytes, b"previous");
+            File::options()
+                .write(true)
+                .open(&output)
+                .unwrap()
+                .write_all_at(b"current!", 123)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn truncated_sources_fail_without_reading_a_mapping() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("short");
+        std::fs::write(&source, b"short").unwrap();
+        let destination = File::create(directory.path().join("kept")).unwrap();
+        let error = copy_extent(&File::open(source).unwrap(), &destination, 0, 8192).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn sparse_extents_above_four_gib_keep_their_offsets() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("wide");
+        let destination = directory.path().join("kept");
+        let offset = (1u64 << 32) + 123;
+        let file = File::create(&source).unwrap();
+        file.set_len(offset + 8192).unwrap();
+        file.write_all_at(b"high offset", offset).unwrap();
+        let file = File::open(&source).unwrap();
+        // A filesystem may report holes conservatively. Do not turn this
+        // offset test into a multi-gigabyte dense write on such a backend.
+        let extents = data_extents(&file, file.metadata().unwrap().len());
+        if extents.iter().map(|&(start, end)| end - start).sum::<u64>() > 64 << 20 {
+            return;
+        }
+        copy(&source, &destination).unwrap();
+        let kept = File::open(destination).unwrap();
+        assert_eq!(kept.metadata().unwrap().len(), offset + 8192);
+        let mut bytes = [0; 11];
+        kept.read_exact_at(&mut bytes, offset).unwrap();
+        assert_eq!(&bytes, b"high offset");
+        kept.read_exact_at(&mut bytes, offset - 11).unwrap();
+        assert_eq!(bytes, [0; 11]);
+    }
+}

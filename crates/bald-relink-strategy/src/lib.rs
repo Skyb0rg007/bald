@@ -41,6 +41,7 @@ pub struct Strategy<'link> {
     inspection: Cost,
     work: u64,
     cold: bool,
+    capture_layout: bool,
     recovery: bool,
     fast: bool,
     previous_fast: bool,
@@ -64,6 +65,10 @@ impl<'link> Strategy<'link> {
             inspection: Cost::default(),
             work: 0,
             cold: false,
+            capture_layout: args.elf.layout.build_id.is_none()
+                && !args.elf.layout.content.zero_to_bss
+                && !args.elf.optimization.balanced_order.enabled()
+                && args.elf.layout.section_order == bald_args_elf::SectionOrder::Input,
             recovery: false,
             fast: false,
             previous_fast: false,
@@ -211,7 +216,11 @@ impl<'link> Strategy<'link> {
                 .loaded()
                 .is_some_and(|l| l.out_size <= 64 << 20)
         {
-            original.inputs_only()
+            if self.capture_layout {
+                original.inputs_and_placements()
+            } else {
+                original.inputs_only()
+            }
         } else if self.cold {
             CacheHandles::new(None)
         } else {

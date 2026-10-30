@@ -203,7 +203,10 @@ pub fn load_address(
             address
         } else {
             let inherited = address.wrapping_add(last_lma.wrapping_sub(last_vma));
-            if lld {
+            // Default-owned NOBITS tails following INSERT keep the inherited
+            // delta. Realigning their LMA can split the tail into a LOAD that
+            // erases the preceding initialized page when the kernel maps it.
+            if lld || output.is_none() && section.sh_type == bald_elf_types::SHT_NOBITS {
                 inherited
             } else {
                 align_up(inherited, align)

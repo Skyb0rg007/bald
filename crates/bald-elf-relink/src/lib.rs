@@ -15,6 +15,7 @@ mod map;
 mod names;
 
 pub struct Plan {
+    lazy: Option<Box<bald_relink_lazy_patch::Patch>>,
     verdict: FastVerdict,
     map: Option<Vec<u8>>,
     mode: bald_output_io::OutputMode,
@@ -26,7 +27,14 @@ pub struct Plan {
 
 pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let cache = context.cache_read();
-    let mut verdict = prove(cache, args);
+    let (mut verdict, lazy) = match bald_relink_lazy_patch::prepare(cache, args) {
+        None => (prove(cache, args), None),
+        Some(Ok(bald_relink_lazy_patch::Proved::Null(plan))) => (FastVerdict::Null(plan), None),
+        Some(Ok(bald_relink_lazy_patch::Proved::Patch(patch))) => {
+            (FastVerdict::Null(Default::default()), Some(patch))
+        }
+        Some(Err(reason)) => (FastVerdict::Full(reason), None),
+    };
     // After a re-placing patch, the in-place patch's records describe
     // another image: every later edit is re-placed or linked in full.
     if matches!(verdict, FastVerdict::Patch(_)) && bald_elf_replace_relink::active(cache) {
@@ -149,6 +157,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
         bald_relink_artifact::forget(context);
     }
     Plan {
+        lazy,
         verdict,
         endbr,
         errata,
@@ -251,6 +260,29 @@ pub fn complete(
     stats: bool,
     timer: &mut Timer,
 ) -> Option<Result<()>> {
+    if let Some(lazy) = plan.lazy {
+        let warnings = lazy.warnings().to_vec();
+        match lazy.apply(cache, output, transaction) {
+            Ok(()) => {
+                for warning in warnings {
+                    diagnostics.replay_warning(&warning);
+                }
+                if stats {
+                    eprintln!("bald: relink strategy: lazy data patch; cold output retained");
+                }
+                timer.phase("patch-link");
+                return Some(Ok(()));
+            }
+            Err(error) => {
+                let _ = transaction.discard(output);
+                if stats {
+                    eprintln!("bald: lazy patch declined: {error}");
+                }
+                cache.read().recover();
+                return None;
+            }
+        }
+    }
     if let Some(attempt) = &plan.replace {
         match bald_elf_replace_relink::run(attempt, cache, output, transaction, timer) {
             Ok(()) => return Some(Ok(())),

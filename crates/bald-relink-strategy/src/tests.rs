@@ -20,6 +20,7 @@ fn execution_observations_exclude_separately_charged_inspection() {
         },
         work: 1,
         cold: false,
+        capture_layout: false,
         recovery: false,
         fast: false,
         previous_fast: false,
