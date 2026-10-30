@@ -16,12 +16,15 @@ class Repairs(Audit):
         self.checked(['ld', '-shared', libobj, '-soname', 'libtest.so', '-o', lib])
         definition = self.obj('def', '.data\n.globl s\ns:.quad 3\n')
         common = self.obj('common', '.comm s,8,8\n')
+        archive = self.root / 'libcommon.a'
+        self.checked(['ar', 'rcs', archive, common])
         for visibility in ['hidden', 'protected']:
             main = self.obj('main', '.globl _start\n_start:mov s(%rip),%edi;mov $60,%eax;syscall\n.'+visibility+' s\n')
-            for tail in [definition, common]:
-                result, out = self.link('bald', [main, '--as-needed', lib, tail])
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn(b'libtest.so', self.checked(['readelf', '-dW', out]))
+            for tail in [definition, common, archive]:
+                for inputs in [[main, '--as-needed', lib, tail], [main, tail, '--as-needed', lib]]:
+                    result, out = self.link('bald', inputs)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn(b'libtest.so', self.checked(['readelf', '-dW', out]))
 
     def test_forced_demand(self):
         libobj = self.obj('lib', '.data\n.globl s\n.type s,@object\n.size s,8\ns:.quad 7\n')
@@ -76,6 +79,29 @@ class Repairs(Audit):
             reference = self.checked(['llvm-objdump', '-d', '--no-addresses', '--no-show-raw-insn', out])
             normalize = lambda data: re.sub(rb'(?m)^ +[0-9a-f]+:', b'', re.sub(rb'0x[0-9a-f]+ (?=<)', b'', data))
             self.assertEqual(normalize(candidate), normalize(reference))
+            self.compare('ld.lld', [obj], ['-T', script])
+            if '-mno-movt' in mode:
+                result, _ = self.link('bald', [obj], ['-T', script])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'R_ARM_SBREL32', result.stderr)
+
+    def test_arm_gnu_static_base_groups(self):
+        # GNU 2.42 uses the output-section base for groups, zero for MOVW/MOVT.
+        obj = self.obj('groups', '.syntax unified\n.text\n.globl _start\n_start:\n'
+            '.reloc ., R_ARM_MOVW_BREL_NC, data\nmovw r0,#0\n'
+            '.reloc ., R_ARM_MOVT_BREL, data\nmovt r0,#0\n'
+            '.reloc ., R_ARM_ALU_SB_G0_NC, data\nadd r1,r9,#0\n'
+            '.reloc ., R_ARM_ALU_SB_G1_NC, data\nadd r1,r1,#0\n'
+            '.reloc ., R_ARM_LDR_SB_G2, data\nldr r1,[r1,#0]\n'
+            '.reloc ., R_ARM_LDC_SB_G0, data\nldc p0,c0,[r9,#0]\n'
+            '.data\n.word 1\n.section .other,"aw"\n.space 0x34\ndata:.word 5\n', 'armv7a-none-eabi')
+        script = self.root / 'groups.ld'
+        script.write_text('SECTIONS { .text 0x10000 : { *(.text) } .data 0x30000 : { *(.data) } .other 0x30080 : { *(.other) } }')
+        result, out = self.link('bald', [obj], ['-T', script])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dis = self.checked(['llvm-objdump', '-d', out])
+        for word in [b'e30000b4', b'e3400003', b'e2891034', b'e2811000', b'e5911000', b'ed99000d']:
+            self.assertIn(word, dis)
 
     def test_unaligned_text_segment(self):
         obj = self.obj('headers', '.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.section .rodata\n.quad 5\n.data\n.quad __ehdr_start\n.quad __executable_start\n')

@@ -26,6 +26,7 @@ impl<'a> RelocationOptions<'a> {
             report_errors,
             icf_folded: _,
             arch: _,
+            segments: _,
             outsecs: _,
             placements: _,
             debug_twins: _,

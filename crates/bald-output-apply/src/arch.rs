@@ -169,6 +169,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         bald_output_apply_arm::ApplyInput {
             offset: off,
             rtype,
+            static_base: layout.arm_static_base(rtype, s),
             symbol: s,
             addend,
             place,
@@ -190,8 +191,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             undef_weak,
             thumb_target,
             plt_entry,
-            // Only a branch or TLS call has a route; a lookup per data word
-            // would cost a hash probe each.
+            // Only branches and TLS calls need a route lookup.
             thunk: (branch || matches!(rtype, R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL))
                 .then(|| layout.veneer_route.get_at(place as u64, at))
                 .flatten(),

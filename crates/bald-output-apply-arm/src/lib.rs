@@ -65,6 +65,7 @@ pub enum TlsDesc {
 /// are S, A and P; a code symbol's S carries its Thumb bit.
 #[derive(Clone, Copy)]
 pub struct ApplyInput {
+    pub static_base: i64,
     pub offset: usize,
     pub rtype: u32,
     pub symbol: i64,
@@ -122,9 +123,37 @@ fn fits(v: i64, bits: u32) -> bool {
 /// Apply one ARM relocation.
 pub fn apply<const BE: bool>(
     dst: &mut [u8],
-    input: ApplyInput,
+    mut input: ApplyInput,
     err: &dyn Fn(&str) -> anyhow::Error,
 ) -> Result<()> {
+    if bald_elf_arm::static_base_relative(input.rtype) {
+        let kind = input.rtype;
+        input.symbol -= input.static_base;
+        if matches!(kind, 86 | 89) && !(0..65536).contains(&(input.symbol + input.addend)) {
+            return Err(err("is out of range"));
+        }
+        if (81..=83).contains(&kind) {
+            let bytes = dst
+                .get_mut(input.offset..input.offset + 4)
+                .ok_or_else(|| err("has out-of-bounds offset"))?;
+            let word = load::<BE>(bytes, Field::Word);
+            let value = (input.symbol + input.addend) as i32;
+            let rem = group_residual(kind - 81, value.unsigned_abs());
+            if rem > 1020 || rem & 3 != 0 {
+                return Err(err("is out of range"));
+            }
+            store::<BE>(
+                bytes,
+                Field::Word,
+                (word & !0x0080_00ff) | if value >= 0 { 1 << 23 } else { 0 } | (rem >> 2),
+            );
+            return Ok(());
+        }
+        if (70..=80).contains(&kind) {
+            input.place = 0;
+        }
+        input.rtype = bald_elf_arm::sb_field_type(kind);
+    }
     let ApplyInput {
         offset: off,
         rtype,
