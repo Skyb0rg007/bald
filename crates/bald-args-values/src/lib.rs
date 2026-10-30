@@ -60,6 +60,8 @@ pub fn check_input_format(name: &str) -> Result<bool> {
     match name {
         "binary" => Ok(true),
         "default"
+        | "pei-x86-64"
+        | "pei-i386"
         | "pe-x86-64"
         | "pe-bigobj-x86-64"
         | "pe-i386"
@@ -944,4 +946,14 @@ pub fn check_save_temps_stage(stage: &str) -> Result<()> {
         return Err(msg(format!("unknown --save-temps value: {stage}")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod input_format_tests {
+    #[test]
+    fn mingw_image_targets_restore_coff_input() {
+        for name in ["pei-x86-64", "pei-i386"] {
+            assert!(!super::check_input_format(name).unwrap());
+        }
+    }
 }

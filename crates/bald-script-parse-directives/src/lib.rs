@@ -299,7 +299,9 @@ pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
                 && !known_elf_target(name)
                 && !matches!(
                     name,
-                    "pe-x86-64"
+                    "pei-x86-64"
+                        | "pei-i386"
+                        | "pe-x86-64"
                         | "pe-i386"
                         | "pe-bigobj-x86-64"
                         | "pe-bigobj-i386"
