@@ -127,9 +127,16 @@ fn measured_slow_patches_route_cold_at_the_patch_ceiling_then_recover() {
     let log = link(dir, false);
     assert!(log.contains("cache preparation deferred"), "{log}");
     fresh_equal(dir);
-    assert!(!link(dir, false).contains("cold execution"));
+    assert!(link(dir, false).contains("null-link"));
     assert!(link(dir, false).contains("null-link"));
     std::fs::copy(dir.join("base.o"), dir.join("input-0.o")).unwrap();
+    let recovery = link(dir, false);
+    assert!(
+        !recovery.contains("patch-link") && !recovery.contains("null-link"),
+        "{recovery}"
+    );
+    fresh_equal(dir);
+    std::fs::copy(dir.join("body.o"), dir.join("input-0.o")).unwrap();
     assert!(link(dir, false).contains("patch-link"));
     fresh_equal(dir);
 }

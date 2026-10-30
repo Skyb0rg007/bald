@@ -5,25 +5,27 @@ use std::path::Path;
 use std::process::Command;
 
 fn link(dir: &Path, cold: bool, extra: &[&str]) -> String {
-    checked(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .current_dir(dir)
-            .env("BALD_CACHE", if cold { "0" } else { "cache" })
-            .args([
-                "--no-fork",
-                "--threads=1",
-                "--stats",
-                "--incremental",
-                "--build-id=none",
-                "-e",
-                "entry",
-                "entry.o",
-                "@inputs.rsp",
-                "-o",
-                if cold { "reference" } else { "out" },
-            ])
-            .args(extra),
-    )
+    checked(link_command(dir, cold).args(extra))
+}
+fn link_command(dir: &Path, cold: bool) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command
+        .current_dir(dir)
+        .env("BALD_CACHE", if cold { "0" } else { "cache" })
+        .args([
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "--build-id=none",
+            "-e",
+            "entry",
+            "entry.o",
+            "@inputs.rsp",
+            "-o",
+            if cold { "reference" } else { "out" },
+        ]);
+    command
 }
 fn fixture() -> tempfile::TempDir {
     fixture_with(&[])
@@ -114,7 +116,7 @@ fn fresh_equal(dir: &Path) {
     );
 }
 #[test]
-fn cold_omits_all_recording_then_rearms_null_and_patch() {
+fn cold_records_only_null_proofs_then_recovers_localized_patching() {
     let temp = fixture();
     let dir = temp.path();
     train(dir);
@@ -147,10 +149,23 @@ fn cold_omits_all_recording_then_rearms_null_and_patch() {
         assert_eq!(before, std::fs::read(dir.join("cache")).unwrap());
         fresh_equal(dir);
     }
-    let rearm = link(dir, false, &[]);
+    let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
+    let proof = std::fs::read(dir.join("cache.null")).unwrap();
+    assert!(proof.len() < 65536, "null-only record must stay compact");
+    assert_eq!(&proof[16..24], &0u64.to_le_bytes());
+    for _ in 0..3 {
+        assert!(link(dir, false, &[]).contains("null-link"));
+    }
+    assert_eq!(
+        advice,
+        std::fs::read(dir.join("cache.relink-policy")).unwrap()
+    );
+    assert_eq!(before, std::fs::read(dir.join("cache")).unwrap());
+    std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+    let recovery = link(dir, false, &[]);
     assert!(
-        !rearm.contains("cold execution") && !rearm.contains("null-link"),
-        "{rearm}"
+        !recovery.contains("null-link") && !recovery.contains("patch-link"),
+        "{recovery}"
     );
     assert!(!history(dir).skipped);
     assert_eq!(
@@ -161,15 +176,8 @@ fn cold_omits_all_recording_then_rearms_null_and_patch() {
         ),
         (1, 0, 1)
     );
-    assert!(link(dir, false, &[]).contains("null-link"));
-    let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
-    assert!(link(dir, false, &[]).contains("null-link"));
-    assert_eq!(
-        advice,
-        std::fs::read(dir.join("cache.relink-policy")).unwrap(),
-        "repeated fast links must not update advice"
-    );
-    std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+    fresh_equal(dir);
+    std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
     let patch = link(dir, false, &[]);
     assert!(patch.contains("patch-link"), "{patch}");
     fresh_equal(dir);
@@ -249,7 +257,13 @@ fn measured_broad_same_size_edits_stay_cold_then_recover_local_reuse() {
     assert!(link(dir, false, &[]).contains("null-link"));
     std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
     let log = link(dir, false, &[]);
-    assert!(log.contains("patch-link"), "{log}");
+    assert!(
+        !log.contains("patch-link") && !log.contains("null-link"),
+        "{log}"
+    );
+    fresh_equal(dir);
+    std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
+    assert!(link(dir, false, &[]).contains("patch-link"));
     fresh_equal(dir);
 }
 #[test]
@@ -409,6 +423,8 @@ fn strong_early_evidence_still_charges_a_short_burst_and_rearms_fast_links() {
     assert!(cold.contains("cache preparation deferred"), "{cold}");
     assert!(history(dir).full_samples < 8);
     fresh_equal(dir);
+    assert!(link(dir, false, &[]).contains("null-link"));
+    std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
     let recovery = link(dir, false, &[]);
     assert!(
         !recovery.contains("cache preparation deferred") && !recovery.contains("null-link"),
@@ -417,8 +433,264 @@ fn strong_early_evidence_still_charges_a_short_burst_and_rearms_fast_links() {
     assert_eq!(history(dir).full_samples, 0);
     assert_eq!(history(dir).outcomes, 1);
     assert!(link(dir, false, &[]).contains("null-link"));
-    std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+    std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
     let local = link(dir, false, &[]);
     assert!(local.contains("patch-link"), "{local}");
+    fresh_equal(dir);
+}
+
+fn cold_fixture() -> tempfile::TempDir {
+    let temp = fixture();
+    let dir = temp.path();
+    train(dir);
+    stage(dir, "base");
+    assert!(link(dir, false, &[]).contains("cache preparation deferred"));
+    assert!(dir.join("cache.null").is_file());
+    temp
+}
+
+#[test]
+fn damaged_cold_proofs_and_restored_mtime_edits_recover_without_stale_reuse() {
+    for damage in [
+        "missing",
+        "truncated",
+        "checksum",
+        "unsealed",
+        "output",
+        "input",
+        "renamed",
+    ] {
+        let temp = cold_fixture();
+        let dir = temp.path();
+        let side = dir.join("cache.null");
+        match damage {
+            "missing" => std::fs::remove_file(side).unwrap(),
+            "truncated" => std::fs::write(side, b"short").unwrap(),
+            "checksum" | "unsealed" => {
+                let mut data = std::fs::read(&side).unwrap();
+                if damage == "checksum" {
+                    *data.last_mut().unwrap() ^= 1;
+                } else {
+                    data[160] = 0;
+                }
+                std::fs::write(side, data).unwrap();
+            }
+            "input" | "output" => {
+                let path = dir.join(if damage == "input" {
+                    "input-0.o"
+                } else {
+                    "out"
+                });
+                let old = std::fs::metadata(&path).unwrap().modified().unwrap();
+                if damage == "input" {
+                    std::fs::copy(dir.join("local.o"), &path).unwrap();
+                } else {
+                    let mut data = std::fs::read(&path).unwrap();
+                    *data.last_mut().unwrap() ^= 1;
+                    std::fs::write(&path, data).unwrap();
+                }
+                std::fs::File::open(path)
+                    .unwrap()
+                    .set_modified(old)
+                    .unwrap();
+            }
+            _ => {
+                std::fs::copy(dir.join("out"), dir.join("new")).unwrap();
+                std::fs::rename(dir.join("new"), dir.join("out")).unwrap();
+            }
+        }
+        let log = link(dir, false, &[]);
+        assert!(
+            !log.contains("null-link") && !log.contains("cold execution"),
+            "{damage}: {log}"
+        );
+        fresh_equal(dir);
+        assert!(link(dir, false, &[]).contains("null-link"), "{damage}");
+    }
+}
+
+#[test]
+fn unavailable_cold_proof_publication_leaves_a_successful_link_and_normal_recovery() {
+    let temp = fixture();
+    let dir = temp.path();
+    train(dir);
+    std::fs::create_dir(dir.join("cache.null")).unwrap();
+    stage(dir, "base");
+    assert!(link(dir, false, &[]).contains("cache preparation deferred"));
+    fresh_equal(dir);
+    let log = link(dir, false, &[]);
+    assert!(
+        !log.contains("null-link") && !log.contains("cold execution"),
+        "{log}"
+    );
+    fresh_equal(dir);
+}
+
+#[test]
+fn copied_cold_proofs_cannot_cross_cache_namespaces() {
+    let temp = cold_fixture();
+    let dir = temp.path();
+    for suffix in ["", ".null", ".relink-policy", ".relink-policy.inputs"] {
+        std::fs::copy(
+            dir.join(format!("cache{suffix}")),
+            dir.join(format!("other{suffix}")),
+        )
+        .unwrap();
+    }
+    let log = checked(link_command(dir, false).env("BALD_CACHE", "other"));
+    assert!(
+        !log.contains("null-link") && !log.contains("cold execution"),
+        "{log}"
+    );
+    fresh_equal(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn cold_null_prefilter_preserves_namespace_rejection_for_symlink_inputs() {
+    let temp = cold_fixture();
+    let dir = temp.path();
+    std::fs::hard_link(dir.join("input-0.o"), dir.join("cache.alias.o")).unwrap();
+    std::fs::remove_file(dir.join("input-0.o")).unwrap();
+    std::os::unix::fs::symlink("cache.alias.o", dir.join("input-0.o")).unwrap();
+    let result = link_command(dir, false).output().unwrap();
+    assert!(!result.status.success());
+    let log = String::from_utf8_lossy(&result.stderr);
+    assert!(log.contains("cache") && !log.contains("null-link"), "{log}");
+}
+
+#[test]
+fn cold_null_replays_warnings_and_honors_changed_diagnostic_arguments() {
+    let temp = fixture();
+    let dir = temp.path();
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "entry",
+        ".text\n.globl entry\nentry: ret\n.section .gnu.warning.entry\n.asciz \"cold null warning\"\n.section .note.GNU-stack,\"\",@progbits\n",
+    );
+    // Introduce a warning in this cold generation; old warnings conservatively
+    // prevent policy selection, but this one must still be replayed afterwards.
+    train(dir);
+    stage(dir, "base");
+    let cold = link(dir, false, &[]);
+    assert!(
+        cold.contains("cache preparation deferred") && cold.contains("cold null warning"),
+        "{cold}"
+    );
+    let null = link(dir, false, &[]);
+    assert!(
+        null.contains("null-link") && null.contains("cold null warning"),
+        "{null}"
+    );
+    let result = link_command(dir, false)
+        .arg("--fatal-warnings")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("cold null warning"));
+}
+
+#[cfg(unix)]
+#[test]
+fn forked_cold_publication_and_repeated_nulls_keep_the_content_seal() {
+    let temp = fixture();
+    let dir = temp.path();
+    train(dir);
+    stage(dir, "base");
+    let original = link_command(dir, false);
+    let forked = || {
+        checked(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .current_dir(dir)
+                .env("BALD_CACHE", "cache")
+                .args(original.get_args().filter(|arg| *arg != "--no-fork")),
+        )
+    };
+    let cold = forked();
+    assert!(cold.contains("cache preparation deferred"), "{cold}");
+    // Forked mode releases the caller and closes its diagnostics before cache
+    // teardown. Wait for the atomic publication rather than racing that child.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !dir.join("cache.null").is_file() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(dir.join("cache.null").is_file());
+    for _ in 0..3 {
+        let log = forked();
+        assert!(log.contains("null-link"), "{log}");
+        assert_ne!(std::fs::read(dir.join("cache.null")).unwrap()[160], 0);
+    }
+    fresh_equal(dir);
+}
+
+#[test]
+fn disabled_cache_and_input_reports_do_not_reuse_the_cold_proof() {
+    for disabled in [true, false] {
+        let temp = cold_fixture();
+        let dir = temp.path();
+        let before = std::fs::read(dir.join("cache.null")).unwrap();
+        let mut command = link_command(dir, false);
+        if disabled {
+            command.env("BALD_CACHE", "0");
+        } else {
+            command.arg("--dependency-file=dependencies");
+        }
+        let log = checked(&mut command);
+        assert!(
+            !log.contains("null-link") && !log.contains("cold execution"),
+            "{log}"
+        );
+        assert_eq!(before, std::fs::read(dir.join("cache.null")).unwrap());
+        if !disabled {
+            assert!(
+                std::fs::read_to_string(dir.join("dependencies"))
+                    .unwrap()
+                    .contains("input-0.o")
+            );
+        }
+        fresh_equal(dir);
+    }
+}
+
+#[test]
+fn cold_layout_maps_recover_once_without_selecting_an_incomplete_artifact_cache() {
+    let extra = &["--Map=layout.map"];
+    let temp = fixture_with(extra);
+    let dir = temp.path();
+    train(dir);
+    stage(dir, "base");
+    let cold = link(dir, false, extra);
+    assert!(cold.contains("cache preparation deferred"), "{cold}");
+    let recovery = link(dir, false, extra);
+    assert!(!recovery.contains("null-link"), "{recovery}");
+    let null = link(dir, false, extra);
+    assert!(null.contains("null-link"), "{null}");
+    assert!(
+        std::fs::read_to_string(dir.join("layout.map"))
+            .unwrap()
+            .contains("input-0.o")
+    );
+    fresh_equal(dir);
+}
+
+#[test]
+fn cold_null_recreates_the_complete_dependency_report() {
+    let extra = &["--dependency-file=dependencies"];
+    let temp = fixture_with(extra);
+    let dir = temp.path();
+    train(dir);
+    stage(dir, "base");
+    assert!(link(dir, false, extra).contains("cache preparation deferred"));
+    for _ in 0..2 {
+        std::fs::remove_file(dir.join("dependencies")).unwrap();
+        let null = link(dir, false, extra);
+        assert!(null.contains("null-link"), "{null}");
+        let report = std::fs::read_to_string(dir.join("dependencies")).unwrap();
+        assert!(report.contains("entry.o"), "{report}");
+        for index in 0..129 {
+            assert!(report.contains(&format!("input-{index}.o")), "{report}");
+        }
+    }
     fresh_equal(dir);
 }

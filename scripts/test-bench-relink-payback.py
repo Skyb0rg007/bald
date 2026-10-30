@@ -21,6 +21,13 @@ class Sequences(unittest.TestCase):
         self.assertEqual([v for _, v in sequence(8, "phase-shift")[8:]],
                          ["resize", "null", "base", "null", "local", "null", "null", "null"])
 
+    def test_unchanged_tail_keeps_the_full_cost_of_every_broad_edit(self):
+        for count in [4, 16]:
+            steps = sequence(count, "unchanged")
+            self.assertEqual(len(steps), count + 4)
+            self.assertEqual(steps[:count], sequence(count, "burst")[:count])
+            self.assertEqual(steps[count:], [("evaluation", "null")] * 4)
+
 
 if __name__ == "__main__":
     unittest.main()

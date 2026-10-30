@@ -46,17 +46,45 @@ cooldown once mature. Early failed probes wait at most two links and cannot
 delay the eight-full-sample fallback. No inspection result ever authorizes output or table reuse.
 
 A cold choice invalidates both loaded-cache argument keys before constructing
-the input context with disabled cache handles. If invalidation fails, ordinary
-recording remains enabled. Lookup, derived recording and refresh are omitted
-throughout the cold invocation; the old cache cannot claim the new output.
+the input context. If invalidation fails, ordinary recording remains enabled.
+Lookup, derived recording and full cache refresh are omitted throughout the
+cold invocation; the old cache cannot claim the new output. Eligible Unix
+links retain an input-only recorder, while other cold links disable recording.
 A successful cold link stores an advisory identity summary: 32 bytes per input
 plus a 40-byte header, bounded to 65,536 inputs. It includes input times and
 the optional sample hash, so subsequent edits compare with the last cold
 invocation rather than the old cache. Its checksum is bound into the
 history record; its output metadata must still match before use. Consecutive
 broad edits can therefore remain cold, including edits returning to the old
-cache's input sizes or bytes. Null and localized edits prepare again. Missing, stale or
-corrupt summaries also prepare. The summary never authorizes reuse.
+cache's input sizes or bytes. Localized edits prepare again. Null invocations
+can use the compact correctness record described below; without it they also
+prepare. Missing, stale or corrupt summaries also prepare. The summary never
+authorizes reuse.
+
+After a successful cold link, the input-only recorder can publish
+`<cache>.null`: an ordinary correctness-cache image with zero derived entries.
+It records the actual inputs consumed, negative lookups, warnings and environment
+probes, and uses the existing complete null verifier and transactional commit.
+Strict argument identity binds both the primary and compact cache namespaces;
+input aliases still undergo the primary namespace policy. There is no relaxed
+rename proof. An explicit output-content digest, captured before release to
+the caller, is mandatory even when timestamps appear precise. Recently changed
+routing mappings are copied before parsing and their private generations are
+hashed at publication; borrowed racy views cannot certify the output.
+Settled input generations use the ordinary metadata proof. An advisory summary
+never contributes correctness evidence.
+
+The initial scope requires 129–65,536 actual inputs, at most 64 MiB of input
+work and output, and at most 16 MiB of encoded manifest. Chroot, layout maps
+and reports requiring input reads use normal linking. Missing, damaged, mismatched or
+unwritable compact records safely leave full recovery available. Selection
+performs a full read-only proof, then the backend repeats the proof before its
+normal null transaction. Null links update only the compact record; they do
+not re-own the invalidated patch cache. The first later localized edit still
+requires full recovery before patches resume. A null link's timestamp update
+can also expire the advisory cold summary, causing the next broad edit to
+prepare again. Compact publication and content sealing cost real work and
+count in cold observations and complete-sequence benchmarks.
 
 A recovery full link is a censored fast opportunity: the policy caused the
 missing cache. It resets full-heavy confidence instead of learning that another
@@ -74,8 +102,8 @@ It and the cold input summary are replaced atomically. Torn or mismatched
 pairs default to preparation; neither affects correctness proofs. Missing,
 corrupt, stale or incompatible advice defaults to preparing. `BALD_CACHE=0`
 never reads or writes it. Observations are committed only after a successful
-link and cache-recording finalization. The ordinary cache remains the sole
-source of correctness metadata.
+link and cache-recording finalization. The primary or compact correctness
+cache supplies all reuse evidence independently of the advisory files.
 
 With `--stats`, an automatic cold choice reports:
 
@@ -95,3 +123,6 @@ exactly N broad edits followed by null, null, localized edit, null. All four
 recovery/fast opportunities count in its complete total. `--same-size` toggles
 object bodies without changing their length. The common seed is outside exec
 timing, and every subsequent learning link remains in the totals.
+`--sequence=unchanged` instead follows the same N edits with four null
+invocations, isolating unchanged recovery without removing proof creation
+from the measured training costs. Rows retain compact record sizes.

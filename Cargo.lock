@@ -8863,6 +8863,7 @@ dependencies = [
  "bald-process-lifetime",
  "bald-rayon",
  "bald-relink-args",
+ "bald-relink-null",
  "bald-relink-strategy",
  "bald-script-types",
  "bald-special-output",
@@ -13360,6 +13361,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-relink-null"
+version = "1.0.0"
+dependencies = [
+ "bald-args-types",
+ "bald-cache-metadata-types",
+ "bald-cache-path-policy",
+ "bald-driver-reports",
+ "bald-env",
+ "bald-fast-relink-cache",
+ "bald-fast-relink-plan",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-cache-store",
+ "bald-input-fingerprint",
+ "bald-input-format",
+ "bald-input-name",
+ "bald-input-note",
+ "bald-input-storage",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-relink-reason"
 version = "1.0.0"
 
@@ -13416,6 +13441,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-relink-cost",
+ "bald-relink-null",
  "bald-timing",
  "tempfile",
 ]

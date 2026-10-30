@@ -27,6 +27,8 @@ def edit_sequence(train, sequence):
         variants += [("evaluation", "resize" if i % 2 == 0 else "base") for i in range(12)]
     elif sequence == "burst":
         variants += [("evaluation", variant) for variant in ["null", "null", "local", "null"]]
+    elif sequence == "unchanged":
+        variants += [("evaluation", "null")] * 4
     else:
         variants += [("evaluation", variant) for variant in
                      ["resize", "null", "base", "null", "local", "null", "null", "null"]]
@@ -46,7 +48,7 @@ def main():
     p.add_argument("--relocations", type=int, default=1)
     p.add_argument("--cpu", type=int, default=3)
     p.add_argument("--settle-ms", type=float, default=40)
-    p.add_argument("--sequence", choices=["broad", "phase-shift", "burst"], default="broad")
+    p.add_argument("--sequence", choices=["broad", "phase-shift", "burst", "unchanged"], default="broad")
     p.add_argument("--same-size", action="store_true", help="Change object bodies without resizing")
     args = p.parse_args()
     if min(args.rounds, args.train, args.objects, args.bytes) < 1 or args.settle_ms < 0 or args.relocations < 0:
@@ -57,7 +59,8 @@ def main():
     identities = {k: dict(path=str(v), sha256=digest(v)) for k, v in binaries.items()}
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=False)
-    env = dict(os.environ, DEBUGINFOD_URLS="", BALD_CACHE=str(work / "cache"))
+    env = {key: value for key, value in os.environ.items() if not key.startswith("BALD_")}
+    env.update(DEBUGINFOD_URLS="", BALD_CACHE=str(work / "cache"))
     for name, size, value in [("base", args.bytes, 1), ("resize", args.bytes if args.same_size else args.bytes + 16, 2),
                                ("local", args.bytes, 3)]:
         (work / f"{name}.s").write_text(
@@ -94,6 +97,8 @@ def main():
                 elif variant != "null":
                     stage(variant)
                 input_hashes = [digest(work / name) for name in ["entry.o", *inputs]]
+                input_age_ms = (time.time_ns() - max((work / name).stat().st_ctime_ns
+                                                    for name in ["entry.o", *inputs])) / 1e6
                 resources_before = helpers["host_resources"](work, {args.cpu})
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
                 wall, code, drained, log = run_link(command, cwd=work, environment=role_env)
@@ -110,6 +115,7 @@ def main():
                          "patch" if "patch-link" in log else "null" if "null-link" in log else "full")
                 rows.append(dict(pair=pair, position=position, role=role, index=index, phase=phase,
                     variant=variant, route=route, wall_ms=wall,
+                    input_age_ms=input_age_ms,
                     cpu_ms=(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime)*1000,
                     user_ms=(after.ru_utime-before.ru_utime)*1000,
                     system_ms=(after.ru_stime-before.ru_stime)*1000,
@@ -117,6 +123,7 @@ def main():
                     involuntary_switches=after.ru_nivcsw-before.ru_nivcsw,
                     minor_faults=after.ru_minflt-before.ru_minflt,
                     major_faults=after.ru_majflt-before.ru_majflt,
+                    null_proof_bytes=(work / "cache.null").stat().st_size if (work / "cache.null").is_file() else 0,
                     resources_before=resources_before, resources_after=resources_after,
                     input_sha256=input_hashes, output_sha256=output_hash, route_log=log))
             print(f"pair {pair} {role}: complete", flush=True)

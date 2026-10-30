@@ -85,7 +85,8 @@ fn input_only_routing_mapping_freezes_racy_generations_before_consumption() {
     let handles = CacheHandles::new(Some(&session)).inputs_only();
     let context =
         InputContext::new(&storage, handles.recorder(), false, false, None).with_opened(inputs);
-    assert_eq!(mmap_input(&context, &path).unwrap(), [3; 64]);
+    let consumed = mmap_input(&context, &path).unwrap();
+    assert_eq!(consumed, [3; 64]);
     let notes = context.cache_read().recorded_inputs();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].time, time);
@@ -94,4 +95,8 @@ fn input_only_routing_mapping_freezes_racy_generations_before_consumption() {
         "racy borrowed bytes cannot certify a null output"
     );
     assert!(notes[0].content_hash.verified_raw().is_none());
+    if notes[0].racy {
+        fs::write(&path, [4; 64]).unwrap();
+        assert_eq!(consumed, [3; 64], "output must use the private generation");
+    }
 }

@@ -566,22 +566,30 @@ fn run(
             };
             [hashes.strict, hashes.rename, churn]
         };
-        let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
-            bald_input_cache_state::open_for_output(
-                link_storage,
-                &cache_mode,
-                &parsed.common.output,
-                args_hash,
-                rename_args_hash,
-                churn_args_hash,
-                input_format == InputFormat::Elf
-                    && parsed.elf.linking.incremental
-                    && !parsed.common.relocatable
-                    && parsed.common.icf == Default::default(),
-            )
-        } else {
-            None
-        };
+        let mut cache_session =
+            if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
+                bald_input_cache_state::open_for_output(
+                    link_storage,
+                    &cache_mode,
+                    &parsed.common.output,
+                    args_hash,
+                    rename_args_hash,
+                    churn_args_hash,
+                    input_format == InputFormat::Elf
+                        && parsed.elf.linking.incremental
+                        && !parsed.common.relocatable
+                        && parsed.common.icf == Default::default(),
+                )
+            } else {
+                None
+            };
+        bald_relink_null::prefer(
+            link_storage,
+            &mut cache_session,
+            &parsed,
+            input_format,
+            cache_paths.as_ref(),
+        );
         let cache_session = cache_session.map(|s| s.with_chroot(parsed.common.chroot.as_deref()));
         let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
         let mut strategy = bald_relink_strategy::Strategy::begin(

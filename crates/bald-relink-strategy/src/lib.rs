@@ -187,7 +187,17 @@ impl<'link> Strategy<'link> {
     }
 
     pub fn handles(&self, original: CacheHandles<'link>) -> CacheHandles<'link> {
-        if self.cold {
+        if self.cold
+            && cfg!(unix)
+            && self.work <= 64 << 20
+            && self
+                .cache
+                .read()
+                .loaded()
+                .is_some_and(|l| l.out_size <= 64 << 20)
+        {
+            original.inputs_only()
+        } else if self.cold {
             CacheHandles::new(None)
         } else {
             original
@@ -245,10 +255,14 @@ impl<'link> Strategy<'link> {
         let result = bald_input_cache_state::finish_recording(cache, direct_inputs);
         let result = match result {
             Ok(finalized) => {
-                bald_input_cache_store::persist_best_effort(
-                    finalized.with_dependency_order(dependencies),
-                    foreground,
-                );
+                if self.cold {
+                    let _ = bald_relink_null::publish::publish(finalized);
+                } else {
+                    bald_input_cache_store::persist_best_effort(
+                        finalized.with_dependency_order(dependencies),
+                        foreground,
+                    );
+                }
                 Ok(())
             }
             Err(error) => {

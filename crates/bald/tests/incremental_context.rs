@@ -139,7 +139,11 @@ fn in_place_linker_upgrade_cannot_reuse_its_old_output() {
     // Optimizers may materialize the string with an immediate instruction.
     for range in constants {
         for at in range.start..range.end.saturating_sub(5) {
-            if &bytes[at..at + 6] == b"_start" {
+            // Preserve suffixes of other symbols such as __bss_start: changing
+            // those too can make the simulated linker revision invalid itself.
+            let embedded = at > range.start
+                && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
+            if !embedded && &bytes[at..at + 6] == b"_start" {
                 bytes[at..at + 6].copy_from_slice(b"_entry");
                 replaced += 1;
             }
