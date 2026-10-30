@@ -25,7 +25,8 @@ use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::x86_errors::{
-    shared_local_exec, symbol_name, unsupported_imported_tls, unsupported_relocation,
+    local_relative, shared_local_exec, symbol_name, unsupported_imported_tls,
+    unsupported_relocation,
 };
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult,
@@ -257,6 +258,7 @@ impl RelocScan for X86<'_> {
                 return Ok(0);
             }
             match kind {
+                RK_DIRECT if local_relative(s.flags(), s.rtype()) => {}
                 // Nothing could carry it out: the loader may bind the name
                 // elsewhere, and a PLT entry is not the data's address.
                 RK_DIRECT
@@ -384,9 +386,7 @@ fn nocopy_word(out: &mut Demands, global: GlobalId) {
     out.import(global, ImportKind::TextWord);
 }
 
-/// A SIZE relocation against a symbol the loader binds: a dynamic record
-/// of the same type at an absolute site. Out of line, so the rare arm does
-/// not shape the scan loop.
+/// A loader-bound SIZE field; keep the rare arm outside the scan loop.
 #[cold]
 #[inline(never)]
 fn loader_site(out: &mut Demands, shndx: usize, index: usize, global: GlobalId, kind: ImportKind) {
@@ -395,10 +395,8 @@ fn loader_site(out: &mut Demands, shndx: usize, index: usize, global: GlobalId, 
     out.import(global, kind);
 }
 
-/// A PIE's weak reference nothing defines but the loader may still bind:
-/// a link-time PC- or GOT-relative offset to it would be wrong if it does,
-/// and a canonical PLT entry would make its address non-null. GNU ld
-/// refuses these too ("can not be used when making a PIE object").
+/// A PIE's unresolved weak reference needs loader lookup; a PC/GOT offset
+/// or canonical PLT cannot preserve its null address. GNU refuses these.
 #[inline(always)]
 fn loader_weak(cx: &FileCx<'_>, flags: u8) -> bool {
     cx.common.pic && flags & GF_UNDEFINED_WEAK != 0
@@ -420,8 +418,7 @@ fn direct_binding_error(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
     )
 }
 
-/// Shared objects retain weak imports without claiming a provider. Their
-/// DTPOFF fields still have link-time zero, unlike actual DSO definitions.
+/// Provider-free weak imports retain link-time zero DTPOFF fields.
 #[inline]
 fn unresolved_weak(cx: &FileCx<'_>, global: GlobalId) -> bool {
     matches!(cx.common.resolution.globals[global.index()].def,
@@ -437,6 +434,7 @@ fn record_interposable_import(
     site: Option<SectionRelocationId>,
 ) -> Result<()> {
     match s.rtype {
+        _ if local_relative(s.flags, s.rtype) => {}
         R_X86_64_PC32 if s.shared() && !s.cx.common.lld && section.writable => {
             out.absolute
                 .push(site.expect("PC32 relocation has an input location"));

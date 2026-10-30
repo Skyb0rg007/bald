@@ -201,7 +201,9 @@ impl RelocScan for I386 {
                 if shared
                     && s.alloc
                     && let Some(g) = s.interposable()
-                    && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK == 0 =>
+                    && s.cx.global_flags[g.index()]
+                        & (GF_UNDEFINED_WEAK | bald_reloc_scan::GF_RELAXABLE)
+                        == 0 =>
             {
                 out.loader_word(s, g);
             }

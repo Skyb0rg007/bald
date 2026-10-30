@@ -19,8 +19,9 @@ use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult,
-    absolute_global, absolute_pc_error, check_narrow_field, pic_error, readonly_word_import,
+    GF_DYNAMIC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs,
+    ScanResult, absolute_global, absolute_pc_error, check_narrow_field, pic_error,
+    readonly_word_import,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -503,7 +504,10 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela) -> Result
     let si = rela.sym() as usize;
     let (absolute, imported) = if let Some(global) = cx.global(si) {
         let flags = cx.global_flags[global.index()];
-        if PIC && flags & GF_INTERPOSABLE != 0 && (cx.shared || flags & GF_UNDEFINED_WEAK != 0) {
+        if PIC
+            && flags & (GF_INTERPOSABLE | GF_RELAXABLE) == GF_INTERPOSABLE
+            && (cx.shared || flags & GF_UNDEFINED_WEAK != 0)
+        {
             return Err(pic_error(
                 rtype_name,
                 cx.obj,

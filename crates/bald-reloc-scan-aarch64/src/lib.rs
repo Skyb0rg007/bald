@@ -129,7 +129,7 @@ impl RelocScan for Aarch64<'_> {
                             // reference the loader may bind (no DSO's).
                             self.pic
                                 && (absolute_global(flags)
-                                    || flags & GF_INTERPOSABLE != 0
+                                    || flags & (GF_INTERPOSABLE | GF_RELAXABLE) == GF_INTERPOSABLE
                                         && (cx.shared || flags & GF_DYNAMIC == 0))
                                 || !cx.shared && flags & GF_DYNAMIC != 0
                         } else {
@@ -280,7 +280,10 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_LDST32_ABS_LO12_NC
             | R_AARCH64_LDST64_ABS_LO12_NC
             | R_AARCH64_LDST128_ABS_LO12_NC
-                if self.pic && (shared || s.dso().is_none()) && s.interposable().is_some() =>
+                if self.pic
+                    && (shared || s.dso().is_none())
+                    && s.interposable().is_some()
+                    && s.flags() & GF_RELAXABLE == 0 =>
             {
                 return Err(pc_relative_error(*s, shared));
             }
@@ -298,7 +301,9 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_PREL16
             | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3
                 if self.pic
-                    && ((shared || s.dso().is_none()) && s.interposable().is_some()
+                    && ((shared || s.dso().is_none())
+                        && s.interposable().is_some()
+                        && s.flags() & GF_RELAXABLE == 0
                         || target_is_absolute(
                             s.cx.obj,
                             s.cx.common.resolution,

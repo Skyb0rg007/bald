@@ -137,8 +137,11 @@ pub fn apply_site(
                 !sym.is_undef() && !sym.is_abs() && sym.sym_type() != STT_GNU_IFUNC
             }),
         };
-    let loader_pc64 =
-        rtype == bald_elf_s390x::R_390_PC64 && (layout.shared || layout.pie) && interposable;
+    let loader_pc64 = rtype == bald_elf_s390x::R_390_PC64
+        && (layout.shared || layout.pie)
+        && interposable
+        && global
+            .is_none_or(|g| layout.global_flags[g.index()] & bald_reloc_scan::GF_RELAXABLE == 0);
     apply(
         dst,
         ApplyInput {

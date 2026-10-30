@@ -230,7 +230,9 @@ fn loader_pc32(site: &Site<'_, '_>, target: InputSymbolId) -> bool {
                 site.resolution.file_globals[target.file.index()][index - obj.first_global];
             if site.layout.shared {
                 site.layout.global_flags[global.index()]
-                    & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_UNDEFINED_WEAK)
+                    & (bald_reloc_scan::GF_INTERPOSABLE
+                        | bald_reloc_scan::GF_UNDEFINED_WEAK
+                        | bald_reloc_scan::GF_RELAXABLE)
                     == bald_reloc_scan::GF_INTERPOSABLE
             } else {
                 bald_reloc_scan::dynamic_pc32(site.resolution, global)

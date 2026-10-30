@@ -117,7 +117,11 @@ impl RelocScan for S390x {
                 out.import(g, ImportKind::AbsRef);
                 out.import(g, ImportKind::PltCall);
             }
-            R_390_PC64 if pic && let Some(global) = s.interposable() => {
+            R_390_PC64
+                if pic
+                    && s.flags() & bald_reloc_scan::GF_RELAXABLE == 0
+                    && let Some(global) = s.interposable() =>
+            {
                 out.loader_word(s, global);
             }
             R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32

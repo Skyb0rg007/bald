@@ -65,6 +65,11 @@ pub(crate) fn apply<const INSPECT: bool>(
                 && !layout.lld
                 && rtype == bald_elf_types::R_X86_64_PC32
                 && layout.symbolic_rela_word(obj, resolution, job, sym_idx)
+                && {
+                    let global = resolution.file_globals[job.section.file().index()]
+                        [sym_idx - obj.first_global];
+                    layout.global_flags[global.index()] & bald_reloc_scan::GF_RELAXABLE == 0
+                }
             {
                 unsafe { write32_at_off(dst, off, 0) };
                 return Ok(false);

@@ -49,3 +49,18 @@ pub fn shared_local_exec(
         )),
     )
 }
+
+/// Protected definitions bind relative fields locally even when GNU absolute
+/// pointers retain symbolic binding. Reuse the prepared relaxation flag.
+#[inline(always)]
+pub fn local_relative(flags: u8, rtype: u32) -> bool {
+    flags & super::GF_RELAXABLE != 0
+        && matches!(
+            rtype,
+            bald_elf_types::R_X86_64_PC8
+                | bald_elf_types::R_X86_64_PC16
+                | bald_elf_types::R_X86_64_PC32
+                | bald_elf_types::R_X86_64_PC64
+                | bald_elf_types::R_X86_64_GOTOFF64
+        )
+}
