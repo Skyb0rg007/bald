@@ -3,7 +3,7 @@
 //! placed it.
 
 use bald_elf_archive_patch::{archive_blob, member_unchanged, regular_members};
-use bald_elf_archive_units::RecordedKeys;
+use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, span, string, symbol_tables};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
@@ -340,6 +340,9 @@ pub fn changed_objects<'a>(
             old: changed(old),
         });
     }
+    // All rebuilt archives share the same cache index. Recover renamed member
+    // keys in one pass, rather than rescanning every path for each archive.
+    let keys = std::cell::OnceCell::new();
     for input in &changes.files {
         let bytes: &'a [u8] = input.data;
         if !bytes.starts_with(b"!<arch>\n") {
@@ -357,7 +360,7 @@ pub fn changed_objects<'a>(
             });
             continue;
         }
-        let keys = RecordedKeys::new(loaded, &input.cache_path);
+        let keys = keys.get_or_init(|| AllRecordedKeys::new(loaded));
         let members = regular_members(bytes).ok_or("a changed archive is malformed")?;
         // rustc gives a crate's items to codegen units as it sees fit: an
         // rlib's members may come and go. A member that went defines

@@ -528,6 +528,54 @@ fn rlib_members_that_come_and_go_are_re_placed() {
 }
 
 #[test]
+fn rebuilt_archives_keep_identically_named_units_separate() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let metadata = t.obj("rmeta.c", "", FLAGS);
+    std::fs::copy(metadata, t.path("lib.rmeta")).unwrap();
+    let archives = [t.path("libfirst.rlib"), t.path("libsecond.rlib")];
+    let inputs = [main, archives[0].clone(), archives[1].clone()];
+    for (edit, session) in ["aaaaaaa", "bbbbbbb", "ccccccc"].iter().enumerate() {
+        t.obj(
+            "first.c",
+            &format!("int value(int x) {{ return x * {} + 1; }}\n", edit + 3),
+            FLAGS,
+        );
+        t.obj(
+            "second.c",
+            &format!("const char *greet(void) {{ return \"edit {edit}\"; }}\n"),
+            FLAGS,
+        );
+        for (index, source) in ["first.o", "second.o"].iter().enumerate() {
+            let directory = t.path(&format!("archive{index}"));
+            std::fs::create_dir_all(&directory).unwrap();
+            // Both archives deliberately use the same codegen-unit name.
+            let member = directory.join(format!("crate-hash.unit.{session}.rcgu.o"));
+            std::fs::copy(t.path(source), &member).unwrap();
+            let _ = std::fs::remove_file(&archives[index]);
+            output_ok(
+                Command::new("ar")
+                    .arg("rcs")
+                    .arg(&archives[index])
+                    .arg(t.path("lib.rmeta"))
+                    .arg(member),
+                "pack renamed archive unit",
+            );
+        }
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(
+            &t,
+            &inputs,
+            &log,
+            if edit == 0 { "full" } else { "replace" },
+        );
+    }
+}
+
+#[test]
 fn edited_archive_members_are_re_placed() {
     if !elf_x86_64_host() {
         return;
