@@ -19,7 +19,7 @@ class SecondDozen(unittest.TestCase):
         for n in ('ld', 'ld.lld'): (self.root / n).symlink_to(BALD)
     def run_cmd(self, argv, ok=True):
         r = subprocess.run(list(map(str, argv)), cwd=self.root, capture_output=True,
-                           env={**os.environ, 'BALD_CACHE':'0'})
+                           env={**os.environ, 'BALD_CACHE':str(self.cache) if getattr(self,'cache',None) else '0'})
         if ok: self.assertEqual(r.returncode, 0, (argv, r.stderr))
         return r
     def obj(self, name, source, triple=None):
@@ -29,7 +29,7 @@ class SecondDozen(unittest.TestCase):
         return o
     def link(self, inputs, flags=(), flavor='ld', ok=True):
         out = self.root / 'out'
-        out.unlink(missing_ok=True)
+        if not getattr(self,'keep_output',False): out.unlink(missing_ok=True)
         r = self.run_cmd([self.root/flavor, *flags, *inputs, '-o', out], ok)
         return Elf(out) if r.returncode == 0 else r
     def test_f1624(self):
@@ -38,6 +38,17 @@ class SecondDozen(unittest.TestCase):
             e = self.link([o], ['--gc-sections'], flavor)
             self.assertEqual(e.section_bytes(e.sections['.debug_loc']), struct.pack('<QQ',val,val))
             self.assertEqual(e.section_bytes(e.sections['.debug_ranges']), struct.pack('<QQ',1,1))
+    def test_f1624_retained_output_edits(self):
+        for flavor, value in [('ld',0),('ld.lld',1)]:
+            self.cache = self.root/(flavor+'.cache'); self.keep_output = True
+            for code in (7,11):
+                o = self.obj('edited', '.text\n.globl _start\n_start: mov $'+str(code)+',%eax\nret\n.section .text.dead,"ax"\ndead: ret\n.section .debug_loc,""\n.quad dead,dead+1\n')
+                e = self.link([o],['--gc-sections','--incremental'],flavor)
+                data = e.section_bytes(e.sections['.debug_loc'])
+                self.assertEqual(data[:16],struct.pack('<QQ',value,value))
+            self.cache = None; self.keep_output = False
+            fresh = self.link([o],['--gc-sections','--incremental'],flavor)
+            self.assertEqual(fresh.section_bytes(fresh.sections['.debug_loc'])[:16],data[:16])
     def test_f1625(self):
         o = self.obj('tls', '.globl tv\n.section .tbss,"awT",@nobits\n.zero 8\ntv: .zero 8\n.text\n.globl _start\n_start: ret\n')
         self.run_cmd(['ld', o, '-o', self.root/'donor'])
@@ -49,6 +60,10 @@ class SecondDozen(unittest.TestCase):
     def test_f1626(self):
         o = self.obj('init', '.text\n.globl _start\n_start: ret\n' + ''.join('.section '+n+',"aw",@init_array\n.quad '+str(v)+'\n' for n,v in [('.init_array.00200',200),('.init_array.-5',99),('.init_array.00300',300)]))
         e = self.link([o]); self.assertEqual(struct.unpack('<QQQ',e.section_bytes(e.sections['.init_array'])),(99,200,300))
+        o = self.obj('overflow', '.text\n.globl _start\n_start: ret\n.section .init_array.5,"aw",@init_array\n.quad 5\n.section .init_array.4294967295,"aw",@init_array\n.quad 99\n')
+        e = self.link([o]); self.assertEqual(struct.unpack('<QQ',e.section_bytes(e.sections['.init_array'])),(99,5))
+        o = self.obj('plus', '.text\n.globl _start\n_start: ret\n.section .init_array.3,"aw",@init_array\n.quad 3\n.section .init_array.+5,"aw",@init_array\n.quad 99\n')
+        e = self.link([o]); self.assertEqual(struct.unpack('<QQ',e.section_bytes(e.sections['.init_array'])),(99,3))
     def test_f1627(self):
         for n in ['.note.foo','.init.x','.got.x','.comment.x','.data1.x']:
             o = self.obj('orphan', '.text\n.globl _start\n_start: ret\n.section '+n+',"a"\n.byte 1\n')
@@ -77,6 +92,11 @@ class SecondDozen(unittest.TestCase):
                 self.assertEqual(e.section_bytes(e.sections['.eh_frame'])[:original.sections['.eh_frame'][5]], original.section_bytes(original.sections['.eh_frame']))
                 if flags:
                     self.assertEqual(e.section_bytes(e.sections['.eh_frame_hdr'])[:4],bytes([1,0x1b,0xff,0xff]))
+    def test_f1628_opaque_relocations(self):
+        o = self.obj('opaque', '.text\n.globl _start\n_start: ret\n.section .eh_frame,"a",@progbits\n.long end-begin\nbegin: .long 0\n.byte 1\n.asciz "eh"\n.byte 1,0x78,16,1,0x1b\n.balign 8\nend:\n.globl slots\nslots: .quad 0,0\n.reloc slots+8,R_X86_64_64,_start+7\n.reloc slots,R_X86_64_64,_start\n')
+        e = self.link([o],['--eh-frame-hdr'])
+        sy = e.symbols()
+        self.assertEqual(e.bytes_at(sy['slots'][0],16),struct.pack('<QQ',sy['_start'][0],sy['_start'][0]+7))
     def test_f1629(self):
         term = self.obj('term', '.section .eh_frame,"a",@unwind\n.long 0\n')
         live = self.obj('live', '.text\n.globl _start\n_start: .cfi_startproc\nret\n.cfi_endproc\n')

@@ -260,6 +260,15 @@ impl InitPriority {
         Self(value)
     }
 }
+fn priority_number(suffix: &str, lld: bool) -> Option<u32> {
+    if !lld && !suffix.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    suffix
+        .parse()
+        .ok()
+        .filter(|&value| lld || value <= i32::MAX as u32)
+}
 /// The init/fini priority encoded in an input section name: `.init_array.101`
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered.
@@ -287,7 +296,7 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
     {
         return std::str::from_utf8(rest)
             .ok()
-            .and_then(|s| s.parse::<u32>().ok())
+            .and_then(|s| priority_number(s, lld))
             .map_or(suffixed, |n| {
                 InitPriority::numbered(65535u32.saturating_sub(n))
             });
@@ -295,7 +304,7 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
     if in_name.len() > out_name.len() + 1 && in_name[out_name.len()] == b'.' {
         std::str::from_utf8(&in_name[out_name.len() + 1..])
             .ok()
-            .and_then(|s| s.parse().ok())
+            .and_then(|s| priority_number(s, lld))
             .map_or(suffixed, InitPriority::numbered)
     } else {
         default
