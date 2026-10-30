@@ -95,3 +95,33 @@ fn an_unreadable_input_cannot_prove_a_reference_absent() {
     tables.lookup();
     assert!(tables.references(&names, &FxHashSet::default()).is_none());
 }
+
+#[test]
+fn bounded_reference_names_require_exact_termination_and_match_the_full_index() {
+    for query in [b"wanted".as_slice(), b"wanted_import_with_a_long_name", b""] {
+        let names = [query.to_vec(), query[..query.len() / 2].to_vec()]
+            .into_iter()
+            .collect();
+        for suffix in [b"\0".as_slice(), b"_suffix\0", b""] {
+            let mut strings = vec![0];
+            strings.extend(query);
+            strings.extend(suffix);
+            for offset in [1u32, u32::MAX] {
+                let (mut symbols, _) = symbols();
+                symbols.truncate(2 * SYMBOL_SIZE);
+                symbols[SYMBOL_SIZE..SYMBOL_SIZE + 4].copy_from_slice(&offset.to_le_bytes());
+                let tables = fixture(&symbols, &strings);
+                let expected = if offset == 1 && suffix == b"\0" {
+                    [query.to_vec()].into_iter().collect()
+                } else {
+                    FxHashSet::default()
+                };
+                let skip = FxHashSet::default();
+                assert_eq!(tables.references(&names, &skip), Some(expected.clone()));
+                assert!(tables.lookup.get().is_none());
+                tables.lookup();
+                assert_eq!(tables.references(&names, &skip), Some(expected));
+            }
+        }
+    }
+}

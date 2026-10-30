@@ -123,6 +123,14 @@ impl Tables<'_> {
                 }
             }
         } else {
+            // A longer name cannot match. Include the terminator so a name
+            // exactly as long as the longest query still matches.
+            let limit = names
+                .iter()
+                .map(Vec::len)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
             for table in self.tables.iter().filter(|table| {
                 table.member.recorded.is_some()
                     && !skip.contains(&(table.member.data.as_ptr() as usize))
@@ -133,8 +141,11 @@ impl Tables<'_> {
                     if symbol.binding() == STB_LOCAL || symbol.shndx != u32::from(SHN_UNDEF) {
                         continue;
                     }
+                    let end = (symbol.name as usize)
+                        .saturating_add(limit)
+                        .min(table.strtab.len());
                     if let Some(name) =
-                        string(table.strtab, symbol.name).filter(|n| names.contains(*n))
+                        string(&table.strtab[..end], symbol.name).filter(|n| names.contains(*n))
                     {
                         used.insert(name.to_vec());
                     }
