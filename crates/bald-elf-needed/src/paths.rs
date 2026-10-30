@@ -213,13 +213,13 @@ fn expand(
                     &base
                 };
                 note_native(context, dir);
-                let Ok(entries) = std::fs::read_dir(context.resolve(dir)) else {
+                let Ok(listing) = bald_input_cache_notes::directory::read(&context.resolve(dir))
+                else {
                     bald_input_cache_state::note_miss(context.cache_recorder(), dir);
                     continue;
                 };
-                note_listing(context, dir);
-                for entry in entries.flatten() {
-                    let name = entry.file_name();
+                note_listing(context, dir, &listing);
+                for name in listing.names {
                     if matches(part, name.as_encoded_bytes())? {
                         spend(budget)?;
                         next.push(base.join(name));
@@ -255,31 +255,38 @@ pub(super) fn note_native(context: &InputContext<'_>, path: &Path) {
     }
 }
 
-/// Every enumerated directory participates in the cache proof, including
-/// intermediate components with no current matching child.
-fn note_listing(context: &InputContext<'_>, dir: &Path) {
+/// Record the exact enumeration, including empty intermediate directories.
+fn note_listing(
+    context: &InputContext<'_>,
+    path: &Path,
+    listing: &bald_input_cache_notes::directory::Listing,
+) {
     let cache = context.cache_recorder();
     if !cache.is_enabled() {
         return;
     }
-    let Ok(metadata) = std::fs::metadata(context.resolve(dir)) else {
+    let Some(path) = path.to_str() else {
+        bald_input_cache_state::veto_null(cache);
         return;
     };
-    let Ok(len) = usize::try_from(metadata.len()) else {
-        return;
-    };
-    let data: &[u8] = context.storage().with_arena(|arena| {
-        let data = arena.alloc(len);
-        data.fill(0);
-        data
+    let size = bald_input_cache_notes::directory::SIZE;
+    let changed = context.cache_read().with_recorded_inputs(|notes| {
+        notes.iter().any(|note| {
+            note.path == path
+                && (note.size != size || note.content_hash.unwrap_or_else(|| 0) != listing.hash)
+        })
     });
-    bald_input_cache_state::note_input(
+    if changed || listing.hash == 0 {
+        bald_input_cache_state::veto_null(cache);
+    }
+    bald_input_cache_state::note_input_with_size(
         cache,
-        dir.to_str().unwrap_or("\0non-UTF8 ld.so.conf directory"),
-        data,
-        bald_input_name::note_time(&metadata),
-        bald_input_name::changed_recently(&metadata),
-        None,
+        path,
+        bald_input_note::Bytes::Unproven(&[]),
+        size,
+        listing.time,
+        false,
+        Some(listing.hash),
     );
 }
 

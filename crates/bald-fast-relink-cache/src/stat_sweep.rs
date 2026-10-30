@@ -71,8 +71,9 @@ fn file_verdict(
     fixed: bool,
     ordinary_elf: Option<&bald_input_cache_format::Loaded<'_>>,
 ) -> Option<(FileVerdict, Option<MetadataIdentity>)> {
-    // Windows opens a file to stat it; an unchanged input needs only its
-    // attributes by path.
+    if check.size == bald_input_cache_notes::directory::SIZE {
+        return directory_verdict(check);
+    }
     #[cfg(windows)]
     if !check.renamed
         && bald_input_name::path_note_time(std::path::Path::new(check.disk_path.as_ref()))
@@ -101,8 +102,6 @@ fn file_verdict(
     {
         return None;
     }
-    // Ordinary Mach-O cannot patch a resized loose object's geometry.
-    // Reject while sweeping, before statting the rest of a large manifest.
     // Archives retain their authoritative selected-member inspection.
     if fixed && identity.size != check.size {
         let mut magic = [0; 4];
@@ -141,4 +140,12 @@ fn file_verdict(
         (identity, verdict)
     };
     Some((verdict, Some(identity)))
+}
+
+#[cold]
+fn directory_verdict(check: &FileCheck<'_>) -> Option<(FileVerdict, Option<MetadataIdentity>)> {
+    let listing =
+        bald_input_cache_notes::directory::read(std::path::Path::new(&*check.disk_path)).ok()?;
+    (!check.renamed && listing.hash != 0 && listing.hash == check.chash)
+        .then_some((FileVerdict::Unchanged, None))
 }
