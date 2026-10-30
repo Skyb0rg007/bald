@@ -22,7 +22,10 @@ pub fn key_check<const N: usize>(words: &[u64; N]) -> u32 {
 
 /// The checksum of one region (a patch blob, or a table).
 pub fn blob_check(bytes: &[u8]) -> u32 {
-    let wide = twox_hash::XxHash3_128::oneshot(bytes);
+    fold(twox_hash::XxHash3_128::oneshot(bytes))
+}
+
+fn fold(wide: u128) -> u32 {
     (wide as u32) ^ ((wide >> 32) as u32) ^ ((wide >> 64) as u32) ^ ((wide >> 96) as u32)
 }
 
@@ -41,14 +44,43 @@ pub fn rewritten_blob_check<'a>(
     blob_offset: usize,
     writes: impl IntoIterator<Item = (usize, &'a [u8])>,
 ) -> Option<u32> {
-    let mut rewritten = blob.to_vec();
-    for (offset, bytes) in writes {
-        let start = offset.checked_sub(blob_offset)?;
-        rewritten
-            .get_mut(start..start.checked_add(bytes.len())?)?
-            .copy_from_slice(bytes);
+    let mut writes: Vec<_> = writes
+        .into_iter()
+        .enumerate()
+        .map(|(order, (offset, bytes))| {
+            let start = offset.checked_sub(blob_offset)?;
+            blob.get(start..start.checked_add(bytes.len())?)?;
+            Some((order, start, bytes))
+        })
+        .collect::<Option<_>>()?;
+    // Empty writes still require valid bounds, but cannot affect ordering.
+    writes.retain(|&(_, _, bytes)| !bytes.is_empty());
+    if writes.is_empty() {
+        return Some(blob_check(blob));
     }
-    Some(blob_check(&rewritten))
+    writes.sort_unstable_by_key(|&(_, start, _)| start);
+    if writes
+        .windows(2)
+        .any(|pair| pair[0].1 + pair[0].2.len() > pair[1].1)
+    {
+        // Overlapping writes keep their original last-write-wins semantics.
+        writes.sort_unstable_by_key(|&(order, _, _)| order);
+        let mut rewritten = blob.to_vec();
+        for (_, start, bytes) in writes {
+            rewritten[start..start + bytes.len()].copy_from_slice(bytes);
+        }
+        return Some(blob_check(&rewritten));
+    }
+    let mut hasher =
+        twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
+    let mut at = 0;
+    for (_, start, bytes) in writes {
+        hasher.write(&blob[at..start]);
+        hasher.write(bytes);
+        at = start + bytes.len();
+    }
+    hasher.write(&blob[at..]);
+    Some(fold(hasher.finish_128()))
 }
 
 #[cfg(test)]
