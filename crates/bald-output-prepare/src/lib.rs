@@ -431,6 +431,7 @@ pub struct MapRequest<'a> {
     /// The bytes the image's sections occupy in the file; the rest of
     /// `total_size` is padding the write leaves as holes.
     pub section_bytes: u64,
+    pub sparse_output: bool,
     pub reused: bool,
     pub streaming_write: bool,
     pub upfront: &'a [(u64, u64)],
@@ -469,6 +470,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         total_size,
         symtab_off,
         section_bytes,
+        sparse_output,
         reused,
         streaming_write,
         upfront,
@@ -498,8 +500,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     // An image mostly made of alignment padding (a section aligned to
     // 2 GiB) stays sparse, as lld leaves it: allocating or prefaulting it
     // would write gigabytes of zeros.
-    let sparse = total_size.saturating_sub(section_bytes) >= SPARSE_PADDING
-        && total_size / 2 > section_bytes;
+    let sparse = sparse_output
+        || (total_size.saturating_sub(section_bytes) >= SPARSE_PADDING
+            && total_size / 2 > section_bytes);
     #[cfg(target_os = "linux")]
     if !sparse
         && bald_output_policy::output::PRODUCTION.late_fallocate(
@@ -762,6 +765,7 @@ mod tests {
                 total_size: bytes.len() as u64,
                 symtab_off: bytes.len() as u64,
                 section_bytes: bytes.len() as u64,
+                sparse_output: false,
                 reused: true,
                 streaming_write: false,
                 upfront: &[],
@@ -808,6 +812,7 @@ mod tests {
             total_size: 32768,
             symtab_off: 32768,
             section_bytes: 32768,
+            sparse_output: false,
             reused: false,
             streaming_write: true,
             upfront: &[],
@@ -834,6 +839,7 @@ mod tests {
             total_size: 32768,
             symtab_off: 32768,
             section_bytes: 32768,
+            sparse_output: false,
             reused: false,
             streaming_write: true,
             upfront: &[],
@@ -867,6 +873,7 @@ mod tests {
                     total_size: expected.len() as u64,
                     symtab_off: expected.len() as u64,
                     section_bytes: expected.len() as u64,
+                    sparse_output: false,
                     reused: true,
                     streaming_write: false,
                     upfront: &ranges.map(|(start, end)| (start as u64, end as u64)),

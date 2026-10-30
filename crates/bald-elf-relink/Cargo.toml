@@ -34,6 +34,7 @@ bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-output-io = { path = "../bald-output-io" }
+bald-output-retain = { path = "../bald-output-retain" }
 bald-relink-artifact = { path = "../bald-relink-artifact" }
 bald-timing = { path = "../bald-timing" }
 

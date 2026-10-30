@@ -34,6 +34,7 @@ struct State {
     staged: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// See `Staging::reuse_in_place_only_when_unused`.
     only_when_unused: AtomicBool,
+    fresh_sparse: AtomicBool,
 }
 
 impl Staging {
@@ -129,11 +130,24 @@ impl Staging {
         self.0.only_when_unused.store(true, Ordering::Relaxed);
     }
 
+    /// Build the remaining outputs on fresh inodes without reserving padding.
+    /// Call before preparation or opening begins, after relink refusal.
+    pub fn prefer_fresh_sparse(&self) {
+        self.0.fresh_sparse.store(true, Ordering::Relaxed);
+    }
+
+    pub fn prefers_fresh_sparse(&self) -> bool {
+        self.0.fresh_sparse.load(Ordering::Relaxed)
+    }
+
     /// Whether the opened existing output `file` may be overwritten in place.
     /// A write lease is refused while any other process has the file open,
     /// and a mapping (a loaded library, its descriptor long closed) keeps it
     /// open; the lease is released at once, so it is only this probe.
     pub fn may_overwrite(&self, file: &std::fs::File) -> bool {
+        if self.prefers_fresh_sparse() {
+            return false;
+        }
         if !self.0.only_when_unused.load(Ordering::Relaxed) {
             return true;
         }

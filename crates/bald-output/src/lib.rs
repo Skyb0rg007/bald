@@ -788,6 +788,7 @@ fn write_inner(
         total_size,
         symtab_off,
         section_bytes: section_file_bytes(&layout.sections.outsecs),
+        sparse_output: output_transaction.staging().prefers_fresh_sparse(),
         reused,
         streaming_write,
         upfront: &upfront,

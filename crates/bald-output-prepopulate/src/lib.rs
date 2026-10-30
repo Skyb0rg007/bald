@@ -110,7 +110,7 @@ impl LayoutPrepopulate {
         allow_tmpfs: bool,
         deferred: bool,
     ) -> Result<Option<Self>> {
-        if bald_execution::embedded() {
+        if bald_execution::embedded() || staging.prefers_fresh_sparse() {
             return Ok(None);
         }
         #[cfg(not(target_os = "linux"))]

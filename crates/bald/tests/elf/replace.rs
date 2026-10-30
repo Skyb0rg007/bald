@@ -1027,6 +1027,61 @@ fn a_member_still_demanded_stays_selected() {
     assert!(!log.contains("bald: replace-inputs:"), "{log}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn refused_restored_output_rebuilds_on_a_fresh_inode_and_rearms() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    if !elf_x86_64_host() {
+        return;
+    }
+    for unlink in [false, true] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        std::fs::create_dir(t.path("rustcABC123")).unwrap();
+        let rustc_main = t.path("rustcABC123/symbols.o");
+        std::fs::rename(main, &rustc_main).unwrap();
+        let member = t.obj("m.c", "int helped(int x) { return x * 7; }", FLAGS);
+        let archive = t.path("libhelp.a");
+        output_ok(
+            Command::new("ar").arg("rcs").arg(&archive).arg(member),
+            "pack helper",
+        );
+        let lib = |body: &str| {
+            format!(
+                "int helped(int); int value(int x) {{ {body} }} const char *greet(void) {{ return \"hi\"; }}"
+            )
+        };
+        t.obj("lib.c", &lib("return helped(x);"), FLAGS);
+        let inputs = [rustc_main, t.path("lib.o"), archive];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        t.obj(
+            "lib.c",
+            &lib("volatile int y = x + 3; return helped(y);"),
+            FLAGS,
+        );
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        let previous = std::fs::metadata(t.path(if unlink { "cache.output" } else { "out" }))
+            .unwrap()
+            .ino();
+        if unlink {
+            std::fs::remove_file(t.path("out")).unwrap();
+        }
+        t.obj("lib.c", &lib("return x + 9;"), FLAGS);
+        let (image, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "full");
+        assert!(
+            log.contains("no longer demands its selected archive member"),
+            "{log}"
+        );
+        assert_eq!(std::fs::metadata(&image).unwrap().ino() != previous, unlink);
+        std::fs::remove_file(&image).unwrap();
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "null");
+    }
+}
+
 /// An edit to code using thread-local variables, in each access model: the
 /// variables stay where the full link put them, and each access becomes
 /// local-exec, as a full link relaxes it. A thread of its own sees fresh

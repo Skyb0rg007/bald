@@ -2428,6 +2428,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-output-io",
+ "bald-output-retain",
  "bald-relink-artifact",
  "bald-relink-lazy-patch",
  "bald-relink-reuse",
