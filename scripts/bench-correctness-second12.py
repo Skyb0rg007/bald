@@ -35,6 +35,7 @@ eh = obj('unwind', '.text\n.globl _start\n_start: ret\n' + ''.join(f'f{i}: .cfi_
 mixed = obj('mixed', '.text\n.globl _start\n_start: ret\n.section .rodata.x,"a"\n.quad 1\n.section .data.x,"aw"\n.quad 2\n.section .meta,"ao",@progbits,.text\n.byte 1\n.section .meta,"ao",@progbits,.rodata.x\n.byte 2\n.section .meta,"ao",@progbits,.data.x\n.byte 3\n')
 cases = [
     ('elf-dense', 'ld', [elf]),
+    ('gnu-shared', 'ld', [elf, '-shared']),
     ('gnu-mixed-order', 'ld', [mixed]),
     ('gnu-init', 'ld', [init]),
     ('gnu-partial', 'ld', [elf, '-r']),

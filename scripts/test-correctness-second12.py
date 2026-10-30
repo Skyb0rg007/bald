@@ -101,13 +101,17 @@ class SecondDozen(unittest.TestCase):
         script = self.root/'script'; script.write_text('SECTIONS { .text 0x400000 : { *(.text) } .data 0x410000 : { *(.data.*) } .rodata 0x420000 : { *(.rodata.*) } .meta : { *(.meta) } }')
         e = self.link([o],['-T',script]); self.assertEqual(e.section_bytes(e.sections['.meta']),bytes([3,1,2]))
     def test_f1631(self):
-        o = self.obj('protected', '.data\n.globl pv\n.protected pv\n.type pv,@object\n.size pv,4\npv: .long 3\n.quad pv\n.text\n.globl fun\nfun: mov pv@GOTPCREL(%rip),%rax\nret\n')
-        for flavor, expected in [('ld',1),('ld.lld',8)]:
-            e = self.link([o],['-shared','--no-relax'],flavor)
-            h = e.sections['.rela.dyn']; rel = e.section_bytes(h)
-            kinds = [struct.unpack_from('<QQq',rel,i)[1]&0xffffffff for i in range(0,len(rel),24)]
-            self.assertIn(expected,kinds)
-            self.assertIn(8,kinds) # Protected GOT slot remains locally bound.
+        targets = [(None,'mov pv@GOTPCREL(%rip),%rax',1,8),
+                   ('riscv64-unknown-linux-gnu','.option pic\nla a0,pv',2,3),
+                   ('aarch64-unknown-linux-gnu','adrp x0,:got:pv\nldr x0,[x0,:got_lo12:pv]',257,1027)]
+        for triple, code, symbolic, relative in targets:
+            o = self.obj('protected', '.data\n.globl pv\n.protected pv\n.type pv,@object\n.size pv,4\npv: .long 3\n.quad pv\n.text\n.globl fun\nfun: '+code+'\nret\n',triple)
+            for flavor, expected in [('ld',symbolic),('ld.lld',relative)]:
+                e = self.link([o],['-shared','--no-relax'],flavor)
+                h = e.sections['.rela.dyn']; rel = e.section_bytes(h)
+                kinds = [struct.unpack_from('<QQq',rel,i)[1]&0xffffffff for i in range(0,len(rel),24)]
+                self.assertIn(expected,kinds, (triple,flavor,kinds))
+                self.assertIn(relative,kinds, (triple,flavor,kinds))
     def test_f1632(self):
         o = self.obj('gp', '.text\n.globl _start\n_start: lla gp,__global_pointer$\nret\n', 'riscv64-unknown-linux-gnu')
         dso = self.obj('dso', '.text\n.globl foo\nfoo: ret\n', 'riscv64-unknown-linux-gnu')
