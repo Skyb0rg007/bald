@@ -147,10 +147,6 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 "attempted static link of dynamic object {}",
                 path.display()
             );
-            ensure!(
-                opts.pic(),
-                "shared-library inputs currently require --shared or --pie"
-            );
             let canonical = path.canonicalize()?;
             if let Some(index) = libraries.iter().position(|old| old.name == library.name) {
                 ensure!(

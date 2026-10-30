@@ -114,6 +114,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ref functions,
         ref global_imports,
         ref live_globals,
+        ref libraries,
         objects,
         opts,
         ref passive_ids,
@@ -158,7 +159,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     // applies a relocation: to PIC data (but TLS data under shared memory,
     // which __wasm_init_tls relocates), or a dynamic data import stored in
     // non-PIC data.
-    let emit_data_relocs = opts.apply_data_relocs()
+    let emit_data_relocs = (opts.apply_data_relocs() || !libraries.is_empty())
         && data.iter().any(|&(oi, di)| {
             let d = &objects[oi].data[di];
             objects[oi].relocs(d).iter().any(|rel| {
@@ -308,7 +309,8 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 // PIC data takes such a function's address from that import
                 // too, in __wasm_apply_data_relocs.
                 let served = got_function
-                    || ((opts.pic() || opts.import_dynamic) && matches!(r.kind, 2 | 19));
+                    || ((opts.pic() || opts.import_dynamic || !libraries.is_empty())
+                        && matches!(r.kind, 2 | 19));
                 let target = resolve((i, r.index()));
                 if let Some(&value) = values.get(&target)
                     && !is_stub(value)

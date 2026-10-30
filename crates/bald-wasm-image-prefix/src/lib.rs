@@ -96,7 +96,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut p = vec![];
     // Like wasm-ld, a non-PIC link that leaves symbols to the loader still
     // describes itself to it, with no relocatable memory of its own.
-    if opts.pic() || opts.import_dynamic {
+    if opts.pic() || opts.import_dynamic || !libraries.is_empty() {
         let alignment = data
             .iter()
             .map(|&(oi, di)| objects[oi].data[di].alignment())

@@ -428,7 +428,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         .map(|(&r, &index)| (index, values[&r] - tls_base))
         .collect();
     let mut tls_stores = Vec::new();
-    if opts.pic() || opts.import_dynamic {
+    if opts.pic() || opts.import_dynamic || !libraries.is_empty() {
         for &(oi, di) in &data {
             if !objects[oi].data[di].tls {
                 continue;

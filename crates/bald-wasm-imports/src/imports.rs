@@ -240,9 +240,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             });
         }
     }
-    // Shared and PIE links import what the loader can provide, but like
-    // wasm-ld 19+ they only accept an undefined symbol under the same
-    // policies as any other link, or under --unresolved-symbols=import-dynamic.
+    // PIC/import-dynamic policy permits imports; a library also supplies its
+    // own definitions without relaxing the policy for other undefined names.
     let dynamic = opts.import_dynamic || opts.pic();
     let report_dynamic = opts.pic() && !opts.import_dynamic && !opts.ignore_undefined;
     let mut dynamic_unresolved = Vec::new();
@@ -304,6 +303,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         }
         let external = output_name(opts, s.name);
         let shared = shared_definitions.get(external);
+        let dynamic = dynamic || shared.is_some();
         if let Some(&index) = shared {
             let library = &libraries[index];
             let export = &library.exports[external];
@@ -677,7 +677,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // As in wasm-ld, neither PIC output nor a symbol that
     // --unresolved-symbols=import-dynamic imports admits an absolute table
     // index or memory address in a live chunk, in code or in data.
-    if opts.pic() || opts.import_dynamic {
+    if opts.pic() || opts.import_dynamic || !libraries.is_empty() {
         let imported = |r: (usize, usize)| {
             let s = &objects[r.0].symbols[r.1];
             s.undefined()
@@ -791,7 +791,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     }
     // Static import-dynamic output uses the loader's table indices in code
     // and every initializer, including per-thread TLS initializers.
-    if opts.import_dynamic && !opts.pic() {
+    if (opts.import_dynamic || !libraries.is_empty()) && !opts.pic() {
         for (oi, chunk) in live_code
             .iter()
             .map(|(oi, ci)| (oi, &objects[oi].code[ci]))

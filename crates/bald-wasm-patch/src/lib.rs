@@ -160,7 +160,7 @@ impl Patcher<'_, '_> {
             );
             // As in wasm-ld, non-PIC data takes an imported data or function
             // address at load time, from __wasm_apply_data_relocs.
-            if opts.import_dynamic
+            if !dynamic_got.is_empty()
                 && !debug
                 && data_index.is_some()
                 && matches!(r.kind, 2 | 5 | 16 | 19)
