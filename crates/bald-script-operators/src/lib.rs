@@ -110,6 +110,7 @@ pub fn data_segment_base(
         }
     };
     match adjustment {
+        Some(RelroAdjustment::Empty) => round(dot).wrapping_add(dot & (max - 1)),
         // GNU replays a fixed start.
         Some(RelroAdjustment::Start(original, start)) if round(dot) == original => start,
         Some(RelroAdjustment::Start(..)) => round(dot),

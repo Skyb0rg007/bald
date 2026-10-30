@@ -20,7 +20,7 @@ pub fn relro_bounds(
             let inside = (outsecs.iter())
                 .filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
             let live = inside.clone().any(|o| o.size > 0 && o.addr < prefix);
-            (live || adjusted).then(|| RelroBounds {
+            (live || adjusted || !lld).then(|| RelroBounds {
                 start,
                 content_end: end,
                 prefix_end: prefix,
@@ -313,7 +313,7 @@ pub fn finish_empty_load(
     }
     if backend
         && loads.last[bald_layout_script_types::region_slot(regions.0)]
-            .is_none_or(|(previous, _)| section.addr > previous)
+            .is_none_or(|(previous, _)| section.addr >= previous)
     {
         note_load(
             loads,

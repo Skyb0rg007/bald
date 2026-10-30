@@ -3,6 +3,8 @@
 pub enum RelroAdjustment {
     /// GNU's unadjusted base and the chosen replay start.
     Start(u64, u64),
+    /// No section occupies the prefix: use GNU's non-RELRO evaluation.
+    Empty,
 }
 
 /// `-z norelro` and `-z now`, as a linker script's layout reads them.

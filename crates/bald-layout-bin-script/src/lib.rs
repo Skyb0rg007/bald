@@ -500,6 +500,13 @@ pub fn apply_script_order(
             None if lld && (os.overlay_lead || class_header.is_some()) => outsecs.get_script_sec(
                 os.name.as_bytes(), class_header.map_or(flags, |header| header.flags), class_header.map_or_else(|| empty_output_type(os.name.as_bytes()), |header| header.sh_type), ci,
             ),
+            // Generated inputs determine type and permissions before body-only
+            // fallbacks, even when the description also reserves or writes bytes.
+            None if !claimed.is_empty() => {
+                let (first, _) = claimed[0];
+                let flags = claimed.iter().fold(0, |acc, (_, flags)| acc | flags);
+                outsecs.get_script_sec(os.name.as_bytes(), flags, linker_made_type(first), ci)
+            }
             None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
                 flags,

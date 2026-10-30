@@ -210,6 +210,9 @@ pub fn record_definition<'a>(
     lto: &crate::lto::Lto,
     new: Ref,
 ) -> Option<()> {
+    if objects[new.0].discarded(&objects[new.0].symbols[new.1]) {
+        return Some(());
+    }
     if slots.len() <= id {
         slots.resize(id + 1, None);
     }

@@ -378,7 +378,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .filter(|&g| !inputs.lld || self.overlay.group == Some(g))
                 {
                     let last = &mut self.loads.last[region_slot(region)];
-                    let member = (body_dot, at);
+                    let member = (body_dot, load);
                     self.dot = pass::absent_overlay_member(&mut self.overlay, last, group, member);
                     return Ok(());
                 }
@@ -470,7 +470,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .script_name_primary
             .then(|| script.overrides().section(&self.outsecs[section].name))
             .flatten();
-        // Partial wire VMAs are zeroed later; expressions still need nominal addresses.
         if self.inputs.lld && self.outsecs[section].flags & SHF_ALLOC == 0 {
             self.dot = 0;
             vma_region = None;
@@ -837,6 +836,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if let Some(index) = lma_region
             && (!self.inputs.lld || lma_region != vma_region)
             && size != 0
+            && (self.inputs.lld
+                || (self.regions[index].origin
+                    ..self.regions[index]
+                        .origin
+                        .saturating_add(self.regions[index].length))
+                    .contains(&lma))
             && (!self.outsecs[section].is_nobits() || self.inputs.lld)
         {
             self.regions[index].cursor = lma.saturating_add(size);

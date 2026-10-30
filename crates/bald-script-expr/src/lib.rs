@@ -1,6 +1,5 @@
 use bald_script_env::{BaseEnv, Env};
 use bald_script_operators::{BinOp, ConstantKind};
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Num(u64),
@@ -34,15 +33,12 @@ pub enum Expr {
     DataSegmentRelroEnd(Box<Expr>, Box<Expr>),
     DataSegmentEnd(Box<Expr>),
 }
-
 pub mod eval;
-
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     eval::eval_absolute(e, env).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
     })
 }
-
 #[expect(clippy::wildcard_enum_match_arm)]
 fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
     Ok(match e {
@@ -76,6 +72,13 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
             if !env.relro_enabled() {
                 return Ok(exp);
             }
+            if matches!(
+                env.relro_adjustment(),
+                Some(bald_script_relro_types::RelroAdjustment::Empty)
+            ) {
+                env.note_relro_end(exp, exp, exp);
+                return Ok(exp);
+            }
             let raw = exp.wrapping_add(off);
             // Match GNU ld >= 2.39: protect the final page on every kernel
             // page size up to DATA_SEGMENT_ALIGN's maximum, not just common.
@@ -89,7 +92,6 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
         _ => unreachable!("not a DATA_SEGMENT command"),
     })
 }
-
 impl Expr {
     #[expect(clippy::wildcard_enum_match_arm)]
     fn children(&self) -> impl Iterator<Item = &Expr> {
@@ -122,12 +124,10 @@ impl Expr {
             .chain(c)
             .chain(rest.iter().map(|(_, e)| e))
     }
-
     /// Does this expression or any subexpression satisfy `pred`?
     pub fn any<'a>(&'a self, pred: &impl Fn(&'a Expr) -> bool) -> bool {
         pred(self) || self.children().any(|e| e.any(pred))
     }
-
     pub fn section_address_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         if let Expr::Addr(name) | Expr::LoadAddr(name) = self {
             out.push(name);
@@ -136,7 +136,6 @@ impl Expr {
             child.section_address_refs(out);
         }
     }
-
     pub fn reads_headers_size(&self) -> bool {
         self.any(&|e| matches!(e, Expr::SizeOfHeaders))
     }

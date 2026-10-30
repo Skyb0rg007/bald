@@ -49,6 +49,14 @@ impl Adjuster {
             }
             return Some(RelroAdjustment::Start(attempt.original, attempt.start));
         }
+        if !order.iter().map(|id| &sections[id.index()]).any(|section| {
+            section.flags & SHF_ALLOC != 0
+                && section.size != 0
+                && (bounds.start..bounds.prefix_end).contains(&section.addr)
+        }) {
+            self.attempt = None;
+            return Some(RelroAdjustment::Empty);
+        }
         let mut start = bounds
             .region_end
             .checked_sub(bounds.content_end.checked_sub(bounds.prefix_end)?)?;

@@ -164,6 +164,20 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         // Keep resolution on the caller while scoped jobs fill ordered slots.
         // Scope completion joins unused speculative work on every return path.
         let resolved = loop {
+            if !lto.winning_comdats.is_empty() {
+                for (index, object) in objects.iter_mut().enumerate().skip(processed) {
+                    if lto.generated.contains(&index) {
+                        continue;
+                    }
+                    object.rejected_comdats.extend(
+                        object
+                            .comdats
+                            .iter()
+                            .filter(|group| lto.winning_comdats.contains(group.name))
+                            .map(|group| group.name.to_owned()),
+                    );
+                }
+            }
             select_comdats(
                 &mut objects[processed..],
                 &active[processed..],
@@ -944,7 +958,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         let mut discarded = HashSet::new();
         let mut differs = false;
         for group in &o.comdats {
-            let discard = !selected.insert(group.name);
+            let discard = o.rejected_comdats.contains(group.name) || !selected.insert(group.name);
             if discard {
                 discarded.insert(group.name);
             }

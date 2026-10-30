@@ -573,7 +573,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     definitions: &native.into_iter().collect::<Vec<_>>(),
                     visible: &self.visible.iter().cloned().collect::<Vec<_>>(),
                     interposable: &self.wrap.visible,
-                    linker_redefined: true,
+                    linker_redefined: !self.wrap.visible.is_empty(),
                 },
                 false,
                 &mut select,

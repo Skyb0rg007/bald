@@ -45,7 +45,16 @@ pub fn replay_definitions<'a>(
                 }
             }
         }
-        return Some(());
+        // Parse-order replay can switch COMDAT ownership without an ordinary
+        // duplicate definition. Rebind only when a retained slot now lost.
+        if !objects.iter().any(|object| !object.comdats.is_empty())
+            || !slots
+                .iter()
+                .flatten()
+                .any(|(_, r)| objects[r.0].discarded(&objects[r.0].symbols[r.1]))
+        {
+            return Some(());
+        }
     }
     for symbol in symbols.all().iter().filter(|symbol| symbol.definition) {
         slots[symbol.id as usize] = None;

@@ -46,7 +46,6 @@ pub fn rewrite(
         })
         .collect();
     let replaced = |symbol: &Symbol| {
-        let name = string(&strtab, symbol.name).unwrap_or_default();
         symbol.in_section()
             && !matches!(symbol.kind(), STT_FILE | STT_SECTION)
             && if symbol.kind() == STT_TLS {
@@ -74,12 +73,14 @@ pub fn rewrite(
                             })
                     })
             } else {
-                in_old(symbol.value)
-                    && if symbol.binding() == STB_LOCAL {
+                in_old(symbol.value) && {
+                    let name = string(&strtab, symbol.name).unwrap_or_default();
+                    if symbol.binding() == STB_LOCAL {
                         locals.contains(name)
                     } else {
                         globals.contains(name)
                     }
+                }
             }
     };
     let section_of = headers::section_of(image, state);
