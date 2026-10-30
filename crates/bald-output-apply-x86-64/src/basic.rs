@@ -38,7 +38,14 @@ pub(crate) fn apply<const INSPECT: bool>(
     } = input;
     // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
-        Kind::Absolute64 => unsafe { write64_at_off(dst, off, s.wrapping_add(a) as u64) },
+        Kind::Absolute64 => {
+            let value = if layout.applied_symbolic_word(obj, resolution, job, sym_idx) {
+                a
+            } else {
+                s.wrapping_add(a)
+            };
+            unsafe { write64_at_off(dst, off, value as u64) };
+        }
         Kind::PcRelative64 => unsafe {
             write64_at_off(dst, off, s.wrapping_add(a).wrapping_sub(p) as u64)
         },

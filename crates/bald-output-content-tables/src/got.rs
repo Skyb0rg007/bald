@@ -140,15 +140,24 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     if section_end > output.len() {
         bail!("GOT output range exceeds the image");
     }
+    let imports = layout
+        .unapplied
+        .map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
     if layout.arch == Arch::X86_64
-        && layout
-            .unapplied
-            .is_none_or(|places| places.apply_relative && places.glob_dat.is_empty())
         && layout.got.entries.len() >= 64
         && write_globals(
             &mut output[section_start..section_end],
             &layout.got.entries,
-            |global| target_value(GotTarget::Global(global)),
+            |global| {
+                if imports
+                    .as_ref()
+                    .is_some_and(|imports| layout.loader_fills(imports, GotTarget::Global(global)))
+                {
+                    Ok(0)
+                } else {
+                    target_value(GotTarget::Global(global))
+                }
+            },
         )?
     {
         return Ok(());
@@ -218,9 +227,6 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     if layout.arch.is_ppc64() && section_size >= word {
         put(output, section_start, layout.ppc64_toc);
     }
-    let imports = layout
-        .unapplied
-        .map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
     for &(entry, got_offset) in &layout.got.entries {
         // The preflight above proved every write fits the section.
         let output_offset = || section_start + got_offset as usize;

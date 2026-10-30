@@ -512,6 +512,27 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             })
     }
 
+    /// Applied x86-64 symbolic RELA words hold A, while relative words hold S+A.
+    #[inline(always)]
+    pub fn applied_symbolic_word(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        job: &Job,
+        index: usize,
+    ) -> bool {
+        self.unapplied.is_some_and(|places| places.apply_relative)
+            && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC != 0
+            && index
+                .checked_sub(obj.first_global)
+                .and_then(|local| resolution.file_globals[job.section.file().index()].get(local))
+                .is_some_and(|global| {
+                    self.global_flags[global.index()]
+                        & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_BASE_REL)
+                        == bald_reloc_scan::GF_INTERPOSABLE
+                })
+    }
+
     /// A SIZE relocation's symbol size, unless a dynamic record supplies it
     /// at load time (`bald_reloc::size_in_place`).
     #[inline(always)]

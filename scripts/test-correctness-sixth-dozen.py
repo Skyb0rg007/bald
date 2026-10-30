@@ -62,10 +62,11 @@ class SixthDozen(unittest.TestCase):
         pointers=struct.unpack('<QQ',e.section_bytes(e.sections['.data']))
         self.assertEqual(pointers[0],pointers[1])
     def test_f1675(self):
-        self.obj('.globl f\nf: ret\n.data\n.globl gv\ngv: .quad 1\n.quad gv\n.quad gv+8\n.quad f\n')
+        self.obj('.globl f\nf: mov gv@GOTPCREL(%rip),%rax\nret\n.data\n.globl gv\ngv: .quad 1\n.quad gv\n.quad gv+8\n.quad f\n')
         self.link('-shared','--apply-dynamic-relocs','a.o')
         e=self.elf()
         self.assertEqual(e.section_bytes(e.sections['.data']),struct.pack('<QQQQ',1,0,8,0))
+        self.assertEqual(e.section_bytes(e.sections['.got']),bytes(8))
         self.link('-shared','--no-apply-dynamic-relocs','a.o')
         e=self.elf()
         self.assertEqual(e.section_bytes(e.sections['.data']),struct.pack('<QQQQ',1,0,0,0))

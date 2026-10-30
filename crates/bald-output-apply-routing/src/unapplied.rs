@@ -1,10 +1,16 @@
+//! Clear places emitted by deferred dynamic-relocation routing.
 use anyhow::Result;
 use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_SIZE32};
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
-/// Clear deferred RELA places; applied x86-64 symbolic places retain only A.
-/// Base-relative places retain S+A when applying dynamic relocations.
+
+/// `--no-apply-dynamic-relocs`: zero the words of this section that a RELA
+/// dynamic relocation fills, as soon as the section is written, so the
+/// build-id digest can still take it while the image is being copied.
+/// Exactly the sites `bald_output_dyn` writes a record for: base-relative
+/// ones in a PIE or library unless RELR takes them, and those bound to an
+/// interposable symbol.
 #[cold]
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn clear_dynamic_places(
@@ -21,6 +27,7 @@ pub fn clear_dynamic_places(
         _ => clear::<false, false>(job, dst, obj, resolution, layout, unapplied),
     }
 }
+
 #[cold]
 fn clear<const SPARC: bool, const M68K: bool>(
     job: &Job,
@@ -56,17 +63,15 @@ fn clear<const SPARC: bool, const M68K: bool>(
             file,
             bald_input_types::SymbolId::from_u32(rela.sym()),
         );
-        let base_relative = bald_reloc::base_relative_site(
+        let recorded = if bald_reloc::base_relative_site(
             obj,
             resolution,
             (layout.global_flags, Some(&layout.iplt.canonical)),
             target,
             layout.arch,
             (rela.rtype(), rela.r_addend),
-        );
-        let recorded = if base_relative {
-            !unapplied.apply_relative
-                && layout.pie
+        ) {
+            layout.pie
                 && !(unapplied.relr
                     && bald_reloc::relr_word_site(layout.arch, rela.rtype())
                     && bald_reloc::relr_packable(align, offset, layout.arch.word_size()))
@@ -80,11 +85,8 @@ fn clear<const SPARC: bool, const M68K: bool>(
                 layout.pie || bald_reloc_scan::nopie_weak_words(layout.arch, layout.lld),
             )
             .is_some()
-                || !unapplied.apply_relative
-                    && layout.pie
-                    && bald_reloc_scan::tp_word(layout.arch, rela.rtype())
-                || (!unapplied.apply_relative
-                    && layout.pie
+                || layout.pie && bald_reloc_scan::tp_word(layout.arch, rela.rtype())
+                || (layout.pie
                     && layout.arch == Arch::X86_64
                     && bald_reloc::irelative_site(
                         obj,
@@ -112,6 +114,8 @@ fn clear<const SPARC: bool, const M68K: bool>(
             }
             continue;
         }
+        // `-z noreloc-overflow`'s R_X86_64_32 and R_X86_64_SIZE32 are the
+        // narrower words, and LoongArch's TLS_DTPREL32.
         let width = if M68K {
             match rela.rtype() {
                 bald_elf_m68k::R_68K_8 => 1,
@@ -131,11 +135,7 @@ fn clear<const SPARC: bool, const M68K: bool>(
         };
         let at = offset as usize;
         if recorded && let Some(place) = dst.get_mut(at..at + width) {
-            if unapplied.apply_relative && !base_relative {
-                place.copy_from_slice(&rela.r_addend.to_le_bytes()[..width]);
-            } else {
-                place.fill(0);
-            }
+            place.fill(0);
         }
     }
     Ok(())

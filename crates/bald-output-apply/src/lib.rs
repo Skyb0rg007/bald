@@ -33,10 +33,12 @@ pub fn apply_relocations<'link>(
     let obj = filtered.as_ref().unwrap_or(obj);
     apply_section(job, dst, obj, resolution, layout, src)?;
     match layout.unapplied {
-        Some(unapplied) => bald_output_apply_routing::unapplied::clear_dynamic_places(
-            job, dst, obj, resolution, layout, unapplied,
-        ),
-        None => Ok(()),
+        Some(unapplied) if !unapplied.apply_relative => {
+            bald_output_apply_routing::unapplied::clear_dynamic_places(
+                job, dst, obj, resolution, layout, unapplied,
+            )
+        }
+        Some(_) | None => Ok(()),
     }
 }
 fn apply_section<'link>(
