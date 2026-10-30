@@ -51,6 +51,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-A" | "--architecture" | "-assert" | "-G" | "--gpsize" => {
             next(arg)?;
         }
+        s if s.starts_with("-A") && s.len() > 2 => {}
         // GNU ld's default search path, which replaces an earlier one.
         "-Y" => input.default_dirlist = Some(next(arg)?.to_string()),
         // Refused by name rather than ignored: each of these changes what

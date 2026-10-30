@@ -31,7 +31,10 @@ pub fn subsystem(value: &str) -> Result<Subsystem> {
     }
     Ok((
         (lower != "default").then_some(lower),
-        version.map(version_pair).transpose()?,
+        version
+            .filter(|text| !text.is_empty())
+            .map(version_pair)
+            .transpose()?,
     ))
 }
 

@@ -988,6 +988,18 @@ fn a_member_still_demanded_stays_selected() {
         Command::new("ar").arg("rcs").arg(&archive).arg(member),
         "pack the archive",
     );
+    // An unselected competitor in another input must not move ahead of the
+    // selected provider when the shelf collects archives on different workers.
+    let competitor = t.obj(
+        "competitor.c",
+        "int first(int x) { return x + 99; }\nint second(int x) { return x * 77; }\n",
+        FLAGS,
+    );
+    let other = t.path("libm2.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&other).arg(competitor),
+        "pack the competing archive",
+    );
     let lib = |body: &str| {
         format!(
             "int first(int), second(int);\nint value(int x) {{ {body} }}\n\
@@ -995,7 +1007,7 @@ fn a_member_still_demanded_stays_selected() {
         )
     };
     t.obj("lib.c", &lib("return first(x) + second(x);"), FLAGS);
-    let inputs = [main, t.path("lib.o"), archive];
+    let inputs = [main, t.path("lib.o"), archive, other];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     // Establish saved undefined names before testing a removed demand.
     t.obj(

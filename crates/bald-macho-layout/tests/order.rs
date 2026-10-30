@@ -404,3 +404,51 @@ fn explicit_section_placement_overrides_automatic_const_data() {
     );
     assert_eq!(sections[0].segname, "__DATA");
 }
+
+#[test]
+fn thread_variable_descriptors_have_pointer_alignment() {
+    use bald_macho_types::S_THREAD_LOCAL_VARIABLES;
+    for arch in [Arch::Arm64, Arch::X86_64] {
+        for alignment in [0, 1, 3, 5] {
+            let mut data = section("__data", 0, false);
+            data.align_pow2 = 0;
+            data.size = 1;
+            let mut descriptor = section("__thread_vars", S_THREAD_LOCAL_VARIABLES, false);
+            descriptor.align_pow2 = alignment;
+            descriptor.size = 24;
+            let sections = vec![data, descriptor];
+            let header = HeaderOptions::default();
+            let fresh = run(sections.clone(), &header, arch, OutputMode::Dylib, None);
+            let descriptor = &fresh.1[1];
+            assert_eq!(descriptor.align_pow2, alignment.max(3));
+            assert_eq!(descriptor.addr % 8, 0);
+            assert_eq!(descriptor.offset % 8, 0);
+            assert!(descriptor.addr > fresh.1[0].addr);
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("cache");
+            let cold = session(&path);
+            assert_eq!(
+                snapshot(&run(
+                    sections.clone(),
+                    &header,
+                    arch,
+                    OutputMode::Dylib,
+                    Some(&cold)
+                )),
+                snapshot(&fresh)
+            );
+            cold.save();
+            let warm = session(&path);
+            assert_eq!(
+                snapshot(&run(
+                    sections,
+                    &header,
+                    arch,
+                    OutputMode::Dylib,
+                    Some(&warm)
+                )),
+                snapshot(&fresh)
+            );
+        }
+    }
+}

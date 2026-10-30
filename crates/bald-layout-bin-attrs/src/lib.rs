@@ -20,9 +20,6 @@ enum RiscvAttributeValue {
 #[derive(Default)]
 struct ParsedRiscvAttributes {
     file: BTreeMap<u64, RiscvAttributeValue>,
-    /// Unknown vendor blocks are opaque. Keeping one byte-identical copy is
-    /// sound; combining different definitions for the same vendor is not.
-    vendors: BTreeMap<Vec<u8>, Vec<u8>>,
     saw_riscv: bool,
 }
 /// A length word, in the object's byte order.
@@ -50,7 +47,6 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
     let mut parsed = ParsedRiscvAttributes::default();
     let mut pos = 1usize;
     while pos < data.len() {
-        let block_start = pos;
         let len = read_attr_u32(data, pos, big)? as usize;
         if len < 5 {
             return Err(msg(format!(
@@ -70,15 +66,7 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
         let vendor = &data[pos..nul];
         pos = nul + 1;
         if vendor != b"riscv" {
-            let raw = data[block_start..end].to_vec();
-            if let Some(previous) = parsed.vendors.insert(vendor.to_vec(), raw.clone())
-                && previous != raw
-            {
-                return Err(msg(format!(
-                    "vendor {} has several incompatible attribute blocks",
-                    String::from_utf8_lossy(vendor)
-                )));
-            }
+            // GNU ld and LLD merge only the RISC-V vendor namespace.
             pos = end;
             continue;
         }
@@ -473,7 +461,6 @@ fn merge_riscv_attribute(
 
 fn encode_riscv_attributes(
     attributes: &BTreeMap<u64, RiscvAttributeValue>,
-    vendors: &BTreeMap<Vec<u8>, Vec<u8>>,
     big: bool,
 ) -> Result<Vec<u8>> {
     let word = |v: u32| {
@@ -511,9 +498,6 @@ fn encode_riscv_attributes(
     push_uleb(&mut out, 1);
     out.extend_from_slice(&word(subsection_len));
     out.extend_from_slice(&payload);
-    for raw in vendors.values() {
-        out.extend_from_slice(raw);
-    }
     Ok(out)
 }
 
@@ -579,7 +563,6 @@ pub fn merge_riscv_attributes(
 ) -> Result<Vec<u8>> {
     let mut attributes = BTreeMap::new();
     let mut arch_cache = None;
-    let mut vendors: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     // Length words are in the objects' order, which the target shares.
     let big = inputs
         .first()
@@ -616,17 +599,6 @@ pub fn merge_riscv_attributes(
             merge_riscv_attribute(&mut attributes, tag, value, &mut arch_cache)
                 .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
         }
-        for (vendor, raw) in parsed.vendors {
-            if let Some(previous) = vendors.insert(vendor.clone(), raw.clone())
-                && previous != raw
-            {
-                return Err(msg(format!(
-                    "{}: incompatible {} vendor RISC-V attributes",
-                    obj.name,
-                    String::from_utf8_lossy(&vendor)
-                )));
-            }
-        }
     }
     if lld && let Some(RiscvAttributeValue::String(arch)) = attributes.get_mut(&5) {
         *arch = lld_output_arch(arch).context("cannot merge .riscv.attributes")?;
@@ -635,7 +607,7 @@ pub fn merge_riscv_attributes(
     attributes.retain(|tag, value| {
         !matches!(tag, 8 | 10 | 12) || *value != RiscvAttributeValue::Integer(0)
     });
-    encode_riscv_attributes(&attributes, &vendors, big)
+    encode_riscv_attributes(&attributes, big)
 }
 
 /// AND-merged properties: guarantees that must hold for every input object
@@ -695,6 +667,31 @@ mod tests {
         RiscvAttributeValue, merge_arch_cached, merge_arch_strings, merge_priv_spec, read_uleb,
     };
     use std::collections::BTreeMap;
+
+    #[test]
+    fn foreign_vendor_blocks_are_dropped_even_when_they_conflict() {
+        for big in [false, true] {
+            let base = super::encode_riscv_attributes(&BTreeMap::new(), big).unwrap();
+            let mut bytes = base.clone();
+            for value in [1, 2] {
+                let length = 10u32;
+                bytes.extend_from_slice(&if big {
+                    length.to_be_bytes()
+                } else {
+                    length.to_le_bytes()
+                });
+                bytes.extend_from_slice(b"foo\0");
+                bytes.extend_from_slice(&[4, value]);
+            }
+            let parsed = super::parse_riscv_attributes(&bytes, big).unwrap();
+            assert_eq!(
+                super::encode_riscv_attributes(&parsed.file, big).unwrap(),
+                base
+            );
+            bytes.pop();
+            assert!(super::parse_riscv_attributes(&bytes, big).is_err());
+        }
+    }
 
     #[test]
     fn cached_arch_merges_preserve_canonicalization_and_errors() {
