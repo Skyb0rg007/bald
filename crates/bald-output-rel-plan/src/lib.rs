@@ -301,7 +301,6 @@ pub fn plan<'link>(
         local_map.push(map);
     }
     let mut first_global = symbol_index(syms.len())?;
-    // Merged globals: keep undefineds and magic names; allocate COMMON only for -d.
     let mut global_map: Vec<u32> = Vec::with_capacity(resolution.globals.len());
     let tls_bytes = if bin.tls_common_sec.is_some() {
         bin.common_offsets
@@ -360,7 +359,10 @@ pub fn plan<'link>(
     for (index, g) in resolution.globals.iter().enumerate() {
         if options.lld
             && !object_references[index]
-            && matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef)
+            && matches!(
+                g.def,
+                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
+            )
             || retained.get(index) == Some(&false)
             || omitted[index]
             || needed.get(index) == Some(&false)
@@ -472,8 +474,6 @@ pub fn plan<'link>(
                 value,
                 size,
             ),
-            // Preserve the strongest unresolved binding and the declaration
-            // metadata so a later final link makes the same resolution choice.
             Definition::WeakUndef => (
                 ((if g.strong_reference().is_some() {
                     STB_GLOBAL
