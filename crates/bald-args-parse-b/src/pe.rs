@@ -208,13 +208,13 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--dll-search-prefix=") => {
             pe.dll_search_prefix = Some(s["--dll-search-prefix=".len()..].to_owned());
         }
+        "--force-exe-suffix" => pe.force_exe_suffix = true,
         "--enable-auto-import" => pe.auto_import = true,
         "--disable-auto-import" => {
             pe.auto_import = false;
             pe.auto_import_disabled = true;
         }
-        // Version 2, the list format the MinGW-w64 runtime reads, is the
-        // only one written.
+        // Only MinGW-w64's version 2 list format is written.
         "--enable-runtime-pseudo-reloc" | "--enable-runtime-pseudo-reloc-v2" => {
             pe.runtime_pseudo_reloc = true;
         }
@@ -225,10 +225,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         "--enable-auto-image-base" => pe.auto_image_base = true,
         "--disable-auto-image-base" => pe.auto_image_base = false,
         "--disable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = false,
-        // GNU ld's long-format import libraries begin each DLL's lookup and
-        // address lists with a null entry under this option. Bald's short
-        // import members leave those lists to the client's linker, so
-        // there is nothing to prefix.
+        // Short import members leave null-prefix lists to the client's linker.
         "--use-nul-prefixed-import-tables" => {}
         "--exclude-modules-for-implib" => {
             let modules = next(arg)?;
@@ -245,15 +242,12 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
                 .filter(|m| !m.is_empty())
                 .map(str::to_owned),
         ),
-        // `--compat-implib`'s `___imp_` names need GNU ld's long-format
-        // import members (a weak alias does not pull a member in GNU ld).
+        // --compat-implib needs GNU long-format import members, not weak aliases.
         "--compat-implib"
         | "--enable-extra-pe-debug"
         | "--enable-extra-pep-debug"
-        | "--force-exe-suffix"
         | "--thumb-entry" => bail!("{arg} is not implemented by bald's PE/COFF backend"),
-        // GNU ld's PE `--help` spells `--base-file` so, but GNU ld itself
-        // rejects this spelling as unrecognized; so does bald, by name.
+        // GNU documents --base_file but rejects it; so does bald.
         s if s.split('=').next() == Some("--base_file") => {
             bail!("{arg} is not an option: GNU ld documents it, but takes --base-file")
         }

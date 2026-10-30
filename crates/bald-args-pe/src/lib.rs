@@ -6,6 +6,7 @@ use std::path::PathBuf;
 /// driver a stable, narrow input and prevents unrelated ELF and Mach-O option
 /// work from leaking into its API.
 pub struct PeArgs {
+    pub force_exe_suffix: bool,
     pub auto_import: bool,
     /// `--disable-auto-import` was given. GNU ld and lld's MinGW mode
     /// otherwise import the DLL data a reference names without `dllimport`;
@@ -310,6 +311,7 @@ impl PeArgs {
 impl Default for PeArgs {
     fn default() -> Self {
         Self {
+            force_exe_suffix: false,
             auto_import: false,
             auto_import_disabled: false,
             lld_mingw: false,
