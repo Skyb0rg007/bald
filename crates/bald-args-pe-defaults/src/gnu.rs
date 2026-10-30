@@ -43,6 +43,18 @@ pub fn finish(state: &mut ParseState<'_>) {
         }
         .into();
     }
+    if !state.common.lld && !state.common.relocatable && state.pe.force_exe_suffix {
+        let extension = state
+            .common
+            .output
+            .extension()
+            .and_then(|value| value.to_str());
+        if !extension.is_some_and(|value| {
+            value.eq_ignore_ascii_case("exe") || value.eq_ignore_ascii_case("dll")
+        }) {
+            state.common.output.as_mut_os_string().push(".exe");
+        }
+    }
     state.pe.gnu_dll_only &= !state.common.shared_seen;
     if state.common.lld && state.pe.mingw_numeric_subsystem {
         state.pe.subsystem_version = state.pe.mingw_subsystem_version;

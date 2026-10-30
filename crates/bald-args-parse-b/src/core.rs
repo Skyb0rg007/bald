@@ -120,8 +120,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--fatal-warnings" => state.common.fatal_warnings = true,
         "--no-fatal-warnings" => state.common.fatal_warnings = false,
         s if s == "--retain-symbols-file" || s.starts_with("--retain-symbols-file=") => {
-            let path = if s == "--retain-symbols-file" { next(arg)? }
-                else { &s["--retain-symbols-file=".len()..] };
+            let path = if s == "--retain-symbols-file" {
+                next(arg)?
+            } else {
+                &s["--retain-symbols-file=".len()..]
+            };
             state.elf_link.retain_symbols = Some(read_symbol_list(
                 &mut state.common.aux_files,
                 state.common.chroot.as_deref(),

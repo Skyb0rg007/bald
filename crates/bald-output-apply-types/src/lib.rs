@@ -536,7 +536,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             // choice under `-z text`; under `-z notext` an x86-64 record
             // writes the same value again).
             let copied = !self.shared
-                && self.arch == Arch::X86_64
+                && matches!(self.arch, Arch::X86_64 | Arch::X86)
                 && flags & bald_reloc_scan::GF_BASE_REL != 0
                 && (!self.lld || obj.sections[section].sh_flags & bald_elf_types::SHF_WRITE == 0);
             if copied {

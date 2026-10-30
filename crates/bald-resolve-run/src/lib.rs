@@ -447,6 +447,7 @@ pub fn resolve_finish<'link>(
             just_symbols,
             files,
             script_symbols,
+            script: (!symbols.ld_lld).then_some(script_layout).flatten(),
             script_reads,
             undefined: undefined_names,
             marker_visibility: (!symbols.ld_lld)

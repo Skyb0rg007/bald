@@ -64,7 +64,7 @@ pub fn local_definitions(
     flags: &[u8],
     sites: &mut [Vec<SectionRelocationId>],
 ) -> Result<()> {
-    if arch != Arch::X86_64 {
+    if !matches!(arch, Arch::X86_64 | Arch::X86) {
         return Ok(());
     }
     for (file, sites) in sites.iter_mut().enumerate() {

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use bald_elf_abi::labels::assembler_local;
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
@@ -233,7 +234,8 @@ pub fn plan<'link>(
             }
             if !in_group
                 && (options.discard_locals
-                    || (options.discard_temps && obj.sym_name(sym).starts_with(b".L")))
+                    || (options.discard_temps
+                        && assembler_local(obj.sym_name_tail(sym), options.lld)))
                 && bald_output_rel_metadata::unreferenced(referenced.as_deref(), i)
             {
                 continue;

@@ -191,6 +191,7 @@ pub fn kept_metadata_targets(
 /// GNU drops ordinary metadata that refers into collected code. A COMDAT
 /// loss predating GC still diagnoses, and debug/unwind holders keep tombstones.
 pub fn sweep_metadata(
+    pre: &GcPre,
     live: &Live,
     files: &[FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
@@ -199,6 +200,28 @@ pub fn sweep_metadata(
     use bald_elf_types::{SHF_ALLOC, SHT_NOTE};
     let mut dropped = Vec::new();
     for (file, object) in files.iter().enumerate() {
+        // GNU keeps ungrouped special sections only for objects with live code/data.
+        let has_live_alloc = object.sections.iter().enumerate().any(|(section, header)| {
+            header.sh_flags & bald_elf_types::SHF_ALLOC != 0
+                && header.sh_type != bald_elf_types::SHT_NOTE
+                && (live.get(InputSectionId::from_usize_unchecked(file, section))
+                    || pre.collectable[file]
+                        .get(section / 64)
+                        .is_none_or(|word| word & (1u64 << (section % 64)) == 0))
+                && !discarded[file].as_ref().is_some_and(|mask| mask[section])
+        });
+        if !has_live_alloc {
+            for (section, header) in object.sections.iter().enumerate() {
+                if header.sh_flags & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_GROUP) == 0
+                    && header.sh_type != bald_elf_types::SHT_NOTE
+                    && object.sec_class[section].named()
+                    && !live.get(InputSectionId::from_usize_unchecked(file, section))
+                {
+                    discarded[file].get_or_insert_with(|| vec![false; object.sections.len()])
+                        [section] = true;
+                }
+            }
+        }
         if !object.name_flags.gc_metadata() {
             continue;
         }
