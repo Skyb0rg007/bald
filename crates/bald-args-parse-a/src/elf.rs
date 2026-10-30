@@ -3,7 +3,6 @@ use super::{
     ElfLinkState, Result, UndefAction, load_dynamic_list, load_version_script,
     parse_orphan_handling, parse_section_address, parse_section_start, parse_u64, parse_unresolved,
 };
-
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
     pub input_position: usize,
@@ -16,7 +15,6 @@ pub(super) struct State<'state> {
     /// GNU ld runs a PE emulation (`-m i386pep`, a MinGW linker's name).
     pub pe_gnu: bool,
 }
-
 /// GNU ld's ELF emulations take `--image-base` as `-Ttext-segment`, a
 /// hexadecimal address with an optional sign (`16777216` is 0x16777216).
 /// ld.lld and GNU ld's PE emulations read a C integer, decimal unless
@@ -32,7 +30,6 @@ fn image_base(text: &str, state: &State<'_>) -> Result<u64> {
             .map_err(|_| anyhow::anyhow!("invalid address for --image-base"))
     }
 }
-
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,

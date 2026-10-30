@@ -78,17 +78,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .push("Option `-s' is obsolete. Please modernize your usage.".into()),
         "-s" | "--strip-all" => {
             state.common.strip_all = true;
-            if !state.common.lld {
-                state.elf_link.retain_symbols = None;
-            }
+            bald_args_values::retain_mode(state.common, state.elf_link, false);
         }
         // GNU ld and lld keep one strip mode: a later -S undoes -s. ld64
         // ignores its obsolete -s anyway.
         "-S" | "--strip-debug" => {
             state.common.strip_debug = true;
-            if !state.common.lld {
-                state.elf_link.retain_symbols = None;
-            }
+            bald_args_values::retain_mode(state.common, state.elf_link, false);
             state.common.strip_all &= state.macho.ld64_syntax;
         }
         "--no-fork" | "-no-fork" => state.common.fork = false,
@@ -308,7 +304,6 @@ fn set_input_format(state: &mut State<'_, '_>, name: &str) -> Result<()> {
         .push((state.input.inputs.len(), state.input.binary_format));
     Ok(())
 }
-
 fn input_format_checked(name: &str, lld: bool) -> Result<bool> {
     if lld && !matches!(name, "elf" | "default" | "binary") {
         bail!("unknown input format: {name}");
@@ -319,7 +314,6 @@ fn input_format_checked(name: &str, lld: bool) -> Result<bool> {
         name
     })
 }
-
 fn set_threads(common: &mut CommonState, value: &str) -> Result<()> {
     common.threads = Some(thread_count(value, common.llvm_grammar && !common.lld)?);
     common.invalid_thread_jobs = (common.lld
