@@ -674,7 +674,11 @@ pub fn write_tail(
                 // The PLT's relocations name the GOT they patch, as ld's
                 // and lld's do (`.plt` is that GOT on PPC).
                 SHT_RELA | SHT_REL => (
-                    dynsym_shndx,
+                    if dynsym_shndx == 0 {
+                        symtab_shndx
+                    } else {
+                        dynsym_shndx
+                    },
                     match osec.name.as_ref() {
                         b".rela.plt" | b".rel.plt" => match shdr_index(b".got.plt") {
                             0 => shdr_index(b".plt"),

@@ -164,7 +164,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if keep_commons {
         lazy.keep_commons();
     }
-    let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy);
+    let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy, &wrap_rename);
     let common_names =
         bald_resolve_extract_shadows::common_names::potential(name_hash_keys, files, &lazy);
     let mut file_seeds = collect_eager_seeds(

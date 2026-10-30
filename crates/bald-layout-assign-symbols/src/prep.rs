@@ -245,7 +245,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         .iter()
         .map(|section| &outsecs[*section])
         .filter(|s| {
-            s.flags & SHF_ALLOC != 0 && s.size != 0 && !(s.flags & SHF_TLS != 0 && s.is_nobits())
+            s.flags & SHF_ALLOC != 0
+                && s.size != 0
+                && !(s.flags & SHF_TLS != 0 && s.is_nobits())
+                && (lld || s.rank != 99)
         })
         .collect();
     let end_of = |s: &&OutputSection| s.addr + s.size;

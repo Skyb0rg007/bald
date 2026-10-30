@@ -1,7 +1,6 @@
 //! The built-in layout's address assignment: each load segment's sections
 //! placed in order, page-separated as the segment flags ask, with the
 //! RELRO run and `--section-start`/`-T` placements.
-
 use anyhow::Result;
 use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -162,6 +161,11 @@ pub fn layout_reusing(
                 })
                 .or_else(|| {
                     section_start.iter().find_map(|(name, addr)| {
+                        if !control.ld_lld
+                            && outsecs[order[segments[seg_idx].first]].inputs.unique()
+                        {
+                            return None;
+                        }
                         (name.as_bytes() == first_name.as_ref()).then_some(*addr)
                     })
                 })
@@ -906,7 +910,8 @@ fn insert_relro(
     let (rank, after) = insert_position(script, section, outsecs);
     // GNU splices BEFORE .data ahead of DATA_SEGMENT_RELRO_END under -z now.
     let limit = if now { DATA_ORDER } else { GOT_ORDER };
-    (now || !section.inputs.lazy_binding_slots())
+    !(section.flags & SHF_TLS != 0 && section.is_nobits())
+        && (now || !section.inputs.lazy_binding_slots())
         && rank >= data_rank()
         && (rank < limit || rank == limit && (!now || !after))
 }
