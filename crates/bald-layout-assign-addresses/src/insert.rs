@@ -280,6 +280,23 @@ pub(super) fn assign(
                 relro_padding: None,
             },
         )?;
+        // Segment layout just reassigned host file offsets. Absorbed backends
+        // retain their address within the host, but need its final file offset.
+        for plan in input.script_plans {
+            for item in &plan.items {
+                if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
+                    && let Some(id) = geometry
+                        .linker_made
+                        .iter()
+                        .find(|made| made.name == *name)
+                        .and_then(|made| made.id)
+                    && id != plan.out_sec
+                {
+                    outputs[id].offset = outputs[plan.out_sec].offset
+                        + (outputs[id].addr - outputs[plan.out_sec].addr);
+                }
+            }
+        }
         let effective_relro = bald_layout_script_output::pass::insert_relro_region(
             &laid.segments,
             laid.relro,

@@ -535,12 +535,12 @@ impl Sections {
         (self.linker_file.get()).map_or_else(|| "".into(), |file| file.source())
     }
     /// Where a section the linker makes itself goes when a pattern of this
-    /// (replacing) script claims it for another output section or for
+    /// script claims it for another output section or for
     /// `/DISCARD/`, as ld's patterns claim the sections of its internal input.
     /// None when nothing claims it, or a description of its own name does.
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn claim_linker_made(&self, name: &[u8]) -> Option<Place<'_>> {
-        if !self.inserts.is_empty() {
+        if self.lld && !self.inserts.is_empty() {
             return None;
         }
         let &(_, flags) = bald_script_linker_made::LINKER_MADE

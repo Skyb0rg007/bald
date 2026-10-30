@@ -133,6 +133,10 @@ fn order_sections(
             }
             if let Some(sc) = script {
                 insert_order(sc, opts.arch, outsecs, &mut order)?;
+                if !opts.lld {
+                    let fed = fed_sections(outsecs, placements);
+                    bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
+                }
             }
             if !control.section_order.is_empty() {
                 user_placement::order::sort(&control.section_order, outsecs, &mut order)?;

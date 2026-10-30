@@ -129,6 +129,9 @@ uv run --managed-python --script scripts/test-second-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
+for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctness-f1492.py; do
+    python3 "scripts/$suite" target/release/bald || exit 1
+done
 python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z5-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z4-resolution.py target/release/bald || exit 1
