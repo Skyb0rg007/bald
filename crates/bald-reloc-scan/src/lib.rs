@@ -359,7 +359,12 @@ pub fn nopie_weak_words(arch: Arch, lld: bool) -> bool {
     !lld && arch != Arch::Aarch64
         && !matches!(
             arch,
-            Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be
+            Arch::X86
+                | Arch::X86_64
+                | Arch::Riscv64
+                | Arch::Riscv32
+                | Arch::Riscv64Be
+                | Arch::Riscv32Be
         )
         && !arch.is_loongarch()
 }

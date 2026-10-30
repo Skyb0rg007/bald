@@ -1,5 +1,7 @@
 //! Fixed-layout ELF records shared by readers and writers.
 
+pub mod labels;
+
 use bytemuck::{Pod, Zeroable};
 
 const ELFCLASS32: u8 = 1;

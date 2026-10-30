@@ -14033,6 +14033,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-gc-roots",
  "bald-script-name",
+ "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
 ]

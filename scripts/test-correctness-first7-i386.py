@@ -10,7 +10,7 @@ Audit.binary = Path(sys.argv.pop(1)).resolve()
 
 class I386(Audit):
     def library(self):
-        obj = self.obj('library', '.data\n.globl arr\n.type arr,@object\n.size arr,40\narr: .long 1\n.zero 36\n', target='i386-linux-gnu')
+        obj = self.obj('library', '.text\n.globl callee\n.type callee,@function\n.size callee,1\ncallee: ret\n.data\n.globl arr\n.type arr,@object\n.size arr,40\narr: .long 1\n.zero 36\n', target='i386-linux-gnu')
         result, image = self.link('bald', [obj], ['-m', 'elf_i386', '-shared'], output='libarr.so', reference=True)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         return image
@@ -42,6 +42,21 @@ class I386(Audit):
             relocations = self.checked(['readelf', '-rW', image]).decode()
             self.assertIn('R_386_COPY', relocations)
             self.assertNotIn('R_386_SIZE32', relocations)
+        self.compare('bald', [obj, library], flags)
+        self.compare('bald', [obj, library], flags)
+
+    def test_canonical_plt_size32_is_static_under_z_text(self):
+        library = self.library()
+        obj = self.obj('plt-size', '.globl _start\n.text\n_start: movl $callee@SIZE,%eax\nmovl $callee,%edx\ncall callee\nret\n.data\n.long callee@SIZE\n.long callee\n',
+                       target='i386-linux-gnu', flags=('-fno-integrated-as',))
+        flags = ['-m', 'elf_i386', '-no-pie', '-z', 'text', '-dynamic-linker', '/lib/ld-linux.so.2']
+        for reference in (True, False):
+            result, image = self.link('bald', [obj, library], flags, reference=reference)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            parsed = elf(image)
+            self.assertEqual(parsed['sections']['.text'][1][:5], b'\xb8\x01\0\0\0')
+            self.assertEqual(parsed['sections']['.data'][1][:4], b'\x01\0\0\0')
+            self.assertNotIn('R_386_SIZE32', self.checked(['readelf', '-rW', image]).decode())
         self.compare('bald', [obj, library], flags)
         self.compare('bald', [obj, library], flags)
 

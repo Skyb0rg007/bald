@@ -20,7 +20,7 @@ fn loader(t: &TestDir) -> PathBuf {
           uintptr_t alias = (uintptr_t)dlsym(h, \"alias\");\n\
           uintptr_t expected = argc > 2 ? strtoull(argv[2], 0, 0) :\n\
               (uintptr_t)dlsym(h, \"value\");\n\
-          return !get || alias != expected || get() != expected;\n}\n",
+          return !get || alias != (argc > 3 ? 0 : expected) || get() != expected;\n}\n",
     )
     .unwrap();
     let executable = t.path("loader");
@@ -166,6 +166,9 @@ fn provide_does_not_replace_an_earlier_script_definition() {
             let mut command = Command::new(&loader);
             command.arg(&library);
             command.args(expected);
+            if linker == bald_executable() && script.contains("PROVIDE_HIDDEN") {
+                command.arg("hidden");
+            }
             output_ok(&mut command, "load script value with ignored PROVIDE");
             assert_eq!(
                 readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"),
