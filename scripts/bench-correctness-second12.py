@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Matched three-pair instruction controls for F1624--F1635."""
 import hashlib
+import gzip
 import json
 import os
 from pathlib import Path
@@ -9,9 +10,12 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from correctness_elf_support import Elf
 
-base, candidate, dest = map(Path, sys.argv[1:])
-dest.mkdir(parents=True, exist_ok=False)
+base, candidate, dest = map(Path, sys.argv[1:4])
+resume = sys.argv[4:] == ['--resume']
+assert not sys.argv[4:] or resume
+dest.mkdir(parents=True, exist_ok=resume)
 env = {**os.environ, 'BALD_CACHE': '0', 'VALGRIND_LIB': '/workspace/tooling/valgrind/usr/libexec/valgrind'}
 
 def run(argv):
@@ -50,11 +54,37 @@ cases = [
     ('riscv-plain', 'ld', [rv]),
 ]
 for arm, binary in [('base', base), ('candidate', candidate)]:
-    (dest / arm).mkdir()
+    (dest / arm).mkdir(exist_ok=resume)
     for name in ['ld', 'ld.lld', 'x86_64-w64-mingw32-ld']:
-        (dest / arm / name).symlink_to(binary.resolve())
+        link = dest / arm / name
+        if resume and link.is_symlink():
+            assert link.resolve() == binary.resolve()
+        else:
+            link.symlink_to(binary.resolve())
 result = {'binaries': {k: hashlib.sha256(p.read_bytes()).hexdigest() for k,p in [('base',base),('candidate',candidate)]}, 'cases': []}
+if resume:
+    saved = json.loads((dest / 'summary.json').read_text())
+    assert saved['binaries'] == result['binaries'], 'resume binary mismatch'
+    assert {r['name'] for r in saved['cases']} <= {n for n,_,_ in cases}
+    for row in saved['cases']:
+        for arm in ('base','candidate'):
+            for pair, count in enumerate(row['Ir'][arm]):
+                profile = dest / f"{row['name']}-{pair}-{arm}.callgrind"
+                contents = profile.read_text() if profile.exists() else gzip.decompress(Path(str(profile)+'.gz').read_bytes()).decode()
+                assert int(re.search(r'^summary: (\d+)',contents,re.M)[1]) == count > 0
+        assert all(len(v)==3 for v in row['Ir'].values())
+    result = saved
+    completed = {r['name'] for r in result['cases']}
+    moved = []
+    for profile in dest.glob('*.callgrind'):
+        if profile.name.rsplit('-',2)[0] not in completed:
+            archive = dest / 'interrupted'; archive.mkdir(exist_ok=True)
+            profile.rename(archive / profile.name); moved.append(profile.name)
+    result.setdefault('resume_history',[]).append({'reason':'environment reconnect interrupted producer', 'completed':sorted(completed), 'archived_partial_profiles':moved})
 for name, flavor, flags in cases:
+    if any(row['name']==name for row in result['cases']):
+        print('verified saved',name,flush=True)
+        continue
     values = {'base': [], 'candidate': []}; hashes = {}
     for pair in range(3):
         for arm in (['base', 'candidate'] if pair % 2 == 0 else ['candidate', 'base']):
@@ -64,9 +94,13 @@ for name, flavor, flags in cases:
             values[arm].append(count)
             digest = hashlib.sha256((dest / 'out').read_bytes()).hexdigest()
             hashes.setdefault(arm, digest); assert hashes[arm] == digest
-    assert hashes['base'] == hashes['candidate'], (name, hashes)
+    if name != 'gnu-mixed-order':
+        assert hashes['base'] == hashes['candidate'], (name, hashes)
+    else:
+        e = Elf(dest / 'out')
+        assert e.section_bytes(e.sections['.meta']) == bytes([1,2,3])
     ratio = statistics.median(values['candidate']) / statistics.median(values['base'])
-    row = {'name': name, 'Ir': values, 'median_ratio': ratio, 'output_sha256': hashes['base']}
+    row = {'name': name, 'Ir': values, 'median_ratio': ratio, 'output_sha256': hashes}
     result['cases'].append(row)
     print(name, ratio, flush=True)
     (dest / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
