@@ -1,4 +1,5 @@
 //! Stable input ordering, including late-created backend sections.
+pub mod own;
 
 use anyhow::Result;
 use bald_error::InternalErrorExt as _;
@@ -132,7 +133,9 @@ fn insert_rebuilt(
                 continue;
             }
             let align = match item {
-                ScriptItem::Input { align, .. } | ScriptItem::Merged { align, .. } => *align,
+                ScriptItem::Input { align, .. }
+                | ScriptItem::Merged { align, .. }
+                | ScriptItem::DynamicRelocations { align, .. } => *align,
                 ScriptItem::Commons { align, size: 1.. } => *align,
                 ScriptItem::Synthetic { name } => {
                     let Some(input) = made
@@ -148,6 +151,7 @@ fn insert_rebuilt(
                 | ScriptItem::SetDot { .. }
                 | ScriptItem::Advance(_)
                 | ScriptItem::Data { .. }
+                | ScriptItem::RelocationSlot { .. }
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. }
                 | ScriptItem::Commons { .. } => {
@@ -235,16 +239,17 @@ pub fn order(
                             .iter()
                             .find(|input| input.name == *name)
                             .map_or((1, false), |input| (input.align, input.size != 0)),
-                        ScriptItem::Input { align, .. } | ScriptItem::Merged { align, .. } => {
-                            (*align, true)
-                        }
+                        ScriptItem::Input { align, .. }
+                        | ScriptItem::Merged { align, .. }
+                        | ScriptItem::DynamicRelocations { align, .. } => (*align, true),
                         ScriptItem::Commons { align, size } => (*align, *size != 0),
                         ScriptItem::Align(_)
                         | ScriptItem::SetDot { .. }
                         | ScriptItem::Advance(_)
                         | ScriptItem::Data { .. }
                         | ScriptItem::Symbol { .. }
-                        | ScriptItem::Fill { .. } => (1, false),
+                        | ScriptItem::Fill { .. }
+                        | ScriptItem::RelocationSlot { .. } => (1, false),
                     };
                     (source_name(*key, files), align, available, source)
                 })
@@ -383,7 +388,9 @@ pub fn order(
                     | ScriptItem::Symbol { .. }
                     | ScriptItem::Fill { .. }
                     | ScriptItem::Commons { .. }
-                    | ScriptItem::Synthetic { .. } => {}
+                    | ScriptItem::Synthetic { .. }
+                    | ScriptItem::RelocationSlot { .. }
+                    | ScriptItem::DynamicRelocations { .. } => {}
                 }
             }
         }
@@ -510,7 +517,9 @@ fn remember_types(
                 | ScriptItem::Advance(_)
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. }
-                | ScriptItem::Commons { .. } => None,
+                | ScriptItem::Commons { .. }
+                | ScriptItem::RelocationSlot { .. } => None,
+                ScriptItem::DynamicRelocations { .. } => Some(output.sh_type),
             });
         output.remember_script_input_type(if plan.noload() {
             Some(output.sh_type)

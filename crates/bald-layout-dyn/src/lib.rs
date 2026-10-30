@@ -1,12 +1,12 @@
 use bald_got_types::GotTable;
+use bald_layout_dyn_options::DynamicOptions;
 use bald_layout_script_types::EhFrames;
 mod sections;
 use anyhow::Result;
 use bald_input_types::{DsoId, FileRef, SectionFold, SectionRelocationId};
 use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use bald_layout_dyn_inputs::{inputs, relocations};
-use bald_layout_dyn_scan::{ScanOptions, ScanPre};
-use bald_layout_dyn_select::SelectionOptions;
+use bald_layout_dyn_scan::ScanPre;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::OutSecs;
@@ -18,51 +18,6 @@ use relocations::{
 use sections::{
     DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs,
 };
-#[derive(Clone, Copy)]
-pub struct DynamicOptions<'a> {
-    pub scan: ScanOptions<'a>,
-    pub selection: SelectionOptions<'a>,
-    pub info: bald_layout_dyn_info::DynInfoOptions<'a>,
-    pub output: DynamicOutputOptions<'a>,
-    pub script: Option<&'a bald_script_sections::Sections>,
-    pub pack_relative_relocs: bool,
-}
-#[derive(Clone, Copy)]
-pub struct DynamicOutputOptions<'a> {
-    pub noinhibit_exec: bool,
-    pub force_dynamic: bool,
-    pub arch: bald_elf_types::Arch,
-    pub lld: bool,
-    pub shared: bool,
-    pub pie: bool,
-    pub interp: &'a str,
-    pub interp_given: bool,
-    pub pie_loader: bool,
-    pub hash_style: bald_args_elf::HashStyle,
-    pub android_relr_tags: bool,
-    pub android_packed_relocs: bool,
-    pub legacy_rpath: bool,
-    pub mark_plt: bool,
-    pub arm_long_plt: bool,
-    pub arm_thumb: bool,
-    pub ppc64_power10_stubs: bool,
-    pub init: Option<&'a str>,
-    pub fini: Option<&'a str>,
-    pub bind_now: bool,
-    pub symbolic: bool,
-    pub dt_flags_1: u64,
-    pub gnu_flags_1: u64,
-    pub dt_flags: u64,
-    pub text: bool,
-    pub rodynamic: bool,
-    pub ibt_plt: bool,
-    pub pac_plt: bool,
-    pub retpoline_plt: bool,
-    pub spare_dynamic_tags: u64,
-    /// DT_AARCH64_MEMTAG_MODE, HEAP and STACK values.
-    pub memtag: Option<[bool; 3]>,
-    pub placed_sections: bool,
-}
 /// Everything phase 2 decides.
 #[derive(Clone)]
 pub struct DynShape {
@@ -194,6 +149,7 @@ pub fn build_dynamic_shape(
     dsos: &[bald_dynamic::SharedObject],
     mut access: bald_layout_dyn_version_nodes::ResolutionAccess<'_, '_>,
     outsecs: &mut OutSecs,
+    script_plans: &mut [bald_layout_script_types::ScriptSecPlan],
     (placements, folds): (&[&mut [Placement]], &[SectionFold]),
     opts: DynamicOptions<'_>,
     relr_size_hint: u64,
@@ -503,6 +459,17 @@ pub fn build_dynamic_shape(
             opts.output,
         )
     });
+    let deferred_discard = script_plans.iter().any(|p| {
+        p.items.iter().any(|i| {
+            matches!(
+                i,
+                bald_layout_script_types::ScriptItem::RelocationSlot { .. }
+            )
+        })
+    });
+    if !deferred_discard && let Some(info) = dyn_info.as_mut() {
+        bald_layout_dynamic_discard::apply(opts.script, &mut outsecs.secs, &mut info.layout);
+    }
     if dyn_info.is_none() {
         configure_static_interpreter(outsecs, opts.output, opts.script);
     }
@@ -535,6 +502,37 @@ pub fn build_dynamic_shape(
         && (opts.script.is_some() || access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
     {
         bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.output.arch, opts.script);
+    }
+    if opts.script.is_some()
+        && !opts.output.lld
+        && let Some(info) = dyn_info.as_mut()
+    {
+        bald_layout_dyn_claims::configure(
+            opts.script,
+            files,
+            access.get(),
+            outsecs,
+            script_plans,
+            info,
+            bald_layout_dyn_claims::Context {
+                arch: opts.output.arch,
+                lld: opts.output.lld,
+                pic,
+                relr_word: relr.enabled.then(|| opts.output.arch.word_size()),
+                placements,
+                sites: &abs64_sites,
+                auth: auth_data_sites.as_deref(),
+                global_flags: &global_flags,
+                iplt: &iplt,
+                deletions,
+            },
+        )?;
+    }
+    if deferred_discard && let Some(info) = dyn_info.as_mut() {
+        bald_layout_dynamic_discard::apply(opts.script, &mut outsecs.secs, &mut info.layout);
+        if info.layout.rela_dyn_sec.is_none() {
+            info.layout.relacount = 0;
+        }
     }
     Ok(DynShape {
         got,

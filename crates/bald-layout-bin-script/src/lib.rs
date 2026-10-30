@@ -218,6 +218,7 @@ pub fn apply_script_order(
         common_page_size: sc.common_page_size(),
     };
     validate_script_specs(sc)?;
+    let relocation_slots = bald_script_relocation_inputs::slots(sc, files, relocatable || lld);
     let empty_retention = bald_script_empty_policy::Retention::default();
     bald_layout_script_flags::orphans::add_backend_tables(
         sc,
@@ -507,6 +508,10 @@ pub fn apply_script_order(
                 let flags = claimed.iter().fold(0, |acc, (_, flags)| acc | flags);
                 outsecs.get_script_sec(os.name.as_bytes(), flags, linker_made_type(first), ci)
             }
+            None if os.body.iter().any(|c| c.input().is_some_and(|spec| relocation_slots.contains_key(&spec.rank))) => {
+                let kind = os.body.iter().filter_map(|c| c.input().and_then(|s| relocation_slots.get(&s.rank))).next().copied().unwrap();
+                outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC, kind, ci)
+            }
             None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
                 flags,
@@ -637,6 +642,9 @@ pub fn apply_script_order(
                 SecCommand::Fill(f) if !lld || os.fill.is_none() => items.push(fill_item(&f.bytes)),
                 SecCommand::Fill(_) => {}
                 SecCommand::Input(spec) => {
+                    if relocation_slots.contains_key(&spec.rank) {
+                        items.push(ScriptItem::RelocationSlot { spec: spec.rank });
+                    }
                     if let Some(name) = own.take_if(|name| name.starts_with(b".rel")) {
                         items.push(ScriptItem::Synthetic { name });
                     }
@@ -711,7 +719,11 @@ pub fn apply_script_order(
         .find(|n| *n == os.name.as_bytes())
             && !bald_layout_script_types::metadata_name(own)
         {
-            bald_layout_script_types::own_contents_first(&mut items, &mut order_groups, own);
+            bald_layout_script_input_order::own::own_contents_first(
+                &mut items,
+                &mut order_groups,
+                own,
+            );
         }
         outsecs.secs[idx].align = sec_align;
         let address_sensitive = outsecs.secs[idx].flags & SHF_ALLOC != 0

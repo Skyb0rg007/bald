@@ -55,11 +55,41 @@ pub fn write_dynamic<'link>(
     layout: RelocationLayout<'_, 'link>,
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
+    write_dynamic_impl::<false>(out, files, resolution, layout, dynamic)
+}
+
+/// A GNU script claim emits only its source inputs, without global GOT,
+/// copy, TLS-descriptor or resolver-table records owned by the default pool.
+#[cold]
+pub fn write_dynamic_inputs<'link>(
+    out: &mut [u8],
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: RelocationLayout<'_, 'link>,
+    dynamic: RelocationInfo<'_>,
+) -> Result<()> {
+    write_dynamic_impl::<true>(out, files, resolution, layout, dynamic)
+}
+
+fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
+    out: &mut [u8],
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: RelocationLayout<'_, 'link>,
+    dynamic: RelocationInfo<'_>,
+) -> Result<()> {
     let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
         // Only enabled CET needs a walk when RELR leaves no RELA section.
         if layout.cet.is_some() && layout.pie && dynamic.relr_dyn_sec.is_some() {
             let mut unused = 0;
-            write_pie_relative::<Track>(out, files, resolution, layout, dynamic, &mut unused)?;
+            write_pie_relative::<Track, INPUT_ONLY>(
+                out,
+                files,
+                resolution,
+                layout,
+                dynamic,
+                &mut unused,
+            )?;
         }
         return Ok(());
     };
@@ -71,8 +101,16 @@ pub fn write_dynamic<'link>(
     let stride = layout.arch.reloc_entry_size() as usize;
     let mut relative_offset = rela_dyn.offset.get() as usize;
     let mut symbolic_offset = rela_dyn.offset.get() as usize + dynamic.relacount as usize * stride;
-    write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
-    bald_output_dyn_records::tls::write(out, resolution, layout, dynamic, &mut symbolic_offset)?;
+    if !INPUT_ONLY {
+        write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
+        bald_output_dyn_records::tls::write(
+            out,
+            resolution,
+            layout,
+            dynamic,
+            &mut symbolic_offset,
+        )?;
+    }
     let auth = bald_aarch64_pauth_got::DynamicGot {
         got: layout.got,
         got_sec: layout.got_sec,
@@ -87,18 +125,20 @@ pub fn write_dynamic<'link>(
         deletions: layout.deletions,
     };
     let auth_got_backed = dynamic.auth_relr && auth.file_backed();
-    bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, false, |r| {
-        if auth_got_backed
-            && r.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_RELATIVE
-            && bald_aarch64_auth_relr::packable(r.r_offset, r.r_addend as u64)
-        {
-            return Ok(());
-        }
-        layout.put(out, &mut symbolic_offset, r)
-    })?;
+    if !INPUT_ONLY {
+        bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, false, |r| {
+            if auth_got_backed
+                && r.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_RELATIVE
+                && bald_aarch64_auth_relr::packable(r.r_offset, r.r_addend as u64)
+            {
+                return Ok(());
+            }
+            layout.put(out, &mut symbolic_offset, r)
+        })?;
+    }
     let (symbolic, irelative, tp_words) = if layout.pie {
         if layout.cet.is_some() {
-            write_pie_relative::<Track>(
+            write_pie_relative::<Track, INPUT_ONLY>(
                 out,
                 files,
                 resolution,
@@ -107,7 +147,7 @@ pub fn write_dynamic<'link>(
                 &mut relative_offset,
             )?
         } else {
-            write_pie_relative::<Ignore>(
+            write_pie_relative::<Ignore, INPUT_ONLY>(
                 out,
                 files,
                 resolution,
@@ -175,10 +215,12 @@ pub fn write_dynamic<'link>(
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
-    write_ifunc_records(out, files, layout, dynamic, &mut symbolic_offset)?;
-    bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, true, |r| {
-        layout.put(out, &mut symbolic_offset, r)
-    })?;
+    if !INPUT_ONLY {
+        write_ifunc_records(out, files, layout, dynamic, &mut symbolic_offset)?;
+        bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, true, |r| {
+            layout.put(out, &mut symbolic_offset, r)
+        })?;
+    }
     if let Some(sites) = layout.auth_data_sites {
         write_auth_data(
             out,
@@ -613,7 +655,7 @@ fn put_relocation_runs<C: Capture>(
     Ok(())
 }
 
-fn write_pie_relative<C: Capture>(
+fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
     out: &mut [u8],
     files: &[FileRef],
     resolution: &Resolution,
@@ -666,6 +708,9 @@ fn write_pie_relative<C: Capture>(
     let tp_words: Vec<Irelative> = tp_words.collect();
     let symbolic =
         bald_parallel_write::par_flatten(runs.into_iter().map(|run| run.symbolic).collect());
+    if INPUT_ONLY {
+        return Ok((symbolic, irelative, tp_words));
+    }
     // Local GOT slots holding base-relative addresses. Index imports once rather
     // than scanning the entire import list for each slot.
     let loader_slots = GlobalSet::from_slice(dynamic.glob_dat, resolution.globals.len());

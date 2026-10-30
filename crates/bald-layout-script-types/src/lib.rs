@@ -118,6 +118,16 @@ pub enum ScriptItem {
     /// here claims, as ld's patterns claim the sections of its own internal
     /// input: its bytes go here, at whatever size it has by then.
     Synthetic { name: &'static [u8] },
+    /// Cold GNU dynamic-relocation input reservation, replaced after sizing.
+    RelocationSlot {
+        spec: bald_script_sections::InputSpecId,
+    },
+    /// Dynamic records owned by a source input, hosted in this script body.
+    DynamicRelocations {
+        section: OutputSectionId,
+        size: u64,
+        align: u64,
+    },
     /// The deduplicated contents of the SHF_MERGE inputs of one class
     /// (flags, entry size and alignment) in this section, where the first of
     /// them stood: ld merges them into that one.
@@ -168,57 +178,12 @@ impl ScriptOrderGroup {
         }
     }
 }
-/// Move the contents the linker makes for output section `name` ahead of
-/// whatever else its body places, behind only its leading symbols and fill
-/// commands: slot-table writers fill their
-/// section from the start. Notes and `.eh_frame` retain their pattern positions.
-/// ld would put the slot tables where their pattern stands —
-/// `.got : { *(.got.plt) *(.igot.plt) *(.got) *(.igot) }`, its `-z now`
-/// script, leads with the PLT's slots — and bald keeps the slot tables
-/// apart instead. `order_groups` index `items` and are kept pointing at the
-/// same items.
-pub fn own_contents_first(
-    items: &mut Vec<ScriptItem>,
-    order_groups: &mut [ScriptOrderGroup],
-    name: &'static [u8],
-) {
-    if name == b".eh_frame" {
-        return;
-    }
-    let Some(from) = items
-        .iter()
-        .position(|item| matches!(item, ScriptItem::Synthetic { name: n } if *n == name))
-    else {
-        return;
-    };
-    let to = items
-        .iter()
-        .position(|item| !matches!(item, ScriptItem::Symbol { .. } | ScriptItem::Fill { .. }))
-        .unwrap_or(0);
-    if to >= from {
-        return;
-    }
-    let item = items.remove(from);
-    items.insert(to, item);
-    // Items in `to..from` moved up one.
-    for group in order_groups {
-        if let ScriptOrderGroup::Sorted(sorted) = group
-            && sorted.range.contains(&from)
-        {
-            sorted.keys.remove(from - sorted.range.start);
-        }
-        let range = group.range_mut();
-        if (to..=from).contains(&range.start) {
-            range.start += 1;
-        }
-        if to < range.end && range.end <= from {
-            range.end += 1;
-        }
-    }
-}
 impl ScriptItem {
     pub fn input_like(&self) -> bool {
-        matches!(self, Self::Input { .. } | Self::Synthetic { .. })
+        matches!(
+            self,
+            Self::Input { .. } | Self::Synthetic { .. } | Self::DynamicRelocations { .. }
+        )
     }
     /// Whether this item places nothing: a section of only such items
     /// is not allocated in ld unless they moved the location counter.
@@ -234,6 +199,7 @@ impl ScriptItem {
                 | Self::Advance(_)
                 | Self::Symbol { .. }
                 | Self::Fill { .. }
+                | Self::RelocationSlot { .. }
         )
     }
 }
@@ -297,6 +263,7 @@ impl ScriptSecPlan {
     pub fn has_input_bytes(&self) -> bool {
         self.items.iter().any(|item| {
             matches!(item, ScriptItem::Input { advance, .. } if *advance > 0)
+                || matches!(item, ScriptItem::DynamicRelocations { size, .. } if *size > 0)
                 || matches!(item, ScriptItem::Data { size, .. } if *size > 0)
         })
     }
@@ -307,7 +274,8 @@ impl ScriptSecPlan {
             .map(|item| match item {
                 ScriptItem::Input { align, .. }
                 | ScriptItem::Commons { align, .. }
-                | ScriptItem::Merged { align, .. } => *align,
+                | ScriptItem::Merged { align, .. }
+                | ScriptItem::DynamicRelocations { align, .. } => *align,
                 ScriptItem::Synthetic { name } => made
                     .iter()
                     .find(|input| input.name == *name)
@@ -318,6 +286,7 @@ impl ScriptSecPlan {
                 | ScriptItem::Data { .. }
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. } => 1,
+                ScriptItem::RelocationSlot { .. } => 1,
             })
             .max()
             .unwrap_or(1)
@@ -737,7 +706,10 @@ pub fn update_attribute_flags(
                     }
                 }
             }
-            ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. } => {
+            ScriptItem::Input { .. }
+            | ScriptItem::Commons { .. }
+            | ScriptItem::Merged { .. }
+            | ScriptItem::DynamicRelocations { .. } => {
                 if let Some(sh_type) = attribute_type
                     && !description.is_some_and(|description| description.noload)
                 {
@@ -750,7 +722,8 @@ pub fn update_attribute_flags(
             | ScriptItem::Advance(_)
             | ScriptItem::Data { .. }
             | ScriptItem::Symbol { .. }
-            | ScriptItem::Fill { .. } => {}
+            | ScriptItem::Fill { .. }
+            | ScriptItem::RelocationSlot { .. } => {}
         }
     }
     let Some(attribute_type) = attribute_type else {

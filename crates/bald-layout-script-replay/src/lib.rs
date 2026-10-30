@@ -87,6 +87,19 @@ pub fn replay_script_section(
     }
     for item in &plan.items {
         match *item {
+            ScriptItem::RelocationSlot { .. } => {}
+            ScriptItem::DynamicRelocations {
+                section,
+                size,
+                align,
+            } => {
+                let start = aligned(rel, plan.subalign.unwrap_or(align).max(1))?;
+                out.synthetic_padding += start - rel;
+                pad(rel, start, &fill, fill_origin, &mut out);
+                out.synthetic.push((section, start));
+                rel = add(start, size)?;
+                fill_origin = rel;
+            }
             ScriptItem::Input {
                 section,
                 align,

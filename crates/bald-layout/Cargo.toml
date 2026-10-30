@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }
 bald-eh-dynamic = { path = "../bald-eh-dynamic" }
 bald-gc-edges = { path = "../bald-gc-edges" }
 bald-layout-script-merge = { path = "../bald-layout-script-merge" }

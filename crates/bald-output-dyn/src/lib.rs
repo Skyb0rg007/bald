@@ -191,7 +191,18 @@ pub fn write_dynamic<'link>(
         loader: sections.interp_sec.is_some() || layout.shared,
     };
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
-    relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
+    if let Some(groups) = &sections.input_relocations {
+        bald_layout_dyn_claims::write::emit(
+            out,
+            files,
+            resolution,
+            relocation_layout,
+            relocation_info,
+            groups,
+        )?;
+    } else {
+        relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
+    }
     if let Some(section) = sections.rela_dyn_sec
         && !layout.outsecs[section].is_nobits()
         && (metadata.lld || files.iter().any(|file| file.symbol_features.has_ifunc()))
@@ -207,7 +218,12 @@ pub fn write_dynamic<'link>(
                     (false, false) => 16,
                 }
         } else {
-            section.size as usize
+            sections
+                .input_relocations
+                .as_ref()
+                .map_or(section.size, |groups| {
+                    groups.pool_count() * layout.arch.reloc_entry_size()
+                }) as usize
         };
         bald_output_reloc_order::sort(
             &mut out[start..start + size],
@@ -216,6 +232,23 @@ pub fn write_dynamic<'link>(
             metadata.lld,
             !metadata.no_combreloc,
         );
+    }
+    if let Some(groups) = &sections.input_relocations
+        && files.iter().any(|file| file.symbol_features.has_ifunc())
+    {
+        for group in &groups.groups {
+            if let Some(id) = group.section.filter(|&id| !layout.outsecs[id].is_nobits()) {
+                let section = &layout.outsecs[id];
+                let start = section.offset.get() as usize;
+                bald_output_reloc_order::sort(
+                    &mut out[start..start + section.size as usize],
+                    layout.arch,
+                    &dynamic_symbols,
+                    false,
+                    !metadata.no_combreloc,
+                );
+            }
+        }
     }
     relocs::write_relr(out, relocation_layout, relocation_info, layout.relr)?;
     let packed_size = if sections.android_reloc_count > 0
@@ -298,6 +331,14 @@ pub fn write_dynamic<'link>(
                 fini_symbol: sections.fini_symbol,
             },
             packed_size,
+            relocation_range: sections.input_relocations.as_ref().map(|groups| {
+                bald_layout_dyn_claims::write::range(
+                    groups,
+                    layout.outsecs,
+                    sections.rela_dyn_sec.is_some(),
+                    layout.arch.reloc_entry_size(),
+                )
+            }),
             dynstr_len: metadata.dynstr.len(),
             relacount: sections.relacount,
             verneed_count: metadata.verneeds.len(),
@@ -337,10 +378,17 @@ fn swap_tables(
         class.rel
     };
     let mut bytes = |section: Option<OutputSectionId>, swap: &dyn Fn(&mut [u8])| {
-        if let Some(section) = section.filter(|&id| !outsecs[id].is_nobits()) {
-            let section = &outsecs[section];
+        if let Some(id) = section.filter(|&id| !outsecs[id].is_nobits()) {
+            let section = &outsecs[id];
             let start = section.offset.get() as usize;
-            swap(&mut out[start..start + section.size as usize]);
+            let size = sections
+                .input_relocations
+                .as_ref()
+                .filter(|groups| groups.pool == id)
+                .map_or(section.size, |groups| {
+                    groups.pool_count() * arch.reloc_entry_size()
+                });
+            swap(&mut out[start..start + size as usize]);
         }
     };
     bytes(Some(sections.dynsym_sec), &|b| swap_records(b, class.sym));
@@ -359,6 +407,11 @@ fn swap_tables(
     bytes(sections.rela_plt_sec, &|b| swap_records(b, relocation));
     if sections.android_reloc_count == 0 {
         bytes(sections.rela_dyn_sec, &|b| swap_records(b, relocation));
+    }
+    if let Some(groups) = &sections.input_relocations {
+        for group in &groups.groups {
+            bytes(group.section, &|b| swap_records(b, relocation));
+        }
     }
     bytes(sections.relr_dyn_sec, &|b| swap_words(b, class.word));
     bytes(sections.gnu_version_sec, &|b| swap_words(b, 2));
