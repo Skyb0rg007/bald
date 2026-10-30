@@ -15,7 +15,6 @@ use bald_args_values::{
     parse_section_start, parse_u64, parse_unresolved,
 };
 use std::path::PathBuf;
-
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
     pub formats: &'state mut Vec<(usize, bool)>,
