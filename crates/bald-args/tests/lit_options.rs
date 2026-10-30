@@ -27,7 +27,7 @@ fn single_dash_elf_options_reach_the_same_handlers() {
                 .any(|s| s == "disable-verify")
         );
         let split = format!("{prefix}split-stack-adjust-size=4096");
-        parsed(&[&split, "a.o"]);
+        assert_eq!(parsed(&[&split, "a.o"]).common.inputs.len(), 1);
     }
 }
 

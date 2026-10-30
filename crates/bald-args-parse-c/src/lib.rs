@@ -36,6 +36,13 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     state: State<'_, 'arg>,
 ) -> Result<bool> {
     match arg {
+        "--split-stack-adjust-size" => {
+            let value = bald_args_values::required_value(argv, arg)?;
+            value
+                .parse::<u64>()
+                .map_err(|_| anyhow::anyhow!("invalid split-stack adjustment: {value}"))?;
+            return Ok(true);
+        }
         // Positional, as in ld: it decides what LINKER_VERSION writes in the
         // scripts that follow it.
         "--enable-linker-version" | "--disable-linker-version" => {

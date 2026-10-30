@@ -53,10 +53,11 @@ class SixthDozen(unittest.TestCase):
         self.link('--gc-sections','-u','keep_ar','a.o','lib.a')
         self.assertIn('keep_ar',self.elf().symbols())
     def test_f1674(self):
-        self.obj('.globl _start\n_start: ret\n.section .ltext.a,"axl"\n.globl f1\nf1: ret\n.section .ltext.b,"axl"\n.globl f2\nf2: ret\n')
+        self.obj('.globl _start\n_start: ret\n.section .ltext.a,"axl"\n.globl f1\nf1: ret\n.section .ltext.b,"axl"\n.globl f2\nf2: ret\n.data\n.quad f1,f2\n')
         self.link('--icf=all','a.o')
-        s=self.elf().symbols()
-        self.assertEqual(s['f1'][0],s['f2'][0])
+        e=self.elf()
+        pointers=struct.unpack('<QQ',e.section_bytes(e.sections['.data']))
+        self.assertEqual(pointers[0],pointers[1])
     def test_f1675(self):
         self.obj('.globl f\nf: ret\n.data\n.globl gv\ngv: .quad 1\n.quad gv\n.quad gv+8\n.quad f\n')
         self.link('-shared','--apply-dynamic-relocs','a.o')
