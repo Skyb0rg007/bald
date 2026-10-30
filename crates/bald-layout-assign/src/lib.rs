@@ -118,7 +118,9 @@ pub fn assign_addresses<'link>(
             moved_from_removed_sections(&mut symbols, &layout.sections, script);
         }
     }
-    if options.sections.script.is_some() && (options.sections.pie || options.sections.shared) {
+    if (options.sections.script.is_some() || !resolution.defsym_aliases.is_empty())
+        && (options.sections.pie || options.sections.shared)
+    {
         bald_layout_assign_relocs::script_fields::validate(
             files,
             resolution,

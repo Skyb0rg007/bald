@@ -152,6 +152,7 @@ fn insert_rebuilt(
                 | ScriptItem::Advance(_)
                 | ScriptItem::Data { .. }
                 | ScriptItem::RelocationSlot { .. }
+                | ScriptItem::ClassSlot { .. }
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. }
                 | ScriptItem::Commons { .. } => {
@@ -249,7 +250,8 @@ pub fn order(
                         | ScriptItem::Data { .. }
                         | ScriptItem::Symbol { .. }
                         | ScriptItem::Fill { .. }
-                        | ScriptItem::RelocationSlot { .. } => (1, false),
+                        | ScriptItem::RelocationSlot { .. }
+                        | ScriptItem::ClassSlot { .. } => (1, false),
                     };
                     (source_name(*key, files), align, available, source)
                 })
@@ -390,6 +392,7 @@ pub fn order(
                     | ScriptItem::Commons { .. }
                     | ScriptItem::Synthetic { .. }
                     | ScriptItem::RelocationSlot { .. }
+                    | ScriptItem::ClassSlot { .. }
                     | ScriptItem::DynamicRelocations { .. } => {}
                 }
             }
@@ -518,7 +521,8 @@ fn remember_types(
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. }
                 | ScriptItem::Commons { .. }
-                | ScriptItem::RelocationSlot { .. } => None,
+                | ScriptItem::RelocationSlot { .. }
+                | ScriptItem::ClassSlot { .. } => None,
                 ScriptItem::DynamicRelocations { .. } => Some(output.sh_type),
             });
         output.remember_script_input_type(if plan.noload() {

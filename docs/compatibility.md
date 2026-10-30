@@ -925,10 +925,9 @@ their own sections below.
   order the files, by archive then member name, before the sections in each.
 - Numbers as GNU ld reads them: `0x`/`$` hex, a leading `0` for octal,
   the `h`, `o`, `d`, `b`, `x` radix suffixes and `K`/`M` multipliers.
-  Two of ld's lexer quirks are not copied. A word made only of hex
-  digits, with or without a suffix (`abc`, `abch`, `ffh`), is a number
-  to ld (`abc` is 0, `abch` 0xabc) and a symbol to bald, so such symbol
-  names still work. An octal literal with an 8 or 9 in it (`019`) is an
+  An unquoted hexadecimal-digit word with a radix suffix is a number even
+  when it starts with a letter (`abch` is 0xabc; `add` and `cab` are 0).
+  Quote such a word to use it as a symbol. An octal literal with an 8 or 9 in it (`019`) is an
   error rather than ld's value of its leading octal digits (1).
 - `ASCIZ "string"` (ld's `\n`, `\r`, `\t` and octal escapes) and
   `LINKER_VERSION`, which writes `bald <version>` when
@@ -1110,7 +1109,12 @@ their own sections below.
   `ALIGN`, its empty inputs' alignment, or, for those x86 sections, the
   alignment GNU ld makes them with. Section and region names in these
   functions may hold `-`, `+`, `,` and `:` (`SIZEOF(.note.gnu.build-id)`), as
-  GNU ld reads them.
+  GNU ld reads them. In GNU mode an `ADDR` or `LOADADDR` reference creates
+  an empty description for `ALIGNOF`, which returns 1 without a stronger
+  alignment; a `SIZEOF` reference alone does not.
+- In ld.lld mode ordinary input sections in a `CLASS(name)` can spill to
+  later references of that class when a MEMORY region is exhausted. Inputs
+  keep their order, and exhaustion after the last reference remains an error.
 - Pattern matching is indexed and binning stays parallel.
 
 ### Layout control
@@ -2967,7 +2971,9 @@ none is written over another.
   initial-exec `movz`/`movk` of a slot's offset from
   `_GLOBAL_OFFSET_TABLE_` (`TLSIE_MOVW_GOTTPREL_G1`/`_G0_NC`), all keeping
   their slots in every output; signed and PC-relative MOVW
-  (`MOVW_SABS_G0`–`G2`, `MOVW_PREL_G0`–`G3`, MOVN for a negative value);
+  (`MOVW_SABS_G0`–`G2`, `MOVW_PREL_G0`–`G3`). GNU preserves unchecked
+  opcodes; ld.lld chooses MOVN using the shifted slice's bit 16, including
+  unchecked forms, and writes PREL_G3 without changing its opcode;
   and local-dynamic TLS (`TLSLD_*`): the small and tiny sequences keep the
   module's tls_index pair in a shared library and become `mrs x0,
   tpidr_el0; add x0, x0, #16` in an executable, as in GNU ld, and the

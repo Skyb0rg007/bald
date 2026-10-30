@@ -4,11 +4,9 @@ use bald_error::implementation::{literal, message, missing};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::RelroBounds;
 use bald_script_symbol_types::snapshots::Overlay;
-
 /// DATA_SEGMENT_ALIGN (start, end) and DATA_SEGMENT_RELRO_END (end, padded
 /// end, prefix end) as the walker recorded them.
 pub type RelroMarks = (Option<(u64, u64)>, Option<(u64, u64, u64)>);
-
 /// The RELRO bounds a pass's DATA_SEGMENT_ALIGN/RELRO_END assignments describe.
 pub fn relro_bounds(
     outsecs: &[OutputSection],
@@ -183,7 +181,10 @@ pub fn load_address(
             // LLD expands the run-time region to dot before reading its LMA.
             align_up(cursor.max(address), section.align.max(1))
         } else if lld {
-            align_up(cursor + padding, section.align.max(1))
+            last.map_or_else(
+                || align_up(cursor + padding, section.align.max(1)),
+                |(vma, lma)| address.wrapping_add(lma.wrapping_sub(vma)),
+            )
         } else if output.is_some_and(|output| output.align_with_input)
             || Some(index) == vma_region && !named_address
         {

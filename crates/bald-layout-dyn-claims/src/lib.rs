@@ -39,9 +39,12 @@ pub fn configure<'link>(
         return Ok(());
     };
     if !plans.iter().any(|plan| {
-        plan.items
-            .iter()
-            .any(|item| matches!(item, ScriptItem::RelocationSlot { .. }))
+        plan.items.iter().any(|item| {
+            matches!(
+                item,
+                ScriptItem::RelocationSlot { .. } | ScriptItem::ClassSlot { .. }
+            )
+        })
     }) && !bald_script_relocation_inputs::discarded_inputs(script)
     {
         return Ok(());

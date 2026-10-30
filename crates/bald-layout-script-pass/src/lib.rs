@@ -1,9 +1,5 @@
 mod relro;
-
 use anyhow::{Context, Result};
-use bald_script_symbol_types::snapshots::SectionSnapshot;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
@@ -20,13 +16,13 @@ use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
 use bald_script_expr::AssignId;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
-
+use bald_script_symbol_types::snapshots::SectionSnapshot;
+use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(PartialEq, Eq)]
 struct SectionAddress {
     virtual_address: u64,
     load_address: u64,
 }
-
 struct SettledState {
     segment_count: usize,
     sections: Vec<SectionAddress>,
@@ -34,7 +30,6 @@ struct SettledState {
     symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
     common_block: Option<(bald_layout_merge_types::OutputSectionId, u64)>,
 }
-
 pub struct AssignInputs<'a> {
     pub check_sections: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
@@ -53,14 +48,12 @@ pub struct AssignInputs<'a> {
     pub relro_phdr: bool,
     pub default_relro: Option<(u64, u64)>,
 }
-
 fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
     script_dots
         .iter()
         .map(|dot| (dot.assignment, dot.offset))
         .collect()
 }
-
 fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
     outsecs
         .iter()
@@ -85,6 +78,42 @@ pub fn assign_refined(
     arch: bald_elf_types::Arch,
     (files, merge): (&[bald_input_types::FileRef], bool),
 ) -> Result<Assigned> {
+    if inputs.lld && inputs.sections.classes.is_some() {
+        let mut geometry = None;
+        loop {
+            let assigned = assign(
+                AssignInputs {
+                    object_symbols: std::mem::take(&mut inputs.object_symbols),
+                    ..inputs
+                },
+                outsecs,
+                plans,
+                anchors,
+                placements,
+                extras,
+                arch,
+            )?;
+            if assigned.plan.regions.iter().all(|r| r.used <= r.length) { return Ok(assigned); }
+            if geometry.is_none() { geometry = Some(prepare_replay(arch, inputs.sections, outsecs, plans, placements)?); }
+            let geometry = geometry.as_ref().unwrap();
+            if !bald_script_class_spill::spill(
+                inputs.sections,
+                &assigned.plan.regions,
+                outsecs,
+                plans,
+                placements,
+            ) {
+                bald_layout_script_regions::check_spent(&assigned.plan.regions)?;
+                return Ok(assigned);
+            }
+            for plan in plans.iter() {
+                outsecs[plan.out_sec].size =
+                    replay_script_section(plan, 0, &geometry.linker_made, placements, None)?.size
+                        + geometry.injected_tails[plan.out_sec.index()];
+            }
+            inputs.object_symbols = assigned.object_symbols;
+        }
+    }
     if !arch.is_arm() || !inputs.lld {
         return assign(inputs, outsecs, plans, anchors, placements, extras, arch);
     }
@@ -107,7 +136,6 @@ pub fn assign_refined(
     assign(inputs, outsecs, plans, anchors, placements, extras, arch)
 }
 
-/// expressions read and that neither the script nor an object defines.
 fn linker_bounds(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -137,8 +165,6 @@ fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
     }
 }
 
-/// ld refuses to discard the PLT code calls reach (`/DISCARD/ : { *(.plt) }`):
-/// without it they would jump to address 0.
 fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
     let discarded = |o: &&OutputSection| {
         matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink")
@@ -160,7 +186,6 @@ pub struct Assigned {
     pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
 }
 
-/// RISC-V attribute headers follow the final section type, including script hosts.
 pub fn attribute_phdrs(outsecs: &[OutputSection], arch: bald_elf_types::Arch) -> u64 {
     if arch.is_riscv() {
         outsecs
@@ -172,12 +197,24 @@ pub fn attribute_phdrs(outsecs: &[OutputSection], arch: bald_elf_types::Arch) ->
     }
 }
 
-/// The RELRO region a pass ended with, if it protects anything. A region
-/// with no loaded section in it (only `.got.plt`'s reserved head) is no
-/// region, and ld emits no PT_GNU_RELRO for it either.
-fn live_relro(pass: &PassResult, outsecs: &[OutputSection]) -> Option<RelroBounds> {
+fn live_relro(
+    pass: &PassResult,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    lld: bool,
+) -> Option<RelroBounds> {
     let loaded = |at| (pass.segments.iter()).any(|s| (s.vaddr..s.vaddr + s.memsz).contains(&at));
     pass.relro.filter(|b| {
+        if !lld
+            && !pass.segments.iter().any(|s| {
+                order
+                    .get(s.first)
+                    .map(|id| &outsecs[*id])
+                    .is_some_and(|o| (b.start..b.content_end).contains(&o.addr))
+            })
+        {
+            return false;
+        }
         (outsecs.iter()).any(|o| {
             o.flags & SHF_ALLOC != 0
                 && o.size > 0
@@ -187,23 +224,13 @@ fn live_relro(pass: &PassResult, outsecs: &[OutputSection]) -> Option<RelroBound
     })
 }
 
-/// Lay the image out under the script. `extras` is the number of program
-/// headers that are not LOAD segments; the LOAD count depends on the
-/// addresses, which depend on how big the header table is, so the two are
-/// settled by iterating — twice is enough for every script that does not
-/// derive its addresses from SIZEOF_HEADERS, and three times for one that
-/// does.
 pub fn assign(
     inputs: AssignInputs<'_>,
     outsecs: &mut [OutputSection],
     plans: &[ScriptSecPlan],
-    // Per output section, the script command an orphan sits after (see
-    // `order_keys`); -1 for "before the script's first section".
     anchors: &[i64],
     placements: &mut [&mut [Placement]],
     extras: u64,
-    // The output's ELF class decides how big the headers a PHDRS command
-    // reserves room for are.
     arch: bald_elf_types::Arch,
 ) -> Result<Assigned> {
     let AssignInputs {
@@ -225,8 +252,6 @@ pub fn assign(
         default_relro,
     } = inputs;
     check_discarded_plt(sc, outsecs)?;
-    // The caller counted `extras` from these types; the replays below can
-    // retype a host before the passes settle what it really is.
     let planned_attributes = attribute_phdrs(outsecs, arch);
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
@@ -235,10 +260,6 @@ pub fn assign(
         linker_made,
         injected_tails,
     } = prepare_replay(arch, sc, outsecs, plans, placements)?;
-    // A script that declares PHDRS decides the count outright, so the header
-    // size is known before the first pass instead of converging on it.
-    // Script replay can change an attribute host to PROGBITS or NOBITS.
-    // Its header count must converge together with the LOAD count and addresses.
     let fixed_extras = extras
         .checked_sub(planned_attributes + u64::from(relro_phdr))
         .context("attribute program-header count exceeds planned extras")?;
@@ -251,10 +272,6 @@ pub fn assign(
         .filter(|section| outsecs[**section].flags & SHF_ALLOC != 0)
         .count()
         .clamp(1, 8) as u64;
-    // The walk is iterated rather than solved: the header size depends on how
-    // many segments fall out, and an expression may name a section the walk
-    // has not placed yet. Each pass sees the last one's answers, and the
-    // layout is finished when a pass reproduces its predecessor exactly.
     let mut prev: FxHashMap<Vec<u8>, SectionSnapshot> = FxHashMap::default();
     let mut last: Option<SettledState> = None;
     let mut prev_relro_len = None;
@@ -262,9 +279,6 @@ pub fn assign(
     let mut common_block = None;
     let mut merge_bases = Vec::new();
     let (mut previous_requested, mut segment_floor) = (None, 0u64);
-    // A symbol an expression names can itself move between passes — the
-    // input section holding it is placed by the same walk — so each pass
-    // starts by re-reading where they landed.
     for _ in 0..8 {
         refresh_objsyms(&mut objsyms, placements);
         bald_layout_script_state::refresh_merged_symbols(&mut objsyms, &merge_bases);
@@ -334,7 +348,7 @@ pub fn assign(
         common_block = pass.replayed.bases.commons;
         merge_bases.clone_from(&pass.replayed.bases.merged);
         let segment_count = pass.segments.len();
-        let live_relro = live_relro(&pass, outsecs);
+        let live_relro = live_relro(&pass, outsecs, order, inputs.lld);
         let has_relro = relro_phdr && live_relro.is_some();
         let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch) + u64::from(has_relro);
         let sections: Vec<SectionAddress> = outsecs
@@ -344,7 +358,6 @@ pub fn assign(
                 load_address: section.lma.get(),
             })
             .collect();
-        // lld's DATA_SEGMENT_ALIGN does not move for the RELRO region.
         let next_relro = if lld {
             None
         } else {
@@ -381,9 +394,6 @@ pub fn assign(
                         .join("\n")
                 );
             }
-            // The addresses are final for these sizes, so an ASSERT that is
-            // false now is false about the image unless a later layout grows
-            // `.relr.dyn` or `.eh_frame_hdr`; that layout's pass decides.
             let assertion_failure = if sc.noinhibit_exec {
                 for message in &pass.assertion_failures {
                     sc.lazy_warnings.push_once(format!(
@@ -395,12 +405,6 @@ pub fn assign(
             } else {
                 pass.assertion_failures.first().cloned()
             };
-            // A script that packs sections of different permissions into one
-            // page leaves one LOAD segment carrying both — GNU ld warns
-            // rather than spreading the sections out, and so does this
-            // (the alternative is moving addresses the script chose). The
-            // warning itself is the general RWX-segment one, raised where
-            // every path's segments are final.
             let mut warnings: Vec<String> = pass
                 .address_diagnostics
                 .iter()
@@ -434,14 +438,10 @@ pub fn assign(
                 bald_layout_script_phdr_members::apply_note_types(sc, outsecs, order, anchors)?;
             }
             let relro = live_relro.map(|bounds| (bounds.start, bounds.region_end - bounds.start));
-            // ld computes in 64 bits and writes an ELF32 value truncated: the
-            // vDSO's `vvar_start = . - 4 * PAGE_SIZE` at address 0 is
-            // 0xffffc000 there.
             let mut pass = pass;
             if let Some(headers) = &mut phdrs {
                 apply_at_padding(sc, outsecs, order, anchors, headers, &mut pass.file_offset)?;
             }
-            // A script may finish with RELRO and no following .data/.bss.
             // Its page padding must still be mapped on kernels whose pages
             // are smaller than DATA_SEGMENT_ALIGN's maximum. Keep it NOBITS
             // padding, and leave explicitly declared PHDRS under script control.

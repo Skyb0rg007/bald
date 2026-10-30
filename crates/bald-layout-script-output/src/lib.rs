@@ -17,7 +17,6 @@ use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_expr::DataCommandId;
 use bald_script_sections::{Command, DataCommand, SecCommand, Sections};
 
-/// PHDR AT rebases the physical default-owned prefix without changing LOADADDR.
 pub fn map_prefix_at(
     sections: &mut [OutputSection],
     members: &[usize],
@@ -87,8 +86,6 @@ pub fn map_prefix_at(
     Ok(())
 }
 
-/// Evaluate the script's data commands where binning put them: the bytes a
-/// `LONG(_start)` contributes cannot be known until `_start` has an address.
 #[inline]
 pub fn data_writes(
     sc: &Sections,
@@ -119,7 +116,6 @@ fn data_writes_for(
     if sites.is_empty() {
         return Ok(Vec::new());
     }
-    // Late fields share the walk cursor; data-command `.` still uses its site.
     let regions = if sc.lld
         && let Some(cursor) = empty.memory_cursor
     {
@@ -200,7 +196,6 @@ fn data_writes_for(
             dot_section: Some(section_index),
             sc,
             body: &FxHashMap::default(),
-            // Addresses are final here, so a false ASSERT is fatal on the
             // spot.
             asserts: None,
             dot: section.addr.checked_add(site.offset).ok_or_else(|| {

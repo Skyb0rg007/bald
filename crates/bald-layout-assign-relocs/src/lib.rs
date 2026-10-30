@@ -344,14 +344,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             value.wrapping_sub(tp_addr)
                         }
                         .wrapping_add_signed(rela.r_addend);
-                        if !bound
-                            && u32::try_from(offset).is_ok()
-                            && bald_aarch64_got_relax::tls_ie_pair(
-                                relas,
-                                relocation_index,
-                                obj.section_bytes(shndx)?,
-                            )
-                        {
+                        if !bound && u32::try_from(offset).is_ok() {
                             rtype = if rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
                             {
                                 bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G1

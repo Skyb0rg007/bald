@@ -87,7 +87,7 @@ pub fn replay_script_section(
     }
     for item in &plan.items {
         match *item {
-            ScriptItem::RelocationSlot { .. } => {}
+            ScriptItem::RelocationSlot { .. } | ScriptItem::ClassSlot { .. } => {}
             ScriptItem::DynamicRelocations {
                 section,
                 size,

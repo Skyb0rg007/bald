@@ -17,7 +17,6 @@ use bald_script_sort_kind::{FileSort, SortKind};
 use bald_script_sort_policy::tie;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::num::{NonZeroU32, NonZeroUsize};
-/// One script contribution, recorded in input order and grouped by its spec.
 #[derive(Clone, Copy)]
 pub struct Contrib<'link> {
     pub out_sec: OutputSectionId,
@@ -25,7 +24,6 @@ pub struct Contrib<'link> {
     pub name: &'link [u8],
     pub section: InputSectionId,
     pub align: u64,
-    /// Section size plus incremental growth slack.
     pub advance: u64,
 }
 #[repr(transparent)]
@@ -33,7 +31,6 @@ pub struct Contrib<'link> {
 pub struct ContribRank(Option<NonZeroU32>);
 const _: [(); 4] = [(); std::mem::size_of::<ContribRank>()];
 impl ContribRank {
-    /// A section no script input spec claimed.
     pub const ORPHAN: Self = Self(None);
     #[inline]
     pub fn named(spec: InputSpecId) -> Result<Self> {
@@ -54,8 +51,6 @@ impl ContribRank {
         }
     }
 }
-/// Replay bodies at zero, retaining INSERT offsets and deferring replacing
-/// scripts to their address walk. Optionally rebase COMMON onto its block.
 pub fn replay_all(
     plans: &[ScriptSecPlan],
     outsecs: &mut [OutputSection],
@@ -91,10 +86,6 @@ pub fn splitmix64(x: u64) -> u64 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
 }
-/// Complete bucket assignment for one immutable contribution set.
-///
-/// Construction validates every contribution's spec and gives every orphan
-/// output section a bucket, so `bucket` cannot fail for that set.
 struct ScriptBuckets {
     spec_count: usize,
     orphan: Vec<Option<NonZeroUsize>>,
@@ -131,7 +122,6 @@ impl ScriptBuckets {
             orphan_count,
         })
     }
-    /// `contribution` must be one of the set the buckets were built from.
     #[inline]
     fn bucket(&self, contribution: &Contrib<'_>) -> usize {
         match contribution.rank.spec() {
@@ -165,7 +155,7 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
                 rank.get()
             ))
         })?;
-        if std::mem::replace(slot, true) {
+        if std::mem::replace(slot, true) && !sc.classes.as_deref().is_some_and(|classes| classes.values().any(|c| c.inputs.iter().any(|i| i.rank == rank))) {
             return Err(bald_error::internal(format!(
                 "internal error: script input-spec rank {} is duplicated",
                 rank.get()
@@ -197,11 +187,6 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
     }
     Ok(())
 }
-/// Order the script-named output sections: every input section the first
-/// `*(...)` spec matched, then the second's, and so on, with the body's
-/// padding, data commands and symbol assignments between them. Ties inside
-/// one spec keep input order — or sort by name, alignment or constructor
-/// priority, as the spec asked.
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn apply_script_order(
     sc: &bald_script_sections::Sections,
@@ -283,7 +268,6 @@ pub fn apply_script_order(
             .iter()
             .filter_map(|c| Some((c.rank.spec()?, c.section, c.align))),
     );
-    // Counting-sort contributions by their named spec or orphan output bucket.
     let nspecs = sc.spec_count();
     let buckets = ScriptBuckets::new(nspecs, outsecs.secs.len(), contribs)?;
     let nbuckets = buckets.count();
@@ -298,7 +282,6 @@ pub fn apply_script_order(
     let mut sorted = contribs
         .first()
         .map_or_else(Vec::new, |&first| vec![first; contribs.len()]);
-    // Stable scatter preserves command-line file order, then section-index order.
     for c in contribs {
         let b = buckets.bucket(c);
         sorted[at[b] as usize] = *c;
@@ -412,6 +395,7 @@ pub fn apply_script_order(
         _ => 0..0,
     };
     let mut plans: Vec<ScriptSecPlan> = Vec::new();
+    let mut emitted_classes = FxHashSet::default();
     // Which pattern claims each section the linker makes, if one does.
     // A description of a linker-made section's own name holds its contents
     // where its pattern for them stands, too.
@@ -654,6 +638,15 @@ pub fn apply_script_order(
                     }) {
                         items.push(ScriptItem::Synthetic { name });
                     }
+                    let class = sc.classes.as_deref().and_then(|classes| {
+                        classes
+                            .values()
+                            .find(|c| c.inputs.iter().any(|i| i.rank == spec.rank))
+                    });
+                    if class.is_some() {
+                        items.push(ScriptItem::ClassSlot { rank: spec.rank, end: false });
+                    }
+                    if class.is_some() && !emitted_classes.insert(spec.rank) { items.push(ScriptItem::ClassSlot { rank: spec.rank, end: true }); continue; }
                     let begin = items.len();
                     let run = &contribs[spec_range(spec.rank)];
                     kept_inputs |= spec.keep && !run.is_empty();
@@ -717,6 +710,7 @@ pub fn apply_script_order(
                             keys,
                         })));
                     }
+                    if class.is_some() { items.push(ScriptItem::ClassSlot { rank: spec.rank, end: true }); }
                 }
             }
         }

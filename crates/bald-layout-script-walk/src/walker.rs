@@ -335,7 +335,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.empty.remember(
                     &output.name,
                     (body_dot, align),
-                    inputs.lld || has_assignments,
+                    inputs.lld || has_assignments || self.inputs.empty_retention.address_referenced(inputs.layout.sections, index),
                 );
                 let load = at.or_else(|| {
                     output.lma_region.as_deref().and_then(|name| {
@@ -778,7 +778,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (allocated, in_overlay),
         )?;
         let last = self.loads.last[region_slot(vma_region)]
-            .filter(|_| !self.inputs.lld || self.loads.previous == Some((vma_region, None)));
+            .filter(|_| !self.inputs.lld || self.loads.previous == Some((vma_region, lma_region)));
         pass::warn_inherited_backwards(
             script,
             (&self.outsecs[section], output),
@@ -829,7 +829,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             && (size != 0
                 || last.map_or(address != lma, |(last_vma, _)| address >= last_vma)
                 || (overlay_group.is_some() && !in_overlay));
-        if tracked && lma_region.is_none() {
+        if tracked && (self.inputs.lld || lma_region.is_none()) {
             self.loads.last[region_slot(vma_region)] = Some((address, lma));
         }
         if allocated || script.lld || output.is_some_and(|o| !o.nonalloc) {

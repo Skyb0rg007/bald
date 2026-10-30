@@ -751,7 +751,7 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
                 && (lld || !val.starts_with('$'))
                 && !(val.len() > 1
                     && (matches!(val.as_bytes().last(), Some(b'h' | b'H'))
-                        || !lld && matches!(val.as_bytes().last(), Some(b'x' | b'X')))
+                        || !lld && matches!(val.as_bytes().last(), Some(b'x' | b'X' | b'b' | b'B' | b'o' | b'O' | b'd' | b'D')))
                     && val.as_bytes()[..val.len() - 1]
                         .iter()
                         .all(u8::is_ascii_hexdigit)) =>

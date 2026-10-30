@@ -15,7 +15,7 @@ pub fn validate(
     owners: &FxHashMap<Vec<u8>, SymbolSection>,
     (arch, lld): (Arch, bool),
 ) -> Result<()> {
-    let rtype = if matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
+    let primary = if matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
         R_AARCH64_ABS32
     } else if matches!(arch, Arch::Riscv64 | Arch::Riscv64Be) {
         R_RISCV_32
@@ -33,7 +33,20 @@ pub fn validate(
                 continue;
             }
             for rela in object.relas_for(si)? {
-                if rela.rtype() != rtype {
+                let rtype = rela.rtype();
+                if rtype != primary
+                    && !(arch.is_aarch64()
+                        && !lld
+                        && matches!(
+                            rtype,
+                            bald_elf_types::R_AARCH64_ABS16
+                                | bald_elf_types::R_AARCH64_MOVW_UABS_G0
+                                | bald_elf_types::R_AARCH64_MOVW_UABS_G1
+                                | bald_elf_types::R_AARCH64_MOVW_UABS_G2
+                                | bald_elf_types::R_AARCH64_MOVW_SABS_G0
+                                ..=bald_elf_types::R_AARCH64_MOVW_SABS_G2
+                        ))
+                {
                     continue;
                 }
                 let symbol = SymbolId::from_u32(rela.sym()).index();
@@ -57,8 +70,8 @@ pub fn validate(
                         .is_some_and(|info| info.metadata.preemptible.contains(&global));
                 if !absolute || preemptible {
                     return Err(bald_reloc_scan::pic_error(
-                        if rtype == R_AARCH64_ABS32 {
-                            |_| "R_AARCH64_ABS32".to_owned()
+                        if arch.is_aarch64() {
+                            |rtype| bald_elf_reloc_names::rtype_name(Arch::Aarch64, rtype)
                         } else {
                             |_| "R_RISCV_32".to_owned()
                         },

@@ -7,8 +7,6 @@ use bald_layout_script_state::Event;
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
 
-/// The walk's order: script commands and output sections interleaved, each
-/// orphan after the command it is anchored to (see `order_keys`).
 pub fn events(
     sections: &Sections,
     order: &[OutputSectionId],
@@ -37,15 +35,11 @@ pub fn events(
         .filter_map(|section| output_command(&outsecs[*section]).filter(|&ci| overwrite_orphan(ci)))
         .collect();
     let mut late_orphans = Vec::new();
-    // Each INSERT's commands run where it puts them; a script that replaces
-    // the layout is one run of commands.
     let mut groups: Vec<Range<usize>> = if sections.insert().is_some() {
         sections.insert_groups().map(|(_, range)| range).collect()
     } else {
         std::iter::once(0..commands.len()).collect()
     };
-    // CLI assignments prepended to an INSERT run before the default layout,
-    // just like commands following its final INSERT statement.
     let prefix = sections
         .inserts
         .first()
@@ -61,9 +55,6 @@ pub fn events(
         groups.push(trailing);
         group
     });
-    // INSERT's trailing commands belong at the insertion point, before the
-    // ordinary sections that follow it, even when every described section
-    // is nonallocated and thus appears at the physical end of the file.
     let insert_ends: Vec<Option<usize>> = sections
         .insert_groups()
         .map(|(insert, range)| {
@@ -91,8 +82,6 @@ pub fn events(
         })
         .collect();
     let mut events = Vec::new();
-    // Walk described non-allocated sections in script order,
-    // even though the output's physical order puts them after allocated ones.
     let mut nonallocated: FxHashMap<_, _> = order
         .iter()
         .filter_map(|section| {

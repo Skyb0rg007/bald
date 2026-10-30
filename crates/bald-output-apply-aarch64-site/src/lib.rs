@@ -35,7 +35,7 @@ pub fn apply_site<const BE: bool>(
     site: Site<'_, '_>,
     err: &dyn Fn(&str) -> Error,
     routes: impl bald_veneer_routes::calls::Lookup,
-    (relas, index): (&bald_reloc_records::Relocations<'_>, usize),
+    (_relas, _index): (&bald_reloc_records::Relocations<'_>, usize),
 ) -> Result<bool> {
     if (580..=598).contains(&site.rela.rtype()) {
         if site.rela.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 {
@@ -121,13 +121,7 @@ pub fn apply_site<const BE: bool>(
             symbol.wrapping_sub(thread_pointer)
         }
         .wrapping_add(addend);
-        if u32::try_from(offset).is_ok()
-            && bald_aarch64_got_relax::tls_ie_pair(
-                relas,
-                index,
-                obj.section_bytes(job.section.section().index())?,
-            )
-        {
+        if u32::try_from(offset).is_ok() {
             let word = dst
                 .get_mut(off..off + 4)
                 .ok_or_else(|| err("has out-of-bounds offset"))?;
@@ -158,6 +152,9 @@ pub fn apply_site<const BE: bool>(
             Some(layout.got_slot(obj, resolution, target_id, GotEntry::Addr)?)
         }
         R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
+            if !layout.lld {
+                addend = 0;
+            }
             Some(layout.got_slot(obj, resolution, target_id, GotEntry::TpOff)?)
         }
         R_AARCH64_TLSDESC_ADR_PAGE21

@@ -271,12 +271,21 @@ impl RelocScan for Aarch64<'_> {
                     check_narrow_field(rtype_name, site, s.flags(), self.lld, gnu)?;
                 }
                 let deferred = self.pic
-                    && rtype == R_AARCH64_ABS32
-                    && s.cx.common.scripted
+                    && (!self.lld || rtype == R_AARCH64_ABS32 && s.cx.common.scripted)
+                    && !matches!(
+                        rtype,
+                        R_AARCH64_MOVW_UABS_G0_NC
+                            | R_AARCH64_MOVW_UABS_G1_NC
+                            | R_AARCH64_MOVW_UABS_G2_NC
+                            | R_AARCH64_MOVW_UABS_G3
+                    )
                     && s.gidx().is_some_and(|g| {
                         matches!(
                             s.cx.common.resolution.globals[g.index()].def,
                             bald_resolve_types::Definition::LinkerDefined
+                        ) || !self.lld && matches!(
+                            s.cx.common.resolution.globals[g.index()].def,
+                            bald_resolve_types::Definition::Absolute { .. }
                         )
                     });
                 if !deferred {
@@ -315,6 +324,17 @@ impl RelocScan for Aarch64<'_> {
                     && ((shared || s.dso().is_none())
                         && s.interposable().is_some()
                         && s.flags() & GF_RELAXABLE == 0
+                        && !(!self.lld
+                            && shared
+                            && matches!(rtype, R_AARCH64_PREL32 | R_AARCH64_PREL64)
+                            && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
+                            && s.gidx().is_some_and(|g| {
+                                matches!(
+                                    s.cx.common.resolution.globals[g.index()].def,
+                                    bald_resolve_types::Definition::Section(_)
+                                        | bald_resolve_types::Definition::Common { .. }
+                                )
+                            }))
                         || target_is_absolute(
                             s.cx.obj,
                             s.cx.common.resolution,
