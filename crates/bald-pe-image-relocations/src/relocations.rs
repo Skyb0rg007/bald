@@ -166,11 +166,8 @@ fn apply_section(
     // Debug information is not loaded: its addresses need no base relocation.
     let mut unloaded = Vec::new();
     let dwarf = object.is_kept_dwarf(job.section);
-    let discarded_local = if opts.mingw && opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
-    {
+    let discarded_local = if opts.mingw || dwarf {
         DiscardedLocal::Ignore
-    } else if opts.mingw || dwarf {
-        DiscardedLocal::Winner
     } else {
         DiscardedLocal::Forbid
     };
@@ -245,6 +242,7 @@ fn apply_section(
             bald_pe_relocation_routing::discarded::field(
                 file,
                 reloc,
+                opts.machine,
                 opts.gnu,
                 dwarf || object.section_name_at(job.section) == b".eh_frame",
                 site_rva,

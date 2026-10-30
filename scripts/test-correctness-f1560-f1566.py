@@ -58,5 +58,27 @@ class Regressions(unittest.TestCase):
 
 
 
+    def test_f1560_pe_dwarf_discarded_local(self):
+        for triple, prefix in [('x86_64-w64-windows-gnu', 'x86_64-w64-mingw32-ld'), ('aarch64-windows-msvc', 'lld-link')]:
+            objects = []
+            for i in range(2):
+                objects.append(self.asm('pe' + str(i), '.section .text$foo,"xr",discard,foo\n.globl foo\nfoo: ' + ('ret' if triple.startswith('x86') else 'ret') + '\n.section .debug_info,"dr"\n.quad .text$foo\n.quad .text$foo+7\n', triple))
+            flavors = [prefix, 'ld.lld', 'lld-link'] if triple.startswith('x86') else ['lld-link']
+            for flavor in flavors:
+                flags = ['/entry:foo', '/subsystem:console', '/debug:dwarf', '/nodefaultlib'] if flavor == 'lld-link' else ['-e', 'foo']
+                if flavor == 'ld.lld':
+                    flags = ['-m', 'i386pep', *flags]
+                if flavor == 'lld-link':
+                    self.run_cmd([self.root / flavor, *flags, *objects, '/out:out'])
+                else:
+                    self.link(objects, flags, flavor)
+                self.run_cmd(['llvm-objcopy', '--dump-section', '.debug_info=debug.bin', 'out'])
+                fields = struct.unpack('<4Q', (self.root / 'debug.bin').read_bytes()[:32])
+                self.assertGreater(fields[0], 0)
+                self.assertEqual(fields[1], fields[0] + 7)
+                self.assertEqual(fields[2], 0)
+                self.assertEqual(fields[3], 0 if flavor == prefix and flavor != 'lld-link' else 7)
+
+
 if __name__ == '__main__':
     unittest.main(argv=[__file__, *rest])
