@@ -101,6 +101,43 @@ fn unsupported_output_declines_before_foreign_input_proof() {
 }
 
 #[test]
+fn localized_resize_without_unwind_declines_before_foreign_input_proof() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "entry",
+        ".text\n.globl entry\nentry: movzbl payload(%rip),%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n",
+    );
+    for (name, size, value) in [("base", 4096, 1), ("resize", 4112, 2)] {
+        compile_asm(
+            dir,
+            "x86_64-linux-gnu",
+            name,
+            &format!(
+                ".data\n.globl payload\npayload: .fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
+            ),
+        );
+    }
+    std::fs::copy(dir.join("base.o"), dir.join("input.o")).unwrap();
+    link(dir, false, &["entry.o", "input.o"]);
+    std::fs::copy(dir.join("resize.o"), dir.join("input.o")).unwrap();
+    let log = link(dir, false, &["entry.o", "input.o"]);
+    assert!(log.contains("no unwind tables for re-placement"), "{log}");
+    assert!(!log.contains("replace-prove:"), "{log}");
+    link(dir, true, &["entry.o", "input.o"]);
+    assert_eq!(
+        std::fs::read(dir.join("out")).unwrap(),
+        std::fs::read(dir.join("fresh")).unwrap()
+    );
+    assert_eq!(
+        Command::new(dir.join("out")).status().unwrap().code(),
+        Some(2)
+    );
+}
+
+#[test]
 fn pinned_data_larger_than_patch_capacity_still_replaces_in_place() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

@@ -1,10 +1,6 @@
 mod dispatch;
 mod noload;
-
 use anyhow::Result;
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
@@ -17,9 +13,9 @@ use bald_reloc_scan::{
     ScanResult, X86ScanOptions,
 };
 use bald_resolve_types::{Definition, Global, Resolution};
-
 use dispatch::scan_file;
-
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 pub struct ScanPre {
     pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
@@ -33,7 +29,6 @@ pub struct ScanPre {
     pub global_flags: Vec<u8>,
     pub per_file_got: Vec<ScanResult>,
 }
-
 /// Classify in index order, parallel only above the measured threshold.
 #[inline]
 fn scan_globals<'g, T: Send>(
@@ -50,7 +45,6 @@ fn scan_globals<'g, T: Send>(
         globals.iter().enumerate().filter_map(classify).collect()
     }
 }
-
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
@@ -85,7 +79,6 @@ pub struct ScanPrepareOptions<'a> {
     /// too (`GF_NOTEXT_WORD`), which `-z text` then refuses.
     pub notext_weak_words: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'a> {
     pub noinhibit_exec: bool,

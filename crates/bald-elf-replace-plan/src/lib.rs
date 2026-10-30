@@ -33,7 +33,6 @@ pub struct Old {
     /// are the template's, which other sections' addresses can share.
     pub tls: Vec<(u64, u64)>,
 }
-
 impl Old {
     /// The loaded ranges a patch rewrites: an unchanged object's stay.
     pub fn replaced(&self) -> &[(u64, u64, bool)] {
@@ -44,7 +43,6 @@ impl Old {
         }
     }
 }
-
 /// The ranges a patch rewrites of `objects`; with `code`, only code.
 pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Spans {
     Spans::new(
@@ -54,14 +52,12 @@ pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Spans {
             .map(|&(start, size, _)| (start, size)),
     )
 }
-
 /// The unused part of a patch segment.
 #[derive(Clone, Copy, Debug)]
 pub struct Cursor {
     pub next: u64,
     pub end: u64,
 }
-
 impl Cursor {
     pub fn take(&mut self, size: u64, align: u64) -> Result<u64, String> {
         let align = align.max(1);

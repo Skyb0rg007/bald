@@ -8,7 +8,7 @@ use bald_elf_types::{SHF_EXECINSTR, SHF_TLS, SHF_WRITE, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_state::CacheRead;
 
-/// A broad edit cannot use re-placement without these output tables. Check
+/// No edit can use re-placement without these output tables. Check
 /// before mapping and hashing all changed inputs in the foreign proof.
 pub(super) fn image_supported(cache: CacheRead<'_>) -> Result<(), String> {
     let file = cache

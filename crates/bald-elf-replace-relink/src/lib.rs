@@ -113,14 +113,7 @@ pub fn prepare(
         ));
     }
     let mut required = rustc_hash::FxHashSet::default();
-    if matches!(
-        miss,
-        FastRelinkMiss::InspectionBytePolicy { .. }
-            | FastRelinkMiss::InspectionFilePolicy { .. }
-            | FastRelinkMiss::ResizeCountPolicy { .. }
-    ) {
-        capacity::image_supported(context.cache_read()).map_err(Some)?;
-    }
+    capacity::image_supported(context.cache_read()).map_err(Some)?;
     required.insert(args.common.entry_name().to_vec());
     for name in args.common.init.iter().chain(elf.linking.fini.iter()) {
         required.insert(name.as_bytes().to_vec());
