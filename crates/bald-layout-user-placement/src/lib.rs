@@ -173,3 +173,42 @@ pub fn validate(
     }
     Ok(())
 }
+
+/// Two LOAD segments on one page map over each other: the later mapping
+/// takes the page, and whatever the other put there is gone.
+pub fn check_pages(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    segments: &[Segment],
+    page: u64,
+) -> anyhow::Result<()> {
+    // The headers' own LOAD maps the file page the code's maps there too.
+    let loads: Vec<&Segment> = segments
+        .iter()
+        .filter(|seg| seg.memsz > 0 && seg.first <= seg.last)
+        .collect();
+    for pair in loads.windows(2) {
+        let (low, high) = (pair[0], pair[1]);
+        let low_end = align_up(low.vaddr.saturating_add(low.memsz), page);
+        if high.vaddr & !(page - 1) < low_end
+            && (low.flags != high.flags
+                || low.offset.wrapping_sub(low.vaddr) != high.offset.wrapping_sub(high.vaddr))
+        {
+            let name = |seg: &Segment| {
+                String::from_utf8_lossy(&outsecs[order[seg.first].index()].name).into_owned()
+            };
+            return Err(bald_error::invalid_invocation(format!(
+                "the LOAD segment of {} [{:#x}, {:#x}) and the one of {} [{:#x}, {:#x}) share \
+                 a {page:#x}-byte page, which one would map over the other; place them \
+                 (-T, --section-start) at least a page apart",
+                name(low),
+                low.vaddr,
+                low.vaddr + low.memsz,
+                name(high),
+                high.vaddr,
+                high.vaddr + high.memsz,
+            )));
+        }
+    }
+    Ok(())
+}

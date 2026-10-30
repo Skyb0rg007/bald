@@ -5,7 +5,14 @@ use std::process::Command;
 
 #[test]
 fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() {
-    for (incremental, threads) in [(false, 1), (true, 1), (false, 4), (true, 4)] {
+    for (incremental, threads, default_cache) in [
+        (false, 1, false),
+        (true, 1, false),
+        (false, 4, false),
+        (true, 4, false),
+        (false, 4, true),
+        (true, 4, true),
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         compile_asm(
@@ -37,11 +44,14 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
                 .unwrap();
             }
         };
-        let link = |cold| {
+        let link = |cold: bool| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-            command
-                .current_dir(dir)
-                .env("BALD_CACHE", if cold { "0" } else { "cache" });
+            command.current_dir(dir);
+            if default_cache && !cold {
+                command.env_remove("BALD_CACHE");
+            } else {
+                command.env("BALD_CACHE", if cold { "0" } else { "cache" });
+            }
             if incremental {
                 command.arg("--incremental");
             }
@@ -98,5 +108,15 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
             "{changed_relocation}"
         );
         fresh_equal(3);
+        let cache = if default_cache {
+            "out.bald-cache"
+        } else {
+            "cache"
+        };
+        std::fs::write(dir.join(cache), b"invalid cache").unwrap();
+        stage("base");
+        let invalid_cache = link(false);
+        assert!(!invalid_cache.contains("patch-link"), "{invalid_cache}");
+        fresh_equal(1);
     }
 }
