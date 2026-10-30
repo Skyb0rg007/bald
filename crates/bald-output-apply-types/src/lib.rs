@@ -184,6 +184,8 @@ pub struct DynamicLayout<'a> {
     arch: Arch,
     pub shared: bool,
     pub preemptible: &'a GlobalSet,
+    pub canonical_plts: &'a GlobalSet,
+    pub copies: &'a [bald_layout_types::CopyRelocation],
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub plt_sec: Option<OutputSectionId>,
     pub plt_header_size: u64,
@@ -336,6 +338,8 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 arch: dynamic.metadata.arch,
                 shared: dynamic.metadata.shared,
                 preemptible: &dynamic.metadata.preemptible,
+                canonical_plts: &dynamic.metadata.canonical_plts,
+                copies: &dynamic.metadata.copies,
                 plt_map: &dynamic.metadata.plt_map,
                 plt_sec: dynamic.layout.plt.entries().map(|plt| plt.code),
                 plt_header_size: dynamic

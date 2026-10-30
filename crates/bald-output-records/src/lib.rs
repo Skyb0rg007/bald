@@ -285,6 +285,8 @@ pub fn write_symbols(
     outsecs: &[OutputSection],
     placements: &[&mut [Placement]],
     symbols: &bald_layout_types::SymtabPlan<'_>,
+    order: &[bald_layout_merge_types::OutputSectionId],
+    tls: Option<&bald_layout_types::TlsInfo>,
 ) -> Result<()> {
     use std::io::Write as _;
     let elf = std::fs::read(path)?;
@@ -297,6 +299,7 @@ pub fn write_symbols(
         .chain(symbols.global_syms.iter())
     {
         if !name.is_empty()
+            && !name.starts_with(b".")
             && !matches!(
                 symbol.sym_type(),
                 bald_elf_types::STT_FILE | bald_elf_types::STT_SECTION
@@ -304,7 +307,32 @@ pub fn write_symbols(
         {
             records.extend_from_slice(b"  ");
             records.extend_from_slice(name);
-            let value = symbol.st_value;
+            let index = if symbol.st_shndx == bald_elf_types::SHN_XINDEX {
+                symbol.st_name as usize
+            } else {
+                symbol.st_shndx as usize
+            };
+            let value = order
+                .get(index.wrapping_sub(1))
+                .filter(|_| {
+                    index != 0
+                        && (symbol.st_shndx < bald_elf_types::SHN_LORESERVE
+                            || symbol.st_shndx == bald_elf_types::SHN_XINDEX)
+                })
+                .map_or(symbol.st_value, |id| {
+                    let section = &outsecs[id.index()];
+                    let address = symbol.st_value.wrapping_add(
+                        if symbol.sym_type() == bald_elf_types::STT_TLS {
+                            tls.map_or(0, |tls| tls.vaddr)
+                        } else {
+                            0
+                        },
+                    );
+                    section
+                        .lma
+                        .get()
+                        .wrapping_add(address.wrapping_sub(section.addr))
+                });
             writeln!(records, " ${value:x}\r")?;
         }
     }

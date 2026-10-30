@@ -2817,6 +2817,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-sections",
  "bald-section-class",
+ "memchr",
 ]
 
 [[package]]

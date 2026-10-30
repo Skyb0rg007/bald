@@ -49,10 +49,18 @@ impl Tombstones {
             obj.symbols[symbol].is_undef()
         } else {
             let id = resolution.file_globals[job.section.file().index()][symbol - obj.first_global];
-            matches!(
-                resolution.globals[id.index()].def,
-                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
-            )
+            match resolution.globals[id.index()].def {
+                Definition::WeakUndef | Definition::DeferredUndef => true,
+                Definition::Dynamic { .. } => !layout.dynamic.as_ref().is_some_and(|dynamic| {
+                    !dynamic.shared
+                        && (dynamic.canonical_plts.contains(&id)
+                            || resolution.globals[id.index()].value.resolved_value() != 0
+                            || dynamic.copies.iter().any(|copy| copy.global == id))
+                }),
+                Definition::Section(_) | Definition::Common { .. }
+                | Definition::LinkerDefined | Definition::Absolute { .. }
+                | Definition::DiscardedCommon { .. } => false,
+            }
         };
         (unbound
             || (self.folded

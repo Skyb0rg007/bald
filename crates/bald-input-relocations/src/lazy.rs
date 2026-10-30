@@ -14,6 +14,7 @@ use bald_input_storage::LinkStorage;
 use bald_reloc_records::{CompactRela, Relocations};
 
 /// A non-allocated section's CREL or profile REL table, size-checked at parse.
+#[derive(Clone)]
 pub struct LazyRelocations<'link> {
     pub target: u32,
     // Nonzero for a profile REL table; uses the existing target-word padding.

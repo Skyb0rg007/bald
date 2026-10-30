@@ -67,6 +67,27 @@ impl<'link> RelaTables<'link> {
         })
     }
 
+    /// Replace a cold edited section while retaining every other table.
+    pub fn replaced(
+        self,
+        storage: &'link LinkStorage,
+        count: usize,
+        section: usize,
+        rows: &[Rela],
+    ) -> Self {
+        storage.with_arena(|arena| {
+            let slots = arena.slice(count, 0u32);
+            slots[..self.slots.len()].copy_from_slice(self.slots);
+            let mut tables = self.tables.to_vec();
+            slots[section] = tables.len() as u32 + 1;
+            tables.push(Relocations::Full(arena.copy_slice(rows)));
+            Self {
+                slots,
+                tables: arena.copy_slice(&tables),
+            }
+        })
+    }
+
     #[inline]
     pub fn get(self, section: usize) -> &'link Relocations<'link> {
         match self.slots.get(section) {

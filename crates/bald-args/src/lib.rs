@@ -229,6 +229,18 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         bail!("unknown --orphan-handling mode: discard");
     }
     state.finish_output_format()?;
+    if !state.common.lld && state.optimization.oformat.is_some() {
+        // Keep the requested address origin while suppressing ELF-only tables.
+        if state.common.shared || state.elf_layout.pie {
+            state.common.image_base.get_or_insert(0);
+        }
+        state.common.shared = false;
+        state.elf_layout.pie = false;
+        state.elf_layout.static_mode = true;
+        state.elf_layout.dynamic_linker.clear();
+        state.elf_layout.dynamic_linker_given = false;
+        state.elf_layout.eh_frame_hdr = false;
+    }
     if state.common.relocatable
         && !state.common.lld
         && state.optimization.oformat.is_none()
