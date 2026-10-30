@@ -3,9 +3,9 @@
 # Update these pins deliberately; benchmark runs must not follow a moving HEAD.
 set -eu
 REF=${BALD_REFERENCE:-/home/user/reference}
-# Upstream HEADs checked on 2026-10-26.
+# Upstream HEADs checked on 2026-10-30.
 MOLD_REV=331ac663668dc0b1f4949403854613b9b1913025
-WILD_REV=da62afe41d42e05e037b2f9611068491c785dd4c
+WILD_REV=d3340d287381ba4534c3d7276e06badadde8a7b7
 # ripgrep is a workload, not a linker: the W10 and rust-release links.
 RIPGREP_REV=af60c2de9d85e7f3d81c78601669468cf02dabab  # 15.1.0
 
