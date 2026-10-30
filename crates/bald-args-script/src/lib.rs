@@ -352,7 +352,10 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
-        if state.sections.is_some() {
+        // A directive-only GNU -T script installs an empty layout without
+        // source text. It suppresses the default layout, but does not claim
+        // SECTIONS; a later script can replace that synthetic placeholder.
+        if state.sections.is_some() && !state.insert_text.text.is_empty() {
             return Err(message(format!(
                 "{path}: a second linker script with a SECTIONS command"
             )));
