@@ -59,7 +59,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
     pub merge_pipeline: Option<(&'a [usize], &'a MergePipeline<'link>)>,
-    pub bin_options: bald_layout_bin_core::BinOptions<'a>,
+    pub bin_options: bald_layout_bin_types::options::BinOptions<'a>,
     pub phase1: bald_resolve_shards::Phase1<'link>,
     pub discarded: Vec<Option<Vec<bool>>>,
     pub gc_work: GcWork<'link>,
@@ -462,6 +462,9 @@ pub fn run<'link>(
         }
     };
     if gc.enabled {
+        if !resolve.symbols.ld_lld && !resolve.relocatable {
+            bald_resolve_dso_types::after_gc(&mut resolution, files, dsos, &discarded)?;
+        }
         bald_gc_start_stop::unbracket_collected(
             files,
             &discarded,

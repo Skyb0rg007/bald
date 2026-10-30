@@ -171,7 +171,6 @@ pub fn complete<'a>(
 ) -> Result<(Vec<Changed<'a>>, FxHashSet<Vec<u8>>), String> {
     // The unchanged objects' symbols, read once, when first needed.
     shelf.archive_transitions(&changed, tables)?;
-    transitions(image, &changed, shelf, tables)?;
     let mut unused = FxHashSet::default();
     let mut asked: FxHashSet<Vec<u8>> = FxHashSet::default();
     loop {
@@ -270,7 +269,7 @@ pub fn complete<'a>(
 }
 
 /// Changes to bindings outside the rewritten objects require a full link.
-fn transitions<'s>(
+pub(super) fn transitions<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
     shelf: &'s Shelf<'_, '_, '_>,

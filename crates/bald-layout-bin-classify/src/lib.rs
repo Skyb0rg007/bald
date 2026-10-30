@@ -74,13 +74,11 @@ pub fn script_placement<'a, const COMMON: bool>(
     bald_layout_input_placement::place::<COMMON>(script, obj, index, name)
 }
 
-/// Pre-computed per-file classification (pass A of parallel binning),
-/// produced OUTSIDE layout so it can overlap symbol resolution: classify
-/// reads only the parsed sections, the comdat masks, and --strip-debug —
-/// nothing resolution computes. Valid for exactly one bin_sections call
-/// with empty deletions and the same discard masks (gc-sections and riscv
-/// relaxation both invalidate it; callers pass None there). Relaxation's
-/// code-only re-binning reuses a clone: packing applies the deletions.
+/// Precomputed per-file classification (pass A), outside layout so it overlaps resolution.
+/// Reads parsed sections, COMDAT masks and --strip-debug, not resolution results.
+/// Valid for one bin_sections call with empty deletions and unchanged masks.
+/// GC and RISC-V relaxation invalidate it (callers pass None).
+/// Code-only relaxation re-binning reuses a clone; packing applies deletions.
 #[derive(Clone)]
 pub struct PreClass<'link> {
     pub naming: OrphanNaming,
@@ -500,7 +498,7 @@ pub fn pack_file<'link>(
     });
     let mut merge_n = 0usize;
     let mut special_n = 0usize;
-    let mut chunk_lookup = ChunkLookup::new(naming.lld);
+    let mut chunk_lookup = ChunkLookup::new(naming.lld, script.is_none());
     let ahead_on = prefetch_ahead();
     for (position, (shndx, p)) in active.iter().enumerate() {
         if ahead_on && let Some(ahead) = active.section_at(position + 8) {
@@ -686,7 +684,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
     let mut priority_secs: Vec<SectionId> = Vec::new();
     let mut link_order_secs: Vec<SectionId> = Vec::new();
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
-    let mut chunk_lookup = ChunkLookup::new(naming.lld);
+    let mut chunk_lookup = ChunkLookup::new(naming.lld, script.is_none());
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
         {
@@ -820,6 +818,11 @@ fn pack_section<'link>(
     }
     let ci = match lookup.find(chunks, name, rank, shdr.sh_type, shdr.sh_flags) {
         Some(ci) => ci,
+        None if let Some(ci) =
+            lookup.find_default(chunks, name, rank, shdr.sh_type, shdr.sh_flags) =>
+        {
+            ci
+        }
         None => {
             let ci = chunks.push(Chunk {
                 name,

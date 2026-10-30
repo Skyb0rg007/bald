@@ -19,7 +19,7 @@ use bald_elf_types::{
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
 use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch};
 use bald_input_patch_bytes::InputBytes;
-use bald_input_patch_compare::matches_output;
+use bald_input_patch_compare::{Comparison, compare_output};
 use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, merged_windows};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
@@ -32,11 +32,10 @@ pub enum PatchMode {
         windows: Vec<PatchWindow>,
         zero_to: u64,
     },
-    /// Same size in a section relaxation shrank: copy each span of new
-    /// bytes outside the windows to where the deletions put it. Every
-    /// deleted byte lies in a window, and the output's window bytes are
-    /// already the ones a full relink writes, so they stay. `zero_to` as for
-    /// `Window`.
+    /// Copy selected gaps outside the relocation windows. Relaxed sections
+    /// shift these spans past deleted bytes; ordinary sections may omit
+    /// spans already equal to the output. Window bytes stay intact.
+    /// `zero_to` as for `Window`.
     Gaps { copies: Vec<GapCopy>, zero_to: u64 },
     /// Small in-place field repairs in the output — st_size in the symtab,
     /// pc_range in the rebuilt .eh_frame. Runs alongside the section patches.
@@ -425,20 +424,22 @@ pub fn build_patch_file(
             }
             continue;
         }
+        let mut comparison = Comparison::Changed;
         let unchanged = match check {
             // Checked as a whole before this loop, or irrelevant.
             SectionCheck::Aggregate | SectionCheck::Ignored => true,
             SectionCheck::Output => {
-                !size_drift
-                    && sec.winhash == pb.winhash[i]
-                    && matches_output(
+                !size_drift && sec.winhash == pb.winhash[i] && {
+                    comparison = compare_output(
                         &windows,
                         sec,
                         &data,
                         pb.jobs.get(&section),
                         pb.deletions.get(&section),
                         output,
-                    )
+                    );
+                    comparison.is_unchanged()
+                }
             }
             SectionCheck::Hashed => sec.sechash == pb.sechash[i] && !size_drift,
         };
@@ -527,7 +528,6 @@ pub fn build_patch_file(
             {
                 return None;
             }
-            let windows = merged_windows(windows);
             // Same-size copies leave the tail intact: it may contain a
             // veneer. A preceding resize already refilled its own tail;
             // recorded sizes track it, so a shrink takes the resize path.
@@ -536,9 +536,12 @@ pub fn build_patch_file(
                 out_off: Some(out_off),
                 size: sec.body.len as u64,
                 src_off: sec.body.offset,
-                mode: PatchMode::Window {
-                    windows,
-                    zero_to: 0,
+                mode: match comparison {
+                    Comparison::Gaps(copies) => PatchMode::Gaps { copies, zero_to: 0 },
+                    Comparison::Unchanged | Comparison::Changed => PatchMode::Window {
+                        windows: merged_windows(windows),
+                        zero_to: 0,
+                    },
                 },
                 sechash_field_off,
                 new_sechash: sec.sechash,

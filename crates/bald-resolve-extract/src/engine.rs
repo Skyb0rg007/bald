@@ -19,7 +19,7 @@ use bald_resolve_extract_types::{
 };
 use bald_resolve_extract_worklist::{
     CodegenSeeds, HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds,
-    hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
+    held, hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
     seed_command_line,
 };
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
@@ -58,7 +58,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         ..roots
     };
     u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
-
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
     if live.iter().all(|is_live| *is_live) && roots.expressions.is_none_or(|p| p.externs.is_empty())
@@ -90,7 +89,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             wrap_rename.remove(name.as_bytes());
         }
     }
-
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -455,7 +453,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     Ok(selected)
 }
-/// What extraction reads besides the table.
 struct Link<'a, 'link, 'table, T, R> {
     load_order: bool,
     storage: &'link bald_input_storage::LinkStorage,
@@ -608,7 +605,6 @@ where
             worklist.causes.push((name, referrer));
         }
     }
-    // The references read before these commons extract their own pick.
     if !chosen.in_order() {
         for common in &deferred_commons {
             common.apply();
@@ -703,16 +699,13 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     scan: &mut Option<DemandScan>,
     worklist: &mut Worklist<'link, 'table>,
 ) -> bool {
-    // A library whose references the drain has since settled extracts
-    // nothing either way.
     let lazy = worklist.lazy;
     let order = lazy.order();
+    let commons = held::commons(name_hash_keys, files, held, worklist);
     held.retain(|library| {
-        library
-            .seed
-            .queue
-            .iter()
-            .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, library.library, order))
+        library.seed.queue.iter().any(|entry| {
+            held::keeps(lazy, entry, &commons) && !shadows.hides(entry, library.library, order)
+        })
     });
     if held.is_empty() {
         return false;
@@ -729,7 +722,7 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
         for (index, entry) in library.seed.queue.iter().enumerate() {
-            if keeps_seed(lazy, entry)
+            if held::keeps(lazy, entry, &commons)
                 && !shadows.hides(entry, library.library, worklist.lazy.order())
             {
                 worklist.queue.push(*entry);

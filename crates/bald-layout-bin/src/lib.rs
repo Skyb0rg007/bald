@@ -61,7 +61,7 @@ pub struct BinInputs<'a, 'link> {
     pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
-    pub core_options: bald_layout_bin_core::BinOptions<'a>,
+    pub core_options: bald_layout_bin_types::options::BinOptions<'a>,
     pub finish_options: BinFinishOptions<'a>,
     pub deletions: &'a Deletions,
     pub merge_roots: Option<&'a [MergeRoot]>,

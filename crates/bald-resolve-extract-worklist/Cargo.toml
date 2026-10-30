@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 bald-pool-topology = { path = "../bald-pool-topology" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-script-name = { path = "../bald-script-name" }

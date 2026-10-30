@@ -1,4 +1,5 @@
 //! Shared binary-layout phase state and results.
+pub mod options;
 
 use bald_input_types::{GlobalId, InputSectionId};
 use bald_layout_bin_classify::PreClass;

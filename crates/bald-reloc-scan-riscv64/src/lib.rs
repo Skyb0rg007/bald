@@ -367,7 +367,16 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             | R_RISCV_SUB_ULEB128
                 if alloc && s.interposable().is_some() =>
             {
-                self.label_difference(s, rtype)?;
+                if !PIC
+                    && IMPORTS
+                    && !(s.cx.common.lld
+                        && matches!(rtype, R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128))
+                {
+                    out.import_if(dso, ImportKind::Direct);
+                    out.import_if(dso, ImportKind::AbsRef);
+                } else {
+                    self.label_difference(s, rtype)?;
+                }
             }
             // Register-computed addresses and relative words take an
             // import's address: publish a canonical PLT for a function,

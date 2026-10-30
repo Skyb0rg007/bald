@@ -181,19 +181,26 @@ fn windows_for<const X86_ALLOC: bool>(
     let arch = if X86_ALLOC { Arch::X86_64 } else { arch };
     let alloc = alloc || X86_ALLOC;
     let mut saw_sizes = false;
-    let mut windows: Vec<(usize, usize)> = Vec::with_capacity(relocations.len());
+    let mut ordered = true;
+    let max_windows = relocations.len();
+    let mut windows: Vec<(usize, usize)> = Vec::with_capacity(max_windows.min(8));
     // Most tables walk adjacent fields in address order. Collapse those runs
-    // before storing every record; unordered tables still pass
-    // through the complete sort and union below.
+    // before storing every record; only backward windows need the final
+    // sort and union. Otherwise the collected union is already disjoint.
     let mut push = |range: (usize, usize)| {
-        if let Some(last) = windows.last_mut()
-            && range.0 >= last.0
-            && range.0 <= last.1
-        {
-            last.1 = last.1.max(range.1);
-        } else {
-            windows.push(range);
+        if let Some(last) = windows.last_mut() {
+            if range.0 < last.0 {
+                ordered = false;
+            } else if range.0 <= last.1 {
+                last.1 = last.1.max(range.1);
+                return;
+            }
         }
+        // Fragmented tables grow once to their original worst-case bound.
+        if windows.len() == windows.capacity() {
+            windows.reserve_exact(max_windows - windows.len());
+        }
+        windows.push(range);
     };
     for relocation in relocations {
         let (offset, rtype, addend) = relocation?;
@@ -245,6 +252,9 @@ fn windows_for<const X86_ALLOC: bool>(
         });
     }
     *size_relocations |= saw_sizes;
+    if ordered {
+        return Some(windows);
+    }
     windows.sort_unstable();
     // Fingerprints and copy plans need the same union of protected bytes.
     // Coalesce adjacency too: it adds no bytes to the proof or restored range.
@@ -304,6 +314,8 @@ pub struct SecFp {
     pub eligible: bool,
     /// True iff the layout pads this section to its incremental slot.
     pub pad: bool,
+    /// SHF_EXECINSTR: code repairs may change bytes before patch copies run.
+    pub executable: bool,
     /// File range of the section's bytes (zero-length for NOBITS/empty).
     pub body: FileSpan,
     /// The section's relocation records, if it has any.
@@ -840,6 +852,7 @@ fn fingerprint_keeping(
                 && section_name_or_empty(view, sh).starts_with(b".text"),
             body: section.body,
             rela,
+            executable: section.flags & SHF_EXECINSTR != 0,
             alloc: section.flags & SHF_ALLOC != 0,
             relocated: rela_idx.is_some(),
         });

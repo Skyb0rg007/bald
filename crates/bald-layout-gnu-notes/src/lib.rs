@@ -71,6 +71,7 @@ struct Note {
 pub fn place(outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>, shared: bool) {
     let is_note = |s: &OutputSection| {
         s.sh_type == SHT_NOTE
+            && !bald_layout_section_init::default_statement(&s.name)
             && s.flags & SHF_ALLOC != 0
             && s.rank != HAND_PLACED
             && s.script_command.is_none()

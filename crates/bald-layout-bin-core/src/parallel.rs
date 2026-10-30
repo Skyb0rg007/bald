@@ -142,7 +142,9 @@ pub(super) fn bin<'link>(
                         c.first_flags,
                         c.sh_type,
                         opts.mode.lld(),
-                    )
+                    ) || script.is_none()
+                        && !opts.mode.lld()
+                        && bald_layout_section_init::default_statement(c.name)
                 } {
                     e.2
                 } else {
@@ -154,6 +156,12 @@ pub(super) fn bin<'link>(
                             c.sh_type,
                             opts.mode.lld(),
                         ),
+                        None if !opts.mode.lld()
+                            && bald_layout_section_init::default_statement(c.name)
+                            && outsecs.by_name.contains_key(c.name) =>
+                        {
+                            outsecs.by_name[c.name]
+                        }
                         None => {
                             outsecs.get_sec_for(c.name, c.first_flags, c.sh_type, opts.mode.lld())
                         }

@@ -51,7 +51,6 @@ pub fn select_raw<'link>(
 ) -> Result<Option<Selection>> {
     select_raw_recorded(storage, files, roots, None)
 }
-
 /// Pre-codegen extraction with the same reason recorder as native extraction.
 pub fn select_raw_recorded<'link>(
     storage: &'link bald_input_storage::LinkStorage,

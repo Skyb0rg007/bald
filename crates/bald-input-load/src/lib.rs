@@ -822,7 +822,8 @@ fn mmap_opened_hinted<'link>(
         }
         Err(error) => return Err(io_msg(error, format!("cannot read {}", path.display()))),
     }
-    shared::map(context, path, file, known_len, _metadata).map(|bytes| (bytes, None, false))
+    shared::map(context, path, file, known_len, _metadata, 64 << 10)
+        .map(|bytes| (bytes, None, false))
 }
 
 fn map_large<'link>(

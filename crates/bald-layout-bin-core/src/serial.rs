@@ -255,6 +255,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
             let unique = (group_member[shndx] && rank.spec().is_none())
                 || (opts.orphan_policy.unique() && orphan())
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name));
+            // Explicit --unique patterns bypass GNU script input selectors.
+            if !opts.mode.lld() && opts.unique.as_ref().is_some_and(|p| p.matches(in_name)) {
+                rank = ContribRank::ORPHAN;
+            }
             let linked = (deferred(&shndx) && rank.spec().is_none())
                 .then(|| {
                     file_placements
@@ -290,9 +294,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
                             shdr.sh_type,
                             opts.mode.lld(),
                         ),
-                        None => {
-                            outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, opts.mode.lld())
+                        None if !opts.mode.lld() => {
+                            outsecs.get_default_sec(name, shdr.sh_flags, shdr.sh_type)
                         }
+                        None => outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, true),
                     },
                 }
             };

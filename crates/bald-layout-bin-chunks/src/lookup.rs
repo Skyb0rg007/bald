@@ -18,13 +18,18 @@ const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
 #[derive(Default)]
 pub struct ChunkLookup<'link> {
     lld: bool,
+    default_script: bool,
     hashed: Option<FxHashMap<ChunkKey<'link>, usize>>,
 }
 
 impl<'link> ChunkLookup<'link> {
     #[inline(always)]
-    pub fn new(lld: bool) -> Self {
-        Self { lld, hashed: None }
+    pub fn new(lld: bool, default_script: bool) -> Self {
+        Self {
+            lld,
+            default_script: default_script && !lld,
+            hashed: None,
+        }
     }
     #[inline(always)]
     pub fn find(
@@ -54,6 +59,30 @@ impl<'link> ChunkLookup<'link> {
                     )
                 }
         })
+    }
+    #[cold]
+    #[inline(never)]
+    pub fn find_default(
+        &mut self,
+        chunks: &Chunks<'link>,
+        name: &'link [u8],
+        rank: ContribRank,
+        sh_type: u32,
+        flags: u64,
+    ) -> Option<usize> {
+        if !self.default_script || !bald_layout_section_init::default_statement(name) {
+            return None;
+        }
+        let index = chunks
+            .as_slice()
+            .iter()
+            .position(|chunk| chunk.name == name && chunk.rank == rank)?;
+        if let Some(hashed) = &mut self.hashed {
+            // Keep each encountered compatibility key as an alias to this
+            // statement's chunk. Ordinary hits retain the original hot path.
+            hashed.insert((name, rank_key(rank, sh_type, flags, self.lld)), index);
+        }
+        Some(index)
     }
 
     #[inline(always)]

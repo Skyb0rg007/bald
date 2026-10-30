@@ -1393,27 +1393,70 @@ fn shared_mapping_aliases_defer_occurrence_sensitive_replacement_proofs() {
     if !elf_x86_64_host() {
         return;
     }
-    let mut t = TestDir::new();
-    let main = t.obj(
-        "main.c",
-        &MAIN
-            .replace("int value(int x);", "int observer(void); int value(int x);")
-            .replace("value(argc)", "value(argc) + observer()"),
-        FLAGS,
-    );
-    let observer = t.obj("observer.c", "__attribute__((used,section(\".debug_padding\"))) static const char pad[65536] = {};\n__attribute__((weak)) int observer(void) { return 7; }\n", FLAGS);
-    let alias = t.path("alias.o");
-    std::fs::hard_link(&observer, &alias).unwrap();
-    let base = "int spare(void) { return 1; } int value(int x) { return x + 2; } const char *greet(void) { return \"hi\"; }\n";
-    let lib = t.obj("lib.c", base, FLAGS);
-    let inputs = [main, lib, observer, alias];
-    assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    t.obj(
-        "lib.c",
-        &base.replace("int spare(void) { return 1; } ", ""),
-        FLAGS,
-    );
-    let (_, log) = link(&t, &inputs, false);
-    assert!(log.contains("shares an input mapping"), "{log}");
-    assert_runs_like_fresh(&t, &inputs, &log, "full");
+    for padding in [0, 65536] {
+        let mut t = TestDir::new();
+        let main = t.obj(
+            "main.c",
+            &MAIN
+                .replace("int value(int x);", "int observer(void); int value(int x);")
+                .replace("value(argc)", "value(argc) + observer()"),
+            FLAGS,
+        );
+        let observer = t.obj("observer.c", &format!("__attribute__((used,section(\".debug_padding\"))) static const char pad[{padding}] = {{}};\n__attribute__((weak)) int observer(void) {{ return 7; }}\n"), FLAGS);
+        let alias = t.path("alias.o");
+        std::fs::hard_link(&observer, &alias).unwrap();
+        let base = "int spare(void) { return 1; } int value(int x) { return x + 2; } const char *greet(void) { return \"hi\"; }\n";
+        let lib = t.obj("lib.c", base, FLAGS);
+        let inputs = [main, lib, observer, alias];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        t.obj(
+            "lib.c",
+            &base.replace("int spare(void) { return 1; } ", ""),
+            FLAGS,
+        );
+        let (_, log) = link(&t, &inputs, false);
+        assert!(log.contains("shares an input mapping"), "{log}");
+        assert_runs_like_fresh(&t, &inputs, &log, "full");
+    }
+}
+
+/// A doomed writable addition can refuse before checking new DSO imports;
+/// without that addition, the same binding proof must still refuse the edit.
+#[test]
+fn writable_refusal_precedes_binding_checks_without_bypassing_them() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for writable in [true, false] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        let util = t.obj(
+            "util.c",
+            "static int zeros[4]; int tally(int x) { zeros[x & 3] += x; return zeros[x & 3]; }\n",
+            FLAGS,
+        );
+        let greet = "const char *greet(void) { return \"hi\"; }\n";
+        let lib = t.obj(
+            "lib.c",
+            &format!("int value(int x) {{ return x; }}\n{greet}"),
+            FLAGS,
+        );
+        let inputs = [main, lib, util];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        let extra = if writable { " + tally(x)" } else { "" };
+        t.obj("lib.c", &format!("#include <stdlib.h>\nint tally(int); int value(int x) {{ return x + (getenv(\"BALD_REFUSAL_UNSET\") != 0){extra}; }}\n{greet}"), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_eq!(
+            log.contains("early writable-data refusal"),
+            writable,
+            "{log}"
+        );
+        if !writable {
+            assert!(
+                log.contains("would need a new shared-library import"),
+                "{log}"
+            );
+        }
+        assert_runs_like_fresh(&t, &inputs, &log, "full");
+    }
 }

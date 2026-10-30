@@ -595,6 +595,7 @@ pub fn patch_output_mode(
             map[from..to].fill(0);
         }
     };
+    let parallel = bald_output_patch_windows::parallel_windows(&mut map, &operations);
     let mut dirty = Vec::with_capacity(operations.len() * 2 + 1);
     for operation in &operations {
         match operation {
@@ -604,26 +605,11 @@ pub fn patch_output_mode(
                     .context("code transformation was already observed or exceeded the output")?;
             }
             ValidatedPatchOperation::Window(patch) => {
-                // Validated windows are sorted and disjoint. Leaving them
-                // in place also preserves preceding original-byte repairs.
-                let output = patch.output().as_range();
-                let mut at = output.start;
-                for window in patch.windows() {
-                    let end = window.as_range().start;
-                    if at < end {
-                        bald_output_bytes::copy_streaming(
-                            &mut map[at..end],
-                            &patch.input()[at - output.start..end - output.start],
-                        );
-                    }
-                    at = window.end();
+                if parallel {
+                    dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
+                    continue;
                 }
-                if at < output.end {
-                    bald_output_bytes::copy_streaming(
-                        &mut map[at..output.end],
-                        &patch.input()[at - output.start..],
-                    );
-                }
+                bald_output_patch_windows::copy_window(&mut map[patch.output().as_range()], patch);
                 refill(&mut map, patch.output().end(), patch.slot().end());
                 dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
             }

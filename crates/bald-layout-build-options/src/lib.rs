@@ -9,11 +9,13 @@ use bald_layout_options::Options;
 
 /// Translate the root linker configuration at the orchestration boundary;
 /// binning itself never receives the unrelated layout options.
-pub fn bin_options<'a, 'opts>(opts: &'a Options<'opts>) -> bald_layout_bin_core::BinOptions<'a>
+pub fn bin_options<'a, 'opts>(
+    opts: &'a Options<'opts>,
+) -> bald_layout_bin_types::options::BinOptions<'a>
 where
     'opts: 'a,
 {
-    bald_layout_bin_core::BinOptions {
+    bald_layout_bin_types::options::BinOptions {
         debug: bald_layout_bin_names::DebugOutput::new(
             opts.sections.strip_debug,
             opts.sections.omit_gnu_pubnames,
@@ -289,7 +291,7 @@ where
 }
 
 pub struct BuildOptions<'a> {
-    pub bin_core: bald_layout_bin_core::BinOptions<'a>,
+    pub bin_core: bald_layout_bin_types::options::BinOptions<'a>,
     pub bin_finish: bald_layout_bin::BinFinishOptions<'a>,
     pub scan: bald_layout_dyn_scan::ScanOptions<'a>,
     pub dynamic: bald_layout_dyn_options::DynamicOptions<'a>,

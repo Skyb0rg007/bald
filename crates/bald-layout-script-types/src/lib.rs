@@ -435,6 +435,21 @@ impl OutSecs {
         sh_type: u32,
         lld: bool,
     ) -> OutputSectionId {
+        self.get_sec_impl(name, flags, sh_type, lld, false)
+    }
+    #[inline(always)]
+    pub fn get_default_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+        self.get_sec_impl(name, flags, sh_type, false, true)
+    }
+    #[inline(always)]
+    fn get_sec_impl(
+        &mut self,
+        name: &[u8],
+        flags: u64,
+        sh_type: u32,
+        lld: bool,
+        default: bool,
+    ) -> OutputSectionId {
         // Legacy .ctors folded into .init_array inherit its array type.
         let sh_type = array_type(name, sh_type);
         // Ordinary tables favor read-only hits; wide tables amortize entries.
@@ -449,7 +464,7 @@ impl OutSecs {
                         self.secs[index].sh_type,
                         flags,
                         sh_type,
-                    )
+                    ) || default && bald_layout_section_init::default_statement(name)
                 })
         {
             return index;
@@ -475,6 +490,7 @@ impl OutSecs {
         };
         if !lld
             && self.secs[index].script_command.is_none()
+            && !(default && bald_layout_section_init::default_statement(name))
             && !compatible(
                 self.secs[index].flags,
                 self.secs[index].sh_type,
@@ -484,7 +500,7 @@ impl OutSecs {
         {
             return self.orphan_class(name, flags, sh_type);
         }
-        if (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
+        if !default && (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
             self.secs[index].sh_type = SHT_PROGBITS;
         }
         index

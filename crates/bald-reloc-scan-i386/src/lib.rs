@@ -147,7 +147,16 @@ impl RelocScan for I386 {
             R_386_NONE | R_386_GOTPC => {}
             // An offset in this module's TLS block: none for another
             // module's thread-local (GNU ld: "unresolvable").
-            R_386_TLS_LDO_32 => s.module_tls_offset(|| bald_elf_i386::rtype_name(rtype))?,
+            R_386_TLS_LDO_32 => {
+                let unresolved_weak = s.gidx().is_some_and(|g| {
+                    matches!(s.cx.common.resolution.globals[g.index()].def,
+                        bald_resolve_types::Definition::Dynamic { source, weak: true, .. }
+                            if source.dso().is_none())
+                });
+                if !unresolved_weak {
+                    s.module_tls_offset(|| bald_elf_i386::rtype_name(rtype))?;
+                }
+            }
             // A thread-local's offset from the thread pointer is known only
             // in an executable: a library's TLS block goes wherever the
             // loader puts it. lld refuses these; GNU ld would emit a

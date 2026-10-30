@@ -5013,11 +5013,16 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-classify",
  "bald-layout-bin-merge-dedup",
+ "bald-layout-bin-names",
+ "bald-layout-default-names",
  "bald-layout-merge-types",
+ "bald-layout-orphan-diagnostics",
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-rayon",
+ "bald-script-sections",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -5038,6 +5043,7 @@ dependencies = [
  "bald-layout-bin",
  "bald-layout-bin-core",
  "bald-layout-bin-names",
+ "bald-layout-bin-types",
  "bald-layout-default-names",
  "bald-layout-dyn",
  "bald-layout-dyn-common",
@@ -5667,6 +5673,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-layout-section-init",
 ]
 
 [[package]]
@@ -10141,6 +10148,7 @@ dependencies = [
  "bald-output-digest",
  "bald-output-io",
  "bald-output-patch-validate",
+ "bald-output-patch-windows",
  "bald-output-patch-write",
  "bald-range-index",
  "bald-rayon",
@@ -10171,9 +10179,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-patch-windows"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-patch",
+ "bald-input-patch-spans",
+ "bald-output-bytes",
+ "bald-output-patch-validate",
+ "bald-rayon",
+ "bald-test-support-base",
+]
+
+[[package]]
 name = "bald-output-patch-write"
 version = "1.0.0"
 dependencies = [
+ "bald-rayon",
  "libc",
  "memmap2",
  "tempfile",
@@ -13782,6 +13803,7 @@ dependencies = [
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -14307,6 +14329,7 @@ dependencies = [
  "bald-resolve-lazy-table",
  "bald-resolve-types",
  "bald-script-name",
+ "rustc-hash",
 ]
 
 [[package]]
