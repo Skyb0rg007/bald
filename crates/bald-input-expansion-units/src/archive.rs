@@ -54,6 +54,11 @@ pub fn expand<'link>(
                     }
                 });
             if nonrel {
+                anyhow::ensure!(
+                    !input_context.lld() || !whole_archive,
+                    "{}: not a relocatable object file in --whole-archive",
+                    member.name
+                );
                 if !input_context.lld()
                     && matches!(
                         crate::kind::detect_kind(member.data),

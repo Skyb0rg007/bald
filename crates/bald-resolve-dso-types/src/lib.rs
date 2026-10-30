@@ -180,15 +180,13 @@ fn apply(
             } else {
                 cache[offset + ordinal]
             };
-            let native_tls_collision = (native_tls || symbol.sym_type == STT_TLS)
-                && global.is_some_and(|id| {
-                    let global = &resolution.globals[id.index()];
-                    matches!(global.def, Definition::Section(_))
-                        && (shared && global.tls & bald_resolve_types::TLS_REFERENCE != 0
-                            || kind(files, resolution, id).is_some_and(|kind| {
-                                (kind == STT_TLS) != (symbol.sym_type == STT_TLS)
-                            }))
-                });
+            let native_tls_collision = global.is_some_and(|id| {
+                let global = &resolution.globals[id.index()];
+                matches!(global.def, Definition::Section(_))
+                    && (shared && global.tls & bald_resolve_types::TLS_REFERENCE != 0
+                        || kind(files, resolution, id)
+                            .is_some_and(|kind| (kind == STT_TLS) != (symbol.sym_type == STT_TLS)))
+            });
             let collision = regular
                 && global.is_some_and(|id| {
                     kind(files, resolution, id).is_some_and(|kind| {
