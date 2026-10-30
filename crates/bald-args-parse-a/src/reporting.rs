@@ -1,6 +1,6 @@
 use super::{
-    CommonState, DiagnosticsState, ElfLayoutState, InputState, Magic, PathBuf, Result,
-    SectionOrder, bail, parse_compress_rule, parse_u64, read_symbol_list,
+    CommonState, DiagnosticsState, ElfLayoutState, InputState, PathBuf, Result, SectionOrder, bail,
+    parse_compress_rule, parse_u64, read_symbol_list,
 };
 
 pub(super) struct State<'state, 'arg> {
@@ -102,9 +102,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .elf_layout
             .compress_rules
             .push(parse_compress_rule(diagnostics, next(arg)?)?),
-        // Diagnostics that write a file of their own. None of them
-        // changes the output; all of them answer a question about the
-        // link that only the linker can answer.
+        // These diagnostics write separate reports without changing the output.
         "--time-trace" => state.common.time_trace_on = true,
         s if s.starts_with("--time-trace=") => {
             state.common.time_trace_on = true;
@@ -208,14 +206,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // libraries from here on (-Bstatic): one unaligned segment is no
         // image for a loader to map.
         "-N" | "--omagic" => {
-            state.elf_layout.magic = Magic::OMagic;
+            bald_args_values::magic_mode(state.elf_layout, state.common.lld, true, true);
             state.input.link_static = true;
         }
         "-n" | "--nmagic" => {
-            state.elf_layout.magic = Magic::NMagic;
+            bald_args_values::magic_mode(state.elf_layout, state.common.lld, false, true);
             state.input.link_static = true;
         }
-        "--no-omagic" => state.elf_layout.magic = Magic::Normal,
+        "--no-omagic" => {
+            bald_args_values::magic_mode(state.elf_layout, state.common.lld, true, false)
+        }
         _ => return Ok(false),
     }
     Ok(true)

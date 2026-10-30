@@ -8,6 +8,7 @@ use bald_resolve_types::{
     lookup_gidx, start_stop_target, tls_mismatch,
 };
 use bald_script_gc_roots::ScriptReads;
+use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Conditional-definition activation is separate from a name's final value.
@@ -96,6 +97,7 @@ pub struct Inputs<'a, 'link> {
     pub just_symbols: (&'a [crate::JustSymbol], bool),
     pub files: &'a [FileRef<'link>],
     pub script_symbols: &'a [(&'a [u8], bool, bool)],
+    pub script: Option<&'a bald_script_sections::Sections>,
     pub script_reads: &'a ScriptReads<'a>,
     pub undefined: &'a [bald_script_name::Name],
     pub version_nodes: &'a [bald_version_script::VersionNode],
@@ -113,6 +115,8 @@ pub fn inject<'link>(
     tls_candidates: &mut Vec<GlobalId>,
 ) -> Injected<'link> {
     if inputs.defsyms.is_empty()
+        && inputs.aliases.is_empty()
+        && inputs.script_reads.always.is_empty()
         && inputs.just_symbols.0.is_empty()
         && inputs.script_symbols.is_empty()
         && inputs.script_reads.provides.is_empty()
@@ -215,6 +219,7 @@ pub fn inject<'link>(
                 global.rank = RANK_STRONG;
             }
         }
+        let mut assigned = FxHashSet::default();
         if inputs.lld {
             // The captured demand closure also reaches PROVIDEs behind a name
             // subsequently overwritten by an unconditional script assignment.
@@ -239,10 +244,13 @@ pub fn inject<'link>(
                     work.extend(read);
                 }
             }
-            let assigned: FxHashSet<&[u8]> = (inputs.script_symbols.iter())
-                .filter(|(_, provide, _)| !provide)
-                .map(|(name, ..)| *name)
-                .collect();
+            assigned.extend(
+                inputs
+                    .script_symbols
+                    .iter()
+                    .filter(|(_, provide, _)| !provide)
+                    .map(|(name, ..)| *name),
+            );
             while let Some(name) = work.pop() {
                 if taken.contains(name)
                     || assigned.contains(name)
@@ -265,8 +273,67 @@ pub fn inject<'link>(
                 }
             }
         }
-        // Apply HIDDEN and PROVIDE_HIDDEN visibility.
-        for &(name, provide, hidden) in inputs.script_symbols {
+        // LLD expression reads are regular uses for as-needed selection,
+        // even when every object reference to the operand is weak.
+        if inputs.lld && !inputs.dsos.is_empty() {
+            let reads = inputs
+                .script_reads
+                .always
+                .iter()
+                .copied()
+                .chain(
+                    inputs
+                        .script_reads
+                        .provides
+                        .iter()
+                        .filter(|(name, _)| taken.contains(name))
+                        .flat_map(|(_, reads)| reads.iter().copied()),
+                )
+                .chain(inputs.aliases.iter().map(|(_, target)| target.as_bytes()));
+            for name in reads {
+                let existing = lookup_gidx(shards, name_hash_keys, name);
+                if existing.is_some_and(|index| {
+                    !matches!(
+                        globals[index.index()].def,
+                        Definition::WeakUndef
+                            | Definition::DeferredUndef
+                            | Definition::Dynamic { .. }
+                    )
+                }) || !inputs.dsos.iter().any(|dso| dso.defs.contains_key(name))
+                {
+                    continue;
+                }
+                let index = existing.unwrap_or_else(|| {
+                    intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name))
+                });
+                let global = &mut globals[index.index()];
+                global
+                    .strong_ref
+                    .get_or_insert(bald_resolve_types::StrongReference::Forced);
+                if let Definition::Dynamic { weak, .. } = &mut global.def {
+                    *weak = false;
+                }
+            }
+        }
+
+        // Inspect the syntax once before growing the existing value-pass set.
+        // Keep lookahead bookkeeping out of the per-assignment visibility loop.
+        let script = inputs
+            .script
+            .filter(|script| hidden_provides(Some(*script)).next().is_some());
+        if script.is_some() {
+            assigned.extend(
+                inputs
+                    .script_symbols
+                    .iter()
+                    .filter(|(_, provide, hidden)| *provide && !*hidden)
+                    .map(|(name, ..)| *name),
+            );
+        }
+        let hidden_provides = hidden_provides(script.filter(|_| !assigned.is_empty()))
+            .filter(|&(name, _, _)| assigned.contains(name));
+        for (name, provide, hidden) in inputs.script_symbols.iter().copied().chain(hidden_provides)
+        {
             if hidden
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
                 && (!provide
@@ -319,4 +386,25 @@ pub fn inject<'link>(
         originals,
         provides,
     }
+}
+
+/// Raw hidden nodes, including PROVIDEs ignored by effective value selection.
+#[inline(always)]
+fn hidden_provides(script: Option<&Sections>) -> impl Iterator<Item = (&[u8], bool, bool)> {
+    script.into_iter().flat_map(|script| {
+        script
+            .commands()
+            .iter()
+            .flat_map(|command| {
+                let (top, body): (Option<_>, &[SecCommand]) = match command {
+                    Command::Assign(a) => (Some(a), &[]),
+                    Command::Output(output) => (None, &output.body),
+                    Command::Discard(_) | Command::Assert(..) => (None, &[]),
+                };
+                top.into_iter()
+                    .chain(body.iter().filter_map(SecCommand::assign))
+            })
+            .filter(|a| a.provide && a.hidden && !a.is_dot())
+            .map(|a| (a.name.as_bytes(), true, true))
+    })
 }

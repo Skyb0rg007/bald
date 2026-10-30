@@ -25,3 +25,6 @@ workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 bald-output-stage = { path = "../bald-output-stage" }
 libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

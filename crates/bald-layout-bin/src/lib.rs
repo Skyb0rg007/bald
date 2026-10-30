@@ -26,6 +26,7 @@ use bald_layout_types::{MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct BinFinishOptions<'a> {
+    pub linker_version: bool,
     pub relocatable: bool,
     pub lld: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -497,8 +498,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let first = riscv_attribute_inputs[0];
         let machine = files[first.file().index()].e_machine;
         let (attributes, name) = if machine == bald_elf_types::EM_AARCH64 {
-            // Only the feature bits are understood: they are rebuilt from the
-            // merged property, as GNU ld writes its merge of them.
+            // Rebuild the understood feature bits from the merged property, as GNU does.
             let big = files[first.file().index()].big_endian;
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
@@ -580,10 +580,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut outsecs,
         opts.sframe_relocation,
     )?;
-    // --- Build-ID note: fixed-size synthetic note whose descriptor is
-    // filled with a content hash after the output is written.
-    // A script's `/DISCARD/` takes the linker's notes too; ld then warns
-    // that the build ID is not written.
+    // Build-ID's descriptor receives the content hash after writing the output.
+    // /DISCARD/ takes synthetic notes too; warn if it discards the build ID.
     let discarded = |name: &[u8]| {
         opts.script.and_then(|sc| sc.claim_linker_made(name))
             == Some(bald_script_sections::Place::Discard)
@@ -608,8 +606,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     } else {
         None
     };
-    // --- Package metadata: the distribution's JSON, verbatim, in the note
-    // a crash handler reads out of the core dump.
+    // Package metadata: verbatim JSON for crash handlers reading core dumps.
     let package = opts
         .package_metadata
         .filter(|_| !discarded(b".note.package"))
@@ -623,9 +620,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             Ok(MetadataSection::new(s, json))
         })
         .transpose()?;
-    // --- Android's memory-tagging note: four bytes telling the loader which
-    // mode to run this program in, and whether to tag the heap and stack.
-    // LLD 23 writes it only into an AArch64 image.
+    // Android's four-byte memory-tagging mode and heap/stack policy.
+    // LLD 23 writes this note only into AArch64 images.
     let memtag = opts
         .memtag
         .note_bits(opts.aarch64 && !relocatable)
@@ -728,7 +724,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     if metadata.gnu_property.is_none() && !property_inputs.is_empty() {
         bald_layout_bin_names::clear_absent_property_storage(&script_plans, &mut outsecs.secs);
     }
-    Ok(Bin {
+    let mut bin = Bin {
         outsecs,
         placements,
         script_plans,
@@ -749,5 +745,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         link_warnings,
         has_eh_frame,
         hosted,
-    })
+    };
+    if opts.linker_version {
+        bin.append_linker_version();
+    }
+    Ok(bin)
 }

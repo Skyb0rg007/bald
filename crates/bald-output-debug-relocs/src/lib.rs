@@ -3,7 +3,7 @@ use anyhow::{Context as _, Result};
 use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 
 pub struct Tombstones {
     value: u64,
@@ -48,11 +48,9 @@ impl Tombstones {
         let unbound = if symbol < obj.first_global {
             obj.symbols[symbol].is_undef()
         } else {
-            let id = resolution.file_globals[job.section.file().index()][symbol - obj.first_global];
-            matches!(
-                resolution.globals[id.index()].def,
-                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
-            )
+            layout.symbol_flags[job.section.file().index()][symbol]
+                & bald_input_types::symbol_flags::UNBOUND_IMPORT
+                != 0
         };
         (unbound
             || (self.folded

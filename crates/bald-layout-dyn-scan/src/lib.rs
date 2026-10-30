@@ -441,6 +441,22 @@ pub fn scan_prepare(
             }
         }
     }
+    // rtld initializes gp before IFUNCs and constructors from this export.
+    if !shared
+        && !lld_exports
+        && let Some(id) = resolution.lookup_idx(b"__global_pointer$")
+        && files
+            .iter()
+            .find(|file| file.e_machine != 0)
+            .is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV)
+        && matches!(
+            resolution.globals[id.index()].def,
+            Definition::LinkerDefined
+        )
+        && !exports.contains(&id)
+    {
+        exports.push(id);
+    }
     let library_exports = exports.len();
     // Executables export definitions a DSO names so runtime lookup agrees
     // with internal binding. These exports never become preemptible. GNU

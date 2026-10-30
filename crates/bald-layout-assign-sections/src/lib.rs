@@ -82,6 +82,7 @@ fn order_sections(
             as u16;
         if !opts.lld
             && script.is_none()
+            && !osec.inputs.unique()
             && osec.flags & SHF_ALLOC != 0
             && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
         {
@@ -442,7 +443,8 @@ pub fn prepare<'link>(
             Some(sc) if !sc.default_precedes => sc.marks_relro_end() || lld_relro.is_some(),
             _ => dyn_info.is_some() || !opts.headerless,
         };
-    let note_groups = bald_layout_segments::note_groups_for(&outsecs, &order, opts.script);
+    let note_groups =
+        bald_layout_segments::note_groups_for(&outsecs, &order, opts.script, opts.section_start);
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || bald_layout_builtin_segments::has_relro(
@@ -456,7 +458,8 @@ pub fn prepare<'link>(
         &by_name,
         &script_plans,
         dyn_info.as_ref().and_then(|d| d.layout.interp_phdr),
-    );
+    )
+    .filter(|_| !opts.lld || !(opts.headerless || opts.magic == bald_args_elf::Magic::NMagic));
     let phdr = has_phdr_header(interp_phdr.is_some(), opts.lld, opts.magic, opts.headerless);
     let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = mbind_phdrs
@@ -864,6 +867,7 @@ pub fn prepare<'link>(
         opts.script,
         &named,
         opts.lld,
+        |name| resolution.active_provide(name),
         || {
             (
                 fed_sections(&outsecs, &placements),

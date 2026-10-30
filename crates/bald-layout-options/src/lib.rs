@@ -145,6 +145,7 @@ pub struct DynamicOptions<'a> {
     pub dso_input_indices: &'a [usize],
     pub positional_input_order: bool,
     pub unresolved: bald_args_elf::Unresolved,
+    pub undef_action: bald_args_elf::UndefAction,
     pub no_undefined: bool,
     pub allow_shlib_undefined: bool,
     /// ld.lld's exports: an executable exports what any shared library on

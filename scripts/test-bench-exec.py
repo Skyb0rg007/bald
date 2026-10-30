@@ -121,32 +121,58 @@ class TimingBoundaryTests(unittest.TestCase):
             return waitpid(pid, flags)
 
         started = time.perf_counter()
+        timings = {}
         with mock.patch.object(bench_exec.os, "waitpid", side_effect=delayed_reap):
             wall_ms, code, drained, _ = bench_exec.run(
-                [shutil.which("true")], cwd=Path.cwd(), environment=dict(os.environ)
+                [shutil.which("true")], cwd=Path.cwd(), environment=dict(os.environ),
+                timings=timings,
             )
         total_ms = (time.perf_counter() - started) * 1000
         self.assertEqual(code, 0)
         self.assertTrue(drained)
         self.assertGreater(total_ms - wall_ms, 80)
+        self.assertGreater(timings["post_parent_ms"], 80)
+        self.assertAlmostEqual(timings["completion_ms"], wall_ms + timings["post_parent_ms"])
+
+    @unittest.skipUnless(hasattr(os, "fork"), "requires POSIX fork")
+    def test_completion_waits_for_orphaned_work(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            timings = {}
+            wall_ms, code, drained, _ = bench_exec.run(
+                [sys.executable, "-c", "import os,time,pathlib; "
+                 "pid=os.fork(); "
+                 "os._exit(0) if pid else None; "
+                 "time.sleep(.15); pathlib.Path('finished').touch(); os._exit(0)"],
+                cwd=directory, environment=dict(os.environ), timings=timings,
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(drained)
+            self.assertTrue((Path(directory) / "finished").exists())
+            self.assertGreater(timings["post_parent_ms"], 100)
+            self.assertGreater(timings["completion_ms"], wall_ms)
 
     def test_nonzero_exit_status_is_preserved(self) -> None:
+        timings = {"completion_ms": -1}
         wall_ms, code, drained, _ = bench_exec.run(
             ["/bin/sh", "-c", "exit 23"],
-            cwd=Path.cwd(), environment=dict(os.environ),
+            cwd=Path.cwd(), environment=dict(os.environ), timings=timings,
         )
         self.assertGreater(wall_ms, 0)
         self.assertEqual(code, 23)
         self.assertTrue(drained)
+        self.assertEqual(timings, {})
 
     def test_timeout_kills_and_drains_the_process(self) -> None:
+        timings = {"completion_ms": -1}
         _, code, drained, diagnostic = bench_exec.run(
             [sys.executable, "-c", "import time; time.sleep(5)"],
             cwd=Path.cwd(), environment=dict(os.environ), timeout=0.05,
+            timings=timings,
         )
         self.assertNotEqual(code, 0)
         self.assertTrue(drained)
         self.assertIn("timed out", diagnostic)
+        self.assertEqual(timings, {})
 
 
 if __name__ == "__main__":

@@ -41,7 +41,7 @@ pub fn finish_link_expanded<'link>(
         mut files,
         excluded_lto_symbols,
         mut file_indices,
-        dsos,
+        mut dsos,
         mut dso_indices,
         load_order,
         needed,
@@ -51,6 +51,17 @@ pub fn finish_link_expanded<'link>(
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
+    if !args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty() {
+        let rename =
+            bald_resolve_types::build_wrap_rename(input_context.storage(), &args.elf.dynamic.wrap);
+        for dso in &mut dsos {
+            for reference in &mut dso.refs {
+                if let Some(&name) = rename.get(reference.name) {
+                    reference.name = name;
+                }
+            }
+        }
+    }
     if args.elf.linking.ld_lld {
         bald_layout_common_storage::large::lld_symbols(input_context.storage(), &mut files);
     }
@@ -391,24 +402,35 @@ pub fn finish_link_expanded<'link>(
             discarded: &mut discarded,
         },
     )?;
-    let opts = if (!args.elf.output_kind.is_relocatable() || args.elf.linking.force_common)
+    let edit_stabs = args.elf.layout.gc_sections
+        && !args.elf.linking.ld_lld
+        && !args.elf.output_kind.is_relocatable()
+        && bald_elf_section_edits::stabs::needed(&files, &discarded);
+    let common_storage = (!args.elf.output_kind.is_relocatable() || args.elf.linking.force_common)
         && !args.elf.linking.no_define_common
         && resolution.has_common
         && bald_layout_common_storage::requires_all_storage(
             args.elf.script.script_sections.as_deref(),
             &files,
             &resolution,
-        ) {
+        );
+    let opts = if common_storage || edit_stabs {
         drop(opts);
-        let added = bald_layout_common_storage::materialize_all(
-            input_context.storage(),
-            args.elf.script.script_sections.as_deref(),
-            &mut files,
-            &mut resolution,
-            &mut discarded,
-            args.elf.linking.sort_common,
-        )?;
-        if !added.is_empty() {
+        let edited = edit_stabs
+            && bald_elf_section_edits::stabs::discard(&mut files, &discarded, &resolution)?;
+        let added = if common_storage {
+            bald_layout_common_storage::materialize_all(
+                input_context.storage(),
+                args.elf.script.script_sections.as_deref(),
+                &mut files,
+                &mut resolution,
+                &mut discarded,
+                args.elf.linking.sort_common,
+            )?
+        } else {
+            Vec::new()
+        };
+        if edited || !added.is_empty() {
             pre_core = None;
         }
         for owner in added {
@@ -928,6 +950,8 @@ pub fn finish_link_expanded<'link>(
                 outsecs,
                 placements,
                 &layout.symbols.symtab,
+                &layout.sections.order,
+                layout.synthetic.tls.as_ref(),
             )?;
         }
         Some(RawFormat::Srec) => {

@@ -401,6 +401,11 @@ pub fn write(
         bytemuck::cast_slice(&entries)
     };
     let start = dynamic_section.offset.get() as usize;
-    out[start..start + bytes.len()].copy_from_slice(bytes);
+    let end = start
+        .checked_add(bytes.len())
+        .ok_or_else(|| bald_error::invalid_invocation(".dynamic output range overflows usize"))?;
+    out.get_mut(start..end)
+        .ok_or_else(|| bald_error::invalid_invocation(".dynamic output section has no contents"))?
+        .copy_from_slice(bytes);
     Ok(())
 }

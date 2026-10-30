@@ -16,9 +16,10 @@ pub struct Inspection<P> {
     pub patch_files: Vec<P>,
 }
 
-/// Build a proved patch from a candidate, or decline with `None`.
-pub type Build<'a, P> =
-    dyn Fn(&FileCheck<'_>, InputBytes, u64, Option<NoteTime>) -> Option<P> + Sync + 'a;
+/// Build a proved patch, preserving backend refusal reasons during inspection.
+pub type Build<'a, P> = dyn Fn(&FileCheck<'_>, InputBytes, u64, Option<NoteTime>) -> Result<P, FastRelinkMiss>
+    + Sync
+    + 'a;
 
 /// Bounded changed-input reads, mapped rather than copied when `map`.
 #[derive(Clone, Copy)]
@@ -200,8 +201,7 @@ fn inspect_candidate<P>(
             limit: limit.max_files,
         });
     }
-    let patch_file = build(check, data, new_content_hash, verified_time)
-        .ok_or(FastRelinkMiss::PatchProofFailed)?;
+    let patch_file = build(check, data, new_content_hash, verified_time)?;
     Ok(Inspected::Patch(patch_file))
 }
 
@@ -357,11 +357,11 @@ fn inspect_bulk_rename<P: Send>(
             limit: limit.max_files,
         });
     }
-    let built: Option<Vec<P>> = changed
+    let built: Result<Vec<P>, FastRelinkMiss> = changed
         .into_par_iter()
         .map(|(index, data, hash, mtime)| build(candidates[index].check, data, hash, mtime))
         .collect();
-    result.patch_files = built.ok_or(FastRelinkMiss::PatchProofFailed)?;
+    result.patch_files = built?;
     Ok(result)
 }
 

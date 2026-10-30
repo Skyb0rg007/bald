@@ -173,3 +173,17 @@ pub fn common_positions(
     }
     events
 }
+
+/// Forced roots alone do not make an as-needed DSO useful. A regular
+/// reference remains a use even when a forced root owns its provenance.
+#[inline]
+pub fn regular_demand(global: &Global<'_>, files: &[FileRef<'_>]) -> bool {
+    global.strong_reference() != Some(bald_resolve_types::StrongReference::Forced)
+        || files.iter().any(|o| {
+            o.symbols[o.first_global..].iter().any(|s| {
+                s.is_undef()
+                    && s.binding() != bald_elf_types::STB_WEAK
+                    && o.sym_name(s) == global.name
+            })
+        })
+}

@@ -72,8 +72,6 @@ struct PcRelPairs {
     extras: FxHashMap<u64, Vec<u32>>,
 }
 enum LabelIndex<T> {
-    // Instructions can start on either halfword. Odd labels must not alias
-    // a different valid key when offsets are normalized to halfwords.
     Dense(DenseRange<T>),
     Sparse(FxHashMap<u64, T>),
 }
@@ -712,6 +710,9 @@ impl Section<'_, '_, '_> {
                                 .drift
                                 .fixed_margin(layout.outsecs, self.osec, base + off),
                         )
+                    } else if (base..base + obj.sections[self.shndx].sh_size).contains(&target) {
+                        // Both endpoints move together; only intervening deletions matter.
+                        Some(0)
                     } else {
                         layout.drift.margin(layout.outsecs, self.osec, target)
                     }) else {

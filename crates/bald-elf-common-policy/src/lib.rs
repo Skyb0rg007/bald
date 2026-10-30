@@ -44,6 +44,7 @@ pub fn hide_excluded(
     files: &[FileRef<'_>],
     resolution: &mut Resolution<'_>,
     libraries: &[String],
+    discarded: &[Option<Vec<bool>>],
     lto_symbols: &FxHashSet<Vec<u8>>,
     lld: bool,
 ) {
@@ -56,10 +57,24 @@ pub fn hide_excluded(
         if !archive_member_is_excluded(file.name, file.origin.archive_name_len(), libraries, lld) {
             continue;
         }
-        for (symbol, &id) in file.symbols[file.first_global..]
+        for (local, (symbol, &id)) in file.symbols[file.first_global..]
             .iter()
             .zip(resolution.file_globals[index].iter())
+            .enumerate()
         {
+            // GNU treats definitions discarded with their COMDAT as undefined:
+            // they cannot constrain the winning object's exported visibility.
+            if !lld
+                && file
+                    .sym_real_section(file.first_global + local)
+                    .is_some_and(|section| {
+                        discarded[index]
+                            .as_ref()
+                            .is_some_and(|mask| mask[section.index()])
+                    })
+            {
+                continue;
+            }
             if symbol.st_shndx != SHN_UNDEF {
                 let global = &mut resolution.globals[id.index()];
                 // With --allow-multiple-definition, a rejected strong

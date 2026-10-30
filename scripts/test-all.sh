@@ -129,7 +129,7 @@ uv run --managed-python --script scripts/test-second-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
-for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctness-f1492.py test-correctness-f1493.py test-correctness-f1495.py test-correctness-f1496.py test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py test-correctness-f1512.py test-correctness-f1512-extra.py test-correctness-f1513.py test-correctness-f1514.py test-correctness-f1515.py test-correctness-f1530-f1536.py test-correctness-after1496.py; do
+for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctness-f1492.py test-correctness-f1493.py test-correctness-f1495.py test-correctness-f1496.py test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py test-correctness-f1512.py test-correctness-f1512-extra.py test-correctness-f1513.py test-correctness-f1514.py test-correctness-f1515.py test-correctness-f1530-f1536.py test-correctness-f1544-f1545.py test-correctness-after1496.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 uv run --managed-python --script scripts/test-correctness-f1494.py target/release/bald || exit 1
@@ -189,6 +189,10 @@ done
 python3 scripts/test-correctness-native-identities.py target/release/bald || exit 1
 for format in elf macho pe wasm; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-native-identities.py "target/release/bald-$format" || exit 1
+done
+
+for binary in target/release/bald target/release/bald-elf; do
+    python3 scripts/test-correctness-f1567-f1571.py --bald "$binary" || exit 1
 done
 
 # F398–F451: test both the dispatcher and the shipping format-specific drivers.

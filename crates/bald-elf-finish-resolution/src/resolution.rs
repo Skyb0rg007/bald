@@ -218,6 +218,7 @@ pub fn run<'link>(
                 (dsos, gc.needed),
                 (file_indices, dso_indices, None),
                 (resolve.symbols.ld_lld, resolve.shared),
+                gc.version_script,
             )?;
         }
         if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
@@ -236,6 +237,7 @@ pub fn run<'link>(
                 files,
                 &mut result,
                 policy.libraries,
+                &discarded,
                 policy.lto_symbols,
                 resolve.symbols.ld_lld,
             );
@@ -312,7 +314,8 @@ pub fn run<'link>(
                     resolve.symbols.ld_lld,
                 )
                 .with_shared(resolve.shared)
-                .with_relocatable(resolve.relocatable),
+                .with_relocatable(resolve.relocatable)
+                .with_merge_sections(bin_options.mode.merge_sections()),
                 pre_layout.icf
                     && files.iter().any(|file| {
                         file.sections.iter().any(|s| {

@@ -616,8 +616,15 @@ impl<A: Abi> RelocScan for Ppc64<'_, A> {
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
                 out.import_if(s.interposable(), ImportKind::PltCall);
             }
-            R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA
-            | R_PPC64_GOT16_DS | R_PPC64_GOT16_LO_DS
+            R_PPC64_GOT16
+            | R_PPC64_GOT16_LO
+            | R_PPC64_GOT16_HI
+            | R_PPC64_GOT16_HA
+            | R_PPC64_GOT16_DS
+            | R_PPC64_GOT16_LO_DS
+            | R_PPC64_GOT_PCREL34
+            | R_PPC64_PLT_PCREL34
+            | R_PPC64_PLT_PCREL34_NOTOC
                 if !s.cx.common.lld && s.rela.r_addend != 0 =>
             {
                 out.got.push(GotEntry::AddrAt(

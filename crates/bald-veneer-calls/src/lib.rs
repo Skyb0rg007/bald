@@ -3,7 +3,7 @@
 
 use bald_elf_arm::branch::{is_thunk_reloc, place_state, thunk_target};
 use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PC24, R_ARM_PLT32};
-use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC};
+use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_id::NonMaxU32;
 use bald_input_types::{FileRef, SymbolId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -376,17 +376,28 @@ pub fn file_calls(
                     if let Some(entry) = plt {
                         value = entry;
                     }
-                    let place =
-                        (layout.lld && plt.is_none() && is_place(files, layout, file_idx, sym))
-                            .then(|| {
-                                let bytes = obj.section_bytes(shndx).unwrap_or_default();
-                                let at = rela.r_offset as usize;
-                                if obj.big_endian {
+                    let place = plt
+                        .is_none()
+                        .then(|| {
+                            bald_arm_symbol_state::place_policy(
+                                files,
+                                layout.resolution,
+                                layout.lld,
+                                file_idx,
+                                sym,
+                            )
+                        })
+                        .flatten()
+                        .map(|caller| {
+                            let bytes = obj.section_bytes(shndx).unwrap_or_default();
+                            let at = rela.r_offset as usize;
+                            caller
+                                && if obj.big_endian {
                                     place_state::<true>(bytes, at, rela.rtype())
                                 } else {
                                     place_state::<false>(bytes, at, rela.rtype())
                                 }
-                            });
+                        });
                     let undef_weak = value == 0
                         && sym >= obj.first_global
                         && layout.resolution.is_some_and(|resolution| {
@@ -420,41 +431,6 @@ pub fn file_calls(
         }
     }
     Ok(())
-}
-
-/// Whether ARM symbol `sym` of file `file_idx` names a place, with no Thumb
-/// bit: a local, or a global an object defines, that is no function. Its
-/// state is what the branch's instruction names, as the writer decides.
-fn is_place(files: &[FileRef], layout: VeneerLayout<'_, '_>, file_idx: usize, sym: usize) -> bool {
-    let obj = &files[file_idx];
-    let Some(global) = sym.checked_sub(obj.first_global) else {
-        return obj
-            .symbols
-            .get(sym)
-            .is_some_and(|s| !matches!(s.sym_type(), STT_FUNC | STT_GNU_IFUNC));
-    };
-    let Some(resolution) = layout.resolution else {
-        return false;
-    };
-    let global = resolution.file_globals[file_idx][global];
-    if let Some(symbol) = resolution.script_symbol(global) {
-        return !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC);
-    }
-    match resolution.globals[global.index()].def {
-        bald_resolve_types::Definition::Section(id) => !matches!(
-            files[id.file.index()].symbols[id.sym.index()].sym_type(),
-            STT_FUNC | STT_GNU_IFUNC
-        ),
-        bald_resolve_types::Definition::Absolute { sym_type, .. }
-        | bald_resolve_types::Definition::Dynamic { sym_type, .. } => {
-            !matches!(sym_type, STT_FUNC | STT_GNU_IFUNC)
-        }
-        bald_resolve_types::Definition::LinkerDefined => true,
-        bald_resolve_types::Definition::Common { .. }
-        | bald_resolve_types::Definition::WeakUndef
-        | bald_resolve_types::Definition::DeferredUndef
-        | bald_resolve_types::Definition::DiscardedCommon { .. } => false,
-    }
 }
 
 /// Where an aarch64 branch of file `file_idx` to its symbol `sym` lands,

@@ -18,6 +18,7 @@ const STV_HIDDEN: u8 = 2;
 
 pub struct SymverInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
+    pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shards: &'a mut [Shard],
     pub name_hash_keys: &'a NameHashKeys,
     pub version_script: Option<&'a VersionScript>,
@@ -47,6 +48,7 @@ pub fn fold_versions<'link>(
 ) {
     let SymverInputs {
         files,
+        dsos,
         shards,
         name_hash_keys,
         version_script,
@@ -409,6 +411,41 @@ pub fn fold_versions<'link>(
             })
         }) {
             global.visibility = STV_HIDDEN;
+        }
+    }
+    if !lld_duplicates {
+        for source in 0..globals.len() {
+            if globals[source].rank != RANK_UNDEF {
+                continue;
+            }
+            let name = globals[source].name;
+            let Some(at) = bald_byte_search::find(b'@', name) else {
+                continue;
+            };
+            let base = &name[..at];
+            let Some(target) = lookup_gidx(shards, name_hash_keys, base) else {
+                continue;
+            };
+            if globals[target.index()].rank == RANK_UNDEF {
+                continue;
+            }
+            // Only the first provider matters, and only its default version
+            // redirects through the regular plain-name definition.
+            let default = dsos
+                .iter()
+                .find_map(|dso| {
+                    let versioned = dso.defs.get(name)?;
+                    Some(dso.defs.get(base).is_some_and(|plain| {
+                        plain.version == versioned.version && plain.value == versioned.value
+                    }))
+                })
+                .unwrap_or(false);
+            if default {
+                let source = GlobalId::from_usize_unchecked(source);
+                aliases.insert(source, target, globals, files);
+                globals[source.index()].version_alias = true;
+                intern_alias(shards, name_hash_keys, name, target);
+            }
         }
     }
     aliases.apply(globals, file_globals, tls_candidates, files);

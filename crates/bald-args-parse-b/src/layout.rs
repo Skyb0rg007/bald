@@ -1,5 +1,5 @@
 use super::{
-    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, Magic,
+    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState,
     OptimizationState, Result, parse_hash_style, parse_section_address, parse_section_start,
     parse_unresolved,
 };
@@ -121,7 +121,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             diagnostics,
         )?,
         "--no-allow-multiple-definition" => state.elf_link.z.allow_multiple_def = false,
-        "--no-nmagic" => state.elf_layout.magic = Magic::Normal,
+        "--no-nmagic" => {
+            bald_args_values::magic_mode(state.elf_layout, state.common.lld, false, false)
+        }
         "--dependent-libraries" => state.elf_link.dependent_libraries = true,
         "--no-dependent-libraries" => state.elf_link.dependent_libraries = false,
         "--gnu-unique" => state.elf_link.gnu_unique = true,

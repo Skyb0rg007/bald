@@ -86,3 +86,37 @@ pub fn validate(
     }
     Ok(())
 }
+
+/// Synthetic inputs obey the same TLS and file-content contracts as objects.
+pub fn backend(
+    plan: &bald_layout_script_types::ScriptSecPlan,
+    host: &OutputSection,
+    made: &[bald_layout_script_types::LinkerMade],
+    lld: bool,
+) -> Result<()> {
+    for item in &plan.items {
+        if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
+            && let Some(input) = made.iter().find(|m| m.name == *name && m.size != 0)
+        {
+            if lld && host.inputs.any() && (host.flags ^ input.flags) & bald_elf_types::SHF_TLS != 0
+            {
+                anyhow::bail!(
+                    "incompatible section flags for {}: <internal>:({})",
+                    String::from_utf8_lossy(&host.name),
+                    String::from_utf8_lossy(name)
+                );
+            }
+            if !lld
+                && plan.noload()
+                && host.name.as_ref() != *name
+                && matches!(*name, b".dynamic" | b".dynsym")
+            {
+                anyhow::bail!(
+                    "section {} has no contents (NOLOAD)",
+                    String::from_utf8_lossy(&host.name)
+                );
+            }
+        }
+    }
+    Ok(())
+}

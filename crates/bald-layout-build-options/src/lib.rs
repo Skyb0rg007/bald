@@ -78,6 +78,7 @@ pub fn bin_finish_options<'opts>(
     opts: &'opts Options<'opts>,
 ) -> bald_layout_bin::BinFinishOptions<'opts> {
     bald_layout_bin::BinFinishOptions {
+        linker_version: opts.image.control.linker_version && !opts.dynamic.lld_exports,
         relocatable: opts.image.relocatable,
         lld: opts.dynamic.lld_exports,
         script: opts.script.sections,
@@ -212,6 +213,7 @@ where
                 dso_positions: opts.dynamic.dso_input_indices,
             },
             unresolved: bald_layout_dyn_select::UnresolvedPolicy {
+                undef_action: opts.dynamic.undef_action,
                 shared: opts.image.shared,
                 no_undefined: opts.dynamic.no_undefined,
                 unresolved: opts.dynamic.unresolved,
