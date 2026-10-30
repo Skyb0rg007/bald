@@ -205,6 +205,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     value_slot: &mut SymbolValue,
     merge_slot: &mut MaybeUninit<u8>,
     ordinary_section: &mut SectionCursor<'a>,
+    anchors: &FxHashSet<usize>,
 ) -> Option<(Sym, &'link [u8])> {
     let placements = &context.layout.sections.placements;
     let outsecs = &context.layout.sections.outsecs;
@@ -336,6 +337,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     let name_tail = object.sym_name_tail(symbol);
     if name_tail.first().copied().unwrap_or(0) == 0
         || assembler_local(name_tail, context.prep.lld)
+            && !anchors.contains(&index)
             && drops_temporary(
                 context.temporaries,
                 context.prep.lld,
@@ -458,6 +460,23 @@ fn build_object_symbols_inner<
     // Arena-backed: these tables live for the rest of the link, so a
     // malloc/free pair per file is pure overhead.
     let local_capacity = object.first_global.min(object.symbols.len());
+    // Scan once per file, only for retained RISC-V relocation output.
+    let mut anchors = FxHashSet::default();
+    if context.prep.emit_relocs && object.e_machine == bald_elf_types::EM_RISCV {
+        for section in 0..object.sections.len() {
+            if let Ok(relas) = object.relas_for(section) {
+                for rela in relas {
+                    if matches!(
+                        rela.rtype(),
+                        bald_elf_types::R_RISCV_PCREL_LO12_I | bald_elf_types::R_RISCV_PCREL_LO12_S
+                    ) {
+                        anchors.insert(rela.sym() as usize);
+                    }
+                }
+            }
+        }
+    }
+
     // Tiny objects often have only the undefined null local. Its zero value
     // and flags never produce a local output record.
     let no_locals = local_capacity == 1 && object.symbols[0].is_undef();
@@ -491,6 +510,7 @@ fn build_object_symbols_inner<
                         &mut file_value,
                         &mut flag,
                         &mut None,
+                        &anchors,
                     )
                 })
                 .flatten();
@@ -600,6 +620,7 @@ fn build_object_symbols_inner<
                         value,
                         merge_flag,
                         &mut cursor,
+                        &anchors,
                     ) {
                         records.push((sym, name, index as u32));
                     }
@@ -639,6 +660,7 @@ fn build_object_symbols_inner<
                 &mut values[index],
                 &mut symbol_flags[index],
                 &mut ordinary_section,
+                &anchors,
             ) else {
                 continue;
             };
@@ -653,7 +675,13 @@ fn build_object_symbols_inner<
                         name.first().copied().unwrap_or(0) != 0
                             && (!assembler_local(name, context.prep.lld)
                                 || !drops_temporary(
-                                    context.temporaries,
+                                    if context.prep.emit_relocs
+                                        && object.e_machine == bald_elf_types::EM_RISCV
+                                    {
+                                        Temporaries::All
+                                    } else {
+                                        context.temporaries
+                                    },
                                     context.prep.lld,
                                     object.e_machine,
                                     None,
