@@ -63,7 +63,7 @@ pub fn preflight<'s>(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    shelf.check_archive_demand(&risky, &roots, tables)
+    shelf.check_archive_demand(&risky, &roots, tables, true)
 }
 
 fn lost(

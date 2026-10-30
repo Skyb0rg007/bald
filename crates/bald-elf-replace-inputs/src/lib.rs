@@ -5,6 +5,7 @@ mod selection;
 
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
+use bald_elf_replace_index::{Global, Lookup, Symbols, name_hash};
 use bald_elf_replace_state::State;
 use bald_elf_types::{SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
@@ -56,37 +57,21 @@ pub struct Tables<'a> {
     lookup: OnceCell<Lookup>,
 }
 
-struct Lookup {
-    /// Each table's globals, and all of them by name: the name's hash, the
-    /// table, and the global's place in its table's, sorted. Tables whose
-    /// symbols cannot all be read are in `unreadable`.
-    globals: Vec<Vec<Global>>,
-    index: Vec<(u64, u32, u32)>,
-    unreadable: Vec<usize>,
-}
-
-/// A global symbol of a table: its name's hash, its index, and whether it
-/// is defined, and weak.
-#[derive(Clone, Copy)]
-struct Global {
-    hash: u64,
-    symbol: u32,
-    defined: bool,
-    weak: bool,
-}
-
 impl Tables<'_> {
     fn lookup(&self) -> &Lookup {
-        self.lookup.get_or_init(|| Lookup::new(&self.tables))
+        self.lookup.get_or_init(|| {
+            Lookup::new(self.tables.par_iter().map(|table| Symbols {
+                symtab: table.symtab,
+                strtab: table.strtab,
+                first_global: table.first_global,
+                archive: table.member.name.is_some(),
+            }))
+        })
     }
 
     /// The globals named by `hash`: each table, and the global.
     fn named(&self, hash: u64) -> impl Iterator<Item = (usize, Global)> + '_ {
-        let lookup = self.lookup();
-        let at = lookup.index.partition_point(|&(h, _, _)| h < hash);
-        (lookup.index[at..].iter())
-            .take_while(move |&&(h, _, _)| h == hash)
-            .map(|&(_, k, at)| (k as usize, lookup.globals[k as usize][at as usize]))
+        self.lookup().named(hash)
     }
 
     /// References from selected, unchanged objects. A binding-only query needs
@@ -156,61 +141,6 @@ impl Tables<'_> {
         }
         Some(used)
     }
-}
-
-impl Lookup {
-    fn new(tables: &[Table<'_>]) -> Self {
-        let read: Vec<Option<Vec<Global>>> = tables.par_iter().map(indexed).collect();
-        let mut unreadable = Vec::new();
-        let mut globals = Vec::with_capacity(read.len());
-        for (k, found) in read.into_iter().enumerate() {
-            if found.is_none() {
-                unreadable.push(k);
-            }
-            globals.push(found.unwrap_or_default());
-        }
-        let mut index: Vec<(u64, u32, u32)> = (globals.iter().enumerate())
-            .flat_map(|(k, found)| {
-                (found.iter().enumerate()).map(move |(at, g)| (g.hash, k as u32, at as u32))
-            })
-            .collect();
-        index.par_sort_unstable();
-        Self {
-            globals,
-            index,
-            unreadable,
-        }
-    }
-}
-
-/// A name's hash in the index.
-fn name_hash(name: &[u8]) -> u64 {
-    use std::hash::{BuildHasher as _, Hasher as _};
-    let mut hasher = rustc_hash::FxBuildHasher.build_hasher();
-    hasher.write(name);
-    hasher.finish()
-}
-
-/// `table`'s globals, or `None` if one cannot be read.
-fn indexed(table: &Table<'_>) -> Option<Vec<Global>> {
-    let count = table.symtab.len() / SYMBOL_SIZE;
-    let mut found = Vec::new();
-    for index in table.first_global.min(count)..count {
-        let symbol = Symbol::read(table.symtab, index * SYMBOL_SIZE)?;
-        if symbol.binding() == STB_LOCAL {
-            continue;
-        }
-        let Some(name) = string(table.strtab, symbol.name) else {
-            continue;
-        };
-        found.push(Global {
-            hash: name_hash(name),
-            symbol: index as u32,
-            defined: symbol.shndx != u32::from(SHN_UNDEF),
-            weak: symbol.binding() == bald_elf_types::STB_WEAK,
-        });
-    }
-    Some(found)
 }
 
 /// An object's symbols: the object, its symbol and string tables, and the
@@ -620,7 +550,7 @@ impl Shelf<'_, '_, '_> {
                 );
             }
         }
-        self.check_archive_demand(&risky, changed, tables)
+        self.check_archive_demand(&risky, changed, tables, false)
     }
 
     /// Refusal-only archive selection check, shared with the early demand probe.
@@ -629,6 +559,7 @@ impl Shelf<'_, '_, '_> {
         risky: &FxHashSet<u64>,
         changed: &[bald_elf_replace::Changed<'_>],
         tables: &std::cell::OnceCell<Tables<'s>>,
+        provider_only: bool,
     ) -> Result<(), String> {
         if risky.is_empty() {
             return Ok(());
@@ -656,7 +587,7 @@ impl Shelf<'_, '_, '_> {
                     continue;
                 }
                 if selected.is_none() {
-                    selected = Some(selection::selected(tables, changed)?);
+                    selected = Some(selection::selected(tables, changed, provider_only)?);
                 }
                 if selected.as_ref().is_some_and(|s| !s.contains(&k)) {
                     return Err(format!(

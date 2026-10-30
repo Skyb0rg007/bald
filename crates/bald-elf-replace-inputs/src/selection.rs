@@ -10,7 +10,11 @@ use rustc_hash::FxHashSet;
 /// changed objects as they are now) leave undefined, and what those
 /// members leave undefined in turn. A shared library's definitions count;
 /// its references select nothing.
-pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSet<usize>, String> {
+pub fn selected(
+    tables: &Tables<'_>,
+    changed: &[Changed<'_>],
+    provider_only: bool,
+) -> Result<FxHashSet<usize>, String> {
     let lookup = tables.lookup();
     if !lookup.unreadable.is_empty() {
         return Err("an archive symbol table is unreadable".into());
@@ -46,16 +50,20 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
     }
     // A hash two names share can only make a member look unneeded: the
     // caller then links in full.
+    let provider = |hash| {
+        if provider_only {
+            lookup.provider(hash)
+        } else {
+            lookup.indexed_provider(hash)
+        }
+    };
     let mut selected = FxHashSet::default();
     while let Some(hash) = wanted.pop() {
         if settled.contains(&hash) {
             continue;
         }
         // The first member that defines it, in the tables' order.
-        let Some(k) = (tables.named(hash))
-            .find(|&(k, global)| global.defined && tables.tables[k].member.name.is_some())
-            .map(|(k, _)| k)
-        else {
+        let Some(k) = provider(hash) else {
             // The fixed index cannot acquire a provider later in this walk.
             settled.insert(hash);
             continue;
