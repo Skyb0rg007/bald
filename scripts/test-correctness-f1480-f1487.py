@@ -23,7 +23,6 @@ class Repairs(Audit):
                     self.assertEqual(image.section_bytes(image.sections['.data']),
                                      struct.pack('<II', value & 0xffffffff, (value + 4) & 0xffffffff))
 
-
     def test_f1480_removing_gnu_list_entries(self):
         for table in ['.ctors', '.ctors.12345', '.dtors', '.dtors.12345']:
             for removal in ['gone', 'shrunk']:
@@ -56,6 +55,17 @@ class Repairs(Audit):
                             word = struct.unpack_from(endian + 'I', words, 4)[0]
                             self.assertEqual((word >> 21) & 31, reg if flavor == 'bald' else 3)
 
+                    if model == 'gd':
+                        definition = self.obj('definition', '.section .tdata,"awT",@progbits\n.globl tv\n.type tv,@tls_object\ntv: .long 5\n', arch + '-linux-gnu')
+                        status, dso = self.link('bald', [definition], ['-shared'], output='libtls.so')
+                        self.assertEqual(status.returncode, 0, status.stderr.decode())
+                        obj = self.obj('import', '.text\n.globl _start\n_start:\n' + setup +
+                            f'mr 3,{reg}\nbl __tls_get_addr(tv@tlsgd)\nnop\nblr\n', arch + '-linux-gnu', ['-mcpu=power10'])
+                        for flavor in ['bald', 'ld.lld']:
+                            image = self.linked(flavor, [obj, dso])
+                            word = struct.unpack_from(endian + 'I', image.section_bytes(image.sections['.text']), 4)[0]
+                            self.assertEqual((word >> 21) & 31, reg if flavor == 'bald' else 3)
+
     def test_f1482_overlapping_loh(self):
         for hints in ['.loh AdrpAdrp L1,L3\n.loh AdrpLdr L1,L2\n.loh AdrpLdr L3,L4\n',
                       '.loh AdrpLdr L1,L2\n.loh AdrpLdr L3,L4\n.loh AdrpAdrp L1,L3\n']:
@@ -73,31 +83,60 @@ class Repairs(Audit):
             image = self.linked(flavor, [obj], ['-Ttext=0x10000', '--defsym', 'target=0x10040'])
             self.assertEqual(image.section_bytes(image.sections['.text']), bytes.fromhex('1ed01de0'))
 
+    def test_f1484_alignment_ties_keep_input_order(self):
+        x = self.obj('x', '.section .t.a,"a"\n.byte 1\n')
+        y = self.obj('y', '.section .t.b,"a"\n.byte 2\n.section .c.1,"a"\n.byte 3\n.section .t.c,"a"\n.byte 4\n')
+        for obj in [x, y]:
+            self.checked(['llvm-objcopy', '--remove-section=.text', obj])
+        for pattern in ['* SORT_BY_ALIGNMENT(.c.*)', '* SORT_BY_ALIGNMENT(SORT_BY_ALIGNMENT(.c.*))', 'SORT_NONE(*) SORT_BY_ALIGNMENT(.c.*)']:
+            script = self.root / 'sort.ld'
+            script.write_text('SECTIONS { .o1 : { *(' + pattern + ') } .rest : { *(*) } }')
+            image = self.linked('bald', [x, y], ['-T', script, '-e', '0'])
+            self.assertEqual(image.section_bytes(image.sections['.o1']), bytes([1, 2, 3, 4]))
+
+        y = self.obj('y2', '.section .ctors.3,"a",@progbits\n.byte 2\n.section .init_array.5,"a",@progbits\n.byte 3\n')
+        z = self.obj('z', '.section .t.b.y,"a"\n.byte 4\n')
+        for obj in [y, z]:
+            self.checked(['llvm-objcopy', '--remove-section=.text', obj])
+        script.write_text('SECTIONS { .o1 : { *(SORT_BY_ALIGNMENT(.t*) *) } .rest : { *(*) } }')
+        image = self.linked('bald', [x, y, z], ['-T', script, '-e', '0'])
+        self.assertEqual(image.section_bytes(image.sections['.o1']), bytes([1, 2, 3, 4]))
 
     def test_f1485_demoted_globals_end_file_scope(self):
-        a = self.obj('a', '.file "a.c"\n.text\n.globl _start,helper\n.hidden helper\n.type helper,@function\n_start: ret\nhelper: ret\n')
-        b = self.obj('b', '.file "crtstuff.c"\n.text\n.byte 0\n')
-        for flavor in ['bald', 'ld.lld']:
-            for extra in [[], ['--emit-relocs']]:
-                image = self.linked(flavor, [a,b], extra)
-                table = image.sections['.symtab']
-                strings = image.section_bytes(image.headers[table[6]])
-                filename = None
-                found = False
-                for at in range(table[4], table[4] + table[5], table[9]):
-                    name, info, _, _, _, _ = struct.unpack_from('<IBBHQQ', image.data, at)
-                    name = image.string(strings, name)
-                    if info & 15 == 4:
-                        filename = name
-                    if name == 'helper':
-                        self.assertNotEqual(filename, 'crtstuff.c')
-                        found = True
-                self.assertTrue(found)
+        for visibility in ['.hidden helper\n', '']:
+            a = self.obj('a', '.file "a.c"\n.text\n.globl _start,helper\n' + visibility + '.type helper,@function\n_start: ret\nhelper: ret\n.data\n.quad helper\n')
+            b = self.obj('b', '.file "crtstuff.c"\n.text\n.byte 0\n')
+            version = self.root / 'local.map'
+            version.write_text('{ global: _start; local: *; };')
+            for flavor in ['bald', 'ld.lld']:
+                for extra in [[], ['--emit-relocs']]:
+                    image = self.linked(flavor, [a,b], [*extra, '--version-script', version])
+                    table = image.sections['.symtab']
+                    strings = image.section_bytes(image.headers[table[6]])
+                    filename = None
+                    found = False
+                    for at in range(table[4], table[4] + table[5], table[9]):
+                        name, info, _, _, _, _ = struct.unpack_from('<IBBHQQ', image.data, at)
+                        name = image.string(strings, name)
+                        if info & 15 == 4:
+                            filename = name
+                        if name == 'helper':
+                            self.assertNotEqual(filename, 'crtstuff.c')
+                            found = True
+                    self.assertTrue(found)
+                    if extra:
+                        reloc = image.section_bytes(image.sections['.rela.data'])
+                        _, info, _ = struct.unpack_from('<QQq', reloc)
+                        at = table[4] + (info >> 32) * table[9]
+                        name = struct.unpack_from('<I', image.data, at)[0]
+                        self.assertEqual(image.string(strings, name), 'helper')
 
     def test_f1487_unaligned_thunk_targets(self):
         for arch, source, value in [
             ('powerpc64', '.globl _start\n_start: beq 0,target\nblr\n', '0xfffffffffffffffa'),
-            ('aarch64', '.globl _start\n_start: b target\n', '0xfffffff')]:
+            ('powerpc64', '.globl _start\n_start: beq 0,target\nblr\n', '0xfffffffffff00002'),
+            ('aarch64', '.globl _start\n_start: b target\n', '0xfffffff'),
+            ('aarch64', '.globl _start\n_start: b target\n', '0xffffffe')]:
             obj = self.obj('branch', source, arch + '-linux-gnu')
             image = self.linked('bald', [obj], ['-static', '-Ttext=0x10000', '--defsym', 'target=' + value])
             text = image.section_bytes(image.sections['.text'])

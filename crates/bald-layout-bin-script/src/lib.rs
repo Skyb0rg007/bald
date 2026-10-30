@@ -378,7 +378,14 @@ pub fn apply_script_order(
                     bucket,
                     specs[rank].unwrap(),
                     file_sort,
-                    |c| (files[c.section.file().index()], c.name, c.align),
+                    |c| {
+                        (
+                            files[c.section.file().index()],
+                            c.name,
+                            c.align,
+                            source_key(c),
+                        )
+                    },
                 );
             } else {
                 tree_order(bucket, order);

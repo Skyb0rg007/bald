@@ -322,14 +322,16 @@ pub fn order(
                         |kind, a, b| {
                             let (an, aa, active_a, source_a) = descriptors[indices[a]];
                             let (bn, ba, active_b, source_b) = descriptors[indices[b]];
-                            active_b.cmp(&active_a).then_with(|| {
-                                compare_file_sources(
-                                    group.files,
-                                    files.get(source_a.0).copied(),
-                                    files.get(source_b.0).copied(),
-                                )
-                                .then_with(|| compare_sections(kind, (an, aa), (bn, ba)))
-                            })
+                            if !active_a || !active_b {
+                                return source_a.cmp(&source_b);
+                            }
+                            compare_file_sources(
+                                group.files,
+                                files.get(source_a.0).copied(),
+                                files.get(source_b.0).copied(),
+                            )
+                            .then_with(|| compare_sections(kind, (an, aa), (bn, ba)))
+                            .then_with(|| alignment_tie(kind, source_a, source_b))
                         },
                     );
                     indices = ordered.into_iter().map(|index| indices[index]).collect();
@@ -853,21 +855,22 @@ pub fn sort_gnu_contributions<'link, T: Copy>(
     items: &mut [T],
     spec: &bald_script_sections::InputSpec,
     file_sort: FileSort,
-    descriptor: impl Fn(&T) -> (FileRef<'link>, &'link [u8], u64),
+    descriptor: impl Fn(&T) -> (FileRef<'link>, &'link [u8], u64, (usize, usize)),
 ) {
     let order = bald_script_pattern_order::gnu_tree::order(
         spec,
         items.len(),
         file_sort != FileSort::None,
         |index| {
-            let (file, name, _) = descriptor(&items[index]);
+            let (file, name, _, _) = descriptor(&items[index]);
             (file.origin.source(file.name), name)
         },
         |kind, a, b| {
-            let (af, an, aa) = descriptor(&items[a]);
-            let (bf, bn, ba) = descriptor(&items[b]);
+            let (af, an, aa, source_a) = descriptor(&items[a]);
+            let (bf, bn, ba, source_b) = descriptor(&items[b]);
             compare_file_sources(file_sort, Some(af), Some(bf))
                 .then_with(|| compare_sections(kind, (an, aa), (bn, ba)))
+                .then_with(|| alignment_tie(kind, source_a, source_b))
         },
     );
     let old = items.to_vec();
@@ -888,5 +891,17 @@ mod tests {
         assert_eq!(init_priority_of(b".ctors.65535"), None);
         assert_eq!(init_priority_of(b".ctors.70000"), None);
         assert_eq!(init_priority_of(b".init_array"), None);
+    }
+}
+
+// Alignment ties in GNU's mixed tree follow input-file and section order.
+fn alignment_tie(kind: SortKind, a: (usize, usize), b: (usize, usize)) -> std::cmp::Ordering {
+    if matches!(
+        kind,
+        SortKind::ByAlignment | SortKind::ByAlignmentWithReverse
+    ) {
+        a.cmp(&b)
+    } else {
+        std::cmp::Ordering::Equal
     }
 }
