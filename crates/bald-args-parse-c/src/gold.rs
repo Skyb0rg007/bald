@@ -77,7 +77,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--no-enum-size-warning"
         | "--no-wchar-size-warning"
         | "-p"
-        | "-no-pipeline-knowledge"
+        | "--no-pipeline-knowledge"
         | "--ctors-in-init-array" => {}
         // gold's debug-output selection, and the compiler driver's linker
         // choice: each takes a value, which is not an input file.
