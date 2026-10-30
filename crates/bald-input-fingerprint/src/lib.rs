@@ -181,7 +181,8 @@ fn windows_for<const X86_ALLOC: bool>(
     let arch = if X86_ALLOC { Arch::X86_64 } else { arch };
     let alloc = alloc || X86_ALLOC;
     let mut saw_sizes = false;
-    let mut windows: Vec<(usize, usize)> = Vec::with_capacity(relocations.len());
+    let max_windows = relocations.len();
+    let mut windows: Vec<(usize, usize)> = Vec::with_capacity(max_windows.min(8));
     // Most tables walk adjacent fields in address order. Collapse those runs
     // before storing every record; unordered tables still pass
     // through the complete sort and union below.
@@ -192,6 +193,10 @@ fn windows_for<const X86_ALLOC: bool>(
         {
             last.1 = last.1.max(range.1);
         } else {
+            // Fragmented tables grow once to their original worst-case bound.
+            if windows.len() == windows.capacity() {
+                windows.reserve_exact(max_windows - windows.len());
+            }
             windows.push(range);
         }
     };
