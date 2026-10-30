@@ -155,6 +155,9 @@ pub fn seed<'link, 'table>(
     want_why: bool,
 ) {
     for read in reads {
+        if read.scan_position >= seeds.len() && !lazy.order().is_lld() {
+            continue;
+        }
         let index = read.scan_position.min(seeds.len().saturating_sub(1));
         let Some(seed) = seeds.get_mut(index) else {
             continue;

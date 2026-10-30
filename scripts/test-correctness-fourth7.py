@@ -110,6 +110,8 @@ class FourthSeven(unittest.TestCase):
                 self.link([main, archive, later], flags, 'ld.lld')
                 p = self.run_cmd([self.root / 'out'], ok=False)
                 self.assertEqual(p.returncode, 90, p.stderr)
+            self.link([main, archive, later, '--defsym=s1=s0'], flavor='ld')
+            self.assertEqual(self.run_cmd([self.root / 'out'], ok=False).returncode, 90)
             # Still extract a lazy definition when no later object supplies it.
             self.link([main, archive], ['--defsym=s1=s0'], 'ld.lld')
             self.assertEqual(self.run_cmd([self.root / 'out'], ok=False).returncode, 40)
