@@ -40,6 +40,21 @@ class Repairs(Audit):
                 self.obj('edit', source, 'x86_64-w64-windows-gnu')
                 self.compare('bald', [main,edit,fixed], flags)
 
+    def test_f1481_hoisted_tls_destination(self):
+        for arch, endian in [('powerpc64', '>'), ('powerpc64le', '<')]:
+            for model in ['gd', 'ld']:
+                for prefixed in ([False, True] if arch == 'powerpc64le' else [False]):
+                    form = 'tlsgd' if model == 'gd' else 'tlsld'
+                    for reg in [3, 27, 31]:
+                        setup = (f'paddi {reg},0,tv@got@{form}@pcrel,1\n' if prefixed else
+                                 f'addis {reg},2,tv@got@{form}@ha\naddi {reg},{reg},tv@got@{form}@l\n')
+                        obj = self.obj('tls', '.text\n.globl _start\n_start:\n' + setup +
+                            f'mr 3,{reg}\nbl __tls_get_addr(tv@{form})\nnop\nblr\n.section .tdata,"awT",@progbits\n.globl tv\ntv: .long 5\n', arch + '-linux-gnu', ['-mcpu=power10'])
+                        for flavor in ['bald', 'ld.lld']:
+                            image = self.linked(flavor, [obj], ['-static'])
+                            words = image.section_bytes(image.sections['.text'])
+                            word = struct.unpack_from(endian + 'I', words, 4)[0]
+                            self.assertEqual((word >> 21) & 31, reg if flavor == 'bald' else 3)
 
 
 

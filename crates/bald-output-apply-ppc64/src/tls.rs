@@ -1,19 +1,4 @@
-//! TLS sequences: relocated as compiled, or rewritten in an executable.
-//!
-//! The rewrites are GNU ld's and lld's, instruction for instruction:
-//!
-//! ```text
-//! general dynamic               initial exec                 local exec
-//! addis r3, r2, x@got@tlsgd@ha  addis r3, r2, x@got@tprel@ha nop
-//! addi  r3, r3, x@got@tlsgd@l   ld    r3, x@got@tprel@l(r3)  addis r3, r13, x@tprel@ha
-//! bl    __tls_get_addr(x@tlsgd) nop                          nop
-//! nop                           add   r3, r3, r13            addi  r3, r3, x@tprel@l
-//! ```
-//! Local dynamic becomes `addis r3, r13, 0; addi r3, r3, 0x1000` — the
-//! address `__tls_get_addr` would have returned for offset 0, which is
-//! tp - 0x7000 + 0x8000 — and the DTP-relative accesses after it stay as they
-//! are. Initial-exec loads become `addis` from r13; marked accesses use their
-//! D-form twins. LLD also relaxes unmarked loads. Power10 uses `paddi` from r13.
+//! TLS sequence rewrites for GNU and lld personalities.
 use crate::Section;
 use anyhow::Result;
 use bald_elf_abi::Rela;
@@ -29,6 +14,18 @@ use bald_got_types::GotEntry;
 use bald_output_apply_util::ppc64::put34;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan_ppc64::{MarkerSite, TlsForm, marker_site};
+// GNU preserves a hoisted sequence's destination; lld uses r3.
+fn destination<A: Abi>(s: &Section<'_, '_>, dst: &[u8], at: usize, opcode: u32) -> u32 {
+    if s.layout.lld {
+        opcode
+    } else {
+        (opcode & !0x03e0_0000) | (read32::<A>(dst, at) & 0x03e0_0000)
+    }
+}
+fn prefixed<A: Abi>(s: &Section<'_, '_>, dst: &mut [u8], off: usize, opcode: (u32, u32)) {
+    let suffix = destination::<A>(s, dst, off + 4, opcode.1);
+    write_prefixed::<A>(dst, off, (opcode.0, suffix));
+}
 pub(crate) fn general_dynamic<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],
@@ -51,7 +48,7 @@ pub(crate) fn general_dynamic<A: Abi>(
             let slot = s.tls_offset_slot(sym, rela.r_addend, true)?;
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
-                    write_prefixed::<A>(dst, off, PLD_R3_PCREL);
+                    prefixed::<A>(s, dst, off, PLD_R3_PCREL);
                     put34::<A>(s, dst, off, slot.wrapping_sub(p), rtype, sym)?;
                 }
                 R_PPC64_GOT_TLSGD16_HA => {
@@ -63,7 +60,8 @@ pub(crate) fn general_dynamic<A: Abi>(
                         s.check16(rtype, sym, slot.wrapping_sub(s.toc))?;
                     }
                     let ra = read32::<A>(dst, insn(off)) & 0x001f_0000;
-                    write32::<A>(dst, insn(off), LD_R3 | ra);
+                    let op = destination::<A>(s, dst, insn(off), LD_R3);
+                    write32::<A>(dst, insn(off), op | ra);
                     write_ds::<A>(dst, off, slot.wrapping_sub(s.toc) as u64);
                 }
             }
@@ -72,13 +70,14 @@ pub(crate) fn general_dynamic<A: Abi>(
             let v = s.tpoff(rela, sym, false)?;
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
-                    write_prefixed::<A>(dst, off, PADDI_R3_R13);
+                    prefixed::<A>(s, dst, off, PADDI_R3_R13);
                     put34::<A>(s, dst, off, v, rtype, sym)?;
                 }
                 R_PPC64_GOT_TLSGD16_HA => write32::<A>(dst, insn(off), NOP),
                 _ => {
                     s.check_ha(rtype, sym, v)?;
-                    write32::<A>(dst, insn(off), ADDIS_R3_R13 | u32::from(ha(v as u64)));
+                    let op = destination::<A>(s, dst, insn(off), ADDIS_R3_R13);
+                    write32::<A>(dst, insn(off), op | u32::from(ha(v as u64)));
                 }
             }
         }
@@ -157,10 +156,13 @@ pub(crate) fn local_dynamic<A: Abi>(
     }
     match rtype {
         R_PPC64_GOT_TLSLD_PCREL34 => {
-            write_prefixed::<A>(dst, off, (PADDI_R3_R13.0, PADDI_R3_R13.1 | 0x1000));
+            prefixed::<A>(s, dst, off, (PADDI_R3_R13.0, PADDI_R3_R13.1 | 0x1000));
         }
         R_PPC64_GOT_TLSLD16_HA => write32::<A>(dst, insn(off), NOP),
-        _ => write32::<A>(dst, insn(off), ADDIS_R3_R13),
+        _ => {
+            let op = destination::<A>(s, dst, insn(off), ADDIS_R3_R13);
+            write32::<A>(dst, insn(off), op);
+        }
     }
     Ok(())
 }
