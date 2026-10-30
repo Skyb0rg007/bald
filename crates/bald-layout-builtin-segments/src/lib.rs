@@ -906,7 +906,8 @@ fn insert_relro(
     let (rank, after) = insert_position(script, section, outsecs);
     // GNU splices BEFORE .data ahead of DATA_SEGMENT_RELRO_END under -z now.
     let limit = if now { DATA_ORDER } else { GOT_ORDER };
-    (now || !section.inputs.lazy_binding_slots())
+    !(section.flags & SHF_TLS != 0 && section.is_nobits())
+        && (now || !section.inputs.lazy_binding_slots())
         && rank >= data_rank()
         && (rank < limit || rank == limit && (!now || !after))
 }

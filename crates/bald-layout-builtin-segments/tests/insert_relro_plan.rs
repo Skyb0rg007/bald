@@ -60,3 +60,39 @@ fn header_plan_uses_the_same_insert_relro_context_as_address_assignment() {
         assert!(has_relro(&outputs, &order, false, (true, Some(&script))));
     }
 }
+
+#[test]
+fn tls_nobits_does_not_create_insert_relro_but_tls_data_does() {
+    let mut outputs = [output(b".text", None), output(b".tbss", None)];
+    outputs[1].flags = bald_elf_types::SHF_TLS | bald_elf_types::SHF_WRITE | 2;
+    outputs[1].sh_type = bald_elf_types::SHT_NOBITS;
+    let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+    for after in [false, true] {
+        let script = Sections::from_parsed(
+            vec![Command::Output(Box::new(
+                bald_script_sections::OutputSection {
+                    name: ".xx".into(),
+                    ..Default::default()
+                },
+            ))],
+            vec![],
+            vec![Insert {
+                start: 0,
+                end: 1,
+                section: ".text".into(),
+                after,
+            }],
+            vec![],
+            vec![],
+            vec![],
+        );
+        for now in [false, true] {
+            assert!(!has_relro(&outputs, &order, now, (false, Some(&script))));
+            outputs[1].name = b".tdata".as_slice().into();
+            outputs[1].sh_type = 1;
+            assert!(has_relro(&outputs, &order, now, (false, Some(&script))));
+            outputs[1].name = b".tbss".as_slice().into();
+            outputs[1].sh_type = bald_elf_types::SHT_NOBITS;
+        }
+    }
+}
