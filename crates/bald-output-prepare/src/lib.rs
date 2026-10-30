@@ -843,6 +843,45 @@ mod tests {
     }
 
     #[test]
+    fn reused_output_clears_large_unaligned_gaps_and_preserves_neighbors() {
+        for workers in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            pool.install(|| {
+                let file = tempfile::NamedTempFile::new().unwrap();
+                let mut expected = vec![91; 20 << 20];
+                std::fs::write(file.path(), &expected).unwrap();
+                let ranges = [(4097, (12 << 20) + 123), (16 << 20, (17 << 20) + 7)];
+                for &(start, end) in &ranges {
+                    expected[start..end].fill(0);
+                }
+                let MappedOutput {
+                    map, population, ..
+                } = map_output(MapRequest {
+                    compare_reused: false,
+                    path: file.path(),
+                    file: file.as_file(),
+                    prepared_map: None,
+                    total_size: expected.len() as u64,
+                    symtab_off: expected.len() as u64,
+                    section_bytes: expected.len() as u64,
+                    reused: true,
+                    streaming_write: false,
+                    upfront: &ranges.map(|(start, end)| (start as u64, end as u64)),
+                    upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+                })
+                .unwrap();
+                population.stop().unwrap();
+                assert_eq!(&*map, expected);
+                drop(map);
+                assert_eq!(std::fs::read(file.path()).unwrap(), expected);
+            });
+        }
+    }
+
+    #[test]
     fn population_reports_worker_panics() {
         let population = Population {
             stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
