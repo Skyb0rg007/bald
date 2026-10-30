@@ -96,6 +96,7 @@ class FourthSeven(unittest.TestCase):
         root = self.obj('root', '.globl _start\n_start: ret\n')
         self.link([root, '--as-needed', self.root / 'libx.so', '-u', 'b'])
         self.assertNotIn('a', Elf(self.root / 'out').symbols(True))
+        self.assertNotIn(b'libx.so', self.run_cmd(['readelf', '-d', self.root / 'out']).stdout)
 
     def test_f1539_expression_reads_follow_all_inputs(self):
         main = self.obj('main', '.globl _start\n_start: mov $s1,%rax\nmov (%rax),%rdi\nmov $60,%eax\nsyscall\n')
@@ -153,7 +154,7 @@ class FourthSeven(unittest.TestCase):
                 self.assertIn(expected, p.stdout)
 
     def test_f1542_first_orphan_does_not_rebase_text(self):
-        obj = self.obj('note', '.globl _start\n.text\n_start: ret\n.data\n.long 1\n.section .note.foo,"a",@note\n.long 4,4,1\n.asciz "abc"\n.long 7\n')
+        obj = self.obj('note', '.globl _start\n.text\n_start: mov x(%rip),%edi\nmov $60,%eax\nsyscall\n.data\nx: .long 42\n.section .note.foo,"a",@note\n.long 4,4,1\n.asciz "abc"\n.long 7\n')
         for flags in [[], ['-N'], ['-n'], ['-z', 'noseparate-code']]:
             self.link([obj], flags)
             baseline = Elf(self.root / 'out').symbols()['_start'][0]
@@ -164,6 +165,8 @@ class FourthSeven(unittest.TestCase):
                 expected = Elf(self.root / 'reference').symbols()['_start'][0]
                 self.assertEqual(image.symbols()['_start'][0], expected, (flags, address))
                 self.assertEqual(image.sections['.note.foo'][3], int(address, 16))
+                if flags in [[], ['-z', 'noseparate-code']]:
+                    self.assertEqual(self.run_cmd([self.root / 'out'], ok=False).returncode, 42)
 
     def test_f1543_incremental_slot_relaxation(self):
         # 22 earlier calls delete 88 bytes; the source's padded slot stays fixed.

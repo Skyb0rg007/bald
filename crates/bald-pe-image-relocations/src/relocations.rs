@@ -378,7 +378,12 @@ fn apply_section(
         };
         if opts.gnu
             && (0x0f..=0x14).contains(&input.rtype)
-            && bald_pe_write_reloc::gnu_extensions::apply(file, input, base_relocations, opts.fixed)?
+            && bald_pe_write_reloc::gnu_extensions::apply(
+                file,
+                input,
+                base_relocations,
+                opts.fixed,
+            )?
         {
             continue;
         }
@@ -405,7 +410,6 @@ fn apply_by_section(
             Ok(())
         })?;
     }
-
     let stage_debug = bald_pe_image_layout::layout::debug_tail(prepared, objects).is_some();
     let output = SharedMut::new(file);
     let results: Vec<Result<Applied>> = jobs
