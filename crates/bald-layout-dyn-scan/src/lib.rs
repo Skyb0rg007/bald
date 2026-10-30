@@ -100,11 +100,8 @@ pub struct ScanOptions<'a> {
     pub prepare: ScanPrepareOptions<'a>,
 }
 
-/// The resolution-dependent, section-independent half of the dynamic scan.
-///
-/// This deliberately contains no placement or output-section input: layout
-/// can run it alongside `bin_core`, then hand the resulting dense symbol
-/// flags to the live-section relocation walk once placements exist.
+/// Resolution-dependent scan without placement or output-section inputs.
+/// Run beside `bin_core`; dense flags feed relocation scanning after placement.
 pub struct ScanPrepare {
     exports: Vec<GlobalId>,
     dso_name_globals: Vec<Option<GlobalId>>,
@@ -119,11 +116,9 @@ pub struct ScanPrepare {
 }
 
 mod collected;
-/// GNU ld takes in an --as-needed library's symbols only once it knows the
-/// output depends on it, so an executable exports what the libraries it
-/// keeps (`kept_by_selection`, with those loaded for DT_NEEDED) define or
-/// reference, not what one it drops does; lld exports both. `exports[library_exports..]` are the exports only a
-/// library asked for.
+/// GNU exports definitions and references from kept --as-needed libraries and
+/// their DT_NEEDED dependencies (`kept_by_selection`); lld includes dropped ones.
+/// `exports[library_exports..]` contains exports requested only by libraries.
 pub fn drop_unneeded_exports(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -600,17 +595,14 @@ pub fn scan_prepare(
         GlobalSet::default()
     };
 
-    // IFUNC references are rare (glibc, a few crypto libraries); most links
-    // define none. When there are none, scan_file's per-relocation ifunc probe
-    // is pure overhead, so settle it once here and let the scan skip it.
+    // Most links define no IFUNCs; settle that once to skip scan_file's
+    // per-relocation probe when none exist.
     let has_ifuncs = files.par_iter().any(|obj| obj.symbol_features.has_ifunc());
-    // One dense flag byte per global answers every per-relocation predicate
-    // below — the scan's hottest loads were the three-deep resolution
-    // chains this replaces.
-    // A weak reference nothing defines is the loader's to bind when there
-    // is a loader — unless `-z nodynamic-undefined-weak` settles it to zero.
-    // LLD binds weak references to zero when only an interpreter is present.
-    // Preserve an explicit request for dynamic weak binding in that case.
+    // One dense flag byte per global replaces the hot relocation scan's
+    // three-deep symbol-resolution loads.
+    // Unresolved weak references bind through the loader unless explicitly
+    // disabled. With only an interpreter, LLD defaults them to zero;
+    // retain an explicit request for dynamic weak binding.
     let loader_present = shared
         || !dsos.is_empty()
         || pie_loader && (!lld_exports || dynamic_undefined_weak == Some(true))

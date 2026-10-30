@@ -1,5 +1,4 @@
-//! Where a re-placing patch puts each changed object's live sections, and
-//! what each of their symbols resolves to (`docs/elf-incremental.md`).
+//! Re-placed objects' section locations and symbols (`docs/elf-incremental.md`).
 mod resolve;
 use bald_elf_replace_eh::Selected;
 use bald_elf_replace_image::Image;
@@ -29,8 +28,7 @@ pub struct Old {
     pub debug: Vec<(Vec<u8>, u64, u64)>,
     /// Unchanged objects' existing sections; patches only add sections to them.
     pub present: Option<FxHashMap<usize, u64>>,
-    /// Its thread-local zero-filled data: address, size. These addresses
-    /// are the template's, which other sections' addresses can share.
+    /// Zero-filled TLS ranges in the template, possibly sharing other sections' addresses.
     pub tls: Vec<(u64, u64)>,
 }
 impl Old {
@@ -476,8 +474,7 @@ fn definitions_of<'o>(
 /// An object's live sections, and its unwind records for them.
 type Live = (Vec<bool>, Option<Selected>);
 
-/// One object's live sections from `roots`, and its unwind records: the
-/// exception tables of live functions are live, and what they reach.
+/// Live sections from `roots`, their unwind records and reachable exception tables.
 fn live_from(
     (object, old): (&Object<'_>, &Old),
     discarded: &[bool],
@@ -522,8 +519,7 @@ fn live_from(
     }
 }
 
-/// Every changed object's live sections. A section that defines a name
-/// another changed object's live sections use is live too.
+/// Live sections, including definitions used by other changed objects' live sections.
 fn liveness(
     objects: &[(&Object<'_>, &Old)],
     discarded: &[Vec<bool>],
@@ -732,8 +728,7 @@ fn lay_out(
         let Some(base) = address.get(section).copied().flatten() else {
             continue;
         };
-        // A pinned name keeps its address and the room there; a new one is
-        // where its section went.
+        // Pinned names keep their address and room; new names follow their section.
         let (address, room) = pinned.get(&name).map_or(
             (
                 base + value,
