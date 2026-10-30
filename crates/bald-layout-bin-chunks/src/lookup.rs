@@ -33,38 +33,36 @@ impl<'link> ChunkLookup<'link> {
     }
     #[inline(always)]
     pub fn find(
-        &mut self,
+        &self,
         chunks: &Chunks<'link>,
         name: &'link [u8],
         rank: ContribRank,
         sh_type: u32,
         flags: u64,
     ) -> Option<usize> {
-        let found = if let Some(hashed) = &self.hashed {
-            hashed
+        if let Some(hashed) = &self.hashed {
+            return hashed
                 .get(&(name, rank_key(rank, sh_type, flags, self.lld)))
-                .copied()
-        } else {
-            chunks.as_slice().iter().position(|chunk| {
-                (std::ptr::eq(chunk.name, name) || chunk.name == name)
-                    && chunk.rank == rank
-                    && if self.lld {
-                        (chunk.sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
-                    } else {
-                        bald_layout_section_init::compatible(
-                            chunk.first_flags,
-                            chunk.sh_type,
-                            flags,
-                            sh_type,
-                        )
-                    }
-            })
-        };
-        found.or_else(|| self.default_match(chunks, name, rank, sh_type, flags))
+                .copied();
+        }
+        chunks.as_slice().iter().position(|chunk| {
+            (std::ptr::eq(chunk.name, name) || chunk.name == name)
+                && chunk.rank == rank
+                && if self.lld {
+                    (chunk.sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+                } else {
+                    bald_layout_section_init::compatible(
+                        chunk.first_flags,
+                        chunk.sh_type,
+                        flags,
+                        sh_type,
+                    )
+                }
+        })
     }
     #[cold]
     #[inline(never)]
-    fn default_match(
+    pub fn find_default(
         &mut self,
         chunks: &Chunks<'link>,
         name: &'link [u8],
