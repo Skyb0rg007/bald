@@ -800,9 +800,7 @@ fn collect_dso_definitions<'link, 'table>(
         // the references that follow it. GNU ld drops an --as-needed
         // library's definitions until something before it needs one, so
         // only a library linked unconditionally does that for ordinary
-        // references; a reference read before either binds to it where GNU
-        // ld's scan reaches it first. A library call LTO code generation
-        // adds is read after every input and binds to either, as in lld.
+        // references; codegen references follow the plugin rescan order.
         if (!dso.as_needed || lld) && file_index < target.as_match(lazy).member.index() {
             // Ordinary DSO references are settled by any shared definition.
             // COMMON upgrades use the visibility/activation-aware sidecar.

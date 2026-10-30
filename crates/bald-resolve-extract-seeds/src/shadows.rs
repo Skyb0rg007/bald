@@ -45,7 +45,9 @@ where
             };
             shadows.conditional(lazy, *entry, file_index, unaliased);
         }
-        if !lto_objects.is_empty() {
+        // GNU rolls back unused as-needed definitions before the plugin rescan.
+        // They may activate again in input order, after earlier archives.
+        if lazy.order().is_lld() && !lto_objects.is_empty() {
             shadows
                 .codegen
                 .extend(file.codegen_shadows.iter().map(|entry| entry.key()));
