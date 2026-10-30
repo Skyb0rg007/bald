@@ -1032,6 +1032,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-cache-session-config"
+version = "1.0.0"
+dependencies = [
+ "bald-cache-metadata-types",
+ "bald-input-cache-format",
+ "bald-input-name",
+]
+
+[[package]]
 name = "bald-call-graph-sort"
 version = "1.0.0"
 
@@ -3595,6 +3604,7 @@ dependencies = [
  "bald-cache-generation",
  "bald-cache-metadata-types",
  "bald-cache-output-metadata",
+ "bald-cache-session-config",
  "bald-env",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -3616,6 +3626,7 @@ version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
  "bald-cache-gc-codec",
+ "bald-cache-session-config",
  "bald-chroot",
  "bald-elf-archive-patch",
  "bald-env",
@@ -3640,6 +3651,7 @@ dependencies = [
  "bald-output-stage",
  "bytemuck",
  "memmap2",
+ "tempfile",
 ]
 
 [[package]]
@@ -13368,6 +13380,7 @@ dependencies = [
  "bald-args-types",
  "bald-cache-metadata-types",
  "bald-cache-path-policy",
+ "bald-cache-session-config",
  "bald-driver-reports",
  "bald-env",
  "bald-fast-relink-cache",
@@ -13433,6 +13446,7 @@ dependencies = [
  "bald-cache-metadata-types",
  "bald-cache-path-policy",
  "bald-input-cache-format",
+ "bald-input-cache-io",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-cache-store",

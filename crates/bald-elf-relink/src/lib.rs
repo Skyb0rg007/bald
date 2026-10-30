@@ -272,7 +272,11 @@ pub fn complete(
         diagnostics,
         stats,
         timer,
-    )?;
+    );
+    let Some(result) = result else {
+        cache.read().recover();
+        return None;
+    };
     Some(result.and_then(|()| {
         let mut code_changed = false;
         if let Some(pending) = plan.endbr {

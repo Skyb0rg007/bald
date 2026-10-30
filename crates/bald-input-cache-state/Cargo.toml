@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-cache-session-config = { path = "../bald-cache-session-config" }
 bald-input-snapshots = { path = "../bald-input-snapshots" }
 bald-input-copy-hash = { path = "../bald-input-copy-hash" }
 bald-input-note = { path = "../bald-input-note" }

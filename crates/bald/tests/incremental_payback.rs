@@ -505,7 +505,11 @@ fn damaged_cold_proofs_and_restored_mtime_edits_recover_without_stale_reuse() {
             "{damage}: {log}"
         );
         fresh_equal(dir);
-        assert!(link(dir, false, &[]).contains("null-link"), "{damage}");
+        let next = link(dir, false, &[]);
+        assert!(
+            next.contains("null-link"),
+            "{damage}: first {log} next {next}"
+        );
     }
 }
 

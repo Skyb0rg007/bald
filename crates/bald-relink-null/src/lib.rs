@@ -1,8 +1,8 @@
 //! Compact correctness records made from a cold link's actual input ledger.
 use bald_args_types::Args;
+use bald_cache_session_config::Recovery;
 use bald_env::CacheMode;
-use bald_fast_relink_plan::FastVerdict;
-use bald_input_cache_state::{CacheHandles, CacheSession, open_for_output};
+use bald_input_cache_state::{CacheSession, open_for_output};
 use bald_input_format::InputFormat;
 use bald_input_storage::LinkStorage;
 use std::path::{Path, PathBuf};
@@ -12,8 +12,8 @@ pub fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".null")
 }
 
-/// Select the compact record only after a complete read-only null proof.
-/// The backend repeats that proof and owns its ordinary transactional commit.
+/// Select a prospective compact record; the backend owns its single full proof.
+/// A declined proof switches to primary recording in the same invocation.
 /// Changed inputs keep the primary cache and its recovery/learning path.
 #[inline]
 pub fn prefer<'a>(
@@ -61,13 +61,6 @@ fn select<'a>(
     if !metadata.is_file() || metadata.len() > (16 << 20) + 4096 {
         return None;
     }
-    let expected = prove(
-        storage,
-        &side,
-        &args.common.output,
-        arguments.args_hash(),
-        paths,
-    )?;
     let session = open_for_output(
         storage,
         &CacheMode::Path(side),
@@ -75,30 +68,29 @@ fn select<'a>(
         arguments.args_hash(),
         1,
         0,
-        false,
+        true,
     )?;
-    (session.loaded()?.file == expected).then_some(session)
+    let work = prefilter(
+        session.loaded()?,
+        &args.common.output,
+        session.arguments().args_hash(),
+        paths,
+    )?;
+    Some(session.with_recovery(Recovery {
+        path: main.cache_path().to_owned(),
+        arguments,
+        work,
+    }))
 }
 
-fn prove(
-    storage: &LinkStorage,
-    side: &Path,
+fn prefilter(
+    proof: &bald_input_cache_format::Loaded<'_>,
     output: &Path,
     arguments: u64,
     paths: Option<&bald_cache_path_policy::CachePaths>,
-) -> Option<bald_input_name::MetadataIdentity> {
-    let session = open_for_output(
-        storage,
-        &CacheMode::Path(side.to_owned()),
-        output,
-        arguments,
-        1,
-        0,
-        false,
-    )?;
-    let handles = CacheHandles::new(Some(&session));
-    let proof = handles.commit().read().loaded()?;
-    if !proof.index.is_empty()
+) -> Option<u64> {
+    if proof.args_hash != arguments
+        || !proof.index.is_empty()
         || proof.args_hash == 0
         || proof.rename_args_hash != 0
         || proof.out_digest.is_none()
@@ -112,8 +104,10 @@ fn prove(
     }
     // Refuse changed generations cheaply before the full verifier. This
     // is only a prefilter; stamp-zero/racy files still require content proof.
+    let mut work = (notes.counts.notes as u64).checked_mul(4096)?;
     for _ in 0..notes.counts.notes {
         let note = notes.cursor.next_note()?;
+        work = work.checked_add(note.size)?;
         let mut metadata = std::fs::symlink_metadata(note.path).ok()?;
         if let Some(policy) = paths {
             policy.check(Path::new(note.path)).ok()?;
@@ -144,11 +138,5 @@ fn prove(
     {
         return None;
     }
-    if !matches!(
-        bald_fast_relink_cache::fast_relink(handles.commit().read(), &Vec::new),
-        FastVerdict::Null(_)
-    ) {
-        return None;
-    }
-    Some(proof.file)
+    Some(work)
 }

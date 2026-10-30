@@ -80,9 +80,10 @@ never contributes correctness evidence.
 The initial scope requires 129–65,536 actual inputs, at most 64 MiB of input
 work and output, and at most 16 MiB of encoded manifest. Chroot, layout maps
 and reports requiring input reads use normal linking. Missing, damaged, mismatched or
-unwritable compact records safely leave full recovery available. Selection
-performs a full read-only proof, then the backend repeats the proof before its
-normal null transaction. Null links update only the compact record; they do
+unwritable compact records safely leave full recovery available. Selection checks argument, namespace and metadata eligibility. The backend
+performs the complete proof once and commits its owned plan through the normal
+null transaction. A late proof miss switches to the primary namespace before
+full input expansion, so one full recovery republishes the primary cache. Null links update only the compact record; they do
 not re-own the invalidated patch cache. The first later localized edit still
 requires full recovery before patches resume. A null link's timestamp update
 can also expire the advisory cold summary, causing the next broad edit to

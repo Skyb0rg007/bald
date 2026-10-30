@@ -8,6 +8,7 @@ license-file.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-cache-session-config = { path = "../bald-cache-session-config" }
 bald-cache-path-policy = { path = "../bald-cache-path-policy" }
 bald-args-types = { path = "../bald-args-types" }
 bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }

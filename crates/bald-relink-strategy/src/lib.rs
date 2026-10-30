@@ -70,6 +70,21 @@ impl<'link> Strategy<'link> {
             cold_inputs: None,
             opened: Default::default(),
         };
+        if let Some(recovery) = cache.read().recovery() {
+            strategy.path = Some(bald_input_cache_io::side_file(
+                &recovery.path,
+                ".relink-policy",
+            ));
+            strategy.history = Some(History {
+                executable: bald_input_cache_format::exe_identity(),
+                arguments: recovery.arguments.args_hash(),
+                ..History::default()
+            });
+            strategy.work = recovery.work;
+            strategy.recovery = true;
+            strategy.started = Some(Snapshot::now());
+            return strategy;
+        }
         // Preserve expensive transforms and unknown input classes. Small links
         // do not pay for an extra history read or metadata sweep.
         let loaded = cache.read().loaded();

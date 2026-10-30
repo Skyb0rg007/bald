@@ -1,6 +1,7 @@
 use bald_cache_gc_codec::GcPreParts;
 use bald_cache_metadata_types::{ArgumentIdentity, BuildIdRecord, CacheInvariantError};
 use bald_cache_output_metadata::{OutputMetadata, OutputMetadataSnapshot, ensure_recording};
+use bald_cache_session_config::{Configuration as CacheConfiguration, Recovery};
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
 use bald_input_cache_io::output_digest::OutputDigests;
@@ -74,6 +75,14 @@ impl<'link> CacheHandles<'link> {
 }
 
 impl<'link> CacheRead<'link> {
+    pub fn recovery(self) -> Option<&'link Recovery> {
+        self.0.and_then(|s| s.configuration.recovery())
+    }
+    pub fn recover(self) {
+        if let Some(s) = self.0 {
+            s.configuration.recover();
+        }
+    }
     pub fn chroot(self) -> Option<&'link Path> {
         self.0.and_then(|s| s.configuration.chroot.as_deref())
     }
@@ -104,7 +113,7 @@ impl<'link> CacheRead<'link> {
     pub fn input_snapshots(self) -> Option<&'link bald_input_snapshots::Snapshots<'link>> {
         let s = self.0?;
         if !self.input_snapshots_enabled()
-            || !namespace::snapshots_allowed(s.loaded()?, s.configuration.arguments)
+            || !namespace::snapshots_allowed(s.loaded()?, s.configuration.arguments())
         {
             return None;
         }
@@ -281,17 +290,6 @@ pub struct Record<'link> {
     pub dynsym_slots: Vec<SymbolSlot<DynamicSymbolId>>,
 }
 
-/// Configuration fixed before input expansion begins.
-struct CacheConfiguration<'link> {
-    cache_path: PathBuf,
-    output_path: PathBuf,
-    name_hash_keys: &'link NameHashKeys,
-    loaded: Option<Loaded<'link>>,
-    arguments: ArgumentIdentity,
-    incremental: bool,
-    chroot: Option<PathBuf>,
-}
-
 /// Parallel full-link recording, consumed once by the teardown child.
 struct CacheRecording<'link> {
     generation: std::sync::OnceLock<[u8; 16]>,
@@ -384,6 +382,10 @@ impl<'link> PendingRecords<'link> {
 }
 
 impl<'link> CacheSession<'link> {
+    pub fn with_recovery(mut self, recovery: Recovery) -> Self {
+        self.configuration.set_recovery(recovery);
+        self
+    }
     pub fn with_chroot(mut self, root: Option<&Path>) -> Self {
         self.configuration.chroot = root.map(Path::to_path_buf);
         self
@@ -397,15 +399,14 @@ impl<'link> CacheSession<'link> {
         incremental: bool,
     ) -> Self {
         Self {
-            configuration: CacheConfiguration {
+            configuration: CacheConfiguration::new(
                 cache_path,
                 output_path,
                 name_hash_keys,
                 loaded,
                 arguments,
                 incremental,
-                chroot: None,
-            },
+            ),
             recording: CacheRecording {
                 generation: std::sync::OnceLock::new(),
                 code_root: std::sync::OnceLock::new(),
@@ -434,10 +435,10 @@ impl<'link> CacheSession<'link> {
     }
 
     pub fn arguments(&self) -> ArgumentIdentity {
-        self.configuration.arguments
+        self.configuration.arguments()
     }
     pub fn cache_path(&self) -> &Path {
-        &self.configuration.cache_path
+        self.configuration.path()
     }
 
     fn output_path(&self) -> &Path {
@@ -449,7 +450,7 @@ impl<'link> CacheSession<'link> {
     }
 
     pub fn loaded(&self) -> Option<&Loaded<'link>> {
-        self.configuration.loaded.as_ref()
+        self.configuration.loaded()
     }
 
     /// The pending records, or None (with the violation recorded) once
@@ -577,7 +578,7 @@ pub fn needs_direct_inputs(cache: CacheCommit<'_>) -> bool {
         return false;
     }
     let eff_args = if session.status.null_allowed.load(Ordering::Relaxed) {
-        session.configuration.arguments.args_hash()
+        session.configuration.arguments().args_hash()
     } else {
         0
     };
@@ -615,7 +616,7 @@ pub fn veto_rename(cache: CacheRecorder<'_>) {
 
 pub fn args_identity(cache: CacheRead<'_>) -> Option<ArgumentIdentity> {
     cache.0.map(|session| {
-        let arguments = session.configuration.arguments;
+        let arguments = session.configuration.arguments();
         if session.status.rename_allowed.load(Ordering::Relaxed) {
             return arguments;
         }

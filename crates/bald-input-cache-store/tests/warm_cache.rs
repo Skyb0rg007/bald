@@ -518,3 +518,79 @@ fn explicit_disown_requires_the_loaded_file_and_clears_both_keys() {
     });
     assert_eq!(links.stored().0, links.argument_hash());
 }
+
+#[test]
+fn declined_compact_proof_publishes_a_complete_primary_binding_once() {
+    use bald_cache_session_config::Recovery;
+    let dir = tempfile::tempdir().unwrap();
+    let primary = dir.path().join("cache");
+    let compact = dir.path().join("cache.null");
+    let out = dir.path().join("out");
+    let input = dir.path().join("input.o");
+    std::fs::write(&out, b"output").unwrap();
+    std::fs::write(&input, b"input").unwrap();
+    std::fs::write(&compact, b"leave this prospective record alone").unwrap();
+    let storage = LinkStorage::new();
+    let session = open_for_output(
+        &storage,
+        &CacheMode::Path(primary.clone()),
+        &out,
+        7,
+        8,
+        0,
+        true,
+    )
+    .unwrap();
+    let arguments = session.arguments();
+    drop(session);
+    let session = open_for_output(
+        &storage,
+        &CacheMode::Path(compact.clone()),
+        &out,
+        arguments.args_hash(),
+        1,
+        0,
+        true,
+    )
+    .unwrap()
+    .with_recovery(Recovery {
+        path: primary.clone(),
+        arguments,
+        work: 8192,
+    });
+    let handles = CacheHandles::new(Some(&session));
+    assert_eq!(handles.commit().cache_path(), Some(compact.as_path()));
+    handles.commit().read().recover();
+    assert_eq!(handles.commit().cache_path(), Some(primary.as_path()));
+    assert_eq!(args_identity(handles.commit().read()), Some(arguments));
+    let metadata = std::fs::metadata(&input).unwrap();
+    note_input(
+        handles.recorder(),
+        input.to_str().unwrap(),
+        b"input",
+        bald_input_name::note_time(&metadata),
+        true,
+        None,
+    );
+    persist_best_effort(
+        finish_recording(handles.commit(), Vec::new()).unwrap(),
+        true,
+    );
+    assert_eq!(
+        std::fs::read(&compact).unwrap(),
+        b"leave this prospective record alone"
+    );
+    let storage = LinkStorage::new();
+    let fresh = open_for_output(&storage, &CacheMode::Path(primary), &out, 7, 8, 0, true).unwrap();
+    assert_eq!(
+        fresh.loaded().unwrap().args_hash,
+        fresh.arguments().args_hash()
+    );
+    assert!(fresh.loaded().unwrap().incremental);
+    let notes = DecodedCacheNotes::decode(
+        fresh.loaded().unwrap().notes,
+        fresh.loaded().unwrap().notes_off,
+    )
+    .unwrap();
+    assert_eq!(notes.counts.notes, 1);
+}
