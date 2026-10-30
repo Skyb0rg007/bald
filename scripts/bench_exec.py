@@ -114,6 +114,7 @@ def run(
     cwd: str | Path,
     environment: dict[str, str],
     timeout: float = 120.0,
+    timings: dict[str, float] | None = None,
 ) -> tuple[float, int, bool, str]:
     """Return ``(wall_ms, exit_code, descendants_drained, stderr_tail)``.
 
@@ -122,7 +123,14 @@ def run(
     stops when that original process exits. A regular file captures stderr so
     an orphaned teardown child cannot extend the interval by retaining a pipe.
     Descendants are drained after the clock stops and before this returns.
+    If supplied, ``timings`` receives ``completion_ms`` through successful
+    process-group drain and ``post_parent_ms`` since observed parent exit.
+    These include reaping and drain polling (0.5 ms quantum), exclude launcher
+    setup and stderr reading, and do not wait for all OS writeback. Failed or
+    timed-out runs leave the mapping empty.
     """
+    if timings is not None:
+        timings.clear()
     ready_r, ready_w = os.pipe()
     go_r, go_w = os.pipe()
     with tempfile.TemporaryFile(mode="w+") as error_file:
@@ -204,6 +212,10 @@ def run(
         # Reaped above; keep Popen from tracking the pid.
         child.returncode = os.waitstatus_to_exitcode(status)
         drained = wait_for_process_group(pid)
+        if timings is not None and finished and drained and child.returncode == 0:
+            completion_ms = (time.perf_counter_ns() - started) / 1e6
+            timings.update(completion_ms=completion_ms,
+                           post_parent_ms=completion_ms - elapsed_ms)
         if not drained:
             try:
                 os.killpg(pid, signal.SIGKILL)
