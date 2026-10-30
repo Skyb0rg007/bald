@@ -122,7 +122,15 @@ impl CachePaths {
         self.check(path)?;
         if let Ok(metadata) = std::fs::symlink_metadata(path) {
             if metadata.file_type().is_symlink() {
-                self.check(&std::fs::canonicalize(path)?)?;
+                match std::fs::canonicalize(path) {
+                    Ok(target) => self.check(&target)?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        let target = std::fs::read_link(path)?;
+                        let target = path.parent().unwrap_or(Path::new(".")).join(target);
+                        self.check(&target)?;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
                 if let Some((metadata, _)) = bald_input_cache_io::stat_path(path) {
                     self.check_opened(path, None, Some(&metadata))?;
                 }

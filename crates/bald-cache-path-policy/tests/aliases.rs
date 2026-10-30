@@ -87,3 +87,17 @@ fn short_and_shared_prefix_names_keep_full_namespace_checks() {
         guard.check(&dir.path().join("c00000.o")).unwrap();
     }
 }
+
+#[test]
+fn dangling_declared_outputs_keep_the_cache_namespace_reserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = CachePaths::explicit(&CacheMode::Path(dir.path().join("record"))).unwrap();
+    let output = dir.path().join("out");
+    for (target, accepted) in [("missing", true), ("record.elf-render-reuse", false)] {
+        std::os::unix::fs::symlink(target, &output).unwrap();
+        assert_eq!(guard.check_declared(&output).is_ok(), accepted);
+        assert!(output.is_symlink());
+        assert!(!output.exists());
+        std::fs::remove_file(&output).unwrap();
+    }
+}
