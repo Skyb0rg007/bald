@@ -17,7 +17,6 @@ use bald_elf_types::{
     R_X86_64_PC64, R_X86_64_PLT32,
 };
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
-use bald_input_fingerprint::relocation_windows;
 use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch};
 use bald_input_patch_bytes::InputBytes;
 use bald_input_patch_compare::matches_output;
@@ -376,7 +375,7 @@ pub fn build_patch_file(
         return None;
     }
     let pb = decode_patch_blob(cached.patch)?;
-    let fp = fingerprint_for_patch(&data, &|i| {
+    let mut fp = fingerprint_for_patch(&data, &|i| {
         pb.check(SectionId::from_usize_unchecked(i)) == SectionCheck::Output
     })?;
     if fp.arch != pb.arch
@@ -410,7 +409,9 @@ pub fn build_patch_file(
     let mut defer_symtab = false;
     let mut defer_eh = false;
     let mut next_size_field = pb.section_sizes_offset();
+    let mut patch_windows = fp.patch_windows.take()?.into_iter();
     for (i, sec) in fp.secs.iter().enumerate() {
+        let windows = patch_windows.next()?;
         let section = SectionId::from_usize_unchecked(i);
         let check = pb.check(section);
         let size_field = next_size_field;
@@ -496,12 +497,7 @@ pub fn build_patch_file(
             if let Some(deletions) = pb.deletions.get(&section) {
                 // Relaxation decides from relocations and addresses alone,
                 // both unchanged, so it deletes the same ranges again.
-                let windows = merged_windows(relocation_windows(
-                    fp.arch,
-                    sec.rela.as_ref()?.bytes(&data)?,
-                    sec.body.len,
-                    sec.alloc,
-                )?);
+                let windows = merged_windows(windows);
                 let removed: u64 = deletions.iter().map(|&(_, count)| u64::from(count)).sum();
                 if job_size != (sec.body.len as u64).checked_sub(removed)? {
                     return None;
@@ -530,15 +526,7 @@ pub fn build_patch_file(
             {
                 return None;
             }
-            let windows = match &sec.rela {
-                Some(rela) => merged_windows(relocation_windows(
-                    fp.arch,
-                    rela.bytes(&data)?,
-                    sec.body.len,
-                    sec.alloc,
-                )?),
-                None => Vec::new(),
-            };
+            let windows = merged_windows(windows);
             // Same-size copies leave the tail intact: it may contain a
             // veneer. A preceding resize already refilled its own tail;
             // recorded sizes track it, so a shrink takes the resize path.

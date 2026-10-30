@@ -440,6 +440,8 @@ pub struct Fingerprint {
     /// The (single) .eh_frame section's patchable view, when parseable.
     pub eh: Option<EhFp>,
     pub secs: Vec<SecFp>,
+    /// Invocation-owned windows retained only for a patch, never cache preparation.
+    pub patch_windows: Option<Vec<Vec<(usize, usize)>>>,
     /// For each section that IS an SHT_RELA or SHT_CREL table: the section it
     /// relocates, or `None` for non-relocation sections. A rela section's drift is judged by
     /// its TARGET's verdict — a resize validates the rela pairwise.
@@ -670,6 +672,7 @@ fn fingerprint_keeping(
     let mut eh = None;
     let mut eh_count = 0;
     let mut secs = Vec::with_capacity(shnum);
+    let mut patch_windows = output_compared.map(|_| Vec::with_capacity(shnum));
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = view.section(i)?;
         let section = sec_range(i)?;
@@ -719,7 +722,7 @@ fn fingerprint_keeping(
             probe_hash(bytes)
         };
         let mut rela = None;
-        let winhash = if let Some(rela_idx) = rela_idx.filter(|_| section.body.len > 0) {
+        let (winhash, windows) = if let Some(rela_idx) = rela_idx.filter(|_| section.body.len > 0) {
             let table = sec_range(rela_idx.index())?;
             let alloc = section.flags & SHF_ALLOC != 0;
             let len = section.body.len;
@@ -767,13 +770,16 @@ fn fingerprint_keeping(
                 )?
             };
             let mut h = FNV_OFFSET;
-            for (lo, hi) in windows {
+            for &(lo, hi) in &windows {
                 h = mix_bytes(h ^ (lo as u64), &bytes[lo..hi]);
             }
-            h
+            (h, windows)
         } else {
-            0
+            (0, Vec::new())
         };
+        if let Some(retained) = &mut patch_windows {
+            retained.push(windows);
+        }
         secs.push(SecFp {
             sechash,
             winhash,
@@ -833,6 +839,7 @@ fn fingerprint_keeping(
         sym_sizes,
         eh,
         secs,
+        patch_windows,
         rela_target,
     })
 }

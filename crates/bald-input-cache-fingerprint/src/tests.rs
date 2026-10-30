@@ -67,6 +67,7 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
             relocated: true,
             check: SectionCheck::Hashed,
         }],
+        patch_windows: None,
         rela_target: vec![None],
     };
     let (fingerprint, riscv) = (make(Arch::X86_64), make(Arch::Riscv64));
