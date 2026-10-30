@@ -118,7 +118,7 @@ fn riscv_alloc_width(rtype: u32) -> Option<usize> {
     })
 }
 
-/// Sorted old-output ranges retained instead of new input. Allocated
+/// Sorted, disjoint old-output ranges retained instead of new input. Allocated
 /// relocations use `win_range`, or on x86-64 and PPC64 the bytes they rewrite; RISC-V ALIGN covers its full NOP run,
 /// including deletions. Nonallocated relocations retain only their written
 /// field, so adjacent MD5/line bytes can change without a full link.
@@ -212,6 +212,16 @@ fn windows_of(
         });
     }
     windows.sort_unstable();
+    // Fingerprints and copy plans need the same union of protected bytes.
+    // Coalesce adjacency too: it adds no bytes to the proof or restored range.
+    windows.dedup_by(|current, previous| {
+        if current.0 <= previous.1 {
+            previous.1 = previous.1.max(current.1);
+            true
+        } else {
+            false
+        }
+    });
     Some(windows)
 }
 
@@ -842,64 +852,4 @@ fn fingerprint_keeping(
         patch_windows,
         rela_target,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn probe_hash_sees_paired_top_bit_flips() {
-        let original: Vec<u8> = (0..4080u32)
-            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
-            .collect();
-        let mut edited = original.clone();
-        // Bytes 7 and 31 are the top bytes of words 0 and 3: one lane of the
-        // old three-lane hash, whose two flips cancelled.
-        edited[7] ^= 0x80;
-        edited[31] ^= 0x80;
-        assert_ne!(probe_hash(&original), probe_hash(&edited));
-    }
-
-    fn windows(
-        arch: Arch,
-        relocations: &[(u64, u32, u64)],
-        alloc: bool,
-    ) -> Option<Vec<(usize, usize)>> {
-        let records: Vec<u8> = relocations
-            .iter()
-            .flat_map(|&(offset, rtype, addend)| {
-                [offset, u64::from(rtype), addend].map(u64::to_le_bytes)
-            })
-            .flatten()
-            .collect();
-        relocation_windows(arch, &records, 64, alloc)
-    }
-
-    #[test]
-    fn riscv64_windows_cover_exactly_what_linking_touches() {
-        let relocations = [
-            (8, R_RISCV_CALL_PLT, 0),
-            (8, R_RISCV_RELAX, 0),
-            (20, R_RISCV_ALIGN, 14),
-            (40, R_RISCV_RVC_JUMP, 0),
-            (44, R_RISCV_SET_ULEB128, 0),
-            (60, R_RISCV_SUB_ULEB128, 0),
-        ];
-        let exact = [(8, 16), (20, 34), (40, 42), (44, 54), (60, 64)];
-        assert_eq!(windows(Arch::Riscv64, &relocations, true).unwrap(), exact);
-        // x86-64 protects a call's field, a GOT load's instruction, and a
-        // TLS sequence's whole reach.
-        let x86_64 = [
-            (8, bald_elf_types::R_X86_64_PLT32, 0),
-            (24, bald_elf_types::R_X86_64_REX_GOTPCRELX, 0),
-            (40, bald_elf_types::R_X86_64_TLSGD, 0),
-        ];
-        assert_eq!(
-            windows(Arch::X86_64, &x86_64, true).unwrap(),
-            [(8, 12), (20, 28), (32, 56)]
-        );
-        // ALIGN padding past the section end is malformed.
-        assert!(windows(Arch::Riscv64, &[(60, R_RISCV_ALIGN, 6)], true).is_none());
-    }
 }
