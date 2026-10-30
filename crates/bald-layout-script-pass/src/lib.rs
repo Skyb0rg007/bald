@@ -11,6 +11,7 @@ use bald_layout_script_empty::EmptySections;
 use bald_layout_script_order::Plan;
 use bald_layout_script_phdr::{DeclaredPhdrInputs, apply_at_padding, declared_phdrs, phdr_count};
 use bald_layout_script_replay::replay_script_section;
+use bald_layout_script_replay::validation::backend;
 use bald_layout_script_state::{
     ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs, ScriptSymbols,
     refresh_common_symbols, refresh_objsyms,
@@ -568,6 +569,7 @@ pub fn prepare_replay(
                 );
                 empty_inputs_added = true;
             }
+            backend(plan, &outsecs[plan.out_sec], &linker_made, sc.lld)?;
             bald_layout_bin_script::apply_backend_inputs(
                 plan,
                 &linker_made,
