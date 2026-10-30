@@ -318,14 +318,7 @@ pub fn read_stable_patch_candidate(
         return None;
     }
     let expected = usize::try_from(before.size).ok()?;
-    let mut data = Vec::with_capacity(expected);
-    file.by_ref()
-        .take(before.size)
-        .read_to_end(&mut data)
-        .ok()?;
-    if data.len() != expected {
-        return None;
-    }
+    let data = read_candidate_bytes(&mut file, expected)?;
     let mut extra = [0u8; 1];
     if file.read(&mut extra).ok()? != 0 {
         return None;
@@ -335,6 +328,41 @@ pub fn read_stable_patch_candidate(
         return None;
     }
     Some((data, time))
+}
+
+#[cfg(unix)]
+fn read_candidate_bytes(file: &mut std::fs::File, expected: usize) -> Option<Vec<u8>> {
+    use std::os::fd::AsRawFd;
+    let mut data = Vec::<u8>::with_capacity(expected);
+    while data.len() < expected {
+        let remaining = expected - data.len();
+        let spare = &mut data.spare_capacity_mut()[..remaining];
+        // SAFETY: spare is writable, uninitialized capacity owned by data.
+        // read initializes only the prefix whose length it returns.
+        let count = unsafe { libc::read(file.as_raw_fd(), spare.as_mut_ptr().cast(), spare.len()) };
+        if count < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return None;
+        }
+        let count = count as usize;
+        if count == 0 || count > remaining {
+            return None;
+        }
+        // SAFETY: the old prefix and exactly count new bytes are initialized;
+        // count <= remaining bounds the new length by expected and capacity.
+        unsafe { data.set_len(data.len() + count) };
+    }
+    Some(data)
+}
+
+#[cfg(not(unix))]
+fn read_candidate_bytes(file: &mut std::fs::File, expected: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut data = Vec::with_capacity(expected);
+    file.take(expected as u64).read_to_end(&mut data).ok()?;
+    (data.len() == expected).then_some(data)
 }
 
 /// Open a patch candidate too large to read (the caller maps it), proving
@@ -369,6 +397,31 @@ mod stable_read_tests {
         open_loaded_cache, open_stable_patch_candidate, read_stable_patch_candidate, stat_file,
         touch_modified,
     };
+
+    #[test]
+    #[cfg(unix)]
+    fn known_size_buffer_handles_partial_reads_and_early_eof() {
+        use std::io::Write;
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+        for expected in [8, 9] {
+            let (reader, mut writer) = UnixStream::pair().unwrap();
+            let worker = std::thread::spawn(move || {
+                for bytes in [&b"ab"[..], &b"cde"[..], &b"fgh"[..]] {
+                    writer.write_all(bytes).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            });
+            let mut file = std::fs::File::from(OwnedFd::from(reader));
+            let data = super::read_candidate_bytes(&mut file, expected);
+            if expected == 8 {
+                assert_eq!(data.as_deref(), Some(&b"abcdefgh"[..]));
+            } else {
+                assert!(data.is_none());
+            }
+            worker.join().unwrap();
+        }
+    }
 
     /// The mapped route for large candidates records the same times as the
     /// read route: none that a same-size rewrite in the tick could match.
