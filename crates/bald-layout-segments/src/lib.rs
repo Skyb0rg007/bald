@@ -708,6 +708,9 @@ pub fn has_phdr_header(
     magic: bald_args_elf::Magic,
     headerless: bool,
 ) -> bool {
+    if lld && (headerless || magic == bald_args_elf::Magic::NMagic) {
+        return false;
+    }
     interp || (lld && magic == bald_args_elf::Magic::Normal && !headerless)
 }
 

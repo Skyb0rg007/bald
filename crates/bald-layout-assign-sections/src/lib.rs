@@ -455,7 +455,8 @@ pub fn prepare<'link>(
         &by_name,
         &script_plans,
         dyn_info.as_ref().and_then(|d| d.layout.interp_phdr),
-    );
+    )
+    .filter(|_| !opts.lld || !(opts.headerless || opts.magic == bald_args_elf::Magic::NMagic));
     let phdr = has_phdr_header(interp_phdr.is_some(), opts.lld, opts.magic, opts.headerless);
     let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = mbind_phdrs
