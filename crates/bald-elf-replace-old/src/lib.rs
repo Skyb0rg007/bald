@@ -238,11 +238,11 @@ fn removed(
     state: Option<&State>,
     archive: &str,
     members: &[(&str, &[u8])],
+    keys: &AllRecordedKeys<'_, '_>,
 ) -> Result<Vec<Input<'static>>, String> {
     let now: FxHashSet<String> = (members.iter())
         .map(|(name, _)| stable(&format!("{archive}({name})")))
         .collect();
-    let prefix = format!("{archive}(");
     let stable_prefix = format!("{}(", stable(archive));
     let mut gone = Vec::new();
     let mut seen = FxHashSet::default();
@@ -259,13 +259,7 @@ fn removed(
             }
         }
     }
-    for key in loaded.index.keys() {
-        let Some(key) = std::str::from_utf8(key)
-            .ok()
-            .filter(|k| k.starts_with(&prefix))
-        else {
-            continue;
-        };
+    for key in keys.in_archive(archive) {
         let unit = stable(key);
         if now.contains(&unit) || !seen.insert(unit.clone()) {
             continue;
@@ -371,7 +365,14 @@ pub fn changed_objects<'a>(
         // rlib's members may come and go. A member that went defines
         // nothing now; one that came is selected when something needs it.
         if members.iter().any(|&(name, _)| name == "lib.rmeta") {
-            found.extend(removed(loaded, &image, state, &input.cache_path, &members)?);
+            found.extend(removed(
+                loaded,
+                &image,
+                state,
+                &input.cache_path,
+                &members,
+                keys,
+            )?);
             // A member the link did not select is selected for a name the
             // image takes from a shared library, if it now defines one.
             let unselected = (members.iter())
