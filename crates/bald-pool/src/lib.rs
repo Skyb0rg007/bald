@@ -530,13 +530,9 @@ where
     pool.value().install(operation)
 }
 
-/// A single process-lifetime worker runs on the caller without a handoff.
-/// Pools priced at most one MiB with up to eight workers recruit the caller.
-/// Teams of four to eight also recruit it through four MiB, amortizing startup
-/// over enough lanes without changing the two- and three-worker handoff.
-/// Embedded links need a removable registry; wider pools retain their workers.
-/// A caller already in Rayon must not replace its existing thread-local state.
-/// Larger, wider or unpriced links retain dedicated workers and their local heaps.
+/// One-shot pools recruit the caller for one lane, up to eight lanes through
+/// one MiB, or four to eight lanes through four MiB. Embedded/nested links
+/// retain dedicated workers and their removable registry.
 pub fn build_for_link(
     builder: rayon::ThreadPoolBuilder,
     one_shot: bool,
@@ -548,6 +544,32 @@ pub fn build_for_link(
         && (workers == 1
             || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= caller_bytes)));
     build_seeded(builder, None, use_caller, StartupWait::Backoff)
+}
+
+/// Prepared moderate ELF links can retain four lanes with three worker starts.
+/// Cache presence is a startup hint; the relink path must still prove reuse.
+pub fn build_for_cached_link(
+    builder: rayon::ThreadPoolBuilder,
+    one_shot: bool,
+    input_bytes: Option<u64>,
+    mode: &bald_env::CacheMode,
+    output: &std::path::Path,
+) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    let cached = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && one_shot
+        && builder.get_num_threads() == 4
+        && input_bytes.is_some_and(|bytes| bytes > 4 << 20 && bytes <= 32 << 20)
+        && match mode {
+            bald_env::CacheMode::Disabled => None,
+            bald_env::CacheMode::Default => bald_env::default_cache_path(output),
+            bald_env::CacheMode::Path(path) => Some(path.clone()),
+        }
+        .is_some_and(|path| path.is_file());
+    if cached {
+        build_seeded(builder, None, true, StartupWait::Backoff)
+    } else {
+        build_for_link(builder, one_shot, input_bytes)
+    }
 }
 
 /// Few direct objects cannot feed a wide executor between serial layout phases.

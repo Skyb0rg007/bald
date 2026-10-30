@@ -13356,6 +13356,7 @@ dependencies = [
  "bald-rayon",
  "crossbeam-utils",
  "libc",
+ "tempfile",
 ]
 
 [[package]]

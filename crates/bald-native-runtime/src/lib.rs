@@ -94,8 +94,7 @@ fn run(
         parsed.elf.linking.ld_lld = true;
         parsed.elf.layout.control.ld_lld = true;
         parsed.elf.linking.z_flags.symbols.ld_lld = true;
-        // The same arguments link differently under ld.lld: a cached link
-        // the other driver made is no match.
+        // ld.lld needs a different cache key for the same arguments.
         parsed.elf.dynamic.aux_hash ^= 0x6c64_2e6c_6c64;
     } else {
         // GNU ld searches these for the libraries a shared library needs,
@@ -181,8 +180,7 @@ fn run(
     // --reproduce needs the same list, for the same reason.
     let record_dependencies =
         parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some();
-    // --remap-inputs: installed before the first open, since that is what it
-    // rewrites.
+    // Install --remap-inputs before the first open it rewrites.
     let input_remap = parsed.elf.optimization.input_remap();
     // The argument hashes key only the relink cache, and hashing a large
     // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
@@ -234,11 +232,9 @@ fn run(
         pre_fork_usage,
         arena_counter.clone(),
     );
-    // Pools are built after the fork (threads do not survive it). Building
-    // one costs more than a small project's whole null link, so below the
-    // cutoff the pool waits until the fast-relink check has run. The cutoff
-    // sits under the cache proof's own parallel threshold, so the serial check
-    // cannot start Rayon's lazy global pool first.
+    // Build pools after fork; defer small pools until fast-relink checks.
+    // Stay below the proof's parallel threshold so the serial check cannot
+    // start Rayon's lazy global pool first.
     let defer_pool = bald_performance_policy::fast_relink::PRODUCTION
         .defer_pool_before_check(parsed.common.inputs.len());
     // /MACHINE is an explicit PE target whose library inputs may need
@@ -264,8 +260,7 @@ fn run(
     let bitcode_input = matches!(&detection, Detection::AmbiguousBitcode { .. });
     let input_format = match detection {
         Detection::Recognized(format) => format,
-        // Plain text may be a GNU linker script, which the ELF input layer
-        // recognizes.
+        // The ELF input layer recognizes GNU linker scripts.
         Detection::Unknown { .. } => target.unwrap_or(if parsed.macho.arch.is_some() {
             InputFormat::Macho
         } else {
@@ -361,8 +356,7 @@ fn run(
         } else {
             bald_layout_options::Tuning::default()
         };
-        // Mach-O uses the estimate only to size the initial pool; when the width
-        // is fixed, skip the up to 64 stats it costs.
+        // Fixed-width Mach-O pools need no sampled input stats.
         let fixed_macho_pool = input_format == InputFormat::Macho
             && (!pool::allows_automatic_route(worker_environment, parsed.common.threads)
                 || pool::threads(worker_environment, parsed.common.threads) <= 4);
@@ -401,8 +395,7 @@ fn run(
                 .map(|input| bald_elf_estimate::input_size_estimate(primed_sizes.as_ref(), input))
                 .fold(0u64, u64::saturating_add);
             full_input_bytes = Some(input_bytes);
-            // CPU placement, memory advice and the allocator are the process's:
-            // only a one-shot link sets their policy.
+            // Only one-shot links set process placement, memory and allocator policy.
             if allow_automatic_route && one_shot {
                 pool::prefer_output_placement(
                     input_bytes,
@@ -517,7 +510,14 @@ fn run(
                 } else {
                     builder
                 };
-                pool::build_for_link(builder, one_shot && elf_input, estimate.bytes).map(Some)
+                pool::build_for_cached_link(
+                    builder,
+                    one_shot && elf_input,
+                    estimate.bytes,
+                    &cache_mode,
+                    &parsed.common.output,
+                )
+                .map(Some)
             }
         } else {
             Ok(None)
@@ -808,8 +808,7 @@ fn run(
                     redirect.as_ref(),
                 );
                 bald_link_outcome::disown_failed_commit(cache_handles.commit());
-                // A failed link is the one worth reproducing, so side reports
-                // are still written.
+                // Write side reports for failed links too.
                 let dependencies = input_context.dependencies();
                 let report_transaction = OutputTransaction::default();
                 if let Err(side) = bald_driver_reports::write_side_reports(
