@@ -6,7 +6,6 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 use bald_version_script::{DynamicList, VersionScript};
 use rustc_hash::FxHashSet;
-
 #[derive(Clone, Copy)]
 pub struct BindingPolicy<'a> {
     pub shared: bool,
@@ -20,7 +19,6 @@ pub struct BindingPolicy<'a> {
     pub lld: bool,
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
 }
-
 impl<'a> BindingPolicy<'a> {
     pub fn from_args(
         args: &'a bald_args_elf::ElfArgs,
@@ -38,7 +36,6 @@ impl<'a> BindingPolicy<'a> {
             excluded_lto_symbols,
         }
     }
-
     /// Final script metadata may change binding or require TLS/IFUNC scanning.
     #[cold]
     pub fn script_types_change_scan(
@@ -57,7 +54,7 @@ impl<'a> BindingPolicy<'a> {
                 continue;
             }
             let preemptible =
-                self.shared && self.preemptible_export(files, resolution, symbol.global);
+                self.shared && self.preemptible_export(files, resolution, symbol.global, true);
             if old == STT_TLS
                 || symbol.sym_type == STT_TLS
                 || !preemptible && (old == STT_GNU_IFUNC || symbol.sym_type == STT_GNU_IFUNC)
@@ -71,7 +68,7 @@ impl<'a> BindingPolicy<'a> {
         }
         let current = std::mem::replace(&mut resolution.script_symbols, std::mem::take(before));
         let affects_binding = changed.iter().any(|&(global, preemptible)| {
-            self.preemptible_export(files, resolution, global) != preemptible
+            self.preemptible_export(files, resolution, global, true) != preemptible
         });
         *before = std::mem::replace(&mut resolution.script_symbols, current);
         affects_binding
@@ -87,18 +84,16 @@ impl<'a> BindingPolicy<'a> {
                     Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
                 ))
     }
-
-    /// Include GNU UNIQUE symbols: the loader keeps one copy per process. GNU never binds these locally; lld treats them like other symbols.
     pub fn may_preempt_any(&self, files: &[FileRef]) -> bool {
         self.may_preempt() || (self.shared && !self.lld && files.iter().any(|f| f.name_flags.gnu()))
     }
-
     /// Classify a symbol already selected for the output's export table.
     pub fn preemptible_export(
         &self,
         files: &[FileRef],
         resolution: &Resolution<'_>,
         id: GlobalId,
+        has_plt: bool,
     ) -> bool {
         let global = &resolution.globals[id.index()];
         // Protection applies to COMMON too, before storage is assigned.
@@ -161,8 +156,14 @@ impl<'a> BindingPolicy<'a> {
                             | bald_elf_types::EM_68K
                     )
                 });
-            if !local_tls {
+            if !local_tls && (sym_type != Some(STT_GNU_IFUNC) || has_plt) {
                 return true;
+            }
+            if sym_type == Some(STT_GNU_IFUNC) {
+                return self
+                    .dynamic_list
+                    .is_some_and(|list| list.matches(global.name, false))
+                    || (self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic);
             }
             // These GNU backends exempt only explicitly listed TLS, and --dynamic-list-data covers OBJECT rather than TLS here.
             return self
@@ -213,7 +214,6 @@ impl<'a> BindingPolicy<'a> {
         (self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic)
             || (!self.lld && symbol.is_some_and(|symbol| symbol.st_info >> 4 == STB_GNU_UNIQUE))
     }
-
     /// Classify a resolved definition before the export table exists. ICF
     /// must compare loader-bound references by symbol, even when their local
     /// definitions happen to occupy the same address or fold into one class.
@@ -228,7 +228,7 @@ impl<'a> BindingPolicy<'a> {
         }
         let global = &resolution.globals[id];
         if global.visibility() != 0
-            || !self.preemptible_export(files, resolution, GlobalId::from_usize_unchecked(id))
+            || !self.preemptible_export(files, resolution, GlobalId::from_usize_unchecked(id), true)
         {
             return false;
         }
