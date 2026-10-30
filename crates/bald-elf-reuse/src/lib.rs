@@ -87,6 +87,13 @@ impl Reuse {
         let mut key = Key::default();
         key.bytes(b"elf-section-transform-v7");
         key.word(layout.arch as u64);
+        if layout.lld && matches!(layout.arch, Arch::Arm | Arch::ArmBe) {
+            key.word(layout.segments.len() as u64);
+            for segment in layout.segments {
+                key.word(segment.vaddr);
+                key.word(segment.memsz);
+            }
+        }
         let options = bald_output_apply_types::options::RelocationOptions::of(layout);
         for word in options.words() {
             key.word(word);

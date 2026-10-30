@@ -94,6 +94,16 @@ impl RelocScan for Arm {
         out: &mut Demands,
     ) -> Result<usize> {
         let shared = s.shared();
+        if bald_elf_arm::static_base_relative(rtype) {
+            if rtype == bald_elf_arm::R_ARM_SBREL32 && !s.cx.common.lld {
+                return Err(bald_error::unsupported(format!(
+                    "{}: R_ARM_SBREL32 is not supported in GNU mode",
+                    s.cx.obj.name
+                )));
+            }
+            out.pc_relative(s, rtype_name)?;
+            return Ok(0);
+        }
         match rtype {
             // Bound by the loader, as aarch64's ABS64: no copy and no
             // canonical PLT for a word it can simply fill in, unless an

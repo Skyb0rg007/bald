@@ -193,6 +193,7 @@ done
 
 for binary in target/release/bald target/release/bald-elf; do
     python3 scripts/test-correctness-f1567-f1571.py --bald "$binary" || exit 1
+    python3 scripts/test-correctness-f1588-f1591.py "$binary" || exit 1
 done
 
 # F398–F451: test both the dispatcher and the shipping format-specific drivers.

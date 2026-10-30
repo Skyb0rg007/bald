@@ -699,7 +699,7 @@ pub fn prepare<'link>(
         file_data_end,
         block_bases,
         mut script,
-        script_syms,
+        mut script_syms,
         script_sym_sections,
         relro_addr,
         relro_offset,
@@ -759,6 +759,13 @@ pub fn prepare<'link>(
         script.script_phdrs.as_mut(),
     )?;
     let base = headers_addr.unwrap_or(base);
+    if !opts.lld
+        && opts.script.is_none()
+        && requested_image_base & (page - 1) != 0
+        && requested_image_base != base
+    {
+        script_syms.insert(b"__executable_start".to_vec(), requested_image_base);
+    }
     let unmapped_phdr = phdr_counted
         && phdr
         && (interp_phdr.is_none() || opts.lld && opts.script.is_some())
