@@ -4,7 +4,7 @@ use bald_output_apply_util::ppc64::put34;
 mod tls;
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
-use bald_elf_ppc64::field::{branch14, ds_alignment, patch, write_ds, write16, write32, write64};
+use bald_elf_ppc64::field::{branch14, ds_alignment, patch, put_ds, write16, write32, write64};
 use bald_elf_ppc64::{
     Abi, DTP_OFFSET, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN,
     R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH,
@@ -609,7 +609,7 @@ fn apply_in<'link, A: Abi>(
                                 &format!("is not {alignment}-byte aligned"),
                             ));
                         }
-                        write_ds::<A>(dst, off, u);
+                        put_ds::<A>(dst, off, u, alignment);
                     }
                     R_PPC64_ADDR16_LO_DS
                     | R_PPC64_TOC16_LO_DS
@@ -626,7 +626,7 @@ fn apply_in<'link, A: Abi>(
                                 &format!("is not {alignment}-byte aligned"),
                             ));
                         }
-                        write_ds::<A>(dst, off, u);
+                        put_ds::<A>(dst, off, u, alignment);
                     }
                     R_PPC64_ADDR16_LO | R_PPC64_TOC16_LO | R_PPC64_REL16_LO | R_PPC64_GOT16_LO
                     | R_PPC64_PLT16_LO | R_PPC64_TPREL16_LO | R_PPC64_DTPREL16_LO => {

@@ -54,6 +54,7 @@ pub const fn insn(off: usize) -> usize {
     off & !3
 }
 /// Required displacement alignment, preserving the DS or DQ opcode bits.
+#[inline(always)]
 pub fn ds_alignment<A: Abi>(b: &[u8], o: usize) -> u64 {
     let Some(bytes) = b.get(insn(o)..insn(o) + 4) else {
         return 4;
@@ -66,7 +67,13 @@ pub fn ds_alignment<A: Abi>(b: &[u8], o: usize) -> u64 {
     }
 }
 /// Store a DS/DQ displacement, preserving instruction and register bits.
+#[inline(always)]
 pub fn write_ds<A: Abi>(b: &mut [u8], o: usize, v: u64) {
-    let mask = ds_alignment::<A>(b, o) as u16 - 1;
+    put_ds::<A>(b, o, v, ds_alignment::<A>(b, o));
+}
+/// Store after the caller has already classified and checked the instruction.
+#[inline(always)]
+pub fn put_ds<A: Abi>(b: &mut [u8], o: usize, v: u64, alignment: u64) {
+    let mask = alignment as u16 - 1;
     write16::<A>(b, o, (read16::<A>(b, o) & mask) | (v as u16 & !mask));
 }
