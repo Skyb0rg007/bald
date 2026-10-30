@@ -8,7 +8,6 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-apply-inspection = { path = "../bald-output-apply-inspection" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-output-compare = { path = "../bald-output-compare" }
 bald-elf-incr-errata = { path = "../bald-elf-incr-errata" }
@@ -33,7 +32,6 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-output-apply = { path = "../bald-output-apply" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
 bald-output-code-fill = { path = "../bald-output-code-fill" }

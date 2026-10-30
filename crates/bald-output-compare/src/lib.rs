@@ -1,4 +1,4 @@
-//! An optional bounded scratch writer; ordinary copy functions stay separate.
+//! Shared section materialization and optional bounded scratch comparison.
 pub mod scratch;
 use anyhow::Result;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR};
@@ -16,7 +16,66 @@ pub struct Context<'a, 'link> {
     pub reuse: Option<&'a bald_elf_reuse::Reuse>,
 }
 
-impl Context<'_, '_> {
+impl<'link> Context<'_, 'link> {
+    /// Materialize one contribution, retaining the caller's specialized copy.
+    /// `INSPECT` preserves the direct writer's diagnostic-field restoration.
+    #[inline(always)]
+    pub fn materialize<const INSPECT: bool>(
+        &self,
+        job: &Job,
+        object: FileRef<'link>,
+        destination: &mut [u8],
+        source: &'link [u8],
+        relaxed: &[u8],
+        copy: impl FnOnce(&mut [u8], &[u8]),
+    ) -> Result<()> {
+        let index = job.section.section().index();
+        let identity = self
+            .reuse
+            .and_then(|r| r.key(job, source, relaxed, self.layout, self.resolution));
+        if let Some((reuse, identity)) = self.reuse.zip(identity)
+            && reuse.replay(
+                job,
+                identity,
+                destination,
+                self.layout,
+                !object.relas_for(index)?.is_empty(),
+            )
+        {
+            return Ok(());
+        }
+        copy(destination, relaxed);
+        bald_output_apply::apply_relocations(
+            job,
+            destination,
+            object,
+            self.resolution,
+            &self.layout,
+            source,
+        )?;
+        if INSPECT && self.layout.report_errors.is_some() && self.layout.lld {
+            bald_output_apply_inspection::restore_fields(
+                destination,
+                source,
+                job,
+                object,
+                self.resolution,
+                &self.layout,
+            )?;
+        }
+        let placement = self.layout.placements[job.section.file().index()][index];
+        let output = &self.layout.outsecs[placement.out_sec.output_index()];
+        if let Some(array) =
+            bald_layout_placement::legacy::Array::for_section(object, index, &output.name)?
+        {
+            array.reverse(destination);
+        }
+        if let Some((reuse, identity)) = self.reuse.zip(identity) {
+            reuse.record(job, identity, destination, self.layout);
+        }
+        Ok(())
+    }
+
     fn render(&self, job: &Job, destination: &mut [u8], limit: usize) -> Result<bool> {
         let object = self.files[job.section.file().index()];
         let index = job.section.section().index();
@@ -53,40 +112,14 @@ impl Context<'_, '_> {
             return Ok(false);
         }
         scratch::update_bounded(destination, limit, |buffer| {
-            let identity = self
-                .reuse
-                .and_then(|r| r.key(job, source, &relaxed, self.layout, self.resolution));
-            if let Some((reuse, identity)) = self.reuse.zip(identity)
-                && reuse.replay(
-                    job,
-                    identity,
-                    buffer,
-                    self.layout,
-                    !object.relas_for(index)?.is_empty(),
-                )
-            {
-                return Ok(());
-            }
-            bald_output_bytes::copy_bytes(buffer, &relaxed);
-            bald_output_apply::apply_relocations(
+            self.materialize::<false>(
                 job,
-                buffer,
                 object,
-                self.resolution,
-                &self.layout,
+                buffer,
                 source,
-            )?;
-            let placement = self.layout.placements[job.section.file().index()][index];
-            let output = &self.layout.outsecs[placement.out_sec.output_index()];
-            if let Some(array) =
-                bald_layout_placement::legacy::Array::for_section(object, index, &output.name)?
-            {
-                array.reverse(buffer);
-            }
-            if let Some((reuse, identity)) = self.reuse.zip(identity) {
-                reuse.record(job, identity, buffer, self.layout);
-            }
-            Ok(())
+                &relaxed,
+                bald_output_bytes::copy_bytes,
+            )
         })
     }
 }

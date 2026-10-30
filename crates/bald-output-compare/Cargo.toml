@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-inspection = { path = "../bald-output-apply-inspection" }
 bald-output-compare-policy = { path = "../bald-output-compare-policy" }
 anyhow.workspace = true
 rayon.workspace = true

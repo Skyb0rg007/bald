@@ -8,21 +8,17 @@ use bald_input_cache_state as cache;
 use bald_input_cache_types::{SectionCopyRecord, SectionDeletion};
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
-use bald_output_apply::apply_relocations;
 use bald_output_apply_types::prefetch_job_source;
-use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
+use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_bytes::{copy_bytes, copy_bytes_unchecked};
+use bald_output_compare::Context;
 use bald_output_digest::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
-use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use std::sync::Mutex;
 struct JobWriter<'a, 'link> {
-    reuse: Option<&'a bald_elf_reuse::Reuse>,
+    context: Context<'a, 'link>,
     cache: cache::CacheRecorder<'link>,
-    files: &'a [FileRef<'link>],
-    resolution: &'a Resolution<'link>,
-    layout: RelocationLayout<'a, 'link>,
     icf_folded: &'a bald_folded_sections::FoldedSections,
     error: &'a Mutex<Option<anyhow::Error>>,
     output: SharedMut<'a, u8>,
@@ -45,9 +41,12 @@ impl<'link> JobWriter<'_, 'link> {
         let end = job.output.end();
         if let Some((gap, code)) = gap {
             let fill = |range: &mut [u8], at: usize| match code {
-                Some(arch) => {
-                    bald_elf_code_fill::code_fill_for(arch, self.layout.lld, range, at as u64)
-                }
+                Some(arch) => bald_elf_code_fill::code_fill_for(
+                    arch,
+                    self.context.layout.lld,
+                    range,
+                    at as u64,
+                ),
                 None => range.fill(0),
             };
             // SAFETY: validated jobs and their recorded gaps form disjoint,
@@ -66,63 +65,24 @@ impl<'link> JobWriter<'_, 'link> {
         // the parallel iterator assigns this job to one worker.
         let destination = unsafe { self.output.range(start..end) };
         let result = (|| -> Result<()> {
-            let object = &self.files[job.section.file().index()];
+            let object = self.context.files[job.section.file().index()];
             let section_index = job.section.section().index();
             let source = match source {
                 Some(source) => source,
                 None => object.section_bytes(section_index)?,
             };
-            let relaxed = self.layout.deletions.relaxed(job.section, source);
-            let identity = self
-                .reuse
-                .and_then(|r| r.key(job, source, &relaxed, self.layout, self.resolution));
-            if let Some((reuse, identity)) = self.reuse.zip(identity)
-                && reuse.replay(
-                    job,
-                    identity,
-                    destination,
-                    self.layout,
-                    !object.relas_for(section_index)?.is_empty(),
-                )
-            {
-                return Ok(());
-            }
-            // SAFETY: the caller proved the job length. Immutable deletion
-            // ranges and checked totals preserve it when materializing bytes.
-            unsafe {
-                copy_section_bytes(destination, &relaxed, self.cache);
-            }
-            apply_relocations(
+            let relaxed = self.context.layout.deletions.relaxed(job.section, source);
+            self.context.materialize::<true>(
                 job,
+                object,
                 destination,
-                object,
-                self.resolution,
-                &self.layout,
                 source,
-            )?;
-            if self.layout.report_errors.is_some() && self.layout.lld {
-                bald_output_apply_inspection::restore_fields(
-                    destination,
-                    source,
-                    job,
-                    object,
-                    self.resolution,
-                    &self.layout,
-                )?;
-            }
-            let placement = self.layout.placements[job.section.file().index()][section_index];
-            let output = &self.layout.outsecs[placement.out_sec.output_index()];
-            if let Some(array) = bald_layout_placement::legacy::Array::for_section(
-                object,
-                section_index,
-                &output.name,
-            )? {
-                array.reverse(destination);
-            }
-            if let Some((reuse, identity)) = self.reuse.zip(identity) {
-                reuse.record(job, identity, destination, self.layout);
-            }
-            Ok(())
+                &relaxed,
+                |to, from| {
+                    // SAFETY: the validated job and immutable deletions prove equal lengths.
+                    unsafe { copy_section_bytes(to, from, self.cache) };
+                },
+            )
         })();
         if let Err(error) = result {
             *self
@@ -244,7 +204,7 @@ impl OrderedCopy<'_, '_, '_> {
         let run = || {
             pieces.par_iter().for_each(|&(span_index, start, end)| {
                 for (index, job) in self.jobs.iter().enumerate().take(end).skip(start) {
-                    prefetch_job_source(self.writer.files, self.jobs, index, true);
+                    prefetch_job_source(self.writer.context.files, self.jobs, index, true);
                     // SAFETY: run's preflight validated all retained jobs;
                     // these chunks partition their non-overlapping ranges.
                     unsafe { self.writer.run(job, None, None) };
@@ -359,11 +319,13 @@ pub(super) fn run<'a>(
     );
     let layout = request.inputs.layout;
     let writer = JobWriter {
-        reuse: request.inputs.reuse,
+        context: Context {
+            reuse: request.inputs.reuse,
+            files: request.inputs.files,
+            resolution: request.inputs.resolution,
+            layout: layout.relocation,
+        },
         cache: request.inputs.cache,
-        files: request.inputs.files,
-        resolution: request.inputs.resolution,
-        layout: layout.relocation,
         icf_folded: layout.icf_folded,
         error: copy_error,
         output,
@@ -396,7 +358,7 @@ pub(super) fn run<'a>(
             let range = span.range();
             let jobs = &request.plan.jobs[range.clone()];
             jobs.par_iter().enumerate().for_each(|(index, job)| {
-                prefetch_job_source(writer.files, jobs, index, true);
+                prefetch_job_source(writer.context.files, jobs, index, true);
                 let gap = request.plan.job_gaps[range.start + index];
                 // SAFETY: validate_jobs and validate_reused_gaps proved the
                 // source lengths and the disjoint output/gap ranges above.
@@ -453,7 +415,7 @@ fn run_fresh<'link>(
     overlap_merge: bool,
     prepared_covers_output: bool,
 ) -> Result<()> {
-    if writer.layout.placements.len() != writer.files.len() {
+    if writer.context.layout.placements.len() != writer.context.files.len() {
         return Err(bald_error::internal(
             "internal error: input files and placement tables differ in length",
         ));
@@ -461,10 +423,12 @@ fn run_fresh<'link>(
     let run = || -> Result<()> {
         let record = cache_ref.is_enabled();
         let run_file = |file_index: usize, object: FileRef<'link>| -> Result<()> {
-            let placements =
-                writer.layout.placements.get(file_index).internal_context(
-                    "internal error: copy job references missing placement table",
-                )?;
+            let placements = writer
+                .context
+                .layout
+                .placements
+                .get(file_index)
+                .internal_context("internal error: copy job references missing placement table")?;
             if placements.len() != object.sections.len() {
                 return Err(bald_error::internal(
                     "internal error: input sections and placements differ in length",
@@ -489,6 +453,7 @@ fn run_fresh<'link>(
                     continue;
                 }
                 let output_section = writer
+                    .context
                     .layout
                     .outsecs
                     .get(output_id.index())
@@ -506,7 +471,7 @@ fn run_fresh<'link>(
                 }
                 let source = object.section_bytes(section_index)?;
                 let size = (source.len() as u64)
-                    .checked_sub(writer.layout.deletions.total(section_id))
+                    .checked_sub(writer.context.layout.deletions.total(section_id))
                     .internal_context("internal error: relaxed bytes exceed input section size")?;
                 let relative_end = placement
                     .offset
@@ -534,6 +499,7 @@ fn run_fresh<'link>(
                     file_jobs.push(SectionCopyRecord::new(section, output_offset.get(), size));
                     file_dels.extend(
                         writer
+                            .context
                             .layout
                             .deletions
                             .ranges(section_id)
@@ -559,9 +525,10 @@ fn run_fresh<'link>(
             Ok(())
         };
         let largest = bald_output_policy::output::PRODUCTION
-            .consider_heavy_copy_file(writer.files.len())
+            .consider_heavy_copy_file(writer.context.files.len())
             .then(|| {
                 writer
+                    .context
                     .files
                     .iter()
                     .enumerate()
@@ -586,7 +553,7 @@ fn run_fresh<'link>(
             bald_output_policy::output::PRODUCTION.heavy_copy_file(object.data.len())
         });
         if let Some((heavy_index, &heavy_object)) = heavy {
-            let (before, from_heavy) = writer.files.split_at(heavy_index);
+            let (before, from_heavy) = writer.context.files.split_at(heavy_index);
             let after = &from_heavy[1..];
             let (heavy_result, other_result) = rayon::join(
                 || run_file(heavy_index, heavy_object),
@@ -617,6 +584,7 @@ fn run_fresh<'link>(
             other_result?;
         } else {
             writer
+                .context
                 .files
                 .par_iter()
                 .with_max_len(max_files_per_job)
@@ -640,18 +608,12 @@ fn run_compared(
     request: &CopyRequest<'_, '_>,
     output: SharedMut<'_, u8>,
 ) {
-    let context = bald_output_compare::Context {
-        files: writer.files,
-        resolution: writer.resolution,
-        layout: writer.layout,
-        reuse: writer.reuse,
-    };
     // SAFETY: the ordinary run preflight validated these same jobs/spans/gaps
     // and their ownership before selecting either writer. Fallback jobs use
     // the same proof and original writer without an alternate destination.
     unsafe {
         bald_output_compare::run(
-            &context,
+            &writer.context,
             (request.plan.jobs, request.plan.spans, request.plan.job_gaps),
             output,
             writer.error,
