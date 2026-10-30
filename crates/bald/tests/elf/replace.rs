@@ -1174,3 +1174,101 @@ fn new_linker_set_contribution_under_gc_requires_full_link() {
         Command::new(fresh).status().unwrap().code()
     );
 }
+
+fn repack_null_proof_archive(t: &TestDir, marker: u8) {
+    use std::os::unix::fs::FileExt as _;
+    let metadata = std::fs::File::create(t.path("lib.rmeta")).unwrap();
+    // Force the existing changed-input inspection ceiling, as real Rust
+    // archives do, so an unchanged member reaches the replacement null proof.
+    metadata.set_len((64 << 20) + 4096).unwrap();
+    metadata.write_all_at(&[marker], 0).unwrap();
+    let archive = t.path("libproof.rlib");
+    let _ = std::fs::remove_file(&archive);
+    output_ok(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(&archive)
+            .arg(t.path("lib.rmeta"))
+            .arg(t.path("value.o"))
+            .arg(t.path("greet.o")),
+        "pack the null-proof rlib",
+    );
+}
+
+fn first_null_proof_fixture() -> (TestDir, Vec<std::path::PathBuf>) {
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    t.obj("value.c", "int value(int x) { return x * 5; }\n", FLAGS);
+    t.obj(
+        "greet.c",
+        "const char *greet(void) { return \"hello\"; }\n",
+        FLAGS,
+    );
+    repack_null_proof_archive(&t, 1);
+    let inputs = vec![main, t.path("libproof.rlib")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    repack_null_proof_archive(&t, 2);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "null");
+    assert!(t.path("cache.elf-verified").is_file(), "{log}");
+    assert!(!t.path("cache.elf-replace").exists());
+    (t, inputs)
+}
+
+#[test]
+fn first_null_member_proofs_survive_without_activating_replacement_geometry() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let (mut t, inputs) = first_null_proof_fixture();
+    t.obj("value.c", "int value(int x) { return x * 9 + 2; }\n", FLAGS);
+    repack_null_proof_archive(&t, 3);
+    let (_, log) = link(&t, &inputs, false);
+    assert!(
+        log.contains("archive member proofs: 2 retained hashes"),
+        "{log}"
+    );
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    assert!(t.path("cache.elf-replace").is_file());
+}
+
+#[test]
+fn damaged_and_stale_first_null_ledgers_reprove_members() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for stale_generation in [false, true] {
+        let (t, inputs) = first_null_proof_fixture();
+        if stale_generation {
+            std::fs::remove_file(t.path("cache")).unwrap();
+            assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        } else {
+            let ledger = t.path("cache.elf-verified");
+            let mut bytes = std::fs::read(&ledger).unwrap();
+            let last = bytes.len() - 1;
+            bytes[last] ^= 1;
+            std::fs::write(ledger, bytes).unwrap();
+        }
+        repack_null_proof_archive(&t, 4);
+        let (_, log) = link(&t, &inputs, false);
+        assert!(!log.contains("retained hashes"), "{log}");
+        assert_runs_like_fresh(&t, &inputs, &log, "null");
+        assert!(!t.path("cache.elf-replace").exists());
+    }
+}
+
+#[test]
+fn unavailable_first_null_ledger_keeps_the_successful_null_link() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let (t, inputs) = first_null_proof_fixture();
+    let ledger = t.path("cache.elf-verified");
+    std::fs::remove_file(&ledger).unwrap();
+    std::fs::create_dir(&ledger).unwrap();
+    repack_null_proof_archive(&t, 5);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "null");
+    assert!(ledger.is_dir());
+    assert!(!t.path("cache.elf-replace").exists());
+}

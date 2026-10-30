@@ -3,6 +3,7 @@
 
 mod capacity;
 mod complete;
+mod verified;
 
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options};
@@ -185,6 +186,17 @@ pub fn run(
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;
     let state = load_state(read);
+    let remembered = if state.is_none() {
+        verified::load(cache_path, loaded)
+    } else {
+        Vec::new()
+    };
+    if attempt.stats && !remembered.is_empty() {
+        eprintln!(
+            "bald: archive member proofs: {} retained hashes",
+            remembered.len()
+        );
+    }
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -209,8 +221,14 @@ pub fn run(
         cache.name_hash_keys().ok_or("no cache name keys")?,
         &tables,
     )?;
-    let (inputs, verified) =
-        bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes)?;
+    let (inputs, verified) = bald_elf_replace_old::changed_objects(
+        loaded,
+        image,
+        state.as_ref(),
+        &attempt.changes,
+        &remembered,
+    )?;
+    let verified: Vec<_> = remembered.into_iter().chain(verified).collect();
     // A changed archive may contain no live edits. Preserve that null proof
     // even on an image without the tables a real re-placement requires.
     if !inputs.is_empty() {
@@ -224,6 +242,10 @@ pub fn run(
         if let Some(mut state) = state {
             remember(&mut state, verified);
             save_state(cache_path, &state);
+        } else if !verified.is_empty() {
+            let mut ledger = State::default();
+            remember(&mut ledger, verified);
+            verified::save(cache, loaded, &ledger.unchanged);
         }
         bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
         timer.phase("null-link");

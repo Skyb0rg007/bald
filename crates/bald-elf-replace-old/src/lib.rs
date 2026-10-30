@@ -307,11 +307,13 @@ pub fn changed_objects<'a>(
     data: &[u8],
     state: Option<&State>,
     changes: &'a ForeignChanges,
+    remembered: &[(String, u64)],
 ) -> Result<Found<'a>, String> {
     let image = Image::parse(data)?;
     let mut found = Vec::new();
     let imports = image.import_names();
     let known: FxHashMap<&str, u64> = (state.iter().flat_map(|s| &s.unchanged))
+        .chain(remembered)
         .map(|(key, hash)| (key.as_str(), *hash))
         .collect();
     let mut verified = Vec::new();
