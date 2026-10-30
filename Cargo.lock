@@ -15900,6 +15900,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-wasm-gc-types",
+ "bald-wasm-instructions",
  "bald-wasm-object",
  "bald-wasm-reachability",
  "bald-wasm-resolution",

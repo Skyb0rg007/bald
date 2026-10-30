@@ -19,6 +19,7 @@ pub fn check_code_relocations(object: &mut Object<'_>) -> Result<()> {
                 index,
             } = operand;
             match kind {
+                Kind::TableUse => {}
                 Kind::Type => {
                     ensure!(
                         (index as usize) < object.type_info.len(),

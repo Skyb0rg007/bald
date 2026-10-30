@@ -40,16 +40,8 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             member(&object.name)
         );
     }
-    // Older wasm64 objects use i32 call_indirect operands. Preserve an
-    // explicitly declared table32 ABI; otherwise default to the target width.
-    let table64 = memory64
-        && !objects.iter().enumerate().any(|(i, o)| {
-            active[i]
-                && o.tables
-                    .iter()
-                    .enumerate()
-                    .any(|(ti, table)| table.name == INDIRECT && !o.table_types[ti].wide)
-        });
+    // The final table ABI is selected after dead code is removed.
+    let table64 = memory64;
     for library in &libraries {
         ensure!(
             library.memory64 == memory64,

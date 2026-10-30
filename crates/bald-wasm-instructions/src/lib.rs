@@ -13,6 +13,8 @@ pub enum Kind {
     Data,
     Element,
     Table,
+    /// A table operand whose encoding may be the legacy unrelocated index 0.
+    TableUse,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Operand {
@@ -22,11 +24,13 @@ pub struct Operand {
     pub index: u32,
 }
 
-struct Scan<'a, F, const INTERFACE: bool = false> {
+struct Scan<'a, F, const INTERFACE: bool = false, const TABLES: bool = false> {
     reader: Reader<'a>,
     emit: F,
 }
-impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFACE> {
+impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
+    Scan<'_, F, INTERFACE, TABLES>
+{
     fn index(&mut self, kind: Kind) -> Result<()> {
         let start = self.reader.pos;
         let index = self.reader.u32()?;
@@ -36,6 +40,13 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFA
             end: self.reader.pos,
             index,
         })
+    }
+    fn table_use(&mut self) -> Result<()> {
+        if TABLES {
+            self.index(Kind::TableUse)
+        } else {
+            self.reader.u32().map(|_| ())
+        }
     }
     fn skip_indices(&mut self, count: u32) -> Result<()> {
         for _ in 0..count {
@@ -84,7 +95,17 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFA
 /// Callback offsets refer to `bytes`, including the local declaration prefix.
 /// A final end instruction is not required.
 pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()> {
-    let mut s = Scan::<_, false> {
+    scan_with::<false>(bytes, emit)
+}
+/// Also report table operands, including old unrelocated call_indirect indices.
+pub fn scan_table_uses(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()> {
+    scan_with::<true>(bytes, emit)
+}
+fn scan_with<const TABLES: bool>(
+    bytes: &[u8],
+    emit: impl FnMut(Operand) -> Result<()>,
+) -> Result<()> {
+    let mut s = Scan::<_, false, TABLES> {
         reader: Reader::new(bytes),
         emit,
     };
@@ -124,8 +145,8 @@ pub fn skip_value(reader: &mut Reader<'_>) -> Result<()> {
     Ok(())
 }
 
-fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool>(
-    s: &mut Scan<'_, F, INTERFACE>,
+fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>(
+    s: &mut Scan<'_, F, INTERFACE, TABLES>,
 ) -> Result<()> {
     let mut parents = Vec::new();
     let mut frame = Some(0);
@@ -174,7 +195,7 @@ fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool>(
             | 0x0d
             | 0x10
             | 0x12
-            | 0x20..=0x26
+            | 0x20..=0x24
             | 0x3f
             | 0x40
             | 0xd5
@@ -182,6 +203,7 @@ fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool>(
             | 0xe2 => {
                 s.reader.u32()?;
             }
+            0x25 | 0x26 => s.table_use()?,
             0x0e => {
                 let n = s.reader.u32()?;
                 ensure!(n <= 7_654_321, "br_table too large");
@@ -190,7 +212,7 @@ fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool>(
             }
             0x11 | 0x13 => {
                 s.index(Kind::Type)?;
-                s.reader.u32()?;
+                s.table_use()?;
             }
             0x14 | 0x15 => s.index(Kind::Type)?,
             0x1c => {

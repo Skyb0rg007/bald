@@ -27,6 +27,7 @@ pub fn check_code_relocations(object: &mut Object<'_>) -> Result<()> {
                     .collect::<HashMap<_, _>>()
             });
             match kind {
+                Kind::TableUse => {}
                 Kind::Type => {
                     ensure!(
                         (index as usize) < object.type_info.len(),

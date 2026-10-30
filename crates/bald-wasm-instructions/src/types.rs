@@ -34,7 +34,9 @@ fn read_heap(reader: &mut Reader<'_>) -> Result<Option<(u32, bool)>> {
         }
     }
 }
-impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFACE> {
+impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
+    Scan<'_, F, INTERFACE, TABLES>
+{
     // Locals accept a broader grammar than Bald's packed object types; that
     // codec still handles scalars and ordinary abbreviations.
     pub(super) fn value(&mut self, local: bool) -> Result<()> {

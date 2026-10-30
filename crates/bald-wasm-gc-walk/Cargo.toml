@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-instructions = { path = "../bald-wasm-instructions" }
 bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-reachability = { path = "../bald-wasm-reachability" }

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod table;
 use anyhow::{Result, bail, ensure};
 use bald_wasm_values::reachable::Reachable;
 use std::collections::{BTreeSet, HashSet};
@@ -541,6 +542,9 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     };
     timer.phase("wasm-gc");
 
+    if selection.memory64 {
+        selection.table64 = table::wide(&selection.objects, &selection.active, &live_code)?;
+    }
     Ok(Live {
         selection,
         constructors,
