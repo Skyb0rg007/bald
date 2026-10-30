@@ -154,6 +154,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             let objects = session.native_link(&refs, options).compile_selected(
                 &helper,
                 bald_llvm_lto_types::NativeSymbols {
+                    linker_redefined: false,
                     visible: &["group".into(), "tag".into()],
                     ..Default::default()
                 },

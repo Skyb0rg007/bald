@@ -448,7 +448,12 @@ fn compile_request<'a>(
     }
     let config = request_data::Config {
         discarded_comdats: &opts.discarded_comdats,
-        flags,
+        flags: flags
+            | if native.is_some_and(|s| s.linker_redefined) {
+                request_data::LINKER_REDEFINED
+            } else {
+                0
+            },
         opt: u32::from(request.optimize),
         cgo: u32::from(opts.codegen_level.unwrap_or(2)),
         threads: bald_execution::limit(request.threads).try_into()?,

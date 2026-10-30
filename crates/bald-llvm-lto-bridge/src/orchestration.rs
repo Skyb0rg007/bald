@@ -97,6 +97,17 @@ pub fn compile<'a>(
         // fresh LLVM metadata, never against the pre-selection snapshot.
         native_resolutions(request, &inputs.files, false)?
     };
+    let mut resolutions = resolutions;
+    if request.settings[0] & request_data::LINKER_REDEFINED != 0 {
+        let redefined: BTreeSet<_> = request.lists[3].iter().copied().collect();
+        for (file, bits) in inputs.files.iter().zip(&mut resolutions) {
+            for (symbol, bits) in file.symbols.iter().zip(bits) {
+                if redefined.contains(symbol.name.as_ref()) {
+                    *bits = (*bits & !4) | 8;
+                }
+            }
+        }
+    }
     inputs.compile(request, &resolutions)
 }
 fn native_resolutions(

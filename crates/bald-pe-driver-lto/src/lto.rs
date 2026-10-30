@@ -44,7 +44,7 @@ pub struct Lto<'ctx, 'link> {
 }
 /// `--wrap` as it applies to bitcode: the summaries' undefined references
 /// are renamed as an object's are, the names stay out of internalisation
-/// (and the wrapped and `__real_` ones out of inlining, as lld-link keeps
+/// (and all three names linker-redefined, as lld-link keeps
 /// them), and the generated objects are renamed, references bound to a
 /// wrapped definition included.
 #[derive(Default)]
@@ -52,7 +52,6 @@ struct Wrap {
     renames: FxHashMap<Vec<u8>, Vec<u8>>,
     definitions: FxHashMap<Vec<u8>, Vec<u8>>,
     visible: Vec<String>,
-    no_inline: Vec<String>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn is_summary(&self, data: &[u8]) -> bool {
@@ -186,10 +185,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 .flat_map(|name| {
                     ["", "__wrap_", "__real_"].map(|kind| format!("{prefix}{kind}{name}"))
                 })
-                .collect(),
-            no_inline: wrap
-                .iter()
-                .flat_map(|name| ["", "__real_"].map(|kind| format!("{prefix}{kind}{name}")))
                 .collect(),
         };
         self
@@ -577,7 +572,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 bald_llvm_lto_types::NativeSymbols {
                     definitions: &native.into_iter().collect::<Vec<_>>(),
                     visible: &self.visible.iter().cloned().collect::<Vec<_>>(),
-                    interposable: &self.wrap.no_inline,
+                    interposable: &self.wrap.visible,
+                    linker_redefined: true,
                 },
                 false,
                 &mut select,

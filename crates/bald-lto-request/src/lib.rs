@@ -17,6 +17,8 @@ pub const INDEX_ONLY: u32 = 32;
 pub const EMIT_INDEXES: u32 = 64;
 pub const EMIT_IMPORTS: u32 = 128;
 pub const NATIVE: u32 = 256;
+/// The native interposable list denotes linker-redefined symbols.
+pub const LINKER_REDEFINED: u32 = 65536;
 /// Each task's optimized bitcode, or assembly, instead of its object.
 pub const EMIT_LLVM: u32 = 512;
 pub const EMIT_ASM: u32 = 1024;
@@ -72,7 +74,8 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
                 | FORCE_MULTIPLE
                 | SAVE_MACHO_OBJECTS
                 | CS_PROFILE_GENERATE
-                | PRESERVE_RELOCATION_MODEL)
+                | PRESERVE_RELOCATION_MODEL
+                | LINKER_REDEFINED)
             == 0,
         "invalid LTO flags"
     );

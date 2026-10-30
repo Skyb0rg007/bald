@@ -133,6 +133,8 @@ pub struct NativeSymbols<'a> {
     pub definitions: &'a [String],
     pub visible: &'a [String],
     pub interposable: &'a [String],
+    /// Interposable names are replaced by the linker (COFF --wrap).
+    pub linker_redefined: bool,
 }
 
 /// LLD's native temporary-file names for regular LTO tasks and ThinLTO modules.

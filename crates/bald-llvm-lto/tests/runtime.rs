@@ -122,6 +122,7 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
                     .compile_adapter(
                         adapter,
                         NativeSymbols {
+                            linker_redefined: false,
                             visible: &visible,
                             ..Default::default()
                         },
