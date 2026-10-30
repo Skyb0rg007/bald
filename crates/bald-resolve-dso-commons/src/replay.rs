@@ -302,6 +302,7 @@ pub fn bind(
                                 resolution,
                                 candidate.global,
                                 input.discarded,
+                                |id| by_global.contains_key(&id),
                             )? {
                             Binding::Dynamic {
                                 source: binding,

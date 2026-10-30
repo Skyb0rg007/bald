@@ -15,6 +15,7 @@ pub fn needs_copy(
     resolution: &Resolution<'_>,
     global: GlobalId,
     discarded: &[Option<Vec<bool>>],
+    is_candidate: impl Fn(GlobalId) -> bool,
 ) -> Result<bool> {
     // Preserve the existing policy on other targets.
     if files.iter().any(|file| file.e_machine != EM_X86_64) {
@@ -23,6 +24,12 @@ pub fn needs_copy(
     if cache.is_none() {
         let mut direct = FxHashSet::default();
         for (fi, file) in files.iter().enumerate() {
+            if !resolution.file_globals[fi]
+                .iter()
+                .any(|id| is_candidate(*id))
+            {
+                continue;
+            }
             for (si, section) in file.sections.iter().enumerate() {
                 if section.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) != SHF_ALLOC
                     || discarded[fi].as_ref().is_some_and(|mask| mask[si])
@@ -71,6 +78,7 @@ pub fn after_gc(
         return Ok(());
     }
     let mut cache = None;
+    let mut candidates = None;
     let mut restored = FxHashSet::default();
     for event in &resolution.positional_history {
         let PositionalHistory::CommonDefinition {
@@ -94,8 +102,25 @@ pub fn after_gc(
             .defs
             .get(symbol.name)
             .is_some_and(|definition| definition.weak)
-            || needs_copy(&mut cache, files, resolution, global, discarded)?
         {
+            continue;
+        }
+        let candidates = candidates.get_or_insert_with(|| {
+            resolution
+                .positional_history
+                .iter()
+                .filter_map(|event| {
+                    if let PositionalHistory::CommonDefinition { global, .. } = *event {
+                        Some(global)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<FxHashSet<_>>()
+        });
+        if needs_copy(&mut cache, files, resolution, global, discarded, |id| {
+            candidates.contains(&id)
+        })? {
             continue;
         }
         let symbol = &mut resolution.globals[global.index()];
