@@ -7,6 +7,7 @@
 //! reference keeps nothing.
 
 pub mod exports;
+pub mod repeated;
 use bald_args_elf::Unresolved;
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::GcEdgeTarget;
@@ -396,18 +397,6 @@ impl<'a> StartStop<'a> {
         self.names.is_empty()
     }
 
-    /// GNU start-stop-gc retains the marker's defining input section.
-    pub fn first_reference_targets(&mut self, enabled: bool) {
-        if enabled {
-            let first = self
-                .targets
-                .iter()
-                .map(|targets| targets.first().copied().into_iter().collect())
-                .collect::<Vec<_>>();
-            self.targets.extend(first);
-        }
-    }
-
     /// Only loader-visible markers root their sections merely by export.
     /// Hidden or version-local markers still need a live referring section.
     /// Returns whether all targets were rooted, making edges redundant.
@@ -475,7 +464,6 @@ impl<'a> StartStop<'a> {
         files: &[FileRef],
         resolution: &Resolution,
         pre: &GcPre,
-        first_reference: bool,
     ) -> Vec<(InputSectionId, u32)> {
         if self.is_empty() {
             return Vec::new();
@@ -496,11 +484,6 @@ impl<'a> StartStop<'a> {
                             .and_then(|local| globals.get(local))
                             .and_then(|&gi| self.marker(gi));
                         if let Some(name) = name {
-                            let name = if first_reference {
-                                name + self.names.len() as u32
-                            } else {
-                                name
-                            };
                             dense.push((rank, name));
                         }
                         rank += 1;

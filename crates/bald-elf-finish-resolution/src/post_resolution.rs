@@ -275,7 +275,11 @@ fn exported_sections(
     resolution: &resolve::Resolution<'_>,
 ) -> Vec<InputSectionId> {
     if options.exports_all {
-        return bald_gc_mark::exported_section_roots(files, resolution, options.version_script);
+        return bald_gc_start_stop::exports::exported_section_roots(
+            files,
+            resolution,
+            options.version_script,
+        );
     }
     let section_of = |id: bald_input_types::GlobalId| {
         let global = &resolution.globals[id.index()];

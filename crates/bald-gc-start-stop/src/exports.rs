@@ -54,3 +54,36 @@ fn export_root(
     (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
         .then_some(InputSectionId::new(r.file, si))
 }
+
+/// Exported default/protected definitions are shared-library roots, even without
+/// input references. Hidden/internal and version-localized names use reachability.
+pub fn exported_section_roots(
+    files: &[FileRef],
+    resolution: &Resolution,
+    version_script: Option<&bald_version_script::VersionScript>,
+) -> Vec<InputSectionId> {
+    resolution
+        .globals
+        .par_iter()
+        .enumerate()
+        .filter_map(|(index, g)| {
+            let Definition::Section(r) = g.def else {
+                return None;
+            };
+            let obj = &files[r.file.index()];
+            obj.symbols.get(r.sym.index())?;
+            if !matches!(g.visibility(), 0 | 3)
+                || version_script.is_some_and(|script| {
+                    script
+                        .classify_global(&resolution.globals, index, g.name, true)
+                        .is_none()
+                })
+            {
+                return None;
+            }
+            let si = obj.sym_real_section(r.sym.index())?;
+            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
+                .then_some(InputSectionId::new(r.file, si))
+        })
+        .collect()
+}

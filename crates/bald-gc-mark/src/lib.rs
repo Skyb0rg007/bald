@@ -1,10 +1,11 @@
 //! Staged ELF section-liveness marking and sweeping.
-use bald_elf_types::SHF_ALLOC;
 use bald_gc_edges::merge::MergeRoot;
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
-use bald_gc_start_stop::exports::{dynamic_list_roots, dynamic_reference_roots};
+use bald_gc_start_stop::exports::{
+    dynamic_list_roots, dynamic_reference_roots, exported_section_roots,
+};
 use bald_gc_state::{Live, definition_section, group_ring, merge_roots_from_pre, sweep_pre};
 use bald_gc_unwind::{
     ArmedFdeGroup, ArmedFdes, Fde, append_link_order_edges, arm_fdes, expand_live_dependents,
@@ -17,38 +18,6 @@ use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-/// Exported default/protected definitions are shared-library roots, even without
-/// input references. Hidden/internal and version-localized names use reachability.
-pub fn exported_section_roots(
-    files: &[FileRef],
-    resolution: &Resolution,
-    version_script: Option<&bald_version_script::VersionScript>,
-) -> Vec<InputSectionId> {
-    resolution
-        .globals
-        .par_iter()
-        .enumerate()
-        .filter_map(|(index, g)| {
-            let Definition::Section(r) = g.def else {
-                return None;
-            };
-            let obj = &files[r.file.index()];
-            obj.symbols.get(r.sym.index())?;
-            if !matches!(g.visibility(), 0 | 3)
-                || version_script.is_some_and(|script| {
-                    script
-                        .classify_global(&resolution.globals, index, g.name, true)
-                        .is_none()
-                })
-            {
-                return None;
-            }
-            let si = obj.sym_real_section(r.sym.index())?;
-            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
-                .then_some(InputSectionId::new(r.file, si))
-        })
-        .collect()
-}
 /// Mark state carried across the staged (resolve-overlapped) gc:
 /// `gc_early` builds it at the phase2/merge boundary, `gc_drain` runs the
 /// fixpoint concurrently with `resolve_finish`, and `gc_finish` applies
@@ -637,7 +606,7 @@ pub struct GcInputs<'a, 'link> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     /// `--dynamic-list`/`--export-dynamic-symbol`: roots without `keep_exported`.
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
-    /// `-z start-stop-gc`: `__start_`/`__stop_` references keep nothing.
+    /// GNU `-z start-stop-gc` suppresses each marker's first GC visit.
     pub start_stop_gc: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
 }
@@ -738,7 +707,7 @@ pub fn gc_finish<'link>(
                     !lld && !start_stop_gc,
                 )
             });
-    let mut start_stop = start_stop.filter(|markers| !markers.is_empty());
+    let start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
     } else {
@@ -781,16 +750,14 @@ pub fn gc_finish<'link>(
         .collect();
     let marker_root_start = late_roots.len();
     let mut marker_references = Vec::new();
-    if let Some(markers) = &mut start_stop
-        && (!start_stop_gc || !lld)
-        && (start_stop_gc
-            || !if keep_exported {
-                !lld && markers.root_exports(resolution, version_script, &mut late_roots)
-            } else {
-                markers.root_dynamic(dynamic_globals, &mut late_roots)
-            })
+    if let Some(markers) = &start_stop
+        && !start_stop_gc
+        && !if keep_exported {
+            !lld && markers.root_exports(resolution, version_script, &mut late_roots)
+        } else {
+            markers.root_dynamic(dynamic_globals, &mut late_roots)
+        }
     {
-        markers.first_reference_targets(start_stop_gc);
         let mut group = ArmedFdeGroup {
             fdes: Vec::new(),
             lsdas: Vec::new(),
@@ -800,7 +767,7 @@ pub fn gc_finish<'link>(
             starts.push(group.lsdas.len() as u32);
             group.lsdas.extend(targets);
         }
-        marker_references = markers.referrers(files, resolution, &early.pre, start_stop_gc);
+        marker_references = markers.referrers(files, resolution, &early.pre);
         for &(func, name) in &marker_references {
             let name = name as usize;
             group.fdes.push(Fde {
@@ -843,6 +810,12 @@ pub fn gc_finish<'link>(
             whole_marker_targets.extend(&markers.targets[at as usize]);
         }
     }
+    let mut repeated = start_stop
+        .as_ref()
+        .filter(|_| !lld && start_stop_gc)
+        .map(|markers| {
+            bald_gc_start_stop::repeated::References::new(markers, files, resolution, &early.pre)
+        });
     let GcEarly {
         storage,
         pre,
@@ -924,6 +897,19 @@ pub fn gc_finish<'link>(
         let graph = GcGraphView::new(&pre, &targets, &rings, files);
         drain_pre(graph, &live, &mut worklist);
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
+    }
+    if let Some(repeated) = &mut repeated {
+        let graph = GcGraphView::new(&pre, &targets, &rings, files);
+        loop {
+            let owners = repeated.activate(|s| live.get(s), |s| live.mark(s));
+            if owners.is_empty() {
+                break;
+            }
+            worklist.extend(owners);
+            drain_pre(graph, &live, &mut worklist);
+            fde_fixpoint(graph, &live, &fdes, &mut worklist);
+        }
+        whole_marker_targets.extend_from_slice(repeated.retained());
     }
     if !lld {
         bald_gc_state::sweep_metadata(&live, files, resolution, discarded);
