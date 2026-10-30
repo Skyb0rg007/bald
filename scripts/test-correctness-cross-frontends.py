@@ -48,7 +48,11 @@ class Frontends(unittest.TestCase):
             if ref.returncode == 0 and decode:
                 self.assertEqual(decode(out), decode(self.work / 'ref'), (flavor, args))
             elif ref.returncode != 0:
-                self.assertEqual(out.read_bytes() if out.exists() else None, previous)
+                # GNU may remove an output after failure, depending on how
+                # early the error is found. Any surviving output is unchanged;
+                # LLD always preserves its predecessor for these failures.
+                if flavor != 'ld' or out.exists():
+                    self.assertEqual(out.read_bytes() if out.exists() else None, previous)
         return ref.returncode == 0
 
     def elf(self):

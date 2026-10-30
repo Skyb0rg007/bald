@@ -307,7 +307,6 @@ class Architecture(Audit):
             self.checked(['llvm-mc', '-triple=loongarch64', '-filetype=obj', source, '-o', obj])
             for flavor in ['ld', 'ld.lld']:
                 for reference in [False, True]:
-<<<<<<< HEAD
                     result, path = self.link(flavor, [obj], ['-static', '--image-base=0x1000', '-Ttext=0x1000'], reference=reference or REFERENCE_ONLY)
                     if flavor == 'ld.lld':
                         self.assertNotEqual(result.returncode, 0)
@@ -318,14 +317,6 @@ class Architecture(Audit):
                         # both branch immediates zero and opcode/register bits.
                         self.assertEqual(elf(path)['sections']['.text'][1],struct.pack('<I',word)+
                                          (bytes.fromhex('8101004c') if tail else b''))
-=======
-                    result, _ = self.link('ld.lld' if reference else flavor, [obj], ['-static', '--image-base=0x1000', '-Ttext=0x1000'], reference=reference or REFERENCE_ONLY)
-                    if not (reference or REFERENCE_ONLY) and flavor == 'ld' and kind != 'CALL36':
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                    else:
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertRegex(result.stderr, b'align')
->>>>>>> origin/main
 
     def tagged(self, tag, relaxable=False, local=False):
         self.tagged_relaxable = relaxable

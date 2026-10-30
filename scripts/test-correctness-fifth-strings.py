@@ -145,7 +145,10 @@ int $0x80
                         out=self.root/'preserved';out.write_bytes(b'previous output')
                         r=self.run_tool([binary,'--no-fork','-r',*inputs,'-o',out],False)
                         self.assertNotEqual(r.returncode,0,(wide,bad,inputs))
-                        self.assertEqual(out.read_bytes(),b'previous output')
+                        if binary.name == 'ld':
+                            self.assertFalse(out.exists())
+                        else:
+                            self.assertEqual(out.read_bytes(),b'previous output')
                         self.assertIn(b'string table',r.stderr)
 
     def test_archive_summary_rejects_invalid_global_names_without_following_payload(self):
