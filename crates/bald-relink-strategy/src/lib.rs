@@ -9,6 +9,7 @@ use bald_relink_cost::{Cost, ENCODED_LEN, History, work};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Instant;
+pub mod continuation;
 mod inputs;
 #[cfg(test)]
 mod tests;
@@ -55,6 +56,7 @@ impl<'link> Strategy<'link> {
         format: InputFormat,
         paths: Option<&CachePaths>,
         storage: &'link bald_input_storage::LinkStorage,
+        continuation: Option<Box<continuation::ColdContinuation<'link>>>,
     ) -> Self {
         let mut strategy = Self {
             cache,
@@ -75,6 +77,24 @@ impl<'link> Strategy<'link> {
             cold_inputs: None,
             opened: Default::default(),
         };
+        if let Some(continuation) = continuation
+            && bald_input_cache_store::disown_output(cache).is_ok()
+        {
+            strategy.path = Some(continuation.path);
+            strategy.history = Some(continuation.history);
+            strategy.started = Some(continuation.started);
+            strategy.inspection = continuation.inspection;
+            strategy.work = continuation.work;
+            strategy.cold_inputs = Some(continuation.records);
+            strategy.opened = continuation.opened;
+            strategy.cold = true;
+            if args.common.stats {
+                eprintln!(
+                    "bald: relink strategy: cold execution; cache preparation deferred (measured cold continuation)"
+                );
+            }
+            return strategy;
+        }
         if let Some(recovery) = cache.read().recovery() {
             strategy.path = Some(bald_input_cache_io::side_file(
                 &recovery.path,
@@ -165,7 +185,7 @@ impl<'link> Strategy<'link> {
             let census = if history.skipped && previous.is_none() {
                 None
             } else {
-                broad_edit(cache, previous.as_deref(), paths, storage)
+                broad_edit(loaded, previous.as_deref(), paths, storage)
             };
             let probe_cost = probe.elapsed();
             strategy.inspection = probe_cost;
@@ -364,7 +384,9 @@ fn write_advice(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 fn cached_work(cache: CacheCommit<'_>) -> Option<u64> {
-    let loaded = cache.read().loaded()?;
+    loaded_work(cache.read().loaded()?)
+}
+fn loaded_work(loaded: &bald_input_cache_format::Loaded<'_>) -> Option<u64> {
     let notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
     let count = notes.counts.notes;
     if count != loaded.index.len() {
@@ -396,12 +418,11 @@ fn initial_work(cache: CacheCommit<'_>) -> Option<u64> {
 /// All but a tiny fixed entry object must have changed; unchanged expensive
 /// work, archives, scripts, DSOs and newly introduced bitcode abstain.
 fn broad_edit<'a>(
-    cache: CacheCommit<'_>,
+    loaded: &bald_input_cache_format::Loaded<'_>,
     previous: Option<&[inputs::Record]>,
     paths: Option<&CachePaths>,
     storage: &'a bald_input_storage::LinkStorage,
 ) -> Option<(u64, u64, Vec<inputs::Record>, OpenedInputs<'a>)> {
-    let loaded = cache.read().loaded()?;
     let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
     if notes.counts.notes != loaded.index.len() || notes.counts.misses != 0 {
         return None;
@@ -487,7 +508,7 @@ fn broad_edit<'a>(
     }
     // Enforce the same existing early-resize refusal threshold, and abstain
     // when the workload's scale changed enough to invalidate learned rates.
-    let old = cached_work(cache)?;
+    let old = loaded_work(loaded)?;
     let current_work = work(total, notes.counts.notes);
     if changed < 128 || current_work < old / 2 || current_work > old.saturating_mul(2) {
         return None;

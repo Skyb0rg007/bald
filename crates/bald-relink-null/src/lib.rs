@@ -22,12 +22,14 @@ pub fn prefer<'a>(
     args: &Args<'_>,
     format: InputFormat,
     paths: Option<&bald_cache_path_policy::CachePaths>,
+    allow_broad: impl FnOnce(&CacheSession<'a>) -> bool,
 ) {
     if primary
         .as_ref()
         .and_then(CacheSession::loaded)
         .is_some_and(|loaded| loaded.args_hash == 0 && loaded.rename_args_hash == 0)
-        && let Some(session) = select(storage, primary, args, format, paths)
+        && let Some((session, broad)) = select(storage, primary, args, format, paths)
+        && (!broad || allow_broad(primary.as_ref().unwrap()))
     {
         *primary = Some(session);
     }
@@ -40,7 +42,7 @@ fn select<'a>(
     args: &Args<'_>,
     format: InputFormat,
     paths: Option<&bald_cache_path_policy::CachePaths>,
-) -> Option<CacheSession<'a>> {
+) -> Option<(CacheSession<'a>, bool)> {
     if !cfg!(unix)
         || format != InputFormat::Elf
         || !args.elf.linking.incremental
@@ -70,19 +72,22 @@ fn select<'a>(
         0,
         true,
     )?;
-    let (work, lazy) = prefilter(
+    let (work, lazy, broad) = prefilter(
         session.loaded()?,
         &args.common.output,
         session.arguments().args_hash(),
         paths,
         session.cache_path(),
     )?;
-    Some(session.with_recovery(Recovery {
-        path: main.cache_path().to_owned(),
-        arguments,
-        work,
-        lazy,
-    }))
+    Some((
+        session.with_recovery(Recovery {
+            path: main.cache_path().to_owned(),
+            arguments,
+            work,
+            lazy,
+        }),
+        broad,
+    ))
 }
 
 fn prefilter(
@@ -91,7 +96,7 @@ fn prefilter(
     arguments: u64,
     paths: Option<&bald_cache_path_policy::CachePaths>,
     compact: &Path,
-) -> Option<(u64, bool)> {
+) -> Option<(u64, bool, bool)> {
     if proof.args_hash != arguments
         || !proof.index.is_empty()
         || proof.args_hash == 0
@@ -154,5 +159,5 @@ fn prefilter(
     {
         return None;
     }
-    Some((work, !changed.is_empty()))
+    Some((work, !changed.is_empty(), changed.len() >= 128))
 }

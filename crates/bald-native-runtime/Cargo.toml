@@ -8,7 +8,6 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-null = { path = "../bald-relink-null" }
 bald-cache-path-policy = { path = "../bald-cache-path-policy" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-script-types = { path = "../bald-script-types" }
