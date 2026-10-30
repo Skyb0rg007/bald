@@ -173,7 +173,7 @@ impl<'link> Strategy<'link> {
             }
             // An unprofitable probe is not repeated on every following link.
             if !strategy.cold {
-                history.cooldown = 8;
+                history.defer_probe();
             }
         }
         strategy.recovery = history.skipped && !strategy.cold;

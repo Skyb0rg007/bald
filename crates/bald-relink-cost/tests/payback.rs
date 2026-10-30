@@ -150,3 +150,135 @@ fn recovery_is_a_potential_fast_phase_shift_not_another_cold_full_sample() {
     assert_eq!(h.fast, Cost::default());
     assert!(!h.skip_pays(WORK, cost(0), 0));
 }
+
+#[test]
+fn early_learning_adapts_to_the_observed_margin() {
+    for (refresh, expected_samples) in [(50_000_000, 3), (6_000_000, 5), (4_000_000, 8)] {
+        let mut h = History::default();
+        h.record_probe(WORK, cost(100_000));
+        let first = (1..=8).find(|_| {
+            h.observe(WORK, cost(10_000_000), cost(refresh), false, false);
+            h.skip_pays(WORK, cost(100_000), 0)
+        });
+        assert_eq!(first, Some(expected_samples));
+    }
+}
+
+#[test]
+fn early_learning_charges_variation_cpu_probes_and_recovery() {
+    let mut h = History::default();
+    for _ in 0..3 {
+        h.observe(WORK, cost(10_000_000), cost(50_000_000), false, false);
+    }
+    assert!(h.skip_pays(WORK, cost(100_000), 0));
+    assert!(!h.skip_pays(WORK, cost(20_000_000), 0));
+    let mut reusable = History::default();
+    reusable.record_probe(WORK, cost(100_000));
+    for _ in 0..3 {
+        reusable.observe(WORK, cost(10_000_000), cost(15_000_000), false, false);
+    }
+    assert!(reusable.skip_pays(WORK, cost(100_000), 0));
+    assert!(!reusable.skip_pays(WORK, cost(100_000), WORK));
+    let mut cpu_cheap = History::default();
+    for _ in 0..3 {
+        cpu_cheap.observe(
+            WORK,
+            cost(10_000_000),
+            Cost {
+                wall: 50_000_000,
+                cpu: 1,
+            },
+            false,
+            false,
+        );
+    }
+    assert!(!cpu_cheap.skip_pays(WORK, cost(0), 0));
+    // A slow execution or cheap refresh outlier widens the cost envelope.
+    for (execution, refresh) in [(40_000_000, 50_000_000), (10_000_000, 1)] {
+        let mut noisy = h.clone();
+        noisy.observe(WORK, cost(execution), cost(refresh), false, false);
+        assert!(!noisy.skip_pays(WORK, cost(0), 0));
+    }
+    let mut recovered = h.clone();
+    recovered.record_recovery();
+    for _ in 0..3 {
+        recovered.observe(WORK, cost(10_000_000), cost(50_000_000), false, false);
+    }
+    assert!(!recovered.skip_pays(WORK, cost(0), 0));
+    h.observe(WORK, cost(1), cost(0), true, false);
+    assert!(!h.skip_pays(WORK, cost(0), 0));
+}
+
+#[test]
+fn early_evidence_roundtrips_and_old_or_empty_evidence_cannot_route_early() {
+    let mut h = History {
+        executable: 7,
+        arguments: 9,
+        ..History::default()
+    };
+    for _ in 0..3 {
+        h.observe(WORK, cost(10_000_000), cost(50_000_000), false, false);
+    }
+    let bytes = h.encode();
+    let decoded = History::decode(&bytes, 7, 9).unwrap();
+    assert!(decoded.skip_pays(WORK, cost(100_000), 0));
+    assert!(History::decode(&bytes[..160], 7, 9).is_none());
+    let mut bad = bytes;
+    // Even with a matching checksum, an empty sample window cannot justify
+    // early cold execution. Advice remains scoped and safely defaults to full.
+    bad[19 * 8..31 * 8].fill(0);
+    let check = bad[..31 * 8].iter().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    });
+    bad[31 * 8..].copy_from_slice(&check.to_le_bytes());
+    assert!(
+        !History::decode(&bad, 7, 9)
+            .unwrap()
+            .skip_pays(WORK, cost(0), 0)
+    );
+}
+
+#[test]
+fn evidence_follows_recent_preparations_and_recovery_discards_old_samples() {
+    let mut h = History::default();
+    h.observe(WORK, cost(40_000_000), cost(1), false, false);
+    for _ in 0..2 {
+        h.observe(WORK, cost(10_000_000), cost(50_000_000), false, false);
+    }
+    assert!(!h.skip_pays(WORK, cost(0), 0));
+    h.observe(WORK, cost(10_000_000), cost(50_000_000), false, false);
+    assert!(h.skip_pays(WORK, cost(0), 0));
+    h.record_recovery();
+    // Old cheap execution / expensive refresh samples cannot survive reset.
+    for _ in 0..3 {
+        h.observe(WORK, cost(10_000_000), cost(1), false, false);
+    }
+    assert!(!h.skip_pays(WORK, cost(0), 0));
+}
+
+#[test]
+fn unknown_probe_cost_is_reserved_and_early_failure_cannot_delay_mature_learning() {
+    let mut h = History::default();
+    for _ in 0..3 {
+        h.observe(WORK, cost(10_000_000), cost(10_000_000), false, false);
+    }
+    assert!(!h.skip_pays(WORK, cost(0), 0));
+    h.record_probe(WORK, cost(100_000));
+    assert!(h.skip_pays(WORK, cost(100_000), 0));
+    for samples in 3..8 {
+        let mut delayed = h.clone();
+        delayed.full_samples = samples;
+        delayed.samples = samples;
+        delayed.defer_probe();
+        assert!(delayed.cooldown <= 2);
+        for _ in samples..8 {
+            delayed.observe(WORK, cost(10_000_000), cost(10_000_000), false, false);
+        }
+        assert_eq!(delayed.cooldown, 0);
+        assert!(delayed.skip_pays(WORK, cost(100_000), 0));
+    }
+    h.full_samples = 8;
+    h.samples = 8;
+    h.defer_probe();
+    assert_eq!(h.cooldown, 8);
+}

@@ -13,8 +13,18 @@ routing. This is not a general promise that incremental linking always wins.
 Laplace prior so an unseen fast link remains possible. Full execution, fast
 execution and teardown refresh are measured in wall and process CPU time and
 normalized by input bytes plus 4 KiB per file. The first eligible full link
-records execution separately from cache preparation. The policy requires eight
-full observations, or eight measured successful patches and a measured full
+records execution separately from cache preparation. Eight full observations
+retain the usual exponentially weighted payback model. Before that, at least
+three full preparations and no observed fast opportunity can establish early
+payback. The lower execution and refresh costs of the three most recent
+preparations bound the prepared alternative; their upper costs bound cold and
+recovery work. An early reuse prior of two unseen fast outcomes and two unseen
+full outcomes charges `2 / (n + 4)` recovery risk when none has been seen; the mature Laplace
+prior instead charges `1 / (n + 2)`. These are expected-cost allowances, not
+statistical confidence guarantees about future edit sequences. Until inspection
+has been measured, early predictions reserve 25% of full execution for it.
+Noisy or small margins therefore tend to retain the eight-observation path. Successful
+patches still require eight measured fast outcomes and a measured full
 execution when those patches themselves cost more than cold computation.
 It charges the estimated lost fast-link saving,
 including a recovery full link, unchanged input work, inspection cost, a 5%
@@ -32,7 +42,8 @@ The sample is bounded independently of total input size. Unchanged work is limit
 64 KiB including file weights; merge-scan data, archives, DSOs, bitcode and
 unknown replacements abstain. Workloads whose size changed by more than a
 factor of two also abstain. An unprofitable inspection has an eight-link
-cooldown. No inspection result ever authorizes output or table reuse.
+cooldown once mature. Early failed probes wait at most two links and cannot
+delay the eight-full-sample fallback. No inspection result ever authorizes output or table reuse.
 
 A cold choice invalidates both loaded-cache argument keys before constructing
 the input context with disabled cache handles. If invalidation fails, ordinary
@@ -57,7 +68,7 @@ policy-file I/O, census and timing syscalls. Patches changing at least 128 objec
 and all but one cached input leave that hint clear, so their real wall and CPU
 costs continue to train the model. A successful patch is not assumed profitable.
 
-The advisory file `<cache>.relink-policy` is a fixed 160-byte, checksummed,
+The advisory file `<cache>.relink-policy` is a fixed 256-byte, checksummed,
 versioned record scoped to the linker binary and strict argument identity.
 It and the cold input summary are replaced atomically. Torn or mismatched
 pairs default to preparation; neither affects correctness proofs. Missing,
@@ -78,3 +89,9 @@ automatic candidate and cache-disabled roles, and includes the training period
 in its totals. `--sequence=phase-shift` checks broad edits followed by null and
 localized changes. The existing isolated-relink harness clears cache files
 between roles and therefore cannot evaluate this adaptive policy.
+
+For short- and long-burst diagnostics, `--sequence=burst --train=N` measures
+exactly N broad edits followed by null, null, localized edit, null. All four
+recovery/fast opportunities count in its complete total. `--same-size` toggles
+object bodies without changing their length. The common seed is outside exec
+timing, and every subsequent learning link remains in the totals.

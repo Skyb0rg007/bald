@@ -21,6 +21,18 @@ run_link = helpers["run_link"]
 digest = helpers["digest"]
 
 
+def edit_sequence(train, sequence):
+    variants = [("training", "resize" if i % 2 == 0 else "base") for i in range(train)]
+    if sequence == "broad":
+        variants += [("evaluation", "resize" if i % 2 == 0 else "base") for i in range(12)]
+    elif sequence == "burst":
+        variants += [("evaluation", variant) for variant in ["null", "null", "local", "null"]]
+    else:
+        variants += [("evaluation", variant) for variant in
+                     ["resize", "null", "base", "null", "local", "null", "null", "null"]]
+    return variants
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--candidate", type=Path, required=True)
@@ -34,7 +46,8 @@ def main():
     p.add_argument("--relocations", type=int, default=1)
     p.add_argument("--cpu", type=int, default=3)
     p.add_argument("--settle-ms", type=float, default=40)
-    p.add_argument("--sequence", choices=["broad", "phase-shift"], default="broad")
+    p.add_argument("--sequence", choices=["broad", "phase-shift", "burst"], default="broad")
+    p.add_argument("--same-size", action="store_true", help="Change object bodies without resizing")
     args = p.parse_args()
     if min(args.rounds, args.train, args.objects, args.bytes) < 1 or args.settle_ms < 0 or args.relocations < 0:
         p.error("counts must be positive and settling nonnegative")
@@ -45,7 +58,7 @@ def main():
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, DEBUGINFOD_URLS="", BALD_CACHE=str(work / "cache"))
-    for name, size, value in [("base", args.bytes, 1), ("resize", args.bytes + 16, 2),
+    for name, size, value in [("base", args.bytes, 1), ("resize", args.bytes if args.same_size else args.bytes + 16, 2),
                                ("local", args.bytes, 3)]:
         (work / f"{name}.s").write_text(
             f".data\n.rept {args.relocations}\n.quad entry\n.endr\n.fill 32,1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
@@ -73,15 +86,7 @@ def main():
             stage("base")
             helpers["checked"](command, work, role_env)
             # Include the learning period in the complete-sequence totals.
-            variants = [("training", "resize" if i % 2 == 0 else "base")
-                        for i in range(args.train)]
-            if args.sequence == "broad":
-                variants += [("evaluation", "resize" if i % 2 == 0 else "base") for i in range(12)]
-            else:
-                variants += [("evaluation", "resize"), ("evaluation", "null"),
-                             ("evaluation", "base"), ("evaluation", "null"),
-                             ("evaluation", "local"), ("evaluation", "null"),
-                             ("evaluation", "null"), ("evaluation", "null")]
+            variants = edit_sequence(args.train, args.sequence)
             for index, (phase, variant) in enumerate(variants):
                 if variant == "local":
                     shutil.copyfile(work / "local.o", work / inputs[0])

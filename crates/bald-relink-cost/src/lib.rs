@@ -1,6 +1,8 @@
 //! Advisory execution and cache-preparation costs. Never authorizes reuse.
 const UNIT: u64 = 1 << 20;
-const WORDS: usize = 20;
+const WORDS: usize = 32;
+pub mod evidence;
+use evidence::Evidence;
 pub const ENCODED_LEN: usize = WORDS * 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,38 +56,69 @@ pub struct History {
     pub cold: Cost,
     pub probe: Cost,
     pub cold_inputs: u64,
+    pub evidence: Evidence,
 }
 impl History {
     /// Charge the next fast opportunity's lost saving, including the full
     /// recovery link that rearms the cache. A Laplace prior avoids treating
     /// an unseen fast link as impossible. Require savings in wall AND CPU.
     pub fn skip_pays(&self, work: u64, probe: Cost, unchanged_work: u64) -> bool {
-        if self.samples < 8 || self.cooldown != 0 {
+        if self.samples < 3 || self.cooldown != 0 {
             return false;
         }
-        let full = self.full.scale(work, UNIT);
-        let refresh = self.refresh.scale(work, UNIT);
+        let early = self.full_samples < 8 && self.outcomes == 0;
+        let (full, refresh, prepared, odds) = if early {
+            // Require three real preparations and no fast opportunity. Use
+            // the entire recent cost envelope and a Beta(2,2) reuse prior:
+            // two unseen fast and two unseen full outcomes, rather than the
+            // mature model's one of each. This retains more recovery risk
+            // while only a few observations support the cost estimates.
+            if self.full_samples < 3 || self.outcomes != 0 {
+                return false;
+            }
+            let (low, high, refresh_low, refresh_high) = self.evidence.bounds(work);
+            (
+                high,
+                refresh_high,
+                low.plus(refresh_low),
+                (2, self.samples + 4),
+            )
+        } else {
+            let full = self.full.scale(work, UNIT);
+            let refresh = self.refresh.scale(work, UNIT);
+            (
+                full,
+                refresh,
+                full.plus(refresh),
+                (u64::from(self.outcomes.count_ones()) + 1, self.samples + 2),
+            )
+        };
+        // An early speculative census must not start from a zero-cost guess.
+        // Reserve a quarter of full execution until inspection is measured.
+        let probe = if early && self.probe == Cost::default() {
+            probe.max(full.scale(1, 4))
+        } else {
+            probe
+        };
         let fast = self.fast.scale(work, UNIT);
         // Before a cold observation, reserve 5% of full execution for model
         // error. Keep this allowance even after observing faster cold links.
         let cold = full.scale(105, 100).max(self.cold.scale(work, UNIT));
-        let recovery = full
-            .plus(refresh)
-            .minus(fast)
-            .scale(u64::from(self.outcomes.count_ones()) + 1, self.samples + 2);
+        let recovery = full.plus(refresh).minus(fast).scale(odds.0, odds.1);
         let reuse = full.scale(unchanged_work, work);
         let margin = refresh.scale(1, 4).plus(Cost {
             wall: 50_000,
             cpu: 50_000,
         });
-        let prepared = full.plus(refresh);
         let skipped = cold.plus(recovery).plus(reuse).plus(probe).plus(margin);
-        let full_heavy =
-            self.full_samples >= 8 && prepared.wall > skipped.wall && prepared.cpu > skipped.cpu;
+        let full_heavy = (early || self.full_samples >= 8)
+            && prepared.wall > skipped.wall
+            && prepared.cpu > skipped.cpu;
         // A successful patch is an observation, not proof that patching pays.
         // Eight measured fast outcomes and a real full-execution sample can
         // also establish a loss. Never synthesize a cold cost from patch time.
-        let patch_heavy = self.outcomes.count_ones() >= 8
+        let patch_heavy = self.samples >= 8
+            && self.outcomes.count_ones() >= 8
             && self.full.wall != 0
             && self.full.cpu != 0
             && fast.wall > skipped.wall
@@ -107,8 +140,10 @@ impl History {
         } else if cold {
             self.cold = average(self.cold, rate);
         } else {
+            let refresh_rate = refresh.scale(UNIT, work);
+            self.evidence.observe(rate, refresh_rate, self.full_samples);
             self.full = average(self.full, rate);
-            self.refresh = average(self.refresh, refresh.scale(UNIT, work));
+            self.refresh = average(self.refresh, refresh_rate);
             self.full_samples = self.full_samples.saturating_add(1).min(64);
         }
         self.outcomes = (self.outcomes << 1) | u64::from(fast);
@@ -123,7 +158,18 @@ impl History {
         self.samples = 1;
         self.outcomes = 1;
         self.full_samples = 0;
+        self.evidence = Evidence::default();
         self.cooldown = 0;
+    }
+
+    /// Early evidence can improve as new preparations arrive. Its failed
+    /// probe must never postpone the established eight-sample fallback.
+    pub fn defer_probe(&mut self) {
+        self.cooldown = if self.full_samples < 8 {
+            (8 - self.full_samples).min(2)
+        } else {
+            8
+        };
     }
 
     pub fn record_probe(&mut self, work: u64, cost: Cost) {
@@ -135,7 +181,7 @@ impl History {
 
     pub fn encode(&self) -> Vec<u8> {
         let words = [
-            0x314c4f50444c4142,
+            0x324c4f50444c4142,
             self.executable,
             self.arguments,
             self.outcomes,
@@ -156,7 +202,7 @@ impl History {
             self.cold_inputs,
         ];
         let mut bytes = Vec::with_capacity(ENCODED_LEN);
-        for word in words {
+        for word in words.into_iter().chain(self.evidence.words()) {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
         bytes.extend_from_slice(&checksum(&bytes).to_le_bytes());
@@ -168,12 +214,13 @@ impl History {
             return None;
         }
         let word = |i: usize| u64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
-        if word(0) != 0x314c4f50444c4142
+        let evidence = Evidence::decode(|index| word(19 + index));
+        if word(0) != 0x324c4f50444c4142
             || word(1) != executable
             || word(2) != arguments
-            || word(19) != checksum(&bytes[..19 * 8])
+            || word(31) != checksum(&bytes[..31 * 8])
             || word(4) > 64
-            || word(5) > 64
+            || word(5) > word(4)
             || word(6) > 8
             || word(7) > 1
             || (word(4) < 64 && word(3) >> word(4) != 0)
@@ -209,6 +256,7 @@ impl History {
                 cpu: word(17),
             },
             cold_inputs: word(18),
+            evidence,
         })
     }
 }

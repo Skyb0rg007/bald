@@ -377,3 +377,48 @@ fn cold_summary_is_bound_to_the_output_of_that_invocation() {
     fresh_equal(dir);
     assert!(link(dir, false, &[]).contains("null-link"));
 }
+
+#[test]
+fn strong_early_evidence_still_charges_a_short_burst_and_rearms_fast_links() {
+    let temp = fixture();
+    let dir = temp.path();
+    let scope = history(dir);
+    let mut h = History {
+        executable: scope.executable,
+        arguments: scope.arguments,
+        ..History::default()
+    };
+    for _ in 0..3 {
+        h.observe(
+            1 << 20,
+            Cost {
+                wall: 10_000_000,
+                cpu: 10_000_000,
+            },
+            Cost {
+                wall: 100_000_000,
+                cpu: 100_000_000,
+            },
+            false,
+            false,
+        );
+    }
+    std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
+    stage(dir, "base");
+    let cold = link(dir, false, &[]);
+    assert!(cold.contains("cache preparation deferred"), "{cold}");
+    assert!(history(dir).full_samples < 8);
+    fresh_equal(dir);
+    let recovery = link(dir, false, &[]);
+    assert!(
+        !recovery.contains("cache preparation deferred") && !recovery.contains("null-link"),
+        "{recovery}"
+    );
+    assert_eq!(history(dir).full_samples, 0);
+    assert_eq!(history(dir).outcomes, 1);
+    assert!(link(dir, false, &[]).contains("null-link"));
+    std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+    let local = link(dir, false, &[]);
+    assert!(local.contains("patch-link"), "{local}");
+    fresh_equal(dir);
+}
