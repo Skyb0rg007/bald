@@ -6,7 +6,9 @@ use bald_input_cache_patch::PatchFile;
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::{MetadataIdentity, NoteTime};
 use bald_input_patch_bytes::InputBytes;
-use bald_performance_policy::fast_relink::{InspectionRoute, PRODUCTION as FAST_RELINK_POLICY};
+use bald_performance_policy::fast_relink::{
+    InspectionRoute, PRODUCTION as FAST_RELINK_POLICY, PatchBackend,
+};
 
 pub(crate) struct Inspection<P> {
     pub repairs: Vec<CacheMtimeRepair>,
@@ -115,7 +117,17 @@ pub(crate) fn inspect<P: Send>(
             limit: limit.max_files,
         });
     }
-    match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
+    let backend = if limit.requires_patch_entry {
+        PatchBackend::Elf
+    } else {
+        PatchBackend::Foreign
+    };
+    match FAST_RELINK_POLICY.inspection_route(
+        positional_rename,
+        file_count,
+        candidates.len(),
+        backend,
+    ) {
         InspectionRoute::Serial => inspect_serial(loaded, candidates, limit, build),
         InspectionRoute::Parallel => inspect_parallel(loaded, candidates, limit, build),
         InspectionRoute::BulkRename => inspect_bulk_rename(loaded, candidates, limit, build),

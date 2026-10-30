@@ -51,7 +51,8 @@ fn broad_local_data(unwind: bool) {
             ),
         );
     }
-    let inputs: Vec<_> = (0..129).map(|i| format!("input-{i}.o")).collect();
+    let limit = bald_performance_policy::fast_relink::PRODUCTION.patch_count_limit();
+    let inputs: Vec<_> = (0..limit + 1).map(|i| format!("input-{i}.o")).collect();
     std::fs::write(dir.join("inputs.rsp"), inputs.join("\n")).unwrap();
     for variant in ["base", "body"] {
         for path in &inputs {

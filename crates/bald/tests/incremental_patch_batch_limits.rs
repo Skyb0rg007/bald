@@ -1,0 +1,64 @@
+//! Increasing the file allowance must preserve the independent byte budget.
+use bald_performance_policy::fast_relink::PRODUCTION;
+use bald_test_support_incremental::{checked, compile_asm};
+use std::fs;
+use std::process::Command;
+
+#[test]
+fn an_oversized_candidate_rebuilds_without_bypassing_the_byte_limit() {
+    assert_eq!(PRODUCTION.max_rehash_bytes(), 64 << 20);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "entry",
+        ".text\n.globl entry\nentry: ret\n",
+    );
+    for (name, value) in [("base", 1), ("body", 2)] {
+        // The large stripped section keeps this a large-input, small-output
+        // test. The allocated payload still changes the resulting bytes.
+        compile_asm(
+            dir,
+            "x86_64-linux-gnu",
+            name,
+            &format!(
+                ".data\n.quad entry\n.fill 64,1,{value}\n.section .debug_custom,\"\",@progbits\n.fill {},1,{value}\n",
+                PRODUCTION.max_rehash_bytes() + 4096,
+            ),
+        );
+    }
+    let link = |cold| {
+        checked(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .current_dir(dir)
+                .env("BALD_CACHE", if cold { "0" } else { "cache" })
+                .args([
+                    "--no-fork",
+                    "--threads=1",
+                    "--incremental",
+                    "--stats",
+                    "--strip-debug",
+                    "--build-id=none",
+                    "-e",
+                    "entry",
+                    "entry.o",
+                    "input.o",
+                    "-o",
+                    if cold { "fresh" } else { "out" },
+                ]),
+        )
+    };
+    fs::copy(dir.join("base.o"), dir.join("input.o")).unwrap();
+    link(false);
+    let old = fs::read(dir.join("out")).unwrap();
+    fs::copy(dir.join("body.o"), dir.join("input.o")).unwrap();
+    let log = link(false);
+    assert!(log.contains("exceeds the 67108864-byte budget"), "{log}");
+    assert!(!log.contains("patch-link"), "{log}");
+    let output = fs::read(dir.join("out")).unwrap();
+    assert_ne!(old, output);
+    link(true);
+    assert_eq!(output, fs::read(dir.join("fresh")).unwrap());
+    assert!(link(false).contains("null-link"));
+}
