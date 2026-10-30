@@ -137,11 +137,21 @@ pub fn range(groups: &Groups, outsecs: &[OutputSection], pooled: bool, stride: u
 /// RELCOUNT/RELACOUNT describes the leading records of the advertised range,
 /// which can start in a claimed input before the default pool.
 pub fn relative_prefix(groups: &Groups, outsecs: &[OutputSection], pooled: u64) -> u64 {
-    groups
+    let own = groups
+        .groups
+        .iter()
+        .filter(|g| {
+            g.section
+                .is_some_and(|id| outsecs[id].name == outsecs[groups.pool].name)
+        })
+        .map(|g| g.relative)
+        .sum::<u64>();
+    let first = groups
         .groups
         .iter()
         .filter_map(|g| Some((outsecs[g.section?].addr, g.relative)))
-        .filter(|(at, _)| *at < outsecs[groups.pool].addr)
-        .min_by_key(|(at, _)| *at)
-        .map_or(pooled, |(_, relative)| pooled.min(relative))
+        .min_by_key(|(at, _)| *at);
+    first
+        .filter(|(at, _)| groups.pool_count() == 0 || *at < outsecs[groups.pool].addr)
+        .map_or(pooled, |(_, relative)| (pooled + own).min(relative))
 }

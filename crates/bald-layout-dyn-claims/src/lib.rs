@@ -220,7 +220,7 @@ pub fn configure<'link>(
     if groups.groups.is_empty() {
         return Ok(());
     }
-    let pool = separate_pool(outsecs, info, &mut groups);
+    let pool = separate_pool(outsecs, info, &mut groups, &mut replacements);
     outsecs.secs[pool].size =
         groups.original_count.checked_sub(removed).ok_or_else(|| {
             anyhow::anyhow!("per-input dynamic relocation counts exceed the pool")
@@ -285,26 +285,44 @@ fn separate_pool(
     outsecs: &mut OutSecs,
     info: &mut DynInfo,
     groups: &mut Groups,
+    replacements: &mut FxHashMap<InputSpecId, Vec<ScriptItem>>,
 ) -> bald_layout_merge_types::OutputSectionId {
-    let pool = groups.pool;
-    if outsecs.secs[pool].script_index().is_none()
-        || !groups
-            .groups
-            .iter()
-            .filter_map(|g| g.section)
-            .any(|id| outsecs.secs[id].name == outsecs.secs[pool].name)
-    {
-        return pool;
+    let host = groups.pool;
+    if outsecs.secs[host].script_index().is_none() {
+        return host;
     }
-    let mut payload = outsecs.secs[pool].clone();
+    let Some(first) = groups
+        .groups
+        .iter()
+        .filter_map(|g| g.section)
+        .find(|&id| outsecs.secs[id].name == outsecs.secs[host].name)
+    else {
+        return host;
+    };
+    let mut payload = outsecs.secs[host].clone();
     let id = outsecs.add_unique(&payload.name, payload.flags, payload.sh_type);
     payload.script_command = None;
     payload.script_name_primary = false;
     payload.inputs = Default::default();
     outsecs.secs[id] = payload;
-    outsecs.secs[pool].backend_metadata = Default::default();
-    outsecs.secs[pool].size = 0;
-    groups.pool = id;
-    info.layout.rela_dyn_sec = Some(id);
-    id
+    // The canonical backend must remain the first generated section of its
+    // name for linker_made; selected records keep explicit replay identities.
+    outsecs.secs.swap(first.index(), id.index());
+    for group in &mut groups.groups {
+        if group.section == Some(first) {
+            group.section = Some(id);
+        }
+    }
+    for item in replacements.values_mut().flatten() {
+        if let ScriptItem::DynamicRelocations { section, .. } = item
+            && *section == first
+        {
+            *section = id;
+        }
+    }
+    outsecs.secs[host].backend_metadata = Default::default();
+    outsecs.secs[host].size = 0;
+    groups.pool = first;
+    info.layout.rela_dyn_sec = Some(first);
+    first
 }
