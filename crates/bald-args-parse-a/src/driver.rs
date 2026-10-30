@@ -9,6 +9,7 @@ pub(super) struct State<'state, 'arg> {
     pub common: &'state mut CommonState,
     pub elf_layout: &'state mut ElfLayoutState,
     pub macho: &'state mut MachoArgs,
+    pub elf_link: &'state mut bald_args_state::ElfLinkState,
     pub elf_dynamic: &'state mut bald_args_state::ElfDynamicState,
 }
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
@@ -75,11 +76,19 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .macho
             .warnings
             .push("Option `-s' is obsolete. Please modernize your usage.".into()),
-        "-s" | "--strip-all" => state.common.strip_all = true,
+        "-s" | "--strip-all" => {
+            state.common.strip_all = true;
+            if !state.common.lld {
+                state.elf_link.retain_symbols = None;
+            }
+        }
         // GNU ld and lld keep one strip mode: a later -S undoes -s. ld64
         // ignores its obsolete -s anyway.
         "-S" | "--strip-debug" => {
             state.common.strip_debug = true;
+            if !state.common.lld {
+                state.elf_link.retain_symbols = None;
+            }
             state.common.strip_all &= state.macho.ld64_syntax;
         }
         "--no-fork" | "-no-fork" => state.common.fork = false,

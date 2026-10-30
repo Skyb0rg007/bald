@@ -126,7 +126,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 next(arg)?,
                 &mut state.common.aux_hash,
                 !state.common.lld,
-            )?)
+            )?);
+            if !state.common.lld {
+                state.common.strip_all = false;
+                state.common.strip_debug = false;
+            }
         }
         s if s.starts_with("--retain-symbols-file=") => {
             state.elf_link.retain_symbols = Some(read_symbol_list(
@@ -135,7 +139,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 &s["--retain-symbols-file=".len()..],
                 &mut state.common.aux_hash,
                 !state.common.lld,
-            )?)
+            )?);
+            if !state.common.lld {
+                state.common.strip_all = false;
+                state.common.strip_debug = false;
+            }
         }
         s if s.starts_with("--package-metadata=") => {
             let json = &s["--package-metadata=".len()..];

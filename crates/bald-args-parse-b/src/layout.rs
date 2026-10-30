@@ -121,7 +121,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             diagnostics,
         )?,
         "--no-allow-multiple-definition" => state.elf_link.z.allow_multiple_def = false,
-        "--no-nmagic" => state.elf_layout.magic = Magic::Normal,
+        "--no-nmagic" => {
+            state.elf_layout.lld_nmagic = false;
+            if !state.common.lld || state.elf_layout.magic != Magic::OMagic {
+                state.elf_layout.magic = Magic::Normal;
+            }
+        }
         "--dependent-libraries" => state.elf_link.dependent_libraries = true,
         "--no-dependent-libraries" => state.elf_link.dependent_libraries = false,
         "--gnu-unique" => state.elf_link.gnu_unique = true,

@@ -212,10 +212,19 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.input.link_static = true;
         }
         "-n" | "--nmagic" => {
-            state.elf_layout.magic = Magic::NMagic;
+            state.elf_layout.lld_nmagic = state.common.lld;
+            if !state.common.lld || state.elf_layout.magic != Magic::OMagic {
+                state.elf_layout.magic = Magic::NMagic;
+            }
             state.input.link_static = true;
         }
-        "--no-omagic" => state.elf_layout.magic = Magic::Normal,
+        "--no-omagic" => {
+            state.elf_layout.magic = if state.common.lld && state.elf_layout.lld_nmagic {
+                Magic::NMagic
+            } else {
+                Magic::Normal
+            };
+        }
         _ => return Ok(false),
     }
     Ok(true)

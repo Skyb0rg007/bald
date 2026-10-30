@@ -44,6 +44,7 @@ pub fn build_elf_args(
         build_id_error: _,
         package_metadata,
         magic,
+        lld_nmagic: _,
         unique,
         section_order,
         compress_rules,
