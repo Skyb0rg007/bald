@@ -108,3 +108,15 @@ fn packed_tables_preserve_every_option_prefix_and_arity() {
         }
     }
 }
+
+#[test]
+fn gnu_obsolete_architecture_short_option() {
+    for driver in [Driver::Gnu, Driver::GnuPe, Driver::Native] {
+        for arg in ["-A", "-Ai386:x86-64"] {
+            assert!(super::validate(driver, arg).is_some());
+        }
+    }
+    for arg in ["-A", "-Ai386:x86-64"] {
+        assert!(super::validate(Driver::Elf, arg).is_none());
+    }
+}
