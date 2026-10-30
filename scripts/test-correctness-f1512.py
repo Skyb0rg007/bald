@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """GNU per-input dynamic relocation ownership, tags, and REL addends (F1512)."""
 from pathlib import Path
+import re
 import struct
 import sys
 import unittest
@@ -120,7 +121,6 @@ class DynamicRelocationInputs(Audit):
     def test_relr_leaves_unaligned_owned_records_unpacked(self):
         obj = self.fixture(unaligned=True)
         script = self.script()
-        script.write_text(script.read_text().replace('.rel.dyn :', '.relr.dyn : { *(.relr.dyn) } .rel.dyn :'))
         for parsed in self.images([obj], script, extra=['-z', 'pack-relative-relocs']):
             self.assertEqual(len(records(parsed, '.rt_rel')), 2)
             self.assertEqual(dynamic(parsed)[8], 48)
@@ -168,6 +168,22 @@ class DynamicRelocationInputs(Audit):
                 self.assertEqual(records(parsed, '.rt_rel'), [(parsed['sections']['.rt'][0][3], relative, symbols['_start'][0]+4)])
                 self.compare('bald', [obj], flags)
                 self.compare('bald', [obj], flags)
+
+    def test_changed_owned_addends_match_fresh_and_reference(self):
+        obj = self.fixture()
+        script = self.script()
+        flags = ['-pie', '--no-dynamic-linker', '-z', 'notext', '-T', script]
+        self.compare('bald', [obj], flags)
+        for addend in (11, 19, 3):
+            source = obj.with_suffix('.s')
+            text = source.read_text().replace('.quad _start\n', '.quad _start+REPLACEME\n')
+            source.write_text(re.sub(r'\.quad _start\+(?:REPLACEME|11|19|3)\n', '.quad _start+'+str(addend)+'\n', text))
+            self.checked(['clang', '-c', source, '-o', obj])
+            image, _ = self.compare('bald', [obj], flags)
+            parsed = elf(image)
+            self.assertEqual(records(parsed, '.rt_rel')[0][2], elf_symbols(parsed)['_start'][0]+addend)
+            for parsed in self.images([obj], script):
+                self.assertEqual(records(parsed, '.rt_rel')[0][2], elf_symbols(parsed)['_start'][0]+addend)
 
     def test_lld_continues_to_pool_records(self):
         obj = self.fixture()

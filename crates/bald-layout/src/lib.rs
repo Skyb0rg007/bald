@@ -175,6 +175,7 @@ fn compute_untyped<'link>(
         let planning = finish_with(prepared.duplicate(b.storage), true, resolution)?;
         let size = bald_reloc::relr_size(b.files, resolution, &planning, retry.arch.word_size())?;
         prepared.bin.outsecs.secs[relr].size = size;
+        prepared.bin.outsecs.secs[relr].set_generated_alignment(retry.arch.word_size());
         let layout = finish_with(prepared, false, resolution)?;
         return settle(diagnostics, cache, &plan, resolution, layout, Some(relr));
     }
@@ -353,6 +354,7 @@ fn compute_retry<'link>(
         let word = retry.arch.word_size();
         prepared.bin.outsecs.secs[relr].size =
             bald_reloc::relr_size(plan.build_inputs.files, resolution, &layout, word)?;
+        prepared.bin.outsecs.secs[relr].set_generated_alignment(word);
     }
     let mut patches = errata::Patches::default();
     let mut layout = thunk_layout(
@@ -422,8 +424,7 @@ fn compute_retry<'link>(
     bald_arm_mapping::map_stubs(&mut layout, plan.build_inputs.storage, discard);
     Ok(layout)
 }
-/// Add range-extension thunks to `planning` (stripped when the flag says
-/// so), whose stubs are `patches`.
+/// Add range-extension thunks and `patches` to the possibly stripped planning layout.
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn thunk_layout<'link>(
     diagnostics: &Diagnostics,
@@ -530,8 +531,7 @@ fn thunk_layout<'link>(
     )?;
     Ok(layout)
 }
-/// What a build inserts into executable output sections: erratum stub
-/// groups into the binning, then thunk islands.
+/// Insert erratum stub groups into executable binning before thunk islands.
 #[derive(Clone, Copy)]
 struct Stubs<'a> {
     islands: &'a veneer::Islands,
