@@ -64,7 +64,15 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
         apply_dynamic_relocs: bool,
     ) -> Self {
         let mut relocation = RelocationLayout::from_layout(layout, files);
-        relocation.unapplied = UnappliedPlaces::of(layout).filter(|_| !apply_dynamic_relocs);
+        relocation.unapplied = UnappliedPlaces::of(layout)
+            .filter(|_| {
+                !apply_dynamic_relocs
+                    || relocation.lld && layout.target.arch == bald_elf_types::Arch::X86_64
+            })
+            .map(|mut places| {
+                places.apply_relative = apply_dynamic_relocs;
+                places
+            });
         Self {
             relocation,
             icf_folded: &layout.sections.icf_folded,

@@ -242,22 +242,21 @@ pub fn collect_call_graph(
 
     // The text form first, as lld reads it: a build without instrumented
     // objects can write it by hand or generate it from a profile.
-    for edge in text_edges {
-        let lookup = |name: &[u8]| -> Option<InputSectionId> {
-            match resolution.lookup(name)?.def {
-                Definition::Section(r) => {
-                    let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
-                    Some(InputSectionId::new(r.file, shndx))
+    let mut named_sections = FxHashMap::default();
+    if !text_edges.is_empty() {
+        for (fi, obj) in files.iter().enumerate() {
+            for (si, symbol) in obj.symbols.iter().enumerate() {
+                if let Some(section) = obj.sym_real_section(si) {
+                    named_sections.insert(
+                        obj.sym_name(symbol),
+                        InputSectionId::from_usize_unchecked(fi, section.index()),
+                    );
                 }
-                Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
-                | Definition::WeakUndef
-                | Definition::DeferredUndef
-                | Definition::Dynamic { .. }
-                | Definition::DiscardedCommon { .. } => None,
             }
-        };
+        }
+    }
+    for edge in text_edges {
+        let lookup = |name: &[u8]| named_sections.get(name).copied();
         if let (Some(from), Some(to)) = (
             lookup(edge.caller.as_bytes()),
             lookup(edge.callee.as_bytes()),

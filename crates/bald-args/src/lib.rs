@@ -470,6 +470,13 @@ fn finish_parse<'arg>(
     if bp.enabled() && !state.optimization.call_graph_order.is_empty() {
         bail!("balanced section ordering is incompatible with --call-graph-ordering-file");
     }
+    if state.common.lld && state.elf_link.z.no_section_headers {
+        if state.common.relocatable {
+            bail!("-r and -z nosectionheader may not be used together");
+        }
+        state.common.strip_all = true;
+        state.diagnostics.gdb_index = false;
+    }
     // The kept records would name symbols the stripped table no longer has.
     if state.common.lld
         && state.optimization.emit_relocs

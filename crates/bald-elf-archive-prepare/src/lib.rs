@@ -524,7 +524,11 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             };
         }
     }
-    let mut undefined = undefined;
+    let mut undefined = if options.roots.ld_lld {
+        options.roots.undefined.to_vec()
+    } else {
+        undefined
+    };
     undefined.extend(script_undefined.into_iter().flatten());
     Ok(PreparedLink {
         lto_undefined: Vec::new(),

@@ -222,6 +222,8 @@ impl DynamicLayout<'_> {
 /// dynamic writer decides the same way which of them get a record.
 #[derive(Clone, Copy)]
 pub struct UnappliedPlaces<'a> {
+    /// Keep base-relative addends applied while clearing symbolic RELA places.
+    pub apply_relative: bool,
     /// Per file, in section order: the absolute words that may need one.
     pub abs64_sites: &'a [Vec<SectionRelocationId>],
     /// The imports whose GOT slots the loader fills.
@@ -236,6 +238,7 @@ impl<'a> UnappliedPlaces<'a> {
         let dynamic = layout.dynamic.info.as_ref()?;
         dynamic.layout.rela_dyn_sec?;
         Some(Self {
+            apply_relative: false,
             abs64_sites: &layout.relocations.abs64_sites,
             glob_dat: &dynamic.metadata.glob_dat,
             relr: dynamic.layout.relr_dyn_sec.is_some(),

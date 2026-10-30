@@ -272,12 +272,18 @@ pub fn collect_candidates<'link>(
                 // dedup and stays out. `.data.rel.ro` is writable only
                 // until the loader has relocated it, so it folds as
                 // read-only data under either mode, as in lld.
-                let text = (name == b".text" || name.starts_with(b".text."))
+                let text = (name == b".text"
+                    || name.starts_with(b".text.")
+                    || name == b".ltext"
+                    || name.starts_with(b".ltext."))
                     && s.sh_flags & SHF_EXECINSTR != 0;
                 let relro = name == b".data.rel.ro" || name.starts_with(b".data.rel.ro.");
                 let rodata = (relro
                     || (mode == IcfMode::All
-                        && (name == b".rodata" || name.starts_with(b".rodata."))))
+                        && (name == b".rodata"
+                            || name.starts_with(b".rodata.")
+                            || name == b".lrodata"
+                            || name.starts_with(b".lrodata."))))
                     && s.sh_flags & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS) == 0;
                 if (text || rodata)
                     && s.sh_flags & SHF_ALLOC != 0

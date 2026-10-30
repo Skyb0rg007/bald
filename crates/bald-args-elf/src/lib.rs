@@ -1,10 +1,8 @@
 use bald_args_common::CommonArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
 use std::path::{Path, PathBuf};
-/// `--reverse-sections` / `--shuffle-sections[=SEED]`: disturb input-section order to expose programs that depend on an order the linker never promised.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum SectionOrder {
-    /// Preserve input order for reproducibility.
     #[default]
     Input,
     Reverse,
@@ -262,6 +260,8 @@ pub struct ElfArgs {
 /// Section and whole-image layout controls.
 #[derive(Clone)]
 pub struct LayoutArgs {
+    /// Separate execute-only inputs; unsupported inputs are diagnosed after selection.
+    pub xosegment: bool,
     /// Discard unreferenced sections.
     pub gc_sections: bool,
     /// PT_INTERP contents for dynamic executables.

@@ -533,6 +533,20 @@ fn resume_output_preparation<'link>(
     // and then overrun a small stack segment. Check selected archive members
     // too, including -r so a partial link cannot erase the requirement.
     for object in &prepared.files {
+        if args.elf.layout.xosegment
+            && object
+                .sections
+                .iter()
+                .any(|section| section.sh_flags & 0x2000_0000 != 0)
+            && matches!(
+                object.e_machine,
+                bald_elf_types::EM_ARM | bald_elf_types::EM_AARCH64
+            )
+        {
+            return Err(bald_error::unsupported(
+                "--xosegment with execute-only inputs is not implemented",
+            ));
+        }
         if args.elf.linking.ld_lld
             && !args.elf.output_kind.is_relocatable()
             && object.section_features.has_split_stack()

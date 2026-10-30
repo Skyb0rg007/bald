@@ -34,6 +34,7 @@ pub fn build_elf_args(
         optimization,
     } = states;
     let ElfLayoutState {
+        xosegment,
         gc_sections,
         static_mode,
         dynamic_linker,
@@ -221,6 +222,7 @@ pub fn build_elf_args(
     ElfArgs {
         output_kind,
         layout: LayoutArgs {
+            xosegment,
             gc_sections,
             dynamic_linker,
             dynamic_linker_given,

@@ -22,7 +22,6 @@ pub enum PrintRequest {
 }
 #[derive(Default)]
 pub struct ParseState<'arg> {
-    /// Original argv tokens parsed as output-independent options.
     pub relink_ignored_args: bald_args_common::IgnoredArgs<'arg>,
     pub input: InputState<'arg>,
     pub common: CommonState,
@@ -84,7 +83,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
     pub fn set_whole_archive(&mut self, enabled: bool) {
         self.input.whole_archive = enabled;
     }
-    /// See `InputState::lld_bracket`.
     pub fn lld_bracket(&mut self, start: bool, lib: bool) {
         self.input.lld_bracket(start, lib);
     }
@@ -261,6 +259,7 @@ pub struct CommonState {
 }
 
 pub struct ElfLayoutState {
+    pub xosegment: bool,
     pub gc_sections: bool,
     pub static_mode: bool,
     pub dynamic_linker: String,
@@ -780,6 +779,7 @@ impl Default for CommonState {
 impl Default for ElfLayoutState {
     fn default() -> Self {
         Self {
+            xosegment: false,
             gc_sections: false,
             static_mode: false,
             dynamic_linker: String::from("/lib64/ld-linux-x86-64.so.2"),

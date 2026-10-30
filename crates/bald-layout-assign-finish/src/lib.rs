@@ -220,14 +220,21 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         Some(addr) if thumb_entry => addr | 1,
         Some(addr) => addr,
         // ld.lld never falls back to `.text`.
-        None => missing_entry(entry, shared || opts.lld, arch, &outsecs, |what| {
-            if entry_warning {
-                diagnostics.warn(format_args!(
-                    "cannot find entry symbol {}; {what}",
-                    String::from_utf8_lossy(entry)
-                ));
-            }
-        }),
+        None => missing_entry(
+            entry,
+            shared || opts.lld,
+            opts.lld,
+            arch,
+            &outsecs,
+            |what| {
+                if entry_warning {
+                    diagnostics.warn(format_args!(
+                        "cannot find entry symbol {}; {what}",
+                        String::from_utf8_lossy(entry)
+                    ));
+                }
+            },
+        ),
     };
 
     // Flatten the GOT's per-global `Addr` offsets into a gidx-indexed table so
@@ -427,11 +434,22 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
 fn missing_entry(
     entry: &[u8],
     shared: bool,
+    lld: bool,
     arch: Arch,
     outsecs: &[bald_layout_merge_types::OutputSection],
     warn: impl FnOnce(std::fmt::Arguments<'_>),
 ) -> u64 {
-    if let Some(addr) = std::str::from_utf8(entry).ok().and_then(scan_vma) {
+    if let Some(addr) = std::str::from_utf8(entry).ok().and_then(|text| {
+        if lld {
+            if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+                return u64::from_str_radix(digits, 2).ok();
+            }
+            if let Some(digits) = text.strip_prefix("0o") {
+                return u64::from_str_radix(digits, 8).ok();
+            }
+        }
+        scan_vma(text)
+    }) {
         return addr;
     }
     let section: &[u8] = if arch == Arch::Ppc64V1 {

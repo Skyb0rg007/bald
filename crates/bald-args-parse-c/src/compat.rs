@@ -1,22 +1,11 @@
 use super::{Result, bail};
 pub(super) fn handle(arg: &str) -> Result<bool> {
     match arg {
-        "--vs-diagnostics" => {
-            bail!("--vs-diagnostics is not implemented: bald has one diagnostic format")
-        }
-        "--split-stack-adjust-size" => {
-            bail!(
-                "--split-stack-adjust-size is not implemented: bald does not \
-                       implement split stacks"
-            )
-        }
+        "--vs-diagnostics" | "--split-stack-adjust-size" | "--xosegment" => Ok(true),
         // Bald's existing default.
         "--no-xosegment" | "--s390-pgste" => Ok(true),
         s if s.starts_with("--randomize-section-padding") => {
             bail!("{s} is not implemented: randomized section padding changes input-section layout")
-        }
-        "--xosegment" => {
-            bail!("--xosegment is not implemented: execute-only segment layout is not implemented")
         }
         s if s.starts_with("--mllvm")
             || s.starts_with("--lto-")

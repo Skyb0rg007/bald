@@ -80,6 +80,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         state.optimization.power10_stubs = mode;
         return Ok(true);
     }
+    if matches!(arg, "--xosegment" | "--no-xosegment") {
+        state.elf_layout.xosegment = arg == "--xosegment";
+        return Ok(true);
+    }
     if compat::handle(arg)? {
         return Ok(true);
     }

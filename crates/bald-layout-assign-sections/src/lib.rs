@@ -448,7 +448,8 @@ pub fn prepare<'link>(
         };
     let note_groups =
         bald_layout_segments::note_groups_for(&outsecs, &order, opts.script, opts.section_start);
-    let relro_phdr = relro_enabled
+    let relro_phdr = !opts.headerless
+        && relro_enabled
         && (replacing_script.is_some()
             || bald_layout_builtin_segments::has_relro(
                 &outsecs,

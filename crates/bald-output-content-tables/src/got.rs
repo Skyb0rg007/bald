@@ -67,7 +67,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let Some(unapplied) = self.unapplied else {
             return false;
         };
-        let relative = self.pie && !unapplied.relr;
+        let relative = self.pie && !unapplied.relr && !unapplied.apply_relative;
         match target {
             GotTarget::Global(global) => {
                 imports.contains(&global)
@@ -141,7 +141,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         bail!("GOT output range exceeds the image");
     }
     if layout.arch == Arch::X86_64
-        && layout.unapplied.is_none()
+        && layout
+            .unapplied
+            .is_none_or(|places| places.apply_relative && places.glob_dat.is_empty())
         && layout.got.entries.len() >= 64
         && write_globals(
             &mut output[section_start..section_end],

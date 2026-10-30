@@ -341,7 +341,11 @@ pub fn apply<const BE: bool>(
                     0x46c0
                 }
             } else {
-                weak_thumb(input.cpu_arch, input.lld)
+                if input.lld {
+                    encode(field, load::<BE>(&dst[off..], field), 0)
+                } else {
+                    weak_thumb(input.cpu_arch, false)
+                }
             };
             store::<BE>(&mut dst[off..], field, nop);
         }
@@ -418,7 +422,15 @@ fn apply_branch<const BE: bool>(
     let thumb = matches!(rtype, R_ARM_THM_CALL | R_ARM_THM_JUMP24);
     if input.undef_weak {
         let nop = if thumb {
-            weak_thumb(input.cpu_arch, input.lld)
+            if input.lld && rtype == R_ARM_THM_JUMP24 {
+                encode(
+                    Field::ThumbBranch25,
+                    load::<BE>(&dst[off..], Field::ThumbBranch25),
+                    0,
+                )
+            } else {
+                weak_thumb(input.cpu_arch, input.lld)
+            }
         } else if input.cpu_arch >= 7 {
             ARM_NOP
         } else {

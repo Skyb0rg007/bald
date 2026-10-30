@@ -26,12 +26,8 @@ fn single_dash_elf_options_reach_the_same_handlers() {
                 .iter()
                 .any(|s| s == "disable-verify")
         );
-        let unsupported = format!("{prefix}split-stack-adjust-size=4096");
-        let error = parse([unsupported.as_str(), "a.o"].into_iter())
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(error.contains("does not implement split stacks"), "{error}");
+        let split = format!("{prefix}split-stack-adjust-size=4096");
+        parsed(&[&split, "a.o"]);
     }
 }
 

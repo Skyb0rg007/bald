@@ -58,8 +58,6 @@ pub fn plan<'link>(
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
     bald_output_rel_policy::validate(files, bin, deletions)?;
-    // Re-emit COMDAT groups before their members for later deduplication;
-    // count them first because they shift every header index.
     let mut surviving_group: Vec<Vec<SectionId>> = Vec::with_capacity(files.len());
     for (file_index, object) in files.iter().enumerate() {
         let mut groups = Vec::new();
@@ -85,7 +83,6 @@ pub fn plan<'link>(
             .checked_add(groups.len())
             .context("relocatable COMDAT-group count overflows usize")
     })?;
-    // --- Section header slots: null, SHT_GROUP sections, content sections,
     // .note.GNU-stack, then one .rela.X per relocated section, then
     // symtab/strtab/shstrtab. shndx_of[i] = header index of output section i.
     let n_content = outsecs.len();
@@ -132,7 +129,6 @@ pub fn plan<'link>(
     } else {
         shndx_of.iter().filter(|index| **index != 0).count()
     };
-
     let section_symbol = |output_section: u32| -> Result<u32> {
         if hidden.is_empty() && bin.script_aux.order().is_empty() {
             return output_section
@@ -145,7 +141,6 @@ pub fn plan<'link>(
             .filter(|index| *index != 0)
             .context("relocation refers to a hidden output section")
     };
-
     // Symbol order: null, section symbols, named locals, then globals (sh_info).
     let symbol_capacity = (n_headers + 1)
         .checked_next_power_of_two()
@@ -169,7 +164,6 @@ pub fn plan<'link>(
             st_size: 0,
         });
     }
-
     let retained_names = options
         .retain
         .map(|names| names.iter().map(Vec::as_slice).collect::<FxHashSet<_>>());
@@ -307,7 +301,6 @@ pub fn plan<'link>(
         local_map.push(map);
     }
     let mut first_global = symbol_index(syms.len())?;
-
     // Merged globals: keep undefineds and magic names; allocate COMMON only for -d.
     let mut global_map: Vec<u32> = Vec::with_capacity(resolution.globals.len());
     let tls_bytes = if bin.tls_common_sec.is_some() {
@@ -352,9 +345,23 @@ pub fn plan<'link>(
         retained_names.as_ref(),
         &surviving_group,
     )?;
+    let mut object_references = vec![false; resolution.globals.len()];
+    if options.lld {
+        for (fi, obj) in files.iter().enumerate() {
+            for (si, symbol) in obj.symbols.iter().enumerate().skip(obj.first_global) {
+                if symbol.is_undef() {
+                    object_references[resolution.file_globals[fi][si - obj.first_global].index()] =
+                        true;
+                }
+            }
+        }
+    }
     let mut script_locals = false;
     for (index, g) in resolution.globals.iter().enumerate() {
-        if retained.get(index) == Some(&false)
+        if options.lld
+            && !object_references[index]
+            && matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef)
+            || retained.get(index) == Some(&false)
             || omitted[index]
             || needed.get(index) == Some(&false)
                 && matches!(
@@ -561,7 +568,6 @@ pub fn plan<'link>(
             st_size: size,
         });
     }
-
     if script_locals || !resolution.rejected_symbols.is_empty() {
         let start = first_global as usize;
         let locals: Vec<_> = (start..syms.len())
@@ -591,7 +597,6 @@ pub fn plan<'link>(
             first_global = symbol_index(start + locals.len())?;
         }
     }
-
     bald_output_rel_metadata::registers::preserve(
         files,
         resolution,
@@ -600,7 +605,6 @@ pub fn plan<'link>(
         &mut strtab,
         &mut global_map,
     )?;
-
     // --- Group records: signature symbol + member header indices. The
     // members' relocation sections join their group (a later link that
     // discards a duplicate group must discard those too); their header
@@ -721,7 +725,6 @@ pub fn plan<'link>(
             });
         }
     }
-
     // Every symbol exists, so the encoding is decidable. A real index at or
     // past SHN_LORESERVE becomes SHN_XINDEX with the true value in the
     // parallel .symtab_shndx table; reserved values are written as they are.
@@ -736,7 +739,6 @@ pub fn plan<'link>(
                 .map_err(|e| integer(e, "relocatable symbol section index exceeds u16"))?,
         };
     }
-
     // --- Rewrite relocations into per-output-section tables.
     //
     // A reference into a COMDAT copy that lost its election still has a
@@ -967,7 +969,6 @@ pub fn plan<'link>(
             }
         }
     }
-
     let sym_xindex = needs_xindex.then(|| {
         sym_sec
             .iter()
