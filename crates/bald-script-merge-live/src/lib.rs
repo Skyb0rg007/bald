@@ -1,4 +1,5 @@
 //! Fragment roots for the script-owned merging path.
+#![forbid(clippy::pub_use)]
 use bald_elf_types::{SHF_ALLOC, STT_SECTION};
 use bald_gc_edges::merge::MergeRoot;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
@@ -29,7 +30,7 @@ impl Live {
                 let fi = root.file.index();
                 let obj = files[fi];
                 for source in 0..obj.sections.len() {
-                    if dropped(fi, source) {
+                    if dropped(fi, source) || obj.sections[source].sh_flags & SHF_ALLOC == 0 {
                         continue;
                     }
                     for rela in obj.relas_for(source)? {

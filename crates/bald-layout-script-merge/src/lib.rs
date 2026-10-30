@@ -21,7 +21,7 @@ use rustc_hash::FxHashMap;
 use std::cmp::Ordering;
 
 mod dedup;
-mod live;
+use bald_script_merge_live as live;
 
 /// A block whose contents are known but not yet its offset.
 pub struct PendingBlock<'link> {
@@ -304,6 +304,27 @@ fn merge<'link>(
     live: Option<&live::Live>,
     lld: bool,
 ) -> Result<(PendingBlock<'link>, u64)> {
+    let live = live.filter(|live| {
+        class
+            .members
+            .iter()
+            .any(|&(_, section, _)| !live.whole_input(files, section, lld))
+    });
+    if live.is_some() {
+        merge_filtered::<true>(storage, out_sec, class, files, live, lld)
+    } else {
+        merge_filtered::<false>(storage, out_sec, class, files, None, lld)
+    }
+}
+
+fn merge_filtered<'link, const GC: bool>(
+    storage: &'link LinkStorage,
+    out_sec: OutputSectionId,
+    class: &Class<'link>,
+    files: &[FileRef<'link>],
+    live: Option<&live::Live>,
+    lld: bool,
+) -> Result<(PendingBlock<'link>, u64)> {
     let Class {
         ref members,
         entsize,
@@ -328,13 +349,12 @@ fn merge<'link>(
             tail_of: None,
         })
         .collect();
-    let live = live.filter(|live| {
-        members
-            .iter()
-            .any(|&(_, section, _)| !live.whole_input(files, section, lld))
-    });
-    let mut kept = vec![live.is_none(); entries.len()];
-    if let Some(live) = live {
+    let mut kept = if GC {
+        vec![false; entries.len()]
+    } else {
+        Vec::new()
+    };
+    if GC && let Some(live) = live {
         for segment in &found.segments {
             for (&(offset, len), &entry) in segment.copies.iter().zip(&segment.entries) {
                 kept[entry as usize] |= live.keeps(
@@ -348,20 +368,20 @@ fn merge<'link>(
         }
     }
     if strings {
-        merge_tails(&mut entries, entsize, &kept);
+        merge_tails::<GC>(&mut entries, entsize, &kept);
     }
     let mut size = 0;
     for (_, entry) in entries
         .iter_mut()
         .enumerate()
-        .filter(|(i, e)| kept[*i] && e.tail_of.is_none())
+        .filter(|(i, e)| (!GC || kept[*i]) && e.tail_of.is_none())
     {
         size = align_up(size, entry.align);
         entry.offset = size;
         size += entry.bytes.len() as u64;
     }
     for i in 0..entries.len() {
-        if kept[i]
+        if (!GC || kept[i])
             && let Some(whole) = entries[i].tail_of
         {
             entries[i].offset = entries[whole].offset
@@ -401,11 +421,11 @@ fn merge<'link>(
         for ((i, (&(in_off, len), &entry)), frag) in copies.zip(piece.iter_mut()) {
             let entry = entry as usize;
             *frag = MergeFrag {
-                discarded: !kept[entry],
+                discarded: GC && !kept[entry],
                 in_off,
                 out_off: entries_ref[entry].offset as u32,
                 len,
-                owned: kept[entry]
+                owned: (!GC || kept[entry])
                     && entries_ref[entry].tail_of.is_none()
                     && firsts[entry] == segment.base + i,
                 shard: 0,
@@ -420,7 +440,7 @@ fn merge<'link>(
     let writes = entries
         .iter()
         .enumerate()
-        .filter(|(i, e)| kept[*i] && e.tail_of.is_none())
+        .filter(|(i, e)| (!GC || kept[*i]) && e.tail_of.is_none())
         .map(|(_, e)| MergeWrite::new(e.bytes, e.offset as u32))
         .collect();
     Ok((
@@ -436,7 +456,7 @@ fn merge<'link>(
 /// ld's `merge_strings`: sort the strings by their reversed text, and a
 /// string that ends the one after it, at an offset its alignment allows,
 /// becomes that one's tail.
-fn merge_tails<'link>(entries: &mut [Entry<'link>], entsize: u64, kept: &[bool]) {
+fn merge_tails<'link, const GC: bool>(entries: &mut [Entry<'link>], entsize: u64, kept: &[bool]) {
     if entries.is_empty() {
         return;
     }
@@ -444,7 +464,7 @@ fn merge_tails<'link>(entries: &mut [Entry<'link>], entsize: u64, kept: &[bool])
     let common = entries.iter().all(|e| e.align == first);
     let by_tail_alignment = common && first > entsize;
     let text = |e: &Entry<'link>| -> &'link [u8] { &e.bytes[..e.bytes.len() - entsize as usize] };
-    let mut order: Vec<usize> = (0..entries.len()).filter(|&i| kept[i]).collect();
+    let mut order: Vec<usize> = (0..entries.len()).filter(|&i| !GC || kept[i]).collect();
     order.par_sort_by(|&a, &b| {
         let (a, b) = (&entries[a], &entries[b]);
         let (ta, tb) = (text(a), text(b));

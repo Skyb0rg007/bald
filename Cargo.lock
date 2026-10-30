@@ -5973,6 +5973,7 @@ dependencies = [
  "bald-output-section-bits",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-merge-live",
  "bald-script-sections",
  "hashbrown 0.15.5",
  "memchr",
@@ -14860,6 +14861,19 @@ dependencies = [
  "bald-script-expr",
  "bald-script-operators",
  "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-merge-live"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-gc-edges",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 
