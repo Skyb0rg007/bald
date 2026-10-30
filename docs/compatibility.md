@@ -3177,7 +3177,8 @@ including for `-r` and `--emit-relocs`.
   (ABS32, or REL32 under `--target1-rel`), `TARGET2` (GOT_PREL; REL32 for the
   bare-metal `-m armelf`, or as `--target2=rel|abs|got-rel` says), `CALL`, `JUMP24`, `PLT32`, `THM_CALL`,
   `THM_JUMP24`, `THM_JUMP19`, `THM_JUMP11`, `THM_JUMP8`, ARM and Thumb
-  `MOVW`/`MOVT` (absolute and PC-relative), `PREL31`, `BASE_PREL`,
+  `MOVW`/`MOVT` (absolute, PC-relative and static-base-relative), `SBREL32`,
+  the `ALU_SB`, `LDR_SB`, `LDRS_SB` and `LDC_SB` groups, `PREL31`, `BASE_PREL`,
   `GOTOFF32`, `GOT_BREL`, `GOT_PREL`, `TLS_GD32`, `TLS_LDM32`, `TLS_LDO32`,
   `TLS_IE32`, `TLS_LE32`, `TLS_GOTDESC`, `TLS_CALL`, `THM_TLS_CALL`, `V4BX`,
   `NONE`, and beyond mold's set `THM_ALU_ABS_G0_NC`–`G3_NC` (Thumb-1
@@ -3199,6 +3200,10 @@ including for `-r` and `--emit-relocs`.
   but keeps one naming a protected import symbolic, as lld does, where GNU
   ld copies it or makes its entry canonical anyway). `R_ARM_TLS_DESCSEQ`-style relaxation
   hints and pre-EABI relocations are refused.
+- **Static base / RWPI.** ld.lld mode measures SB relocations from the target
+  symbol's load segment. GNU mode uses zero for MOVW/MOVT BREL and the target
+  output section's base for SB groups, matching GNU ld 2.42. Like GNU ld,
+  GNU mode refuses `SBREL32`; ld.lld mode supports it.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
   changing B/B.W and branches beyond their reach (±16 MiB for Thumb, ±32 MiB
   for ARM-state BL/BLX/B, checked exactly as in GNU ld and lld) go through
