@@ -10,10 +10,8 @@
 //! in relocation order (first occurrences decide the link-wide slot order),
 //! and a relocation's checks run in a fixed order, so the first refusal a
 //! malformed input meets is the same on every run.
-
 use bald_got_types::{GotEntry, GotTarget};
 pub mod demands;
-
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_types::SHF_ALLOC;
@@ -29,7 +27,6 @@ use bald_reloc_scan::{
 };
 use demands::Demands;
 use std::ops::Range;
-
 /// What a target does with a reference to an STT_GNU_IFUNC symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ifunc {
@@ -42,7 +39,6 @@ pub enum Ifunc {
     /// resolver with. The name is the target's, for the message.
     Refuse(&'static str),
 }
-
 /// Target scan hooks run in order: classify, absolute-site collection, resolves,
 /// symbol lookup, IFUNC policy, then scan with the resolved Site.
 pub trait RelocScan {
@@ -50,20 +46,17 @@ pub trait RelocScan {
     type Class: Copy;
     /// State `section` builds once per scanned section.
     type Section<'a>;
-
     /// Scan relocations of non-allocated (debug) sections too, which
     /// `classify` then sees with `alloc == false`. Otherwise those sections
     /// are skipped without reading their relocations.
     const DEBUG: bool = false;
     /// The IFUNC policy.
     const IFUNC: Ifunc = Ifunc::Collect;
-
     /// Authenticated pointers call their resolver directly, without a canonical IPLT.
     #[inline(always)]
     fn collect_ifunc(&self, _class: Self::Class) -> bool {
         true
     }
-
     /// Per-section state, before the section's first relocation.
     fn section<'a>(
         &self,
@@ -71,7 +64,6 @@ pub trait RelocScan {
         shndx: usize,
         relas: &'a Relocations<'a>,
     ) -> Result<Self::Section<'a>>;
-
     /// The relocation class, None to skip, or an unconditional refusal.
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<Self::Class>>;
 
@@ -463,7 +455,11 @@ pub fn scan_eh_frame(
     let mut relative_fields = None;
     let mut scan = |range: std::ops::Range<usize>| -> Result<()> {
         for index in range {
-            if relas.at(index).r_info >= first_global {
+            if relas.at(index).r_info >= first_global
+                || cx.common.pic
+                    && !cx.common.lld
+                    && bald_eh_frame_policy::absolute_cfi(cx.obj.e_machine, relas.at(index).rtype())
+            {
                 let field = field(relas.at(index).rtype());
                 eh_frame_relocation(
                     cx,
@@ -484,7 +480,13 @@ pub fn scan_eh_frame(
         let largest = rela
             .iter()
             .fold(0, |largest, rela| largest.max(rela.r_info));
-        if largest >= first_global {
+        if largest >= first_global
+            || cx.common.pic
+                && !cx.common.lld
+                && rela
+                    .iter()
+                    .any(|r| bald_eh_frame_policy::absolute_cfi(cx.obj.e_machine, r.rtype()))
+        {
             scan(chunk * 16..(chunk + 1) * 16)?;
         }
     }
@@ -545,8 +547,7 @@ pub fn eh_frame_relocation(
             }
             if pic
                 && !cx.common.lld
-                && cx.obj.e_machine == bald_elf_types::EM_X86_64
-                && site.rtype() == bald_elf_types::R_X86_64_64
+                && bald_eh_frame_policy::absolute_cfi(cx.obj.e_machine, site.rtype())
             {
                 if site.moves() || site.interposable().is_some() {
                     out.absolute

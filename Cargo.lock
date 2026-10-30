@@ -1337,6 +1337,8 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-eh-frame-rewrite",
  "bald-elf-abi",
+ "bald-elf-loongarch",
+ "bald-elf-ppc64-abi",
  "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-error",

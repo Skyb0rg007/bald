@@ -747,3 +747,22 @@ mod tests {
         );
     }
 }
+
+/// GNU loader-supported absolute CFI pointer encodings.
+#[inline]
+pub fn absolute_cfi(machine: u16, rtype: u32) -> bool {
+    use bald_elf_types::{
+        EM_386, EM_AARCH64, EM_ARM, EM_LOONGARCH, EM_PPC64, EM_RISCV, EM_S390, EM_X86_64,
+    };
+    match machine {
+        EM_X86_64 => rtype == bald_elf_types::R_X86_64_64,
+        EM_386 => rtype == bald_elf_types::R_386_32,
+        EM_AARCH64 => rtype == bald_elf_types::R_AARCH64_ABS64,
+        EM_ARM => rtype == bald_elf_types::R_ARM_ABS32,
+        EM_RISCV => rtype == bald_elf_types::R_RISCV_64,
+        EM_LOONGARCH => rtype == bald_elf_loongarch::R_LARCH_64,
+        EM_PPC64 => rtype == bald_elf_ppc64_abi::R_PPC64_ADDR64,
+        EM_S390 => rtype == bald_elf_types::R_390_64,
+        _ => false,
+    }
+}

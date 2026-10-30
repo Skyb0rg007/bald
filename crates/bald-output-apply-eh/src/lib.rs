@@ -412,12 +412,19 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                 })?;
             if !layout.lld
                 && layout.pic
-                && layout.arch == Arch::X86_64
-                && matches!(kind, EhReloc::Abs64)
+                && bald_eh_frame_policy::absolute_cfi(obj.e_machine, rela.rtype())
+                && !(layout.arch.is_ppc64()
+                    && s == 0
+                    && layout.imported(obj, frag.section.file().index(), si))
             {
                 let (value, addend) =
                     layout.section_target(obj, frag.section.file(), si, s, rela.r_addend)?;
-                write64(out, field, value.wrapping_add_signed(addend));
+                let value = value.wrapping_add_signed(addend);
+                if kind.width() == 8 {
+                    write64(out, field, value);
+                } else {
+                    write32(out, field, value as u32);
+                }
                 continue;
             }
             // An import has an address in the image only if the scan asked

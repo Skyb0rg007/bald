@@ -367,6 +367,21 @@ impl RelocScan for I386 {
     /// absolute word: an executable gives an imported one its own address.
     #[inline]
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        if cx.common.pic && !cx.common.lld {
+            return bald_reloc_scan_loop::scan_eh_frame(
+                cx,
+                shndx,
+                out,
+                bald_elf_i386::rtype_name,
+                |rtype| {
+                    if rtype == R_386_32 {
+                        bald_reloc_scan_loop::EhField::Absolute
+                    } else {
+                        bald_reloc_scan_loop::EhField::Other
+                    }
+                },
+            );
+        }
         scan_eh_frame_absolute(
             cx.common,
             cx.common.pic,
