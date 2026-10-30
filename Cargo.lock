@@ -847,6 +847,7 @@ dependencies = [
 name = "bald-atomic-write"
 version = "1.0.0"
 dependencies = [
+ "bald-output-stage",
  "tempfile",
 ]
 
@@ -1259,17 +1260,6 @@ dependencies = [
  "libc",
  "tempfile",
  "windows-sys",
-]
-
-[[package]]
-name = "bald-dynamic-reloc-inputs"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-elf-abi",
- "bald-input-types",
- "bald-layout-merge-types",
- "rustc-hash",
 ]
 
 [[package]]
@@ -4297,6 +4287,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-build-options",
  "bald-layout-dyn",
+ "bald-layout-dyn-claims",
  "bald-layout-dyn-inputs",
  "bald-layout-dyn-plt",
  "bald-layout-dyn-scan",
@@ -4758,7 +4749,6 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-bin-types",
  "bald-layout-default-names",
- "bald-layout-dynamic-inputs",
  "bald-layout-mbind",
  "bald-layout-merge-types",
  "bald-layout-orphan-diagnostics",
@@ -4962,6 +4952,7 @@ dependencies = [
  "bald-script-linker-made",
  "bald-script-parse",
  "bald-script-pattern-order",
+ "bald-script-relocation-inputs",
  "bald-script-sections",
  "bald-script-sort-kind",
  "bald-script-sort-policy",
@@ -5020,6 +5011,7 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-dyn-common",
  "bald-layout-dyn-info",
+ "bald-layout-dyn-options",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
  "bald-layout-errata",
@@ -5170,18 +5162,19 @@ dependencies = [
  "bald-elf-types",
  "bald-got-types",
  "bald-input-types",
+ "bald-layout-dyn-claims",
  "bald-layout-dyn-common",
  "bald-layout-dyn-got",
  "bald-layout-dyn-info",
  "bald-layout-dyn-init",
  "bald-layout-dyn-inputs",
+ "bald-layout-dyn-options",
  "bald-layout-dyn-plt",
  "bald-layout-dyn-refs",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
  "bald-layout-dyn-version-nodes",
  "bald-layout-dynamic-discard",
- "bald-layout-dynamic-inputs",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
@@ -5193,6 +5186,31 @@ dependencies = [
  "bald-reloc-scan",
  "bald-resolve-types",
  "bald-script-sections",
+]
+
+[[package]]
+name = "bald-layout-dyn-claims"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-address-domains",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-bin-script",
+ "bald-layout-dyn-inputs",
+ "bald-layout-dynamic-inputs",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-replay",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-output-dyn-records",
+ "bald-output-dyn-relocs",
+ "bald-pauth-data",
+ "bald-resolve-types",
+ "bald-script-relocation-inputs",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -5341,7 +5359,6 @@ dependencies = [
  "bald-aarch64-pauth",
  "bald-args-elf",
  "bald-dynamic",
- "bald-dynamic-reloc-inputs",
  "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-error",
@@ -5377,6 +5394,18 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-options"
+version = "1.0.0"
+dependencies = [
+ "bald-args-elf",
+ "bald-elf-types",
+ "bald-layout-dyn-info",
+ "bald-layout-dyn-scan",
+ "bald-layout-dyn-select",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -5530,21 +5559,8 @@ dependencies = [
 name = "bald-layout-dynamic-inputs"
 version = "1.0.0"
 dependencies = [
- "anyhow",
- "bald-dynamic-reloc-inputs",
- "bald-elf-types",
- "bald-input-storage",
  "bald-input-types",
- "bald-layout-bin-names",
- "bald-layout-bin-script",
  "bald-layout-merge-types",
- "bald-layout-placement",
- "bald-layout-script-types",
- "bald-layout-types",
- "bald-pauth-data",
- "bald-script-sections",
- "memchr",
- "rustc-hash",
 ]
 
 [[package]]
@@ -6213,7 +6229,6 @@ dependencies = [
 name = "bald-layout-script-types"
 version = "1.0.0"
 dependencies = [
- "bald-dynamic-reloc-inputs",
  "bald-eh-frame-policy",
  "bald-eh-frame-rewrite",
  "bald-elf-types",
@@ -6221,7 +6236,6 @@ dependencies = [
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
- "bald-layout-placement",
  "bald-layout-section-init",
  "bald-output-section-bits",
  "bald-plt-unwind-types",
@@ -6374,7 +6388,6 @@ dependencies = [
  "bald-arm-attributes",
  "bald-bumpalloc",
  "bald-comdat-twins",
- "bald-dynamic-reloc-inputs",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
  "bald-elf-types",
@@ -6382,6 +6395,7 @@ dependencies = [
  "bald-got-types",
  "bald-id",
  "bald-input-types",
+ "bald-layout-dynamic-inputs",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-records",
@@ -8939,7 +8953,6 @@ dependencies = [
  "bald-process-lifetime",
  "bald-rayon",
  "bald-relink-args",
- "bald-relink-null",
  "bald-relink-strategy",
  "bald-script-types",
  "bald-special-output",
@@ -9722,13 +9735,12 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-android-relocs",
- "bald-dynamic-reloc-inputs",
- "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-cache-state",
  "bald-input-types",
+ "bald-layout-dyn-claims",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
@@ -9770,7 +9782,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-pauth",
- "bald-dynamic-reloc-inputs",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-types",
@@ -15055,6 +15066,17 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-relocation-inputs"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-script-sections",
+ "memchr",
  "rustc-hash",
 ]
 

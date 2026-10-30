@@ -87,22 +87,17 @@ pub fn replay_script_section(
     }
     for item in &plan.items {
         match *item {
-            ScriptItem::DynamicRelocs {
+            ScriptItem::RelocationSlot { .. } => {}
+            ScriptItem::DynamicRelocations {
                 section,
+                size,
                 align,
-                advance,
             } => {
-                let start = aligned(
-                    rel,
-                    if advance == 0 {
-                        1
-                    } else {
-                        plan.subalign.unwrap_or(align).max(1)
-                    },
-                )?;
+                let start = aligned(rel, plan.subalign.unwrap_or(align).max(1))?;
+                out.synthetic_padding += start - rel;
                 pad(rel, start, &fill, fill_origin, &mut out);
-                placements[section.file().index()][section.section().index()].offset = start;
-                rel = add(start, advance)?;
+                out.synthetic.push((section, start));
+                rel = add(start, size)?;
                 fill_origin = rel;
             }
             ScriptItem::Input {

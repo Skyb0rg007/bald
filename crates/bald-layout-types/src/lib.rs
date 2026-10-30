@@ -1,6 +1,8 @@
 //! Layout data model shared by the binning, dynamic-shape, address, and
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
+use bald_layout_script_types::EhFrames;
+
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_elf_types::Arch;
 use bald_input_types::{
@@ -9,10 +11,10 @@ use bald_input_types::{
 use bald_layout_merge_types::{
     FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
 };
-use bald_layout_placement::{Deletions, Placement, Segment};
-use bald_layout_script_types::EhFrames;
 use bald_layout_script_types::{MemoryRegionUsage, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use bald_layout_placement::{Deletions, Placement, Segment};
 
 use bald_got_types::{GotOffset, GotTable, GotTarget};
 use std::collections::hash_map::Entry;
@@ -360,11 +362,9 @@ impl DynamicMetadata {
 /// be constructed before those sections exist.
 #[derive(Clone)]
 pub struct DynamicLayout {
-    pub input_relocations: Option<Box<Vec<bald_dynamic_reloc_inputs::Group>>>,
     /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
     pub dt_flags: u64,
-    /// DT_FLAGS_1. DF_1_PIE for a main program, DF_1_NOW alongside
-    /// DF_BIND_NOW; zero means the tag is not emitted at all.
+    /// DT_FLAGS_1: DF_1_PIE, DF_1_NOW; zero omits the tag.
     pub dt_flags_1: u64,
     /// DT_GNU_FLAGS_1; zero means no tag.
     pub gnu_flags_1: u64,
@@ -380,6 +380,7 @@ pub struct DynamicLayout {
     pub hash_sec: Option<OutputSectionId>,
     pub gnu_hash_sec: Option<OutputSectionId>,
     pub rela_dyn_sec: Option<OutputSectionId>,
+    pub input_relocations: Option<Box<bald_layout_dynamic_inputs::Groups>>,
     pub relr_dyn_sec: Option<OutputSectionId>,
     /// `.rel[a].plt`, including the ifunc-only case where no regular PLT is
     /// emitted.

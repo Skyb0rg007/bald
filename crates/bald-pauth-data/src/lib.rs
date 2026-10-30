@@ -132,7 +132,6 @@ impl CanonicalIfuncs {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Record {
-    pub source: InputSectionId,
     pub kind: Kind,
     pub address: u64,
     pub file_offset: u64,
@@ -289,7 +288,6 @@ impl View<'_, '_> {
             }
         };
         Ok(Record {
-            source: InputSectionId::new(file, site.section()),
             kind,
             address: output.addr + placement.offset + offset,
             file_offset: output.offset.get() + placement.offset + offset,
@@ -386,7 +384,6 @@ mod tests {
 
     fn record(kind: Kind, value: i64) -> Record {
         Record {
-            source: bald_input_types::InputSectionId::from_usize_unchecked(0, 0),
             kind,
             address: 0x2000,
             file_offset: 0x1000,

@@ -8,7 +8,7 @@ pub fn check<'link>(
     (files, dsos): (&[FileRef<'link>], &[bald_dynamic::SharedObject<'link>]),
     resolution: &Resolution<'link>,
     (discarded, folds): (&[Option<Vec<bool>>], &[SectionFold]),
-    (gc, dynamic): (bool, &bald_layout_dyn::DynamicOptions<'_>),
+    (gc, dynamic): (bool, &bald_layout_dyn_options::DynamicOptions<'_>),
 ) -> Result<()> {
     scan.check_collected_exports(
         files,

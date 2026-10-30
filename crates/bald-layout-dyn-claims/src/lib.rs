@@ -1,0 +1,310 @@
+//! Cold per-input dynamic-relocation ownership for GNU scripts.
+pub mod write;
+use anyhow::{Result, bail};
+use bald_elf_types::{Arch, SHF_ALLOC, SHT_REL, SHT_RELA};
+use bald_input_types::{FileRef, InputSectionId, SectionRelocationId};
+use bald_layout_dynamic_inputs::{Group, Groups};
+use bald_layout_placement::{Deletions, Placement};
+use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
+use bald_layout_types::{AuthDataSites, DynInfo, IpltTable};
+use bald_resolve_types::Resolution;
+use bald_script_sections::{InputSpecId, Place, Sections};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
+
+pub struct Context<'a, 'link> {
+    pub arch: Arch,
+    pub lld: bool,
+    pub pic: bool,
+    pub relr_word: Option<u64>,
+    pub placements: &'a [&'link mut [Placement]],
+    pub sites: &'a [Vec<SectionRelocationId>],
+    pub auth: Option<&'a AuthDataSites>,
+    pub global_flags: &'a [u8],
+    pub iplt: &'a IpltTable,
+    pub deletions: &'a Deletions,
+}
+
+#[cold]
+pub fn configure<'link>(
+    script: Option<&Sections>,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    outsecs: &mut OutSecs,
+    plans: &mut [ScriptSecPlan],
+    info: &mut DynInfo,
+    cx: Context<'_, '_>,
+) -> Result<()> {
+    let Some(script) = script.filter(|_| !cx.lld) else {
+        return Ok(());
+    };
+    if !plans.iter().any(|plan| {
+        plan.items
+            .iter()
+            .any(|item| matches!(item, ScriptItem::RelocationSlot { .. }))
+    }) && !bald_script_relocation_inputs::discarded_inputs(script)
+    {
+        return Ok(());
+    }
+    let Some(pool) = info.layout.rela_dyn_sec else {
+        return Ok(());
+    };
+    let mut sources = BTreeSet::new();
+    for (file, sites) in cx.sites.iter().enumerate() {
+        sources.extend(
+            sites
+                .iter()
+                .map(|s| InputSectionId::from_usize_unchecked(file, s.section().index())),
+        );
+    }
+    if let Some(auth) = cx.auth {
+        for (file, sites) in auth {
+            sources.extend(
+                sites
+                    .iter()
+                    .map(|s| InputSectionId::new(*file, s.section())),
+            );
+        }
+    }
+    let stride = cx.arch.reloc_entry_size();
+    let mut groups = Groups {
+        pool,
+        original_count: if info.layout.android_reloc_count != 0 {
+            info.layout.android_reloc_count
+        } else {
+            outsecs.secs[pool].size / stride
+        },
+        original_relative: info.layout.relacount,
+        groups: Vec::new(),
+    };
+    let mut replacements: FxHashMap<InputSpecId, Vec<ScriptItem>> = FxHashMap::default();
+    let mut removed_relative = 0;
+    let mut removed = 0;
+    for source in sources {
+        let object = files[source.file().index()];
+        let Some(selected) = bald_script_relocation_inputs::placement(
+            script,
+            cx.arch,
+            object,
+            source.section().index(),
+            files[0],
+        ) else {
+            continue;
+        };
+        let mut subset = vec![Vec::new(); files.len()];
+        subset[source.file().index()].extend(
+            cx.sites[source.file().index()]
+                .iter()
+                .copied()
+                .filter(|s| s.section() == source.section()),
+        );
+        let counts = bald_layout_dyn_inputs::relocations::count_abs64_dynamic_relocations::<true>(
+            files,
+            resolution,
+            true,
+            &info.metadata.preemptible,
+            (cx.global_flags, cx.iplt),
+            &subset,
+            cx.pic,
+            cx.relr_word,
+            (&outsecs.secs, cx.placements),
+            (cx.arch, false),
+            cx.deletions,
+        )?;
+        let relative = if cx.relr_word.is_some() {
+            counts.relative_unpackable
+        } else {
+            counts.relative
+        };
+        let mut count = relative + counts.symbolic;
+        if let Some(auth) = cx.auth {
+            let sites: AuthDataSites = auth
+                .iter()
+                .filter(|(file, _)| *file == source.file())
+                .map(|(file, sites)| {
+                    (
+                        *file,
+                        sites
+                            .iter()
+                            .copied()
+                            .filter(|s| s.section() == source.section())
+                            .collect(),
+                    )
+                })
+                .collect();
+            if !sites.iter().all(|(_, sites)| sites.is_empty()) {
+                if info
+                    .layout
+                    .auth_relr
+                    .as_ref()
+                    .is_some_and(|s| s.section.is_some() && !s.fallback)
+                {
+                    bail!(
+                        "GNU per-input dynamic-relocation claims cannot mix with authenticated RELR packing"
+                    );
+                }
+                count += bald_pauth_data::count(
+                    bald_pauth_data::Binding {
+                        files,
+                        resolution,
+                        global_flags: cx.global_flags,
+                        preemptible: &info.metadata.preemptible,
+                    },
+                    &sites,
+                    &outsecs.secs,
+                    cx.placements,
+                )?
+                .total;
+            }
+        }
+        if count == 0 {
+            continue;
+        }
+        if info.layout.android_reloc_count != 0 {
+            bail!(
+                "GNU per-input dynamic-relocation claims cannot mix with Android packed relocations"
+            );
+        }
+        let payload = match selected {
+            Place::Into { name, rank, .. } => {
+                let plan = plans
+                    .iter()
+                    .find(|p| {
+                        p.items.iter().any(
+                            |i| matches!(i, ScriptItem::RelocationSlot { spec } if *spec == rank),
+                        )
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("missing GNU dynamic-relocation input slot"))?;
+                let parent = plan.out_sec;
+                let kind = if cx.arch.uses_rela() {
+                    SHT_RELA
+                } else {
+                    SHT_REL
+                };
+                let id = outsecs.add_unique(name, SHF_ALLOC, kind);
+                outsecs.secs[id].size = count * stride;
+                outsecs.secs[id].entsize = stride;
+                outsecs.secs[id].set_generated_alignment(cx.arch.word_size());
+                if plan.noload() {
+                    bail!("GNU dynamic-relocation output section has no contents (NOLOAD)");
+                }
+                outsecs.secs[parent].align =
+                    outsecs.secs[parent]
+                        .align
+                        .max(bald_layout_script_types::header_align(
+                            cx.arch.word_size(),
+                            plan.subalign,
+                            false,
+                        ));
+                replacements
+                    .entry(rank)
+                    .or_default()
+                    .push(ScriptItem::DynamicRelocations {
+                        section: id,
+                        size: count * stride,
+                        align: cx.arch.word_size(),
+                    });
+                Some(id)
+            }
+            Place::Discard => None,
+        };
+        groups.groups.push(Group {
+            source,
+            section: payload,
+            count,
+            relative,
+        });
+        removed += count;
+        removed_relative += relative;
+    }
+    if groups.groups.is_empty() {
+        return Ok(());
+    }
+    let pool = separate_pool(outsecs, info, &mut groups);
+    outsecs.secs[pool].size =
+        groups.original_count.checked_sub(removed).ok_or_else(|| {
+            anyhow::anyhow!("per-input dynamic relocation counts exceed the pool")
+        })? * stride;
+    outsecs.secs[pool].set_generated_alignment(cx.arch.word_size());
+    info.layout.relacount = groups
+        .original_relative
+        .checked_sub(removed_relative)
+        .ok_or_else(|| anyhow::anyhow!("per-input relative relocation counts exceed the prefix"))?;
+    for plan in plans {
+        let old = std::mem::take(&mut plan.items);
+        let mut positions = Vec::with_capacity(old.len() + 1);
+        for item in old {
+            positions.push(plan.items.len());
+            if let ScriptItem::RelocationSlot { spec } = item {
+                plan.items
+                    .extend(replacements.remove(&spec).unwrap_or_default());
+            } else {
+                plan.items.push(item);
+            }
+        }
+        positions.push(plan.items.len());
+        if plan
+            .items
+            .iter()
+            .any(|item| matches!(item, ScriptItem::DynamicRelocations { .. }))
+        {
+            plan.address_sensitive = true;
+        }
+        for group in &mut plan.order_groups {
+            let range = group.range_mut();
+            *range = positions[range.start]..positions[range.end];
+        }
+    }
+    info.layout.input_relocations = Some(Box::new(groups));
+    Ok(())
+}
+
+/// Refresh provisional INSERT sizes after the parallel input scans have joined.
+#[cold]
+pub fn refresh(
+    plans: &[ScriptSecPlan],
+    outsecs: &mut OutSecs,
+    placements: &mut [&mut [Placement]],
+) -> Result<()> {
+    let made = bald_layout_bin_script::linker_made(&outsecs.secs);
+    for plan in plans.iter().filter(|plan| {
+        plan.items
+            .iter()
+            .any(|item| matches!(item, ScriptItem::DynamicRelocations { .. }))
+    }) {
+        outsecs.secs[plan.out_sec].size =
+            bald_layout_script_replay::replay_script_section(plan, 0, &made, placements, None)?
+                .size;
+    }
+    Ok(())
+}
+
+/// A scripted pool can host selected records before its own generated bytes.
+/// Give the backend its existing absorbed-payload identity in that case.
+fn separate_pool(
+    outsecs: &mut OutSecs,
+    info: &mut DynInfo,
+    groups: &mut Groups,
+) -> bald_layout_merge_types::OutputSectionId {
+    let pool = groups.pool;
+    if outsecs.secs[pool].script_index().is_none()
+        || !groups
+            .groups
+            .iter()
+            .filter_map(|g| g.section)
+            .any(|id| outsecs.secs[id].name == outsecs.secs[pool].name)
+    {
+        return pool;
+    }
+    let mut payload = outsecs.secs[pool].clone();
+    let id = outsecs.add_unique(&payload.name, payload.flags, payload.sh_type);
+    payload.script_command = None;
+    payload.script_name_primary = false;
+    payload.inputs = Default::default();
+    outsecs.secs[id] = payload;
+    outsecs.secs[pool].backend_metadata = Default::default();
+    outsecs.secs[pool].size = 0;
+    groups.pool = id;
+    info.layout.rela_dyn_sec = Some(id);
+    id
+}

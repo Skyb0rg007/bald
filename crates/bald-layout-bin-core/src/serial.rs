@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
-    SHT_GROUP, SHT_NOBITS,
+    SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
 };
 use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSections};
 use bald_input_storage::LinkStorage;
@@ -14,7 +14,7 @@ use bald_layout_bin_names::{
     is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section, merge_class_name,
     named_by_default_script, orphan_output_name, scripted_orphan_name, section_disposition_in,
 };
-use bald_layout_bin_script::{Contrib, ContribRank};
+use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_script_types::OutSecs;
@@ -56,9 +56,13 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let mut link_warnings = Vec::new();
     let mut contribs: Vec<Contrib<'link>> = Vec::new();
     let stack_exec = execstack.unwrap_or_else(|| {
-        files
-            .iter()
-            .any(|obj| obj.section_features.stack_note() == Some(true))
+        files.iter().any(|obj| {
+            obj.sections.iter().any(|s| {
+                s.sh_type == SHT_PROGBITS
+                    && s.sh_flags & SHF_EXECINSTR != 0
+                    && obj.section_name(s) == b".note.GNU-stack"
+            })
+        })
     });
     let mut placements = Vec::with_capacity(files.len());
     let mut has_eh_frame = false;
@@ -360,12 +364,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
         placements.push(file_placements);
     }
     let script_plans = match script {
-        Some(sc) => bald_layout_dynamic_inputs::order(
-            storage,
-            &mut placements,
+        Some(sc) => apply_script_order(
             sc,
             &mut outsecs,
-            &mut contribs,
+            &contribs,
             opts.page_size,
             files,
             &link_order_inputs,

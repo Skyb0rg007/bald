@@ -1,0 +1,147 @@
+//! Emission is separate from the unclaimed link's contiguous writer.
+use anyhow::Result;
+use bald_address_domains::FileOffset;
+use bald_input_types::{FileRef, InputSectionId, SectionRelocationId};
+use bald_layout_dynamic_inputs::Groups;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::AuthDataSites;
+use bald_output_dyn_records::context::{RelocationInfo, RelocationLayout};
+use bald_resolve_types::Resolution;
+use rustc_hash::FxHashSet;
+
+fn subset(
+    sites: &[Vec<SectionRelocationId>],
+    selected: impl Fn(InputSectionId) -> bool,
+) -> Vec<Vec<SectionRelocationId>> {
+    sites
+        .iter()
+        .enumerate()
+        .map(|(file, sites)| {
+            sites
+                .iter()
+                .copied()
+                .filter(|s| {
+                    selected(InputSectionId::from_usize_unchecked(
+                        file,
+                        s.section().index(),
+                    ))
+                })
+                .collect()
+        })
+        .collect()
+}
+fn auth_subset(
+    sites: Option<&AuthDataSites>,
+    selected: impl Fn(InputSectionId) -> bool,
+) -> Option<AuthDataSites> {
+    sites.map(|sites| {
+        sites
+            .iter()
+            .map(|(file, sites)| {
+                (
+                    *file,
+                    sites
+                        .iter()
+                        .copied()
+                        .filter(|s| selected(InputSectionId::new(*file, s.section())))
+                        .collect(),
+                )
+            })
+            .collect()
+    })
+}
+
+#[cold]
+pub fn emit<'link>(
+    out: &mut [u8],
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: RelocationLayout<'_, 'link>,
+    dynamic: RelocationInfo<'_>,
+    groups: &Groups,
+) -> Result<()> {
+    let claimed: FxHashSet<_> = groups.groups.iter().map(|g| g.source).collect();
+    let sites = subset(layout.abs64_sites, |source| !claimed.contains(&source));
+    let auth = auth_subset(layout.auth_data_sites, |source| !claimed.contains(&source));
+    bald_output_dyn_relocs::write_dynamic(
+        out,
+        files,
+        resolution,
+        RelocationLayout {
+            abs64_sites: &sites,
+            auth_data_sites: auth.as_ref(),
+            ..layout
+        },
+        dynamic,
+    )?;
+    let mut shadow = layout.outsecs.to_vec();
+    shadow[groups.pool].offset = FileOffset::new(0);
+    shadow[groups.pool].sh_type = if layout.arch.uses_rela() {
+        bald_elf_types::SHT_RELA
+    } else {
+        bald_elf_types::SHT_REL
+    };
+    for group in &groups.groups {
+        let Some(id) = group.section.filter(|&id| !layout.outsecs[id].is_nobits()) else {
+            continue;
+        };
+        let sites = subset(layout.abs64_sites, |source| source == group.source);
+        let auth = auth_subset(layout.auth_data_sites, |source| source == group.source);
+        let bytes = group.count * layout.arch.reloc_entry_size();
+        shadow[groups.pool].size = bytes;
+        let mut scratch = vec![0; usize::try_from(bytes)?];
+        bald_output_dyn_relocs::write_dynamic_inputs(
+            &mut scratch,
+            files,
+            resolution,
+            RelocationLayout {
+                outsecs: &shadow,
+                abs64_sites: &sites,
+                auth_data_sites: auth.as_ref(),
+                cet: None,
+                ..layout
+            },
+            RelocationInfo {
+                rela_dyn_sec: Some(groups.pool),
+                relacount: group.relative,
+                ..dynamic
+            },
+        )?;
+        let at = usize::try_from(layout.outsecs[id].offset.get())?;
+        out.get_mut(at..at + scratch.len())
+            .ok_or_else(|| anyhow::anyhow!("claimed dynamic relocations exceed output"))?
+            .copy_from_slice(&scratch);
+    }
+    Ok(())
+}
+
+/// GNU's tags span allocated generated relocation inputs, including those a
+/// script put outside the default pool. Counts exclude discarded inputs.
+pub fn range(groups: &Groups, outsecs: &[OutputSection], pooled: bool, stride: u64) -> (u64, u64) {
+    let pool_count = groups.pool_count();
+    let mut first = if pooled && pool_count != 0 {
+        outsecs[groups.pool].addr
+    } else {
+        u64::MAX
+    };
+    let mut count = if pooled { pool_count } else { 0 };
+    for group in &groups.groups {
+        if let Some(id) = group.section.filter(|&id| !outsecs[id].is_nobits()) {
+            first = first.min(outsecs[id].addr);
+            count += group.count;
+        }
+    }
+    (if count == 0 { 0 } else { first }, count * stride)
+}
+
+/// RELCOUNT/RELACOUNT describes the leading records of the advertised range,
+/// which can start in a claimed input before the default pool.
+pub fn relative_prefix(groups: &Groups, outsecs: &[OutputSection], pooled: u64) -> u64 {
+    groups
+        .groups
+        .iter()
+        .filter_map(|g| Some((outsecs[g.section?].addr, g.relative)))
+        .filter(|(at, _)| *at < outsecs[groups.pool].addr)
+        .min_by_key(|(at, _)| *at)
+        .map_or(pooled, |(_, relative)| pooled.min(relative))
+}

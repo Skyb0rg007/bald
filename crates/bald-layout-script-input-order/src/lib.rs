@@ -1,4 +1,5 @@
 //! Stable input ordering, including late-created backend sections.
+pub mod own;
 
 use anyhow::Result;
 use bald_error::InternalErrorExt as _;
@@ -132,9 +133,9 @@ fn insert_rebuilt(
                 continue;
             }
             let align = match item {
-                ScriptItem::DynamicRelocs { align, .. }
-                | ScriptItem::Input { align, .. }
-                | ScriptItem::Merged { align, .. } => *align,
+                ScriptItem::Input { align, .. }
+                | ScriptItem::Merged { align, .. }
+                | ScriptItem::DynamicRelocations { align, .. } => *align,
                 ScriptItem::Commons { align, size: 1.. } => *align,
                 ScriptItem::Synthetic { name } => {
                     let Some(input) = made
@@ -150,6 +151,7 @@ fn insert_rebuilt(
                 | ScriptItem::SetDot { .. }
                 | ScriptItem::Advance(_)
                 | ScriptItem::Data { .. }
+                | ScriptItem::RelocationSlot { .. }
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. }
                 | ScriptItem::Commons { .. } => {
@@ -237,16 +239,17 @@ pub fn order(
                             .iter()
                             .find(|input| input.name == *name)
                             .map_or((1, false), |input| (input.align, input.size != 0)),
-                        ScriptItem::DynamicRelocs { align, .. }
-                        | ScriptItem::Input { align, .. }
-                        | ScriptItem::Merged { align, .. } => (*align, true),
+                        ScriptItem::Input { align, .. }
+                        | ScriptItem::Merged { align, .. }
+                        | ScriptItem::DynamicRelocations { align, .. } => (*align, true),
                         ScriptItem::Commons { align, size } => (*align, *size != 0),
                         ScriptItem::Align(_)
                         | ScriptItem::SetDot { .. }
                         | ScriptItem::Advance(_)
                         | ScriptItem::Data { .. }
                         | ScriptItem::Symbol { .. }
-                        | ScriptItem::Fill { .. } => (1, false),
+                        | ScriptItem::Fill { .. }
+                        | ScriptItem::RelocationSlot { .. } => (1, false),
                     };
                     (source_name(*key, files), align, available, source)
                 })
@@ -353,21 +356,16 @@ pub fn order(
             }
         }
         if !plan.noload()
-            && plan.items.iter().any(|item| {
-                matches!(
-                    item,
-                    ScriptItem::DynamicRelocs { .. }
-                        | ScriptItem::Input { .. }
-                        | ScriptItem::Merged { .. }
-                )
-            })
+            && plan
+                .items
+                .iter()
+                .any(|item| matches!(item, ScriptItem::Input { .. } | ScriptItem::Merged { .. }))
         {
             let mut data = false;
             for item in &plan.items {
                 match item {
                     ScriptItem::Data { .. } => data = true,
-                    ScriptItem::DynamicRelocs { .. }
-                    | ScriptItem::Input { .. }
+                    ScriptItem::Input { .. }
                     | ScriptItem::Merged { .. }
                     | ScriptItem::Commons { size: 1.., .. } => break,
                     ScriptItem::Synthetic { name }
@@ -390,7 +388,9 @@ pub fn order(
                     | ScriptItem::Symbol { .. }
                     | ScriptItem::Fill { .. }
                     | ScriptItem::Commons { .. }
-                    | ScriptItem::Synthetic { .. } => {}
+                    | ScriptItem::Synthetic { .. }
+                    | ScriptItem::RelocationSlot { .. }
+                    | ScriptItem::DynamicRelocations { .. } => {}
                 }
             }
         }
@@ -415,7 +415,7 @@ pub fn merge_types(
             continue;
         }
         let mut kinds = plan.items.iter().filter_map(|item| match item {
-            ScriptItem::DynamicRelocs { section, .. } | ScriptItem::Input { section, .. } => {
+            ScriptItem::Input { section, .. } => {
                 Some(files[section.file().index()].sections[section.section().index()].sh_type)
             }
             ScriptItem::Synthetic { name } => made
@@ -479,7 +479,7 @@ fn remember_types(
             .iter()
             .enumerate()
             .find_map(|(index, item)| match item {
-                ScriptItem::DynamicRelocs { section, .. } | ScriptItem::Input { section, .. } => {
+                ScriptItem::Input { section, .. } => {
                     Some(files[section.file().index()].sections[section.section().index()].sh_type)
                 }
                 ScriptItem::Merged { .. } => {
@@ -517,7 +517,9 @@ fn remember_types(
                 | ScriptItem::Advance(_)
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. }
-                | ScriptItem::Commons { .. } => None,
+                | ScriptItem::Commons { .. }
+                | ScriptItem::RelocationSlot { .. } => None,
+                ScriptItem::DynamicRelocations { .. } => Some(output.sh_type),
             });
         output.remember_script_input_type(if plan.noload() {
             Some(output.sh_type)
@@ -803,9 +805,7 @@ pub fn order_link_order_items(
     let mut pos: FxHashMap<InputSectionId, (usize, usize)> = FxHashMap::default();
     for (pi, plan) in plans.iter().enumerate() {
         for (ii, item) in plan.items.iter().enumerate() {
-            if let ScriptItem::DynamicRelocs { section, .. } | ScriptItem::Input { section, .. } =
-                item
-            {
+            if let ScriptItem::Input { section, .. } = item {
                 pos.insert(*section, (pi, ii));
             }
         }
@@ -816,9 +816,7 @@ pub fn order_link_order_items(
             .iter()
             .enumerate()
             .filter_map(|(ii, item)| match item {
-                ScriptItem::DynamicRelocs { section, .. } | ScriptItem::Input { section, .. }
-                    if marked.contains(section) =>
-                {
+                ScriptItem::Input { section, .. } if marked.contains(section) => {
                     Some((ii, *section))
                 }
                 _ => None,
@@ -890,84 +888,6 @@ pub fn sort_gnu_contributions<'link, T: Copy>(
     }
 }
 
-// Alignment ties in GNU's mixed tree follow input-file and section order.
-fn alignment_tie(kind: SortKind, a: (usize, usize), b: (usize, usize)) -> std::cmp::Ordering {
-    if matches!(
-        kind,
-        SortKind::ByAlignment | SortKind::ByAlignmentWithReverse
-    ) {
-        a.cmp(&b)
-    } else {
-        std::cmp::Ordering::Equal
-    }
-}
-
-/// ld would put the slot tables where their pattern stands —
-/// `.got : { *(.got.plt) *(.igot.plt) *(.got) *(.igot) }`, its `-z now`
-/// script, leads with the PLT's slots — and bald keeps the slot tables
-/// apart instead. `order_groups` index `items` and are kept pointing at the
-/// same items.
-pub fn own_contents_first(
-    items: &mut Vec<ScriptItem>,
-    order_groups: &mut [ScriptOrderGroup],
-    name: &'static [u8],
-) {
-    if name == b".eh_frame" {
-        return;
-    }
-    let Some(from) = items
-        .iter()
-        .position(|item| matches!(item, ScriptItem::Synthetic { name: n } if *n == name))
-    else {
-        return;
-    };
-    let to = items
-        .iter()
-        .position(|item| !matches!(item, ScriptItem::Symbol { .. } | ScriptItem::Fill { .. }))
-        .unwrap_or(0);
-    if to >= from {
-        return;
-    }
-    let item = items.remove(from);
-    items.insert(to, item);
-    // Items in `to..from` moved up one.
-    for group in order_groups {
-        if let ScriptOrderGroup::Sorted(sorted) = group
-            && sorted.range.contains(&from)
-        {
-            sorted.keys.remove(from - sorted.range.start);
-        }
-        let range = group.range_mut();
-        if (to..=from).contains(&range.start) {
-            range.start += 1;
-        }
-        if to < range.end && range.end <= from {
-            range.end += 1;
-        }
-    }
-}
-
-pub fn dynamic_inputs(plans: &mut [ScriptSecPlan], dynamic_tables: &FxHashSet<InputSectionId>) {
-    for plan in plans {
-        for item in &mut plan.items {
-            if let ScriptItem::Input {
-                section,
-                align,
-                advance,
-                ..
-            } = item
-                && dynamic_tables.contains(section)
-            {
-                *item = ScriptItem::DynamicRelocs {
-                    section: *section,
-                    align: *align,
-                    advance: *advance,
-                };
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::init_priority_of;
@@ -980,5 +900,17 @@ mod tests {
         assert_eq!(init_priority_of(b".ctors.65535"), None);
         assert_eq!(init_priority_of(b".ctors.70000"), None);
         assert_eq!(init_priority_of(b".init_array"), None);
+    }
+}
+
+// Alignment ties in GNU's mixed tree follow input-file and section order.
+fn alignment_tie(kind: SortKind, a: (usize, usize), b: (usize, usize)) -> std::cmp::Ordering {
+    if matches!(
+        kind,
+        SortKind::ByAlignment | SortKind::ByAlignmentWithReverse
+    ) {
+        a.cmp(&b)
+    } else {
+        std::cmp::Ordering::Equal
     }
 }

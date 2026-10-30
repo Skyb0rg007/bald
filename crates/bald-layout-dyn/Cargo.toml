@@ -8,7 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-dynamic-inputs = { path = "../bald-layout-dynamic-inputs" }
+bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
+bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 bald-layout-dyn-version-nodes = { path = "../bald-layout-dyn-version-nodes" }
 bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }

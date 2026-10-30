@@ -89,6 +89,7 @@ pub fn rtype_name(rtype: u32) -> String {
 /// and rewrites the prefix, opcode and ModRM, or a direct call's NOP pad),
 /// or for TLS and any other type the surrounding sequence. `None` for a
 /// relocation that writes nothing.
+#[inline]
 pub fn patch_window(rtype: u32, at: usize, len: usize) -> Option<(usize, usize)> {
     let (before, after) = match rtype {
         R_X86_64_NONE => return None,

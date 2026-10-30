@@ -162,7 +162,20 @@ fn windows_of(
     alloc: bool,
     size_relocations: &mut bool,
 ) -> Option<Vec<(usize, usize)>> {
-    let mut windows = Vec::with_capacity(relocations.len());
+    let mut windows: Vec<(usize, usize)> = Vec::with_capacity(relocations.len());
+    // Most tables walk adjacent fields in address order. Collapse those runs
+    // before storing every record; unordered tables still pass
+    // through the complete sort and union below.
+    let mut push = |range: (usize, usize)| {
+        if let Some(last) = windows.last_mut()
+            && range.0 >= last.0
+            && range.0 <= last.1
+        {
+            last.1 = last.1.max(range.1);
+        } else {
+            windows.push(range);
+        }
+    };
     for relocation in relocations {
         let (offset, rtype, addend) = relocation?;
         *size_relocations |=
@@ -174,7 +187,7 @@ fn windows_of(
                 .and_then(|padding| offset.checked_add(padding))
                 .filter(|&end| end <= section_len)?;
             if end > offset {
-                windows.push((offset, end));
+                push((offset, end));
             }
             continue;
         }
@@ -187,7 +200,9 @@ fn windows_of(
             None
         };
         if let Some(window) = exact {
-            windows.extend(window);
+            if let Some(range) = window {
+                push(range);
+            }
             continue;
         }
         let width = if riscv_alloc {
@@ -197,7 +212,7 @@ fn windows_of(
                 .then(|| field_width(arch, rtype))
                 .flatten()
         };
-        windows.push(match width {
+        push(match width {
             Some(0) => continue,
             Some(10) if riscv_alloc && offset < section_len => {
                 (offset, offset.saturating_add(10).min(section_len))

@@ -18,12 +18,38 @@ pub fn replace_with(
     path: &Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    replace_impl(path, false, write)
+}
+
+/// Publish a cache through an atomic file exchange where supported, avoiding
+/// rename-over-existing writeback. Otherwise retain ordinary atomic rename.
+pub fn replace_with_exchange(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    replace_impl(path, true, write)
+}
+
+fn replace_impl(
+    path: &Path,
+    exchange: bool,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     write(file.as_file_mut())?;
+    // Exchanging regular files preserves atomic publication without ext4's
+    // rename-over-existing writeback. The temporary name now holds the old
+    // file, which its guard removes. Other platforms retain ordinary rename.
+    if exchange
+        && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+        && bald_output_stage::exchange(file.path(), path).is_ok()
+    {
+        return Ok(());
+    }
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
 }

@@ -760,7 +760,7 @@ fn try_persist(
 
 fn replace_cache_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
-    bald_atomic_write::replace_with(path, |file| {
+    bald_atomic_write::replace_with_exchange(path, |file| {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;

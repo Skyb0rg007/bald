@@ -88,11 +88,6 @@ const _: [(); std::mem::size_of::<(String, u64, u64, u64)>()] =
 /// known until layout hands one out.
 #[derive(Clone, Debug)]
 pub enum ScriptItem {
-    DynamicRelocs {
-        section: InputSectionId,
-        align: u64,
-        advance: u64,
-    },
     /// An input section: `advance` is its size plus any --incremental slack.
     Input {
         section: InputSectionId,
@@ -123,6 +118,16 @@ pub enum ScriptItem {
     /// here claims, as ld's patterns claim the sections of its own internal
     /// input: its bytes go here, at whatever size it has by then.
     Synthetic { name: &'static [u8] },
+    /// Cold GNU dynamic-relocation input reservation, replaced after sizing.
+    RelocationSlot {
+        spec: bald_script_sections::InputSpecId,
+    },
+    /// Dynamic records owned by a source input, hosted in this script body.
+    DynamicRelocations {
+        section: OutputSectionId,
+        size: u64,
+        align: u64,
+    },
     /// The deduplicated contents of the SHF_MERGE inputs of one class
     /// (flags, entry size and alignment) in this section, where the first of
     /// them stood: ld merges them into that one.
@@ -173,22 +178,17 @@ impl ScriptOrderGroup {
         }
     }
 }
-/// Move the contents the linker makes for output section `name` ahead of
-/// whatever else its body places, behind only its leading symbols and fill
-/// commands: slot-table writers fill their
-/// section from the start. Notes and `.eh_frame` retain their pattern positions.
 impl ScriptItem {
     pub fn input_like(&self) -> bool {
         matches!(
             self,
-            Self::Input { .. } | Self::Synthetic { .. } | Self::DynamicRelocs { .. }
+            Self::Input { .. } | Self::Synthetic { .. } | Self::DynamicRelocations { .. }
         )
     }
     /// Whether this item places nothing: a section of only such items
     /// is not allocated in ld unless they moved the location counter.
     pub fn assignment_only_or_absent(&self, made: &[LinkerMade]) -> bool {
         self.assignment_only()
-            || matches!(self, Self::DynamicRelocs { advance: 0, .. })
             || matches!(self, Self::Synthetic { name } if !made.iter().any(|input| input.name == *name))
     }
     pub fn assignment_only(&self) -> bool {
@@ -199,6 +199,7 @@ impl ScriptItem {
                 | Self::Advance(_)
                 | Self::Symbol { .. }
                 | Self::Fill { .. }
+                | Self::RelocationSlot { .. }
         )
     }
 }
@@ -262,6 +263,7 @@ impl ScriptSecPlan {
     pub fn has_input_bytes(&self) -> bool {
         self.items.iter().any(|item| {
             matches!(item, ScriptItem::Input { advance, .. } if *advance > 0)
+                || matches!(item, ScriptItem::DynamicRelocations { size, .. } if *size > 0)
                 || matches!(item, ScriptItem::Data { size, .. } if *size > 0)
         })
     }
@@ -270,10 +272,10 @@ impl ScriptSecPlan {
         self.items
             .iter()
             .map(|item| match item {
-                ScriptItem::DynamicRelocs { align, .. }
-                | ScriptItem::Input { align, .. }
+                ScriptItem::Input { align, .. }
                 | ScriptItem::Commons { align, .. }
-                | ScriptItem::Merged { align, .. } => *align,
+                | ScriptItem::Merged { align, .. }
+                | ScriptItem::DynamicRelocations { align, .. } => *align,
                 ScriptItem::Synthetic { name } => made
                     .iter()
                     .find(|input| input.name == *name)
@@ -284,6 +286,7 @@ impl ScriptSecPlan {
                 | ScriptItem::Data { .. }
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. } => 1,
+                ScriptItem::RelocationSlot { .. } => 1,
             })
             .max()
             .unwrap_or(1)
@@ -356,7 +359,6 @@ pub type SectionNames = hashbrown::HashMap<Box<[u8]>, OutputSectionId, rustc_has
 
 #[derive(Clone, Default)]
 pub struct OutSecs {
-    pub dynamic_relocations: Vec<bald_dynamic_reloc_inputs::Group>,
     pub secs: Vec<OutputSection>,
     pub by_name: SectionNames,
     pub by_command: FxHashMap<usize, OutputSectionId>,
@@ -704,10 +706,10 @@ pub fn update_attribute_flags(
                     }
                 }
             }
-            ScriptItem::DynamicRelocs { .. }
-            | ScriptItem::Input { .. }
+            ScriptItem::Input { .. }
             | ScriptItem::Commons { .. }
-            | ScriptItem::Merged { .. } => {
+            | ScriptItem::Merged { .. }
+            | ScriptItem::DynamicRelocations { .. } => {
                 if let Some(sh_type) = attribute_type
                     && !description.is_some_and(|description| description.noload)
                 {
@@ -720,7 +722,8 @@ pub fn update_attribute_flags(
             | ScriptItem::Advance(_)
             | ScriptItem::Data { .. }
             | ScriptItem::Symbol { .. }
-            | ScriptItem::Fill { .. } => {}
+            | ScriptItem::Fill { .. }
+            | ScriptItem::RelocationSlot { .. } => {}
         }
     }
     let Some(attribute_type) = attribute_type else {
@@ -965,23 +968,5 @@ pub fn update_output(
     );
     if lld {
         lld_empty_header(plan, outsecs, made, script);
-    }
-}
-
-impl OutSecs {
-    /// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
-    pub fn has_inputs(
-        &self,
-        placements: &[&mut [bald_layout_placement::Placement]],
-        name: &[u8],
-    ) -> bool {
-        let Some(&section) = self.by_name.get(name) else {
-            return false;
-        };
-        self.secs[section].size > 0
-            || placements.iter().any(|file| {
-                file.iter()
-                    .any(|p| p.out_sec.output_section() == Some(section))
-            })
     }
 }

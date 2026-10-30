@@ -118,9 +118,10 @@ class Layout(Audit):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn('.interp', elf(image)['sections'])
                 self.assertFalse(any(p[0] == 3 for p in elf(image)['programs']))
-            result, image = self.link('ld.lld', [obj, library], [*flags, '-I', '/custom/loader'])
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(elf(image)['sections']['.interp'][1], b'/custom/loader\0')
+            for reference in [True, False]:
+                result, image = self.link('ld.lld', [obj, library], [*flags, '--dynamic-linker=/custom/loader'], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(elf(image)['sections']['.interp'][1], b'/custom/loader\0')
 
     def test_f468_data_segment_align_uses_the_page_start(self):
         obj = self.obj('dsa', '.globl _start\n_start: ret\n.space 0x1234\n.section .data.rel.ro,"aw"\n.space 0x123\n.section .got,"aw"\n.quad 0\n.data\n.space 0x50\n.bss\n.space 0x2000\n')

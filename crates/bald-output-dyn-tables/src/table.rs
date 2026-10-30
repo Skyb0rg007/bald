@@ -26,7 +26,6 @@ pub struct TableSections {
     pub fini_array: Option<OutputSectionId>,
     pub preinit_array: Option<OutputSectionId>,
     pub rela_dyn: Option<OutputSectionId>,
-    pub relocation_range: Option<(u64, u64)>,
     pub relr_dyn: Option<OutputSectionId>,
     pub auth_relr_dyn: Option<OutputSectionId>,
     pub rela_plt: Option<OutputSectionId>,
@@ -67,6 +66,7 @@ pub struct TableLayout<'a> {
     pub dynstr_len: usize,
     pub relacount: u64,
     pub packed_size: Option<u64>,
+    pub relocation_range: Option<(u64, u64)>,
     pub verneed_count: usize,
     pub verdef_count: usize,
     pub dt_flags: u64,
@@ -207,7 +207,22 @@ pub fn write(
         push(&mut entries, DT_FINI_ARRAY, section(section_index).addr);
         push(&mut entries, DT_FINI_ARRAYSZ, section(section_index).size);
     }
-    if layout.sections.rela_dyn.is_some() || layout.sections.relocation_range.is_some() {
+    let relocation_range = layout.relocation_range.or_else(|| {
+        layout.sections.rela_dyn.map(|id| {
+            let pool = section(id);
+            let plt_inside = layout
+                .sections
+                .rela_plt
+                .filter(|&plt| plt != id)
+                .map(section)
+                .filter(|plt| plt.addr >= pool.addr && plt.addr < pool.addr + pool.size)
+                .map_or(0, |plt| plt.size);
+            (pool.addr, pool.size - plt_inside)
+        })
+    });
+    if let Some((relocation_address, relocation_size)) =
+        relocation_range.filter(|range| layout.relocation_range.is_none() || range.1 != 0)
+    {
         let (tag, size_tag, entry_tag) = if layout.packed_size.is_some() {
             if rel {
                 (
@@ -228,32 +243,11 @@ pub fn write(
             (DT_RELA, DT_RELASZ, DT_RELAENT)
         };
         let entry_size = arch.reloc_entry_size();
-        let (relocation_address, relocation_size) =
-            layout.sections.relocation_range.unwrap_or_else(|| {
-                let s = section(
-                    layout
-                        .sections
-                        .rela_dyn
-                        .expect("relocation section or range"),
-                );
-                (s.addr, s.size)
-            });
-        // A script can put `.rela.plt` inside `.rela.dyn`; its records are
-        // DT_JMPREL's then, not DT_RELA's, and ld leaves them out of the size.
-        let plt_inside = layout
-            .sections
-            .rela_plt
-            .filter(|&plt| Some(plt) != layout.sections.rela_dyn)
-            .map(section)
-            .filter(|plt| {
-                plt.addr >= relocation_address && plt.addr < relocation_address + relocation_size
-            })
-            .map_or(0, |plt| plt.size);
         push(&mut entries, tag, relocation_address);
         push(
             &mut entries,
             size_tag,
-            layout.packed_size.unwrap_or(relocation_size - plt_inside),
+            layout.packed_size.unwrap_or(relocation_size),
         );
         if layout.packed_size.is_none() {
             push(&mut entries, entry_tag, entry_size);

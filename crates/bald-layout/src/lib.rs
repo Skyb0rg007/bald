@@ -175,6 +175,7 @@ fn compute_untyped<'link>(
         let planning = finish_with(prepared.duplicate(b.storage), true, resolution)?;
         let size = bald_reloc::relr_size(b.files, resolution, &planning, retry.arch.word_size())?;
         prepared.bin.outsecs.secs[relr].size = size;
+        prepared.bin.outsecs.secs[relr].set_generated_alignment(retry.arch.word_size());
         let layout = finish_with(prepared, false, resolution)?;
         return settle(diagnostics, cache, &plan, resolution, layout, Some(relr));
     }
@@ -344,7 +345,6 @@ fn compute_retry<'link>(
     if !retry.arch.calls_need_thunks() {
         return Ok(layout);
     }
-    // Seed retained island binning with this RELR size; settle_relr handles growth.
     let relr = layout
         .dynamic
         .info
@@ -354,6 +354,7 @@ fn compute_retry<'link>(
         let word = retry.arch.word_size();
         prepared.bin.outsecs.secs[relr].size =
             bald_reloc::relr_size(plan.build_inputs.files, resolution, &layout, word)?;
+        prepared.bin.outsecs.secs[relr].set_generated_alignment(word);
     }
     let mut patches = errata::Patches::default();
     let mut layout = thunk_layout(
@@ -375,7 +376,6 @@ fn compute_retry<'link>(
         );
         return Ok(layout);
     }
-    // Stub shifts can expose erratum 843419; repeat until no new site appears.
     while patches.scan(files, ErrataLayout::of(&layout, resolution), errata)? {
         let prepared = match retained.take(&mut layout, plan.build_inputs.storage) {
             Some(prepared) => prepared,
@@ -424,8 +424,7 @@ fn compute_retry<'link>(
     bald_arm_mapping::map_stubs(&mut layout, plan.build_inputs.storage, discard);
     Ok(layout)
 }
-/// Add range-extension thunks to `planning` (stripped when the flag says
-/// so), whose stubs are `patches`.
+/// Add range-extension thunks and `patches` to the possibly stripped planning layout.
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn thunk_layout<'link>(
     diagnostics: &Diagnostics,
@@ -457,7 +456,6 @@ fn thunk_layout<'link>(
             &stub_ends,
         )?
         else {
-            // Every branch reaches: finish the stripped planning layout for real.
             if !stripped {
                 return Ok(planning);
             }
@@ -500,7 +498,6 @@ fn thunk_layout<'link>(
         skip_near = false;
     };
     drop(planning);
-    // Known addresses discard pessimistic entries; shrinkage cannot lengthen displacements.
     if let Some(shrunk) = islands.shrink_to(&route)?
         && !islands.slack_is_negligible(&route, &layout.sections.outsecs)
     {
@@ -534,15 +531,13 @@ fn thunk_layout<'link>(
     )?;
     Ok(layout)
 }
-/// What a build inserts into executable output sections: erratum stub
-/// groups into the binning, then thunk islands.
+/// Insert erratum stub groups into executable binning before thunk islands.
 #[derive(Clone, Copy)]
 struct Stubs<'a> {
     islands: &'a veneer::Islands,
     patches: &'a errata::Patches,
 }
-/// Lay out again with `stubs`, from `prepared` binning and shape when
-/// available. `strip` omits the symbol tables of a planning layout.
+/// Lay out with `stubs` and prepared state; `strip` omits planning symbol tables.
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn island_build<'link>(
     diagnostics: &Diagnostics,
@@ -839,7 +834,6 @@ fn prepare<'link>(
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
-    // Bind version nodes exclusively, then overlap sizing and read-only unwind scans.
     let scans = |state: &Resolution| {
         bald_layout_settle::scans::collect(
             diagnostics,
@@ -865,6 +859,7 @@ fn prepare<'link>(
             dsos,
             access,
             &mut bin.outsecs,
+            &mut bin.script_plans,
             (&bin.placements, folds),
             dynamic_options,
             hints.relr,
@@ -894,6 +889,13 @@ fn prepare<'link>(
         )
     };
     let mut shape = shape?;
+    if shape
+        .dyn_info
+        .as_ref()
+        .is_some_and(|info| info.layout.input_relocations.is_some())
+    {
+        bald_layout_dyn_claims::refresh(&bin.script_plans, &mut bin.outsecs, &mut bin.placements)?;
+    }
     if !dynamic_options.output.lld
         && let (Some(note), Some(info)) = (&mut bin.metadata.gnu_property, &shape.dyn_info)
     {
@@ -972,13 +974,11 @@ fn finish<'link>(
             proof.exact = true;
         }
         stubs.patches.apply(inputs.files, &mut bin);
-        // Before the islands go in: their positions are island-free.
         let mut groups = stubs.islands.groups();
         groups.extend(stubs.patches.stub_starts(inputs.files, &bin.placements));
         bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups);
         stubs.islands.apply(&mut bin);
     }
-    // Install folded inputs' representative placements before address/symbol assignment.
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
     let mut layout = assign_addresses(
         bald_layout_assign::AssignInputs {

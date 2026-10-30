@@ -583,7 +583,7 @@ fn run(
             } else {
                 None
             };
-        bald_relink_null::prefer(
+        let continuation = bald_relink_strategy::continuation::select(
             link_storage,
             &mut cache_session,
             &parsed,
@@ -598,6 +598,7 @@ fn run(
             input_format,
             cache_paths.as_ref(),
             link_storage,
+            continuation,
         );
         let cache_handles = strategy.handles(cache_handles);
         if bald_driver_reports::reports_reading_inputs(&parsed) {
@@ -859,7 +860,6 @@ fn run(
         false => failure,
     })
 }
-
 /// The note a failed GNU-style link with ld.lld's options gives.
 const LLD_HINT: &str = "this command line looks written for ld.lld; run bald through a \
                         symbolic link named ld.lld to follow ld.lld's rules";

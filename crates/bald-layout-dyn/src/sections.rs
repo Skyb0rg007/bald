@@ -1,4 +1,4 @@
-use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
+use crate::relocations::DynamicRelocCounts;
 use bald_elf_types::{
     Arch, DF_TEXTREL, SHF_ALLOC, SHT_ANDROID_RELR, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF,
     SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
@@ -6,6 +6,7 @@ use bald_elf_types::{
 use bald_got_types::{GotTable, GotTarget};
 use bald_layout_dyn_got::IfuncRouting;
 use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini, configure_interpreter};
+use bald_layout_dyn_options::DynamicOutputOptions;
 use bald_layout_dyn_plt::{PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
@@ -64,9 +65,6 @@ pub(super) fn configure_dynamic_sections(
     plan: DynamicSectionPlan<'_>,
     opts: DynamicOutputOptions<'_>,
 ) -> DynInfo {
-    // Script-owned tables retain raw records; ordinary Android packing is unchanged.
-    let android_packed_relocs =
-        opts.android_packed_relocs && plan.counts.input_relocations.is_none();
     let nsym = metadata.dynsym_len() as u64;
     let word = opts.arch.word_size();
 
@@ -97,9 +95,7 @@ pub(super) fn configure_dynamic_sections(
     } else {
         0
     };
-    let (claimed_relative, claimed_symbolic) =
-        bald_layout_dyn_inputs::relocations::claimed(&plan.counts);
-    let relacount = plan.counts.relative - relr_relative - claimed_relative;
+    let relacount = plan.counts.relative - relr_relative;
     let copy_records = metadata
         .copies
         .iter()
@@ -113,8 +109,7 @@ pub(super) fn configure_dynamic_sections(
         + bald_aarch64_pauth_got::count(got, resolution, plan.files, plan.global_flags)
         + relacount
         + irelative_count
-        + plan.counts.symbolic
-        - claimed_symbolic;
+        + plan.counts.symbolic;
 
     let mut relocations = configure_dynamic_relocations(
         outsecs,
@@ -123,7 +118,7 @@ pub(super) fn configure_dynamic_sections(
             relr_size: (use_relr && opts.lld).then_some(plan.relr_hint),
             arch: opts.arch,
             android_relr_tags: opts.android_relr_tags,
-            android_packed_relocs,
+            android_packed_relocs: opts.android_packed_relocs,
         },
     );
     let plt = configure_plt_relocations(
@@ -184,7 +179,7 @@ pub(super) fn configure_dynamic_sections(
             versions.definitions,
         ),
         plt.sections.is_some(),
-        dynamic_reloc_count + claimed_relative + claimed_symbolic,
+        dynamic_reloc_count,
         use_relr,
         init_fini.tag_count(),
         relacount,
@@ -216,15 +211,14 @@ pub(super) fn configure_dynamic_sections(
             }),
     );
 
-    let mut info = DynInfo {
+    DynInfo {
         metadata,
         layout: DynamicLayout {
             dt_flags,
             dt_flags_1,
             gnu_flags_1: opts.gnu_flags_1,
-            input_relocations: plan.counts.input_relocations.clone(),
             relacount,
-            android_reloc_count: if android_packed_relocs {
+            android_reloc_count: if opts.android_packed_relocs {
                 dynamic_reloc_count
             } else {
                 0
@@ -240,6 +234,7 @@ pub(super) fn configure_dynamic_sections(
             hash_sec: symbols.hash,
             gnu_hash_sec: symbols.gnu_hash,
             rela_dyn_sec: relocations.dynamic,
+            input_relocations: None,
             relr_dyn_sec: relocations.relative,
             rela_plt_sec: plt.relocations,
             plt: match (plt.sections, reserved_got_plt) {
@@ -260,9 +255,7 @@ pub(super) fn configure_dynamic_sections(
             memtag: opts.memtag,
             auth_relr: None,
         },
-    };
-    bald_layout_dynamic_discard::apply(plan.script, &mut outsecs.secs, &mut info.layout);
-    info
+    }
 }
 
 fn configure_symbol_tables(
@@ -380,13 +373,7 @@ fn configure_dynamic_relocations(
         } else {
             section_type
         };
-        let host = outsecs.by_name.get(name).copied();
-        let index =
-            if host.is_some() && outsecs.dynamic_relocations.iter().any(|g| g.output == host) {
-                outsecs.get_payload_sec(name, SHF_ALLOC, section_type)
-            } else {
-                outsecs.get_sec(name, SHF_ALLOC, section_type)
-            };
+        let index = outsecs.get_sec(name, SHF_ALLOC, section_type);
         let section = &mut outsecs.secs[index];
         let payload_alignment = plan.arch.word_size();
         section.size = if plan.android_packed_relocs {
@@ -424,6 +411,22 @@ fn configure_relative_relocations(
     } else {
         None
     }
+}
+
+/// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
+pub(super) fn has_inputs(
+    outsecs: &OutSecs,
+    placements: &[&mut [bald_layout_placement::Placement]],
+    name: &[u8],
+) -> bool {
+    let Some(&section) = outsecs.by_name.get(name) else {
+        return false;
+    };
+    outsecs.secs[section].size > 0
+        || placements.iter().any(|file| {
+            file.iter()
+                .any(|p| p.out_sec.output_section() == Some(section))
+        })
 }
 
 /// LLD's explicit interpreter is independent of dynamic symbol/relocation tables.

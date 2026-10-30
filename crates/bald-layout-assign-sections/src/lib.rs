@@ -307,7 +307,6 @@ pub fn prepare<'link>(
         secs: mut outsecs,
         mut by_name,
         by_command: _,
-        dynamic_relocations: _,
     } = outsecs;
     if !opts.lld && opts.magic != Magic::OMagic {
         for output in &mut outsecs {
@@ -334,31 +333,6 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
-    if let Some(groups) = dyn_info
-        .as_ref()
-        .and_then(|d| d.layout.input_relocations.as_deref())
-    {
-        for group in groups.iter().filter(|g| g.present) {
-            if let Some(output) = group.output {
-                outsecs[output].inputs.add_ordinary();
-            }
-        }
-        for plan in &mut script_plans {
-            for item in &mut plan.items {
-                if let bald_layout_script_types::ScriptItem::DynamicRelocs {
-                    section,
-                    advance,
-                    ..
-                } = item
-                {
-                    *advance = groups
-                        .iter()
-                        .find(|g| g.table == *section)
-                        .map_or(0, |g| g.count() * arch.reloc_entry_size());
-                }
-            }
-        }
-    }
     let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
         (opts.emit_relocs, opts.lld),
         arch,

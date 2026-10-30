@@ -218,6 +218,7 @@ pub fn apply_script_order(
         common_page_size: sc.common_page_size(),
     };
     validate_script_specs(sc)?;
+    let relocation_slots = bald_script_relocation_inputs::slots(sc, files, relocatable || lld);
     let empty_retention = bald_script_empty_policy::Retention::default();
     bald_layout_script_flags::orphans::add_backend_tables(
         sc,
@@ -410,11 +411,6 @@ pub fn apply_script_order(
         }
         _ => 0..0,
     };
-    let dynamic_tables: FxHashSet<_> = outsecs
-        .dynamic_relocations
-        .iter()
-        .map(|g| g.table)
-        .collect();
     let mut plans: Vec<ScriptSecPlan> = Vec::new();
     // Which pattern claims each section the linker makes, if one does.
     // A description of a linker-made section's own name holds its contents
@@ -511,6 +507,10 @@ pub fn apply_script_order(
                 let (first, _) = claimed[0];
                 let flags = claimed.iter().fold(0, |acc, (_, flags)| acc | flags);
                 outsecs.get_script_sec(os.name.as_bytes(), flags, linker_made_type(first), ci)
+            }
+            None if os.body.iter().any(|c| c.input().is_some_and(|spec| relocation_slots.contains_key(&spec.rank))) => {
+                let kind = os.body.iter().filter_map(|c| c.input().and_then(|s| relocation_slots.get(&s.rank))).next().copied().unwrap();
+                outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC, kind, ci)
             }
             None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
@@ -616,15 +616,14 @@ pub fn apply_script_order(
         if let Some(f) = &os.fill {
             items.push(fill_item(&f.bytes));
         }
+        let claims_relocations = os.body.iter().any(|c| {
+            c.input()
+                .is_some_and(|s| relocation_slots.contains_key(&s.rank))
+        });
         let mut kept_inputs = false;
         // ld names dynamic relocations after their section (`.rela.data`): the
         // body's first pattern is where they match. Other contents follow it.
-        let has_dynamic = contribs
-            .iter()
-            .any(|c| c.out_sec == idx && dynamic_tables.contains(&c.section));
-        let mut own = own_orphan
-            .map(|&(name, _)| name)
-            .filter(|name| !has_dynamic || !name.starts_with(b".rel"));
+        let mut own = own_orphan.map(|&(name, _)| name);
         for c in &os.body {
             match c {
                 SecCommand::Assign(a) if a.is_dot() => match bald_script_dot::dot_step(a, &cenv) {
@@ -647,7 +646,16 @@ pub fn apply_script_order(
                 SecCommand::Fill(f) if !lld || os.fill.is_none() => items.push(fill_item(&f.bytes)),
                 SecCommand::Fill(_) => {}
                 SecCommand::Input(spec) => {
-                    if let Some(name) = own.take_if(|name| name.starts_with(b".rel")) {
+                    if relocation_slots.contains_key(&spec.rank) {
+                        items.push(ScriptItem::RelocationSlot { spec: spec.rank });
+                    }
+                    if let Some(name) = own.take_if(|name| {
+                        name.starts_with(b".rel")
+                            && (!claims_relocations
+                                || bald_script_relocation_inputs::pool_at_spec(
+                                    sc, files, name, spec.rank,
+                                ))
+                    }) {
                         items.push(ScriptItem::Synthetic { name });
                     }
                     let begin = items.len();
@@ -719,10 +727,14 @@ pub fn apply_script_order(
             .map(|&(n, _)| n)
             .chain(own_orphan.map(|o| o.0)))
         .find(|n| *n == os.name.as_bytes())
-            && !has_dynamic
+            && !claims_relocations
             && !bald_layout_script_types::metadata_name(own)
         {
-            bald_layout_script_input_order::own_contents_first(&mut items, &mut order_groups, own);
+            bald_layout_script_input_order::own::own_contents_first(
+                &mut items,
+                &mut order_groups,
+                own,
+            );
         }
         outsecs.secs[idx].align = sec_align;
         let address_sensitive = outsecs.secs[idx].flags & SHF_ALLOC != 0
@@ -773,7 +785,6 @@ pub fn apply_script_order(
             .push(ScriptOrderGroup::Unsorted(begin..plan.items.len()));
     }
     bald_layout_script_input_order::order_link_order_items(files, link_order_inputs, &mut plans)?;
-    bald_layout_script_input_order::dynamic_inputs(&mut plans, &dynamic_tables);
     bald_layout_script_input_order::merge_types(
         &plans,
         files,
@@ -866,9 +877,7 @@ pub fn apply_backend_inputs(
     if !plan.items.iter().any(|item| {
         matches!(
             item,
-            ScriptItem::Input { .. }
-                | ScriptItem::DynamicRelocs { .. }
-                | ScriptItem::Commons { size: 1.., .. }
+            ScriptItem::Input { .. } | ScriptItem::Commons { size: 1.., .. }
         )
     }) {
         let mut flags = None;

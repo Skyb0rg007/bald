@@ -191,11 +191,11 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
 fn dynamic_options<'a, 'opts>(
     opts: &'a Options<'opts>,
     scan: bald_layout_dyn_scan::ScanOptions<'a>,
-) -> bald_layout_dyn::DynamicOptions<'a>
+) -> bald_layout_dyn_options::DynamicOptions<'a>
 where
     'opts: 'a,
 {
-    bald_layout_dyn::DynamicOptions {
+    bald_layout_dyn_options::DynamicOptions {
         scan,
         selection: bald_layout_dyn_select::SelectionOptions {
             undefined_glob: opts.dynamic.undefined_glob,
@@ -239,7 +239,7 @@ where
             diagnostics: None,
             replay_warning: None,
         },
-        output: bald_layout_dyn::DynamicOutputOptions {
+        output: bald_layout_dyn_options::DynamicOutputOptions {
             noinhibit_exec: opts.image.noinhibit_exec,
             force_dynamic: !opts.dynamic.lld_exports
                 && opts.dynamic.interp.is_empty()
@@ -291,7 +291,7 @@ pub struct BuildOptions<'a> {
     pub bin_core: bald_layout_bin_core::BinOptions<'a>,
     pub bin_finish: bald_layout_bin::BinFinishOptions<'a>,
     pub scan: bald_layout_dyn_scan::ScanOptions<'a>,
-    pub dynamic: bald_layout_dyn::DynamicOptions<'a>,
+    pub dynamic: bald_layout_dyn_options::DynamicOptions<'a>,
     pub assign: bald_layout_assign::AssignOptions<'a>,
     pub eh_frame_hdr: bool,
     pub plt_unwind: bool,

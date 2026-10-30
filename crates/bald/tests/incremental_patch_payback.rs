@@ -5,23 +5,31 @@ use std::path::Path;
 use std::process::Command;
 
 fn link(dir: &Path, cold: bool) -> String {
+    link_mode(dir, cold, false)
+}
+
+fn link_mode(dir: &Path, cold: bool, fork: bool) -> String {
     checked(
         Command::new(env!("CARGO_BIN_EXE_bald"))
             .current_dir(dir)
             .env("BALD_CACHE", if cold { "0" } else { "cache" })
-            .args([
-                "--no-fork",
-                "--threads=1",
-                "--stats",
-                "--incremental",
-                "--build-id=none",
-                "-e",
-                "entry",
-                "entry.o",
-                "@inputs.rsp",
-                "-o",
-                if cold { "fresh" } else { "out" },
-            ]),
+            .args(
+                [
+                    "--no-fork",
+                    "--threads=1",
+                    "--stats",
+                    "--incremental",
+                    "--build-id=none",
+                    "-e",
+                    "entry",
+                    "entry.o",
+                    "@inputs.rsp",
+                    "-o",
+                    if cold { "fresh" } else { "out" },
+                ]
+                .into_iter()
+                .filter(|arg| !fork || *arg != "--no-fork"),
+            ),
     )
 }
 
@@ -183,5 +191,122 @@ fn early_patch_evidence_does_not_displace_an_immediate_null_or_local_patch() {
     assert!(link(dir, false).contains("null-link"));
     std::fs::copy(dir.join("base.o"), dir.join("input-0.o")).unwrap();
     assert!(link(dir, false).contains("patch-link"));
+    fresh_equal(dir);
+}
+
+#[test]
+fn compact_broad_edits_preserve_measured_cold_advice_and_local_recovery() {
+    for fork in [false, true] {
+        let link = |dir: &Path, cold| link_mode(dir, cold, fork);
+        let temp = fixture();
+        let dir = temp.path();
+        slow_patch_advice(dir);
+        stage(dir, "body");
+        let cold = link(dir, false);
+        assert!(
+            cold.contains("cache preparation deferred"),
+            "fork={fork}: {cold}"
+        );
+        wait_samples(dir, 10);
+        let primary = std::fs::read(dir.join("cache")).unwrap();
+        for variant in ["base", "body", "base"] {
+            let samples = history(dir).samples;
+            stage(dir, variant);
+            let log = link(dir, false);
+            assert!(log.contains("measured cold continuation"), "{log}");
+            wait_samples(dir, samples + 1);
+            assert!(history(dir).skipped);
+            assert_eq!(history(dir).samples, samples + 1);
+            assert_eq!(primary, std::fs::read(dir.join("cache")).unwrap());
+            fresh_equal(dir);
+        }
+        let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
+        for _ in 0..2 {
+            assert!(link(dir, false).contains("null-link"));
+        }
+        assert_eq!(
+            advice,
+            std::fs::read(dir.join("cache.relink-policy")).unwrap()
+        );
+        std::fs::copy(dir.join("body.o"), dir.join("input-0.o")).unwrap();
+        let local = link(dir, false);
+        assert!(local.contains("lazy data patch"), "{local}");
+        fresh_equal(dir);
+    }
+}
+
+#[test]
+fn damaged_cold_advice_keeps_the_complete_compact_patch_proof() {
+    for damage in ["history", "inputs"] {
+        let temp = fixture();
+        let dir = temp.path();
+        slow_patch_advice(dir);
+        stage(dir, "body");
+        assert!(link(dir, false).contains("cache preparation deferred"));
+        let name = if damage == "history" {
+            "cache.relink-policy"
+        } else {
+            "cache.relink-policy.inputs"
+        };
+        let mut bytes = std::fs::read(dir.join(name)).unwrap();
+        bytes[0] ^= 1;
+        std::fs::write(dir.join(name), bytes).unwrap();
+        stage(dir, "base");
+        let log = link(dir, false);
+        assert!(log.contains("lazy data patch"), "{damage}: {log}");
+        assert!(!log.contains("cold execution"), "{damage}: {log}");
+        fresh_equal(dir);
+    }
+}
+
+fn slow_patch_advice(dir: &Path) {
+    let mut h = history(dir);
+    h.samples = 9;
+    h.outcomes = 255;
+    h.full = Cost { wall: 1, cpu: 1 };
+    h.refresh = Cost::default();
+    h.fast = Cost {
+        wall: 100_000_000,
+        cpu: 100_000_000,
+    };
+    std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
+}
+
+fn wait_samples(dir: &Path, expected: u64) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while history(dir).samples != expected && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(history(dir).samples, expected);
+}
+
+#[test]
+fn broad_compact_edits_keep_expensive_unchanged_work() {
+    let temp = fixture();
+    let dir = temp.path();
+    for (name, value) in [("big", 1), ("big-next", 2)] {
+        compile_asm(
+            dir,
+            "x86_64-linux-gnu",
+            name,
+            &format!(
+                ".data\n.quad entry\n.fill 131072,1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
+            ),
+        );
+    }
+    let mut response = std::fs::read_to_string(dir.join("inputs.rsp")).unwrap();
+    response.push_str("big.o\n");
+    std::fs::write(dir.join("inputs.rsp"), response).unwrap();
+    std::fs::remove_file(dir.join("cache")).unwrap();
+    link(dir, false);
+    slow_patch_advice(dir);
+    stage(dir, "body");
+    std::fs::copy(dir.join("big-next.o"), dir.join("big.o")).unwrap();
+    let cold = link(dir, false);
+    assert!(cold.contains("cache preparation deferred"), "{cold}");
+    stage(dir, "base");
+    let log = link(dir, false);
+    assert!(log.contains("lazy data patch"), "{log}");
+    assert!(!log.contains("cold execution"), "{log}");
     fresh_equal(dir);
 }
