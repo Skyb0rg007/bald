@@ -1,6 +1,4 @@
-//! The built-in layout's address assignment: each load segment's sections
-//! placed in order, page-separated as the segment flags ask, with the
-//! RELRO run and `--section-start`/`-T` placements.
+//! Built-in segment, RELRO and explicit section address assignment.
 use anyhow::Result;
 use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -38,9 +36,8 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
                 || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
 }
 
-/// Whether `section` takes room in the RELRO run. A read-only section
-/// (`-z rodynamic`'s `.dynamic`) is protected already, and a `.tbss` takes
-/// no room, so neither does.
+/// Whether `section` needs RELRO space: already read-only sections
+/// (`-z rodynamic`) and the address-free `.tbss` do not.
 pub fn in_relro(section: &OutputSection, now: bool) -> bool {
     in_relro_for(section, now, false)
 }
@@ -198,8 +195,7 @@ pub fn layout_reusing(
     let low: Vec<bool> = (0..segments.len())
         .map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base))
         .collect();
-    // GNU's script starts sections at the requested base plus headers,
-    // but the header mapping itself must be page congruent with offset zero.
+    // Keep section addresses, but make the header mapping page congruent.
     if !control.ld_lld && !headerless && magic == Magic::Normal && scriptless {
         let skew = *base & (page - 1);
         *base -= skew;
