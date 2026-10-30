@@ -169,8 +169,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 unique: global.unique,
             };
             self.resolve_general(index.index(), &mut copy)?;
-            // A detached COPY table is not in the layout yet: value the
-            // target from it as `assign_bulk_copies` will.
+            // Value a detached COPY target as `assign_bulk_copies` will.
             if let (Definition::Dynamic { .. }, Some(bulk), Some(d)) =
                 (global.def, bulk, self.layout.synthetic.dyn_info.as_ref())
                 && d.plt_addr(&self.layout.sections.outsecs, index).is_none()
@@ -341,8 +340,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         self.layout
     }
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
+        let ordinary = matches!(global.strong_ref, None | Some(StrongReference::File(_)));
         (self.gc_sections || global.lost_copy != bald_resolve_types::LostCopy::None)
-            && (global.strong_ref != Some(StrongReference::Forced) || self.gc_sections && self.lld)
+            && (ordinary || self.gc_sections && self.lld)
             && self.relocation_needed.get(index).copied() != Some(true)
     }
     pub fn section_of_value(&self, value: u64) -> Option<u32> {

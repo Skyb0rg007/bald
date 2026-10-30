@@ -248,6 +248,8 @@ const _: [(); 64] = [(); std::mem::size_of::<Global<'static>>()];
 pub enum StrongReference {
     File(FileId),
     Forced,
+    /// An LLD expression operand is a regular use, independent of object binding.
+    Expression,
 }
 
 // Replacing the sentinel-bearing Option<u32> must not enlarge the hot Global

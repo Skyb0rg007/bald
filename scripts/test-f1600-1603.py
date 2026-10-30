@@ -123,7 +123,9 @@ datum: .word 3
         assert gp.split()[4:7] == ['GLOBAL', 'DEFAULT', 'ABS'], gp
         dis = run('llvm-objdump', '-d', image)
         assert '(gp)' in dis, dis
-        print('F1602: gp anchor is exported for rtld; gp relaxation remains enabled')
+        static = link('rv-static', rv, lib)
+        assert 'There is no dynamic section' in run('readelf', '-dW', static)
+        print('F1602: gp anchor is exported for rtld; gp relaxation remains enabled; static output stays static')
 
 
     def test_expression_demand():
@@ -140,9 +142,10 @@ datum: .word 3
         script = root / 'x.ld'
         script.write_text('a0 = s0 + 0;')
         for expression in ('--defsym=a0=s0', '--defsym=a0=s0+0', script):
-            image = link('x-image', obj, '--as-needed', dso, expression, '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', lld=True)
-            assert 'x.so' in run('readelf', '-dW', image)
-            assert subprocess.run([image], check=False).returncode == 7
+            for forced in ((), ('-u', 's0')):
+                image = link('x-image', obj, '--as-needed', dso, expression, *forced, '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', lld=True)
+                assert 'x.so' in run('readelf', '-dW', image)
+                assert subprocess.run([image], check=False).returncode == 7
         weak = asm('weak-only', 'x86_64-linux-gnu', '''.weak s0
 .text
 .globl _start

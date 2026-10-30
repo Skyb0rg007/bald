@@ -307,9 +307,12 @@ pub fn inject<'link>(
                     intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name))
                 });
                 let global = &mut globals[index.index()];
-                global
-                    .strong_ref
-                    .get_or_insert(bald_resolve_types::StrongReference::Forced);
+                if !matches!(
+                    global.strong_ref,
+                    Some(bald_resolve_types::StrongReference::File(_))
+                ) {
+                    global.strong_ref = Some(bald_resolve_types::StrongReference::Expression);
+                }
                 if let Definition::Dynamic { weak, .. } = &mut global.def {
                     *weak = false;
                 }

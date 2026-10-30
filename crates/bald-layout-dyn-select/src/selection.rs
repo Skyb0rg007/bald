@@ -86,7 +86,11 @@ pub fn select_needed<'link>(
         &mut schedule,
     );
     finish_regular_events(dsos, resolution, &mut state, &mut schedule);
-    forgive_naked_dso_demands(resolution, naked_dynamic_imports, &mut state);
+    state.forgive_dso_demands(
+        naked_dynamic_imports
+            .iter()
+            .map(|id| resolution.globals[id.index()].name),
+    );
     check_unresolved(dsos, options.unresolved, &state)?;
     bald_dso_selection_policy::check_required(
         dsos,
@@ -125,7 +129,7 @@ fn collect_initial_demands<'link>(
                     }
                     None if resolution.positional_history.iter().any(|event| matches!(
                         event, PositionalHistory::CommonDefinition { global, .. } if *global == global_index)) => continue,
-                    Some(StrongReference::Forced) | None => {
+                    Some(StrongReference::Forced | StrongReference::Expression) | None => {
                         let demand = state.unresolved.entry(global.name).or_default();
                         demand.regular = true;
                         demand.regular_diagnostic = true;
@@ -159,6 +163,10 @@ fn collect_initial_demands<'link>(
         if order.positional {
             let file = match global.strong_reference() {
                 Some(StrongReference::File(file)) => file.index(),
+                Some(StrongReference::Expression) => {
+                    state.unresolved.entry(global.name).or_default().regular = true;
+                    continue;
+                }
                 Some(StrongReference::Forced) => {
                     let map = forced_files.get_or_insert_with(|| {
                         let mut map = rustc_hash::FxHashMap::default();
@@ -682,18 +690,6 @@ fn finish_regular_events<'link>(
 ) {
     apply_regular_before(InputBoundary::End, dsos, state, schedule);
     apply_definitions_before(InputBoundary::End, dsos, resolution, state, schedule);
-}
-fn forgive_naked_dso_demands(
-    resolution: &Resolution,
-    naked_dynamic_imports: &[GlobalId],
-    state: &mut DemandState,
-) {
-    for &global_index in naked_dynamic_imports {
-        let name = resolution.globals[global_index.index()].name;
-        if let Some(demand) = state.unresolved.get_mut(name) {
-            demand.dso = false;
-        }
-    }
 }
 fn check_unresolved(
     dsos: &[SharedObject],

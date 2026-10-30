@@ -102,7 +102,10 @@ pub fn classify<'link, const HEADER_START: bool>(
         let global = &mut globals[index];
         if inputs.symbols.ld_lld
             && global.lost_copy == bald_resolve_types::LostCopy::Weak
-            && global.strong_ref != Some(StrongReference::Forced)
+            && !matches!(
+                global.strong_ref,
+                Some(StrongReference::Forced | StrongReference::Expression)
+            )
         {
             global.strong_ref = None;
         }
