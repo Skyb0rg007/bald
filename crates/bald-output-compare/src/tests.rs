@@ -1,4 +1,45 @@
 use super::scratch::{LIMIT, update};
+
+#[test]
+fn bounded_and_canonical_calls_share_nesting_and_keep_distinct_budgets() {
+    use super::scratch::{METADATA_LIMIT, materialize, update_bounded};
+
+    let mut oversized = vec![0xa5; METADATA_LIMIT + 1];
+    assert!(
+        !update_bounded(&mut oversized, usize::MAX, |_| {
+            panic!("a caller cannot exceed the worker's scratch budget")
+        })
+        .unwrap()
+    );
+    assert!(oversized.iter().all(|&byte| byte == 0xa5));
+
+    let mut metadata = vec![0xa5; LIMIT + 1];
+    assert!(
+        update_bounded(&mut metadata, METADATA_LIMIT, |bytes| {
+            bytes.fill(0x73);
+            let mut nested = [0x29; 17];
+            assert_eq!(
+                materialize(&mut nested, |_| -> anyhow::Result<()> {
+                    panic!("nested entry points must use the ordinary fallback")
+                })?,
+                None
+            );
+            assert_eq!(nested, [0x29; 17]);
+            Ok(())
+        })
+        .unwrap()
+    );
+    assert!(metadata.iter().all(|&byte| byte == 0x73));
+    assert_eq!(
+        materialize(&mut metadata, |_| -> anyhow::Result<()> {
+            panic!("canonical writes retain their smaller budget")
+        })
+        .unwrap(),
+        None
+    );
+    assert!(metadata.iter().all(|&byte| byte == 0x73));
+}
+
 #[test]
 fn bounded_buffers_handle_varying_sizes_and_nested_fallback() {
     for len in [LIMIT, 1, 4097, 255, LIMIT / 2, 0, LIMIT + 1] {

@@ -20,29 +20,7 @@ pub(super) fn update_bounded(
     limit: usize,
     write: impl FnOnce(&mut [u8]) -> Result<()>,
 ) -> Result<bool> {
-    if destination.len() > limit.min(METADATA_LIMIT) {
-        return Ok(false);
-    }
-    SCRATCH.with(|slot| {
-        let Ok(mut storage) = slot.try_borrow_mut() else {
-            return Ok(false);
-        };
-        // Retain the maximum initialized length instead of shrinking and
-        // repeatedly zeroing growth between differently sized contributions.
-        if storage.len() < destination.len() {
-            storage.resize(destination.len(), 0);
-        }
-        let bytes = &mut storage[..destination.len()];
-        write(bytes)?;
-        if destination != bytes {
-            for (old, new) in destination.chunks_mut(4096).zip(bytes.chunks(4096)) {
-                if old != new {
-                    old.copy_from_slice(new);
-                }
-            }
-        }
-        Ok(true)
-    })
+    materialize_bounded(destination, limit, write).map(|result| result.is_some())
 }
 
 /// Render a complete bounded run, including every gap, from canonical inputs.
@@ -52,13 +30,23 @@ pub fn materialize<T>(
     destination: &mut [u8],
     write: impl FnOnce(&mut [u8]) -> Result<T>,
 ) -> Result<Option<T>> {
-    if destination.len() > LIMIT {
+    materialize_bounded(destination, LIMIT, write)
+}
+
+#[inline(always)]
+fn materialize_bounded<T>(
+    destination: &mut [u8],
+    limit: usize,
+    write: impl FnOnce(&mut [u8]) -> Result<T>,
+) -> Result<Option<T>> {
+    if destination.len() > limit.min(METADATA_LIMIT) {
         return Ok(None);
     }
     SCRATCH.with(|slot| {
         let Ok(mut storage) = slot.try_borrow_mut() else {
             return Ok(None);
         };
+        // Keep initialized storage at its maximum size across contributions.
         if storage.len() < destination.len() {
             storage.resize(destination.len(), 0);
         }
