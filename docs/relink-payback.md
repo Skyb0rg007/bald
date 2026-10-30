@@ -100,6 +100,11 @@ policy-file I/O, census and timing syscalls. Patches changing at least 128 objec
 and all but one cached input leave that hint clear, so their real wall and CPU
 costs continue to train the model. A successful patch is not assumed profitable.
 
+ELF patches allow at most 1,024 changed files and independently cap candidate
+inspection at 64 MiB. A larger timestamp sweep can still repair unchanged
+content, but it falls back after finding more than eight real edits. These
+performance limits never replace the complete input and output proofs.
+
 The advisory file `<cache>.relink-policy` is a fixed 256-byte, checksummed,
 versioned record scoped to the linker binary and strict argument identity.
 It and the cold input summary are replaced atomically. Torn or mismatched

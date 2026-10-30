@@ -21,7 +21,8 @@ fn broad_edits_rebuild_then_null_and_local_edits_still_patch() {
                 &format!(".data\n.quad entry\n.fill 32,1,0\n.fill {size},1,{value}\n"),
             );
         }
-        let inputs: Vec<_> = (0..129).map(|i| format!("input-{i}.o")).collect();
+        let limit = bald_performance_policy::fast_relink::PRODUCTION.patch_count_limit();
+        let inputs: Vec<_> = (0..limit + 1).map(|i| format!("input-{i}.o")).collect();
         std::fs::write(dir.join("inputs.rsp"), inputs.join("\n")).unwrap();
         let stage = |variant: &str| {
             for name in &inputs {

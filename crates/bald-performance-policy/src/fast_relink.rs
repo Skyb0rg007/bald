@@ -8,6 +8,12 @@ pub enum InspectionRoute {
 }
 
 #[derive(Clone, Copy)]
+pub enum PatchBackend {
+    Elf,
+    Foreign,
+}
+
+#[derive(Clone, Copy)]
 pub struct FastRelinkPolicy {
     max_rehash_bytes: u64,
     max_foreign_rehash_bytes: u64,
@@ -15,6 +21,7 @@ pub struct FastRelinkPolicy {
     max_foreign_patch_files: usize,
     patch_sample_files: usize,
     parallel_patch_files: usize,
+    max_foreign_parallel_files: usize,
     parallel_min_manifest_files: usize,
     stable_read_files: usize,
     mapped_commit_files: usize,
@@ -26,12 +33,15 @@ pub const PRODUCTION: FastRelinkPolicy = FastRelinkPolicy {
     // A Rust edit rewrites its crate's whole rlib, tens of megabytes, and a
     // backend patching its own output then hashes its members once more.
     max_foreign_rehash_bytes: 1 << 30,
-    max_patch_files: 128,
+    // Many small objects can patch profitably without preparing them again.
+    // The independent 64 MiB inspection ceiling still bounds changed bytes.
+    max_patch_files: 1024,
     // A backend patching its own output weighs the change by its size
     // itself; Rust's per-codegen-unit objects make many small files.
     max_foreign_patch_files: 4096,
     patch_sample_files: 8,
     parallel_patch_files: 32,
+    max_foreign_parallel_files: 128,
     parallel_min_manifest_files: 64,
     stable_read_files: 64,
     mapped_commit_files: 64,
@@ -56,11 +66,16 @@ impl FastRelinkPolicy {
         positional_rename: bool,
         manifest_files: usize,
         candidates: usize,
+        backend: PatchBackend,
     ) -> InspectionRoute {
-        if positional_rename && candidates > self.max_patch_files {
+        let parallel_limit = match backend {
+            PatchBackend::Elf => self.max_patch_files,
+            PatchBackend::Foreign => self.max_foreign_parallel_files,
+        };
+        if positional_rename && candidates > parallel_limit {
             InspectionRoute::BulkRename
         } else if manifest_files >= self.parallel_min_manifest_files
-            && (self.parallel_patch_files..=self.max_patch_files).contains(&candidates)
+            && (self.parallel_patch_files..=parallel_limit).contains(&candidates)
         {
             InspectionRoute::Parallel
         } else {
@@ -116,15 +131,39 @@ mod tests {
     #[test]
     fn inspection_routes_preserve_crossovers() {
         assert_eq!(
-            PRODUCTION.inspection_route(false, 64, 31),
+            PRODUCTION.inspection_route(false, 64, 31, PatchBackend::Elf),
             InspectionRoute::Serial
         );
         assert_eq!(
-            PRODUCTION.inspection_route(false, 64, 32),
+            PRODUCTION.inspection_route(false, 64, 32, PatchBackend::Elf),
             InspectionRoute::Parallel
         );
         assert_eq!(
-            PRODUCTION.inspection_route(true, 64, 129),
+            PRODUCTION.inspection_route(true, 64, 129, PatchBackend::Elf),
+            InspectionRoute::Parallel
+        );
+        assert_eq!(
+            PRODUCTION.inspection_route(false, 1024, 1024, PatchBackend::Elf),
+            InspectionRoute::Parallel
+        );
+        assert_eq!(
+            PRODUCTION.inspection_route(true, 1025, 1025, PatchBackend::Elf),
+            InspectionRoute::BulkRename
+        );
+        assert_eq!(
+            PRODUCTION.inspection_route(false, 1025, 1025, PatchBackend::Elf),
+            InspectionRoute::Serial
+        );
+        assert_eq!(
+            PRODUCTION.inspection_route(false, 128, 128, PatchBackend::Foreign),
+            InspectionRoute::Parallel
+        );
+        assert_eq!(
+            PRODUCTION.inspection_route(false, 129, 129, PatchBackend::Foreign),
+            InspectionRoute::Serial
+        );
+        assert_eq!(
+            PRODUCTION.inspection_route(true, 129, 129, PatchBackend::Foreign),
             InspectionRoute::BulkRename
         );
         assert!(PRODUCTION.defer_pool_before_check(47));

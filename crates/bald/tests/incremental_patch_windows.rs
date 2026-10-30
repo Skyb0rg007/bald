@@ -108,6 +108,12 @@ fn retained_windows_match_rela_and_crel_proofs_without_changing_fingerprints() {
 
 #[test]
 fn retained_windows_patch_sampled_edits_or_rebuild_then_rearm() {
+    let limit = bald_performance_policy::fast_relink::PRODUCTION.patch_count_limit();
+    for inputs in [129, limit, limit + 1] {
+        sampled_edits(inputs, limit);
+    }
+}
+fn sampled_edits(input_count: usize, limit: usize) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     compile_asm(
@@ -116,7 +122,7 @@ fn retained_windows_patch_sampled_edits_or_rebuild_then_rearm() {
         "entry",
         ".text\n.globl entry\nentry: ret\n",
     );
-    for (name, value) in [("base", 1), ("body", 2)] {
+    for (name, value) in [("base", 1), ("body", 2), ("next", 3)] {
         compile_asm(
             dir,
             "x86_64-linux-gnu",
@@ -124,7 +130,7 @@ fn retained_windows_patch_sampled_edits_or_rebuild_then_rearm() {
             &format!(".data\n.quad entry\n.fill 16384,1,{value}\n"),
         );
     }
-    let inputs: Vec<_> = (0..129).map(|i| format!("input-{i}.o")).collect();
+    let inputs: Vec<_> = (0..input_count).map(|i| format!("input-{i}.o")).collect();
     fs::write(dir.join("inputs.rsp"), inputs.join("\n")).unwrap();
     let stage = |changed| {
         for (index, input) in inputs.iter().enumerate() {
@@ -142,7 +148,11 @@ fn retained_windows_patch_sampled_edits_or_rebuild_then_rearm() {
                 .env("BALD_CACHE", if cold { "0" } else { "cache" })
                 .args([
                     "--no-fork",
-                    "--threads=1",
+                    if input_count == limit {
+                        "--threads=4"
+                    } else {
+                        "--threads=1"
+                    },
                     "--incremental",
                     "--stats",
                     "--build-id=none",
@@ -155,7 +165,7 @@ fn retained_windows_patch_sampled_edits_or_rebuild_then_rearm() {
                 ]),
         )
     };
-    for count in [0, 1, 8, 9] {
+    for count in [0, 1, 8, 9, input_count] {
         // A new recording makes all changed timestamp candidates comparable.
         for path in fs::read_dir(dir).unwrap() {
             let path = path.unwrap().path();
@@ -172,10 +182,12 @@ fn retained_windows_patch_sampled_edits_or_rebuild_then_rearm() {
         link(false);
         stage(count);
         let log = link(false);
-        let expected = match count {
-            0 => "null-link",
-            1 | 8 => "patch-link",
-            _ => "fast relink declined",
+        let expected = if count == 0 {
+            "null-link"
+        } else if input_count > limit && count > 8 {
+            "fast relink declined"
+        } else {
+            "patch-link"
         };
         assert!(log.contains(expected), "count={count}: {log}");
         let output = fs::read(dir.join("out")).unwrap();
@@ -186,7 +198,7 @@ fn retained_windows_patch_sampled_edits_or_rebuild_then_rearm() {
             "count={count}"
         );
         assert!(link(false).contains("null-link"), "count={count}");
-        fs::copy(dir.join("body.o"), dir.join(&inputs[128])).unwrap();
+        fs::copy(dir.join("next.o"), dir.join(inputs.last().unwrap())).unwrap();
         let local = link(false);
         assert!(local.contains("patch-link"), "count={count}: {local}");
         let output = fs::read(dir.join("out")).unwrap();
