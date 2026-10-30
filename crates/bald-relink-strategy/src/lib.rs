@@ -10,6 +10,8 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 mod inputs;
+#[cfg(test)]
+mod tests;
 
 struct Snapshot {
     wall: Instant,
@@ -36,6 +38,7 @@ pub struct Strategy<'link> {
     history: Option<History>,
     started: Option<Snapshot>,
     execution: Cost,
+    inspection: Cost,
     work: u64,
     cold: bool,
     recovery: bool,
@@ -58,6 +61,7 @@ impl<'link> Strategy<'link> {
             history: None,
             started: None,
             execution: Cost::default(),
+            inspection: Cost::default(),
             work: 0,
             cold: false,
             recovery: false,
@@ -144,6 +148,7 @@ impl<'link> Strategy<'link> {
                 broad_edit(cache, previous.as_deref(), paths, storage)
             };
             let probe_cost = probe.elapsed();
+            strategy.inspection = probe_cost;
             history.record_probe(work, probe_cost);
             if let Some((_, current_work, _, _)) = &census {
                 strategy.work = *current_work;
@@ -207,7 +212,9 @@ impl<'link> Strategy<'link> {
             self.history = Some(fresh_history(self.cache));
             self.work = cached_work(self.cache).unwrap_or(1);
         } else if let Some(started) = &self.started {
-            self.execution = started.elapsed();
+            // The model charges inspection separately on both cold and full
+            // routes, including a census that declined to route cold.
+            self.execution = started.elapsed().minus(self.inspection);
         }
     }
 

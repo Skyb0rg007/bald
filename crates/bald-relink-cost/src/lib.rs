@@ -27,7 +27,8 @@ impl Cost {
             cpu: self.cpu.saturating_add(other.cpu),
         }
     }
-    fn minus(self, other: Self) -> Self {
+    /// Remove a component that the caller accounts for separately.
+    pub fn minus(self, other: Self) -> Self {
         Self {
             wall: self.wall.saturating_sub(other.wall),
             cpu: self.cpu.saturating_sub(other.cpu),
