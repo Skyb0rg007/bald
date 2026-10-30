@@ -684,9 +684,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         rpath,
         legacy_rpath: args.elf.dynamic.legacy_rpath,
         // Each audit tag holds a colon-separated library list.
-        audit: (!args.elf.dynamic.audit.is_empty()).then(|| args.elf.dynamic.audit.join(":")),
-        depaudit: (!args.elf.dynamic.depaudit.is_empty())
-            .then(|| args.elf.dynamic.depaudit.join(":")),
+        audit: audit_names(&args.elf.dynamic.audit, args.elf.linking.ld_lld),
+        depaudit: audit_names(&args.elf.dynamic.depaudit, args.elf.linking.ld_lld),
         filter: &args.elf.dynamic.filter,
         auxiliary: &args.elf.dynamic.auxiliary,
         spare_dynamic_tags: args.elf.linking.spare_dynamic_tags,
@@ -840,3 +839,27 @@ fn validate_target_options(
 
 #[cfg(test)]
 mod target_tests;
+
+fn audit_names(arguments: &[String], lld: bool) -> Option<String> {
+    if arguments.is_empty() {
+        return None;
+    }
+    if lld {
+        return Some(arguments.join(":"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut result = String::new();
+    for name in arguments
+        .iter()
+        .flat_map(|text| text.split(':'))
+        .filter(|s| !s.is_empty())
+    {
+        if seen.insert(name) {
+            if !result.is_empty() {
+                result.push(':');
+            }
+            result.push_str(name);
+        }
+    }
+    Some(result)
+}

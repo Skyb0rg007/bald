@@ -70,3 +70,11 @@ fn architecture_options_are_validated_after_target_selection() {
         }
     }
 }
+
+#[test]
+fn audit_lists_deduplicate_gnu_names_in_encounter_order() {
+    let arguments = vec!["a:b:a".to_owned(), "b:c".to_owned()];
+    assert_eq!(super::audit_names(&arguments, false).as_deref(), Some("a:b:c"));
+    assert_eq!(super::audit_names(&arguments, true).as_deref(), Some("a:b:a:b:c"));
+    assert_eq!(super::audit_names(&[], false), None);
+}
