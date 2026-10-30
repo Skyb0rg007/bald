@@ -5643,6 +5643,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-layout-section-init",
 ]
 
 [[package]]
