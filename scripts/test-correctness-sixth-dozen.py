@@ -56,11 +56,12 @@ class SixthDozen(unittest.TestCase):
         self.link('--gc-sections','-u','keep_ar','a.o','lib.a')
         self.assertIn('keep_ar',self.elf().symbols())
     def test_f1674(self):
-        self.obj('.globl _start\n_start: ret\n.section .ltext.a,"axl"\n.globl f1\nf1: ret\n.section .ltext.b,"axl"\n.globl f2\nf2: ret\n.data\n.quad f1,f2\n')
-        self.link('--icf=all','a.o')
+        self.obj('.globl _start\n_start: ret\n.section .ltext.a,"axl"\n.globl f1\nf1: ret\n.section .ltext.b,"axl"\n.globl f2\nf2: ret\n.section .lrodata.a,"al",@progbits\n.globl r1\nr1: .quad 7\n.section .lrodata.b,"al",@progbits\n.globl r2\nr2: .quad 7\n.data\n.quad f1,f2,r1,r2\n')
+        self.link('--icf=all','--ignore-data-address-equality','a.o')
         e=self.elf()
-        pointers=struct.unpack('<QQ',e.section_bytes(e.sections['.data']))
+        pointers=struct.unpack('<QQQQ',e.section_bytes(e.sections['.data']))
         self.assertEqual(pointers[0],pointers[1])
+        self.assertEqual(pointers[2],pointers[3])
     def test_f1675(self):
         self.obj('.globl f\nf: mov gv@GOTPCREL(%rip),%rax\nret\n.data\n.globl gv\ngv: .quad 1\n.quad gv\n.quad gv+8\n.quad f\n')
         self.link('-shared','--apply-dynamic-relocs','a.o')
