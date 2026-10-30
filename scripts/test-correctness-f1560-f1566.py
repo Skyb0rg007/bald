@@ -87,6 +87,15 @@ class Regressions(unittest.TestCase):
                     if not noload:
                         self.assertTrue(any(elf.section_bytes(h)))
 
+    def test_f1563_frame_noload(self):
+        src = self.source('frame.c', 'void _start(void){}')
+        self.run_cmd(['gcc', '-O1', '-fasynchronous-unwind-tables', '-c', src, '-o', 'frame.o'])
+        for name in ['.eh_frame', '.unwind']:
+            script = self.source('frame.ld', 'SECTIONS { .text : { *(.text*) } ' + name + ' (NOLOAD) : { *(.eh_frame) } }')
+            for flavor in ['ld', 'ld.lld']:
+                self.link(['frame.o'], ['-T', script], flavor)
+                self.assertEqual(Elf(self.root / 'out').sections[name][1], 8)
+
     def test_f1563_header_noload(self):
         src = self.source('eh.c', 'void _start(void){}')
         self.run_cmd(['gcc', '-O1', '-fasynchronous-unwind-tables', '-c', src, '-o', 'eh.o'])
