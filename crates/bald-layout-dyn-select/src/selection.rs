@@ -161,9 +161,7 @@ fn collect_initial_demands<'link>(
             let file = match global.strong_reference() {
                 Some(StrongReference::File(file)) => file.index(),
                 Some(StrongReference::Forced) => {
-                    // CLI roots preserve forced-reference semantics for GC.
-                    // Recover their independent regular-file demand only on
-                    // this cold positional DSO-selection path (F1308).
+                    // CLI roots preserve forced-reference semantics for GC. Recover their independent regular-file demand only on this cold positional DSO-selection path (F1308).
                     let map = forced_files.get_or_insert_with(|| {
                         let mut map = rustc_hash::FxHashMap::default();
                         for (index, o) in files.iter().enumerate() {
@@ -234,9 +232,7 @@ fn collect_history_events<'link>(
                 }
             }
         }
-        // Chrome's DSOs hold hundreds of thousands of cold names: filter and
-        // look them up in parallel. Both sets only answer membership, so the
-        // order they fill in does not matter.
+        // Chrome's DSOs hold hundreds of thousands of cold names: filter and look them up in parallel. Both sets only answer membership, so the order they fill in does not matter.
         let consider = |name: &[u8]| {
             if !filter.may_contain(name) {
                 return None;
