@@ -1,4 +1,5 @@
 //! Build compression and startup utility graphs for input-section ordering.
+mod features;
 pub mod placement;
 
 use anyhow::{Result, ensure};
@@ -216,17 +217,7 @@ fn compression_utilities(
     for &index in group {
         let id = nodes[index].section;
         let bytes = files[id.file().index()].section_bytes(id.section().index())?;
-        let mut values: Vec<_> = bytes
-            .windows(4)
-            .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
-            .collect();
-        values.extend(
-            bytes[bytes.len().saturating_sub(3)..]
-                .iter()
-                .map(|&b| u32::from(b)),
-        );
-        values.sort_unstable();
-        values.dedup();
+        let values = features::collect(bytes);
         for &hash in &values {
             frequencies.entry(hash).or_default().0 += 1;
         }
