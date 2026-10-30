@@ -540,12 +540,6 @@ pub fn apply_section<'link>(
         match rtype {
             R_LARCH_32 => {
                 let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
-                if !obj.elf32
-                    && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0
-                    && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&(sa as i64))
-                {
-                    return Err(err("overflows its 32-bit address field"));
-                }
                 write32(dst, off, sa as u32);
             }
             R_LARCH_64 => {

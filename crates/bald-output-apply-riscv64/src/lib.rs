@@ -197,10 +197,6 @@ pub fn apply_section<'link, const BE: bool>(
     let set_rs1 = |insn: u32, reg: u8| (insn & !(0x1f << 15)) | ((reg as u32) << 15);
     // RV64 checks each 32-bit field, as GNU ld and lld do (RV32 wraps).
     let rv64 = !layout.arch.is_32bit();
-    // GNU ld, lld and mold all truncate R_RISCV_32 silently; refuse that
-    // only where the program would run with the wrong value, and leave
-    // debug data (a DWARF32 address of code above 4 GiB) as they do.
-    let check_word = rv64 && obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
 
     // GNU ld's rewrite in a position-dependent image: an `auipc` whose
     // target `t` is out of its reach from `p`, but whose absolute address a
@@ -535,9 +531,6 @@ pub fn apply_section<'link, const BE: bool>(
         match rtype {
             R_RISCV_32 => {
                 let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(tls_base(rela.sym()));
-                if check_word && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
-                    return Err(err(&format!("is out of range: {v:#x} is not in i32")));
-                }
                 put32::<BE>(&mut dst[off..], v as u32);
             }
             R_RISCV_64 => {
