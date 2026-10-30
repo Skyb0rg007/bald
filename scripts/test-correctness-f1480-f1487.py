@@ -94,6 +94,15 @@ class Repairs(Audit):
                         found = True
                 self.assertTrue(found)
 
+    def test_f1487_unaligned_thunk_targets(self):
+        for arch, source, value in [
+            ('powerpc64', '.globl _start\n_start: beq 0,target\nblr\n', '0xfffffffffffffffa'),
+            ('aarch64', '.globl _start\n_start: b target\n', '0xfffffff')]:
+            obj = self.obj('branch', source, arch + '-linux-gnu')
+            image = self.linked('bald', [obj], ['-static', '-Ttext=0x10000', '--defsym', 'target=' + value])
+            text = image.section_bytes(image.sections['.text'])
+            if arch == 'aarch64':
+                self.assertNotIn(struct.pack('<I', 0xd503245f), text)  # not a BTI pad
 
 
 if __name__ == '__main__':

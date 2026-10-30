@@ -57,7 +57,7 @@ impl CallPlan {
     #[inline]
     pub fn thunk_key(self, notoc: bool) -> u64 {
         self.forced
-            .unwrap_or(self.target | if notoc { THUNK_PCREL } else { THUNK_TOC })
+            .unwrap_or((self.target & !3) | if notoc { THUNK_PCREL } else { THUNK_TOC })
     }
 }
 
@@ -132,13 +132,13 @@ pub fn plan_call(site: CallSite) -> Option<CallPlan> {
         CallPlan {
             target: site.value,
             restore_r2: false,
-            forced: Some(site.value | THUNK_PCREL | THUNK_FORCED),
+            forced: Some((site.value & !3) | THUNK_PCREL | THUNK_FORCED),
         }
     } else if !site.notoc && !preserves_r2(site.st_other) {
         CallPlan {
             target: site.value,
             restore_r2: true,
-            forced: Some(site.value | THUNK_SAVE_R2 | THUNK_FORCED),
+            forced: Some((site.value & !3) | THUNK_SAVE_R2 | THUNK_FORCED),
         }
     } else {
         CallPlan {

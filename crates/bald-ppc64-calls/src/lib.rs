@@ -270,7 +270,8 @@ impl<'a, 'link> Calls<'a, 'link> {
     ) -> Result<u64> {
         let value = self
             .code_address(file, obj, sym, rela.r_addend)?
-            .unwrap_or(value);
+            .unwrap_or(value)
+            & !3;
         let symbol = &obj.symbols[sym];
         let flags = self.flags(file, obj, sym);
         let global = sym >= obj.first_global;
