@@ -639,8 +639,13 @@ fn emulation_and_unknown_flags() {
         backrefs(&["--warn-backrefs", "--no-warn-backrefs", "o.o"]),
         None
     );
-    // Output- and diagnostic-changing requests bald lacks are explicit errors.
-    assert!(p(&["--support-old-code", "o.o"]).is_err());
+    // This legacy PE flag is a no-op on supported non-ARM/Thumb targets.
+    assert!(
+        p(&["--support-old-code", "o.o"])
+            .unwrap()
+            .pe
+            .support_old_code
+    );
     // Requests that change nothing bald writes are accepted, as GNU ld and
     // gold take them; -Ur is -r on ELF.
     for flag in [

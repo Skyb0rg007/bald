@@ -19,6 +19,7 @@ use bstr::{BStr, BString, ByteSlice, ByteVec};
 const IMPORT_TYPE_CONST: u16 = 2;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+mod compat;
 mod descriptor;
 use bald_pe_implib_names::renames;
 use bald_pe_implib_names::{import_symbol, lld_link_import_symbol};
@@ -144,9 +145,12 @@ pub fn lld_link_definition_file(exports: &[ExportSymbol]) -> Vec<u8> {
 enum Naming {
     /// GNU ld's `--out-implib` for the DLL it links.
     Gnu,
+    GnuUnderscore,
     /// lld-link's `/implib`, whose exports name MSVC symbols (MinGW ones
     /// under `-lldmingw`).
-    Msvc { mingw: bool },
+    Msvc {
+        mingw: bool,
+    },
     /// GNU ld linking against a DLL directly (`pe_implied_import_dll`):
     /// each export name is the symbol, with i386's leading underscore
     /// unless it starts with `@`.
@@ -164,6 +168,8 @@ pub type ImplibModule<'a> = (String, &'a [u8], Vec<Vec<u8>>);
 /// What GNU ld's import-library options add.
 #[derive(Clone, Copy, Default)]
 pub struct GnuExtras<'a> {
+    pub compat: bool,
+    pub leading_underscore: bool,
     /// `--exclude-modules-for-implib`: these objects (name, bytes, defined
     /// external names) whole, as members named for themselves.
     pub objects: &'a [ImplibModule<'a>],
@@ -176,7 +182,20 @@ pub fn gnu_import_library(
     exports: &[ExportSymbol],
     extras: GnuExtras<'_>,
 ) -> Result<Vec<u8>> {
-    let (mut members, mut index_symbols) = import_members(machine, dll_name, exports, Naming::Gnu)?;
+    let (mut members, mut index_symbols) = if extras.compat {
+        compat::members(machine, dll_name, exports, extras.leading_underscore)?
+    } else {
+        import_members(
+            machine,
+            dll_name,
+            exports,
+            if extras.leading_underscore {
+                Naming::GnuUnderscore
+            } else {
+                Naming::Gnu
+            },
+        )?
+    };
     let mut names = Vec::new();
     for (name, bytes, defined) in extras.objects {
         for symbol in defined {
@@ -256,6 +275,7 @@ fn import_members(
             Naming::Dll => (symbol.name.clone(), IMPORT_NAME_NAME),
             Naming::Msvc { mingw } => lld_link_import_symbol(machine, symbol, mingw),
             Naming::Gnu => import_symbol(machine, symbol, &exported),
+            Naming::GnuUnderscore => import_symbol(IMAGE_FILE_MACHINE_I386, symbol, &exported),
         })
         .collect();
     // The descriptor members first, as lld-link /implib and llvm-dlltool

@@ -243,10 +243,12 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
                 .map(str::to_owned),
         ),
         // --compat-implib needs GNU long-format import members, not weak aliases.
-        "--compat-implib"
-        | "--enable-extra-pe-debug"
-        | "--enable-extra-pep-debug"
-        | "--thumb-entry" => bail!("{arg} is not implemented by bald's PE/COFF backend"),
+        "--support-old-code" => pe.support_old_code = true,
+        "--enable-extra-pe-debug" | "--enable-extra-pep-debug" => {}
+        "--compat-implib" => pe.compat_implib = true,
+        "--thumb-entry" => {
+            bail!("{arg} is not implemented by bald's PE/COFF backend")
+        }
         // GNU documents --base_file but rejects it; so does bald.
         s if s.split('=').next() == Some("--base_file") => {
             bail!("{arg} is not an option: GNU ld documents it, but takes --base-file")

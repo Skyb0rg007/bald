@@ -19,6 +19,7 @@ pub fn collect<'a>(
     replaced: impl Fn(usize, usize, &[u8]) -> bool + Sync,
     weak_lists: bool,
     mingw_driver: bool,
+    leading_underscore: bool,
 ) -> Definitions<'a> {
     let scanned: Vec<_> = objects
         .par_iter()
@@ -31,7 +32,7 @@ pub fn collect<'a>(
             let i386 = object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
             let header = |name: &[u8]| match name {
                 b"__image_base__" if mingw_driver => 1,
-                b"___ImageBase" if i386 => 2,
+                b"___ImageBase" if i386 || leading_underscore => 2,
                 _ => 0,
             };
             let mut header_refs = object

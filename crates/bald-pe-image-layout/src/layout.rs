@@ -192,9 +192,10 @@ fn place_sections_impl<const EXPLICIT: bool>(
         }
         if section.raw_size() != 0 {
             let size = checked_align_up(section.raw_size(), prepared.file_align)?;
-            // Below a page the loader maps the file directly: raw offsets
-            // must equal RVAs, including gaps left by zero-fill sections.
-            if prepared.sect_align < 0x1000 {
+            // Preserve direct mapping for compatible sub-page alignments.
+            // A larger file alignment needs sequential raw blocks to avoid
+            // rounding several RVAs to the same file offset.
+            if prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align {
                 file_offset = section.rva;
             }
             let (end, addresses) = bald_layout_sequence::place(
@@ -291,7 +292,8 @@ pub fn append_base_relocations(
             );
         }
     }
-    let file_offset = if prepared.sect_align < 0x1000 {
+    let file_offset = if prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align
+    {
         rva
     } else {
         checked_align_up(layout.next_file_offset, prepared.file_align)?

@@ -1,6 +1,7 @@
 //! The output image as a patch sees it: the old file, mapped, under the
 //! pages the patch has written. Only those pages are copied, so a patch of
 //! a 200 MB image reads and writes what it changes.
+mod checksum;
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;

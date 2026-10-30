@@ -54,6 +54,9 @@ struct Wrap {
     visible: Vec<String>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
+    pub fn gnu_ld(&self) -> bool {
+        self.comdats.gnu_ld
+    }
     pub fn is_summary(&self, data: &[u8]) -> bool {
         self.summaries.contains_key(&(data.as_ptr() as usize))
     }
@@ -264,7 +267,17 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn parse(&mut self, name: String, bytes: &'link [u8]) -> Result<ParsedCoff<'link>> {
         if !is_bitcode(bytes) {
             return coff::CoffObject::parse(name, bytes)
-                .map(Arc::new)
+                .map(|mut object| {
+                    if self.comdats.gnu_ld
+                        && !matches!(
+                            object.name.as_str(),
+                            "<command line>" | "<stdcall-fixup>" | "<auto-import>"
+                        )
+                    {
+                        object.retain_gnu_directives();
+                    }
+                    Arc::new(object)
+                })
                 .map_err(bald_error::Error::into_anyhow);
         }
         let key = (bytes.as_ptr() as usize, bytes.len());
@@ -324,7 +337,12 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             input.summary
         };
         coff::CoffObject::parse(name, data)
-            .map(Arc::new)
+            .map(|mut object| {
+                if self.comdats.gnu_ld {
+                    object.retain_gnu_directives();
+                }
+                Arc::new(object)
+            })
             .map_err(bald_error::Error::into_anyhow)
     }
     /// Code generation may introduce runtime calls. The caller reruns normal

@@ -24,8 +24,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             || s.starts_with("-fuse-ld=")
             => {}
         "--ctf-share-types" | "--ctf-variables"
-        | "--print-map-locals" | "--print-map-discarded"
-        | "--support-old-code" => bail!(
+        | "--print-map-locals" | "--print-map-discarded" => bail!(
             "{arg} is not implemented: silently accepting it would change output layout or requested diagnostics"
         ),
         "--error-handling-script" => bail!(

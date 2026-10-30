@@ -19,12 +19,12 @@ const ALIGN_4: u32 = 0x0030_0000;
 const ALIGN_8: u32 = 0x0040_0000;
 const DATA: u32 = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
 
-struct Section<'a> {
-    name: &'a [u8; 8],
-    data: Vec<u8>,
+pub(crate) struct Section<'a> {
+    pub(crate) name: &'a [u8; 8],
+    pub(crate) data: Vec<u8>,
     /// Offset, symbol index, type.
-    relocations: Vec<(u32, u32, u16)>,
-    characteristics: u32,
+    pub(crate) relocations: Vec<(u32, u32, u16)>,
+    pub(crate) characteristics: u32,
 }
 
 /// Name, section number (0 undefined), storage class.
@@ -104,7 +104,11 @@ pub(crate) fn members(machine: u16, dll_name: &[u8]) -> Result<Vec<(Vec<u8>, Vec
 
 /// A COFF object: header, section headers, each section's data and
 /// relocations, the symbol table and the string table.
-fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'_>]) -> Result<Vec<u8>> {
+pub(crate) fn object(
+    machine: u16,
+    sections: &[Section<'_>],
+    symbols: &[Symbol<'_>],
+) -> Result<Vec<u8>> {
     let wide = matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64);
     let u32_of =
         |n: usize| u32::try_from(n).map_err(|e| int_context(e, "import descriptor exceeds u32"));

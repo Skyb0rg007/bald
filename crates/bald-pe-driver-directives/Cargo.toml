@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-coff-directives = { path = "../bald-coff-directives" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-pe-gnu-directives = { path = "../bald-pe-gnu-directives" }

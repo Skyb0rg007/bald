@@ -357,8 +357,7 @@ fn add_all_symbols(
                 continue;
             }
             let symbol_name = object.symbol_name(symbol);
-            // GNU ld marks what is not code DATA, so an import library gives
-            // it no call thunk.
+            // GNU uses the symbol type; LLD uses the section permissions.
             let data = if symbol.section_number > 0 {
                 let input = symbol.section_number as usize - 1;
                 if placements[object_index]
@@ -367,12 +366,16 @@ fn add_all_symbols(
                 {
                     continue;
                 }
-                object.sections.get(input).is_some_and(|section| {
-                    section.characteristics
-                        & (bald_coff_types::IMAGE_SCN_CNT_CODE
-                            | bald_coff_types::IMAGE_SCN_MEM_EXECUTE)
-                        == 0
-                })
+                if !filter.lld {
+                    !bald_coff_types::is_function_type(symbol.sym_type)
+                } else {
+                    object.sections.get(input).is_some_and(|section| {
+                        section.characteristics
+                            & (bald_coff_types::IMAGE_SCN_CNT_CODE
+                                | bald_coff_types::IMAGE_SCN_MEM_EXECUTE)
+                            == 0
+                    })
+                }
             } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
                 true
             } else if symbol.common_size().is_some() && commons.contains_key(symbol_name) {

@@ -121,7 +121,6 @@ pub fn load<'link>(
     } else {
         requested_entry.to_string()
     };
-    // Resolve inputs and search `-l<name>` as `<name>.lib` / `lib<name>.a`.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut modes = Vec::new();
     let mut module_definition: Option<ModuleDefinition> = None;
@@ -134,11 +133,10 @@ pub fn load<'link>(
                     InputKind::NativeFile(path) => path.clone(),
                     InputKind::Lib(_) | InputKind::Framework(_) => unreachable!(),
                 };
-                // Native link commands name SDK libraries directly. As with
-                // link.exe, search a bare name in /LIBPATH and LIB only after
-                // checking the working directory; explicit paths stay exact.
-                // lld-link searches any bare name so, and tries `NAME.obj`
-                // for one with no `.` (its doFindFile).
+                // Native link commands name SDK libraries directly. As with link.exe, search a bare
+                // name in /LIBPATH and LIB only after checking the working directory; explicit
+                // paths stay exact. lld-link searches any bare name so, and tries `NAME.obj` for
+                // one with no `.` (its doFindFile).
                 let is_file = |p: &std::path::Path| {
                     bald_input_probe::is_file(input_context.cache_recorder(), p)
                 };
@@ -198,8 +196,8 @@ pub fn load<'link>(
                 bail!("-framework {name} is a Mach-O option, but this is a PE link")
             }
             InputKind::Lib(name) => {
-                // GNU ld's PE search: import libraries first, `-Bstatic`
-                // only `libNAME.a`, and `-l:FILE` names the file.
+                // GNU ld's PE search: import libraries first, `-Bstatic` only `libNAME.a`, and
+                // `-l:FILE` names the file.
                 let candidates: Vec<String> = match name.strip_prefix(':') {
                     Some(file) => vec![file.to_string()],
                     None if input.link_static => {
@@ -330,21 +328,19 @@ pub fn load<'link>(
             let server = bald_pdb_type_server::type_server::Server::read(data)?;
             type_server_inputs.push((server.guid, path));
         } else if coff::is_resource(data) {
-            // CMake/windres also names COFF objects `.res`; only resource
-            // stream magic selects conversion, after the shared input read.
+            // CMake/windres also names COFF objects `.res`; only resource stream magic selects
+            // conversion, after the shared input read.
             resource_paths.push(path);
         } else if (!pe_args.lld_link || pe_args.lld_mingw) && bald_pe_dll_import::is_dll(data) {
-            // GNU ld imports from a DLL after loading every other input, so
-            // an archive anywhere on the command line defines a name first;
-            // a DLL whose export directory names a DLL already linked adds
-            // nothing (`pe_implied_import_dll`).
+            // GNU ld imports from a DLL after loading every other input, so an archive anywhere on
+            // the command line defines a name first; a DLL whose export directory names a DLL
+            // already linked adds nothing (`pe_implied_import_dll`).
             let imports = bald_pe_dll_import::import_library(data)
                 .map_err(|e| ctx(e, format!("cannot import from {}", path.display())))?;
             if let Some(imports) = imports
                 && !dlls.iter().any(|(name, _, _)| *name == imports.name)
             {
-                // i386's undecorated exports, which a stdcall or fastcall
-                // reference may import.
+                // i386's undecorated exports, which a stdcall or fastcall reference may import.
                 dll_cdecl.extend(
                     imports
                         .exports
@@ -399,6 +395,12 @@ pub fn load<'link>(
             (bald_coff::is_coff(data) || coff_archive::is_archive(data))
                 && library_data_machine(data) == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         });
+    let gnu_underscore =
+        !pe_args.lld_link && !request.ld_lld && pe_args.leading_underscore == Some(true);
+    let prefix = i386 || gnu_underscore;
+    if gnu_underscore && !i386 && defaulted_entry && !pe_args.no_entry {
+        entry.insert(0, '_');
+    }
     if i386 && !pe_args.no_entry {
         entry = i386_entry(
             &entry,
@@ -641,7 +643,7 @@ pub fn load<'link>(
             &entry,
             ExportRoots {
                 requests: &explicit_exports,
-                i386,
+                i386: prefix,
                 msvc: pe_args.lld_link,
                 gnu: !pe_args.lld_link && !request.ld_lld,
                 mingw: pe_args.lld_mingw,
@@ -662,7 +664,6 @@ pub fn load<'link>(
                 object.name
             );
         }
-        // Each frontend reads its own directive grammar.
         settings = if pe_args.lld_link || request.ld_lld {
             directives::image_settings(objects.iter().map(|object| &**object))?
         } else if !request.ld_lld {
@@ -720,11 +721,10 @@ pub fn load<'link>(
             continue;
         }
         if !dll && defaulted_entry && !wdm {
-            // Infer the CRT startup from application definitions, including
-            // lazy archive symbols. Do this before discovering more CRT
-            // libraries: pulling mainCRTStartup for a wmain application
-            // otherwise creates an unresolved reference to main.
-            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
+            // Infer the CRT startup from application definitions, including lazy archive symbols.
+            // Do this before discovering more CRT libraries: pulling mainCRTStartup for a wmain
+            // application otherwise creates an unresolved reference to main.
+            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
             // GNU ld's entries for `--subsystem native`, `posix` and `wince`.
             let gnu = subsystem
                 .filter(|_| !pe_args.lld_link && !request.ld_lld)
@@ -748,7 +748,7 @@ pub fn load<'link>(
             } else {
                 "mainCRTStartup"
             };
-            let startup = if i386 {
+            let startup = if prefix {
                 format!("_{startup}")
             } else {
                 startup.to_owned()
@@ -788,7 +788,9 @@ pub fn load<'link>(
             if (i386
                 || !pe_args.lld_link
                     && !request.ld_lld
-                    && objects[0].header.machine == IMAGE_FILE_MACHINE_AMD64)
+                    && objects
+                        .first()
+                        .is_some_and(|object| object.header.machine == IMAGE_FILE_MACHINE_AMD64))
                 && (!pe_args.lld_link || pe_args.lld_mingw)
                 && pe_args.stdcall.fixup
                 && let Some(directives) = stdcall_fixups.discover(
@@ -903,25 +905,26 @@ pub fn load<'link>(
         paths.push(path);
         datas.push(data);
     };
-    // lld-link infers a missing /SUBSYSTEM from the entry functions defined,
-    // lazily or not; under -lldmingw, a DLL's is GUI and a program's console.
-    let subsystem =
-        if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
-            Some(if dll {
-                SUBSYSTEM_GUI
-            } else {
-                SUBSYSTEM_CONSOLE
-            })
-        } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
-            if dll {
-                Some(SUBSYSTEM_GUI)
-            } else {
-                let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
-                infer_subsystem(false, mains)
-            }
+    // lld-link infers a missing /SUBSYSTEM from the entry functions defined, lazily or not; under
+    // -lldmingw, a DLL's is GUI and a program's console.
+    let subsystem = if pe_args.lld_mingw
+        && settings.subsystem(pe_args.subsystem.as_deref()).is_none()
+    {
+        Some(if dll {
+            SUBSYSTEM_GUI
         } else {
-            None
-        };
+            SUBSYSTEM_CONSOLE
+        })
+    } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+        if dll {
+            Some(SUBSYSTEM_GUI)
+        } else {
+            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
+            infer_subsystem(false, mains)
+        }
+    } else {
+        None
+    };
     let auto_export_exclusions =
         if (dll || pe_args.export_all_symbols) && (pe_args.lld_link || request.ld_lld) {
             extraction_cache

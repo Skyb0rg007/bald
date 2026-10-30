@@ -74,6 +74,29 @@ fn attempt(
         return None;
     };
     let verdict = bald_fast_relink_probe::cached_fast_relink(context.cache_read(), request.inputs);
+    if !request.options.lld_link && !request.ld_lld {
+        use std::io::Read;
+        let mut header = [0u8; 512];
+        let count = std::fs::File::open(request.output)
+            .ok()?
+            .read(&mut header)
+            .ok()?;
+        let pe = u32::from_le_bytes(header.get(60..64)?.try_into().ok()?) as usize;
+        let at = pe.checked_add(88)?;
+        let checksum: [u8; 4] = if at.checked_add(4)? <= count {
+            header[at..at + 4].try_into().ok()?
+        } else {
+            use std::io::{Seek, SeekFrom};
+            let mut file = std::fs::File::open(request.output).ok()?;
+            file.seek(SeekFrom::Start(at as u64)).ok()?;
+            let mut bytes = [0u8; 4];
+            file.read_exact(&mut bytes).ok()?;
+            bytes
+        };
+        if checksum == [0; 4] {
+            return None;
+        }
+    }
     // A changed command line may differ only in rustc's codegen units,
     // which the patch can add and remove.
     // A link map describes the full link's layout, which a patch would move
@@ -564,6 +587,18 @@ fn patch(
     } else {
         None
     };
+    let mut overlay = bald_pe_incr_image::image::Image::new(&image);
+    for (at, bytes) in &plan.writes {
+        overlay.write(*at, bytes).map_err(|why| both(why.into()))?;
+    }
+    overlay.discard_unchanged_pages();
+    let checksum = overlay
+        .refresh_pe_checksum()
+        .map_err(|why| both(why.into()))?;
+    drop(overlay);
+    if let Some(write) = checksum {
+        plan.writes.push(write);
+    }
     for (at, bytes) in &plan.writes {
         image
             .get_mut(*at..at.saturating_add(bytes.len()))

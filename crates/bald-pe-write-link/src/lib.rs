@@ -129,7 +129,12 @@ fn link_output<'a>(
                 libraries: &opts.excluded_libraries,
                 modules: &opts.excluded_modules,
                 version_script: opts.version_script.as_ref(),
-                i386: opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386,
+                i386: if opts.gnu_ld {
+                    opts.leading_underscore
+                        .unwrap_or(opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386)
+                } else {
+                    opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+                },
                 no_default_excludes: opts.no_default_excludes,
             },
             dll_name: &opts.dll_name,
@@ -336,7 +341,11 @@ fn link_output<'a>(
         &import_addresses,
         metadata::import_directories(&prepared, &import_addresses),
     )?;
-    let load_config = security::load_config(&file, objects, &prepared, &symbols)?;
+    let load_config = if opts.gnu_ld {
+        [0, 0]
+    } else {
+        security::load_config(&file, objects, &prepared, &symbols)?
+    };
     let export_directory = metadata::write_exports(
         &mut file,
         &prepared,
@@ -381,7 +390,7 @@ fn link_output<'a>(
         None => layout::fallback_entry(&prepared, opts, &mut warnings)?,
     };
     let exports = if opts.collect_export_metadata {
-        metadata::exported_symbols(&prepared, &symbols)
+        metadata::exported_symbols(&prepared, &symbols, opts.gnu_ld)
     } else {
         Vec::new()
     };
