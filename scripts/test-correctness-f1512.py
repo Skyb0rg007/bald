@@ -185,6 +185,14 @@ class DynamicRelocationInputs(Audit):
             for parsed in self.images([obj], script):
                 self.assertEqual(records(parsed, '.rt_rel')[0][2], elf_symbols(parsed)['_start'][0]+addend)
 
+    def test_emit_relocs_keeps_static_and_dynamic_records_distinct(self):
+        obj = self.fixture()
+        for parsed in self.images([obj], self.script(), extra=['--emit-relocs']):
+            self.assertEqual(len(records(parsed, '.rt_rel')), 2)
+            self.assertEqual(len(records(parsed, '.rela.dyn')), 1)
+            self.assertIn('.rela.rt', parsed['sections'])
+            self.assertFalse(parsed['sections']['.rela.rt'][0][2] & 2)
+
     def test_lld_continues_to_pool_records(self):
         obj = self.fixture()
         for parsed in self.images([obj], self.script(), flavor='ld.lld'):
