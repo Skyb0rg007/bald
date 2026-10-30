@@ -569,6 +569,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
         dead_reloc: &args.elf.linking.z_flags.dead_reloc,
+        s390_pgste: arch == Arch::S390x
+            && args.elf.linking.target_options.contains(&"--s390-pgste"),
         gnu_stack: (!args.elf.linking.z_flags.nognustack
             && gnu_stack.is_none_or(|stack| stack.header))
         .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
@@ -817,6 +819,7 @@ fn validate_target_options(
     for &name in &args.elf.linking.target_options {
         let (_, family) = bald_args_spelling::targets::option(name).unwrap();
         let supported = match family {
+            Family::S390 => arch == Arch::S390x,
             Family::Arm => matches!(arch, Arch::Arm | Arch::ArmBe),
             Family::Aarch64 => arch.is_aarch64(),
             Family::Riscv => arch.is_riscv(),

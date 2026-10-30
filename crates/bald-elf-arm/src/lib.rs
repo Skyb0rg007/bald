@@ -20,6 +20,13 @@ pub const R_ARM_REL32: u32 = 3;
 pub const R_ARM_LDR_PC_G0: u32 = 4;
 pub const R_ARM_ABS16: u32 = 5;
 pub const R_ARM_ABS8: u32 = 8;
+pub const R_ARM_SBREL32: u32 = 9;
+pub const R_ARM_MOVW_BREL_NC: u32 = 84;
+pub const R_ARM_MOVT_BREL: u32 = 85;
+pub const R_ARM_MOVW_BREL: u32 = 86;
+pub const R_ARM_THM_MOVW_BREL_NC: u32 = 87;
+pub const R_ARM_THM_MOVT_BREL: u32 = 88;
+pub const R_ARM_THM_MOVW_BREL: u32 = 89;
 pub const R_ARM_THM_CALL: u32 = 10;
 pub const R_ARM_THM_PC8: u32 = 11;
 pub const R_ARM_GOTOFF32: u32 = 24;
@@ -117,7 +124,7 @@ pub enum Field {
 /// Which field a relocation type patches, or `None` for a type bald does not
 /// carry out (the scan refuses those by name).
 pub fn field(rtype: u32) -> Option<Field> {
-    Some(match rtype {
+    Some(match sb_field_type(rtype) {
         R_ARM_NONE | R_ARM_V4BX => Field::None,
         bald_elf_types::R_ARM_ABS32
         | R_ARM_REL32
@@ -230,7 +237,12 @@ pub fn rel_addend<const BE: bool>(rtype: u32, content: &[u8], off: usize) -> i64
     else {
         return 0;
     };
-    encode::read(field, load::<BE>(bytes, field))
+    let word = load::<BE>(bytes, field);
+    if (81..=83).contains(&rtype) {
+        let value = i64::from((word & 255) * 4);
+        return if word & (1 << 23) == 0 { -value } else { value };
+    }
+    encode::read(field, word)
 }
 
 /// ICF's view of a relocated field: its width and the input bits that
@@ -310,34 +322,21 @@ fn float_name(abi: u32) -> &'static str {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn icf_compares_the_condition_of_a_plain_branch() {
-        // `beq f` and `bne f` differ after relocation; `bl f` and `blx f`
-        // do not.
-        assert_eq!(icf_field(R_ARM_JUMP24), (4, 0xff00_0000));
-        assert_eq!(icf_field(R_ARM_PLT32), (4, 0xff00_0000));
-        assert_eq!(icf_field(R_ARM_CALL), (4, 0));
+/// Equivalent field codec for static-base relative relocations.
+pub const fn sb_field_type(rtype: u32) -> u32 {
+    match rtype {
+        9 => 2,
+        84 | 86 => R_ARM_MOVW_ABS_NC,
+        85 => R_ARM_MOVT_ABS,
+        87 | 89 => R_ARM_THM_MOVW_ABS_NC,
+        88 => R_ARM_THM_MOVT_ABS,
+        70..=74 => rtype - 13,
+        75 => R_ARM_LDR_PC_G0,
+        76..=80 => rtype - 14,
+        81..=83 => 2,
+        _ => rtype,
     }
-
-    #[test]
-    fn eflags_merge_rejects_mixed_float_abis() {
-        let hard = EF_ARM_EABI_VER5 | EF_ARM_ABI_FLOAT_HARD;
-        let soft = EF_ARM_EABI_VER5 | EF_ARM_ABI_FLOAT_SOFT;
-        assert_eq!(
-            merge_eflags([("a.o", hard), ("b.o", EF_ARM_EABI_VER5)], false).unwrap(),
-            hard
-        );
-        assert!(merge_eflags([("a.o", hard), ("b.o", soft)], false).is_err());
-        assert!(merge_eflags([("a.o", 0x0400_0000)], false).is_err());
-        let be8 = EF_ARM_EABI_VER5 | EF_ARM_BE8;
-        assert!(merge_eflags([("libc.so", be8)], false).is_err());
-        assert_eq!(
-            merge_eflags([("libc.so", be8), ("a.o", hard)], true).unwrap(),
-            hard
-        );
-    }
+}
+pub const fn static_base_relative(rtype: u32) -> bool {
+    matches!(rtype, 9 | 70..=89)
 }

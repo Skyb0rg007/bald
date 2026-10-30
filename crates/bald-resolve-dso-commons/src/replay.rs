@@ -199,6 +199,15 @@ pub fn bind(
         let mut initialized_provider = None;
         let mut common_size = 0;
         let mut common_align = 1;
+        // x86-64 checks real copy sites, including this COMMON's own object.
+        // Other targets retain their existing undefined-reference policy.
+        let referenced = files
+            .first()
+            .is_some_and(|file| file.e_machine == bald_elf_types::EM_X86_64)
+            || candidate
+                .events
+                .iter()
+                .any(|&(_, _, event)| matches!(event, Event::Reference));
         for (_, _, event) in candidate.events {
             match event {
                 Event::Provider(provider) => {
@@ -290,7 +299,8 @@ pub fn bind(
                         && !dsos[binding].enlarges_common(dsos[binding].defs[name])
                     {
                         let ignored = dsos[binding].defs[name];
-                        state = if ignored.weak
+                        state = if referenced
+                            && ignored.weak
                             && !matches!(ignored.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
                             && super::references::needs_copy(
                                 &mut copy_references,
@@ -431,6 +441,7 @@ pub fn bind(
             provider: Some(source),
             ..
         } = state
+            && !dsos[source].enlarges_common(dsos[source].defs[name])
         {
             state = Binding::Dynamic {
                 source,
