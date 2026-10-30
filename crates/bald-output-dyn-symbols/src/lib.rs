@@ -317,14 +317,9 @@ pub fn write_symbols<'link>(
                         layout.tls_vaddr
                     })
                 } else if sym.sym_type() == STT_TLS {
-                    g.value
-                        .resolved_value()
-                        .checked_sub(layout.tls_vaddr)
-                        .with_internal_context(|| format!(
-                            "internal error: TLS dynamic symbol {} in {} has value {:#x} before TLS segment {:#x} (section {shndx})",
-                            String::from_utf8_lossy(g.name), obj.name,
-                            g.value.resolved_value(), layout.tls_vaddr,
-                        ))?
+                    // TLS offsets are ELF-width modular differences, including
+                    // unusual STT_TLS definitions outside a TLS input section.
+                    g.value.resolved_value().wrapping_sub(layout.tls_vaddr)
                 } else {
                     g.value.resolved_value()
                 };
