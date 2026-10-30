@@ -486,8 +486,9 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                             LazySym::StrongDef(_) => true,
                         }
                     };
-                    let real =
-                        real && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
+                    let real = (real
+                        || !order.is_lld() && meta.flags & GsymMeta::GCC_IR_DEFINITION != 0)
+                        && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
                     if meta.flags & GsymMeta::DEFAULT_VERSION != 0 {
                         versioned.push((file_index, index, real));
                     }

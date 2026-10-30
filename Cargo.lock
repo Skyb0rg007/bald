@@ -5363,6 +5363,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-common",
+ "bald-layout-gnu-got-exports",
  "bald-layout-placement",
  "bald-layout-script-flags",
  "bald-layout-types",
@@ -5501,6 +5502,25 @@ dependencies = [
  "bald-resolve-types",
  "bald-veneer-calls",
  "bald-veneer-routes",
+]
+
+[[package]]
+name = "bald-layout-gnu-got-exports"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-got-types",
+ "bald-input-origin",
+ "bald-input-types",
+ "bald-layout-dyn-common",
+ "bald-performance-policy",
+ "bald-rayon",
+ "bald-reloc-scan",
+ "bald-resolve-types",
+ "bald-script-sections",
+ "bald-version-script",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -6475,6 +6495,7 @@ dependencies = [
  "bald-input-file-name",
  "bald-input-load",
  "bald-input-parse",
+ "bald-input-rank",
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",

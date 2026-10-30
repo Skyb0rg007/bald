@@ -367,6 +367,9 @@ impl GsymMeta {
     pub const NON_DATA_DEFINITION: u32 = 8;
     /// Addressless SPARC reservation; not an archive extraction demand.
     pub const REGISTER_REFERENCE: u32 = 16;
+    /// GNU's plugin-backed archive check accepts any GCC IR definition
+    /// when deciding whether a member can replace a COMMON.
+    pub const GCC_IR_DEFINITION: u32 = 64;
     pub const JUST_SYMBOLS_SECTION: u32 = 32;
     /// First archive-summary row certifies an ordinary, all-strong native member.
     /// Optimization only; consumers must not interpret it as a symbol property.

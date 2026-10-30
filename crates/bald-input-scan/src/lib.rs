@@ -86,7 +86,7 @@ fn scan_gcc_lto_symbols<'link>(
             symbol?;
             count += 1;
         }
-        return Some(retain_summary(
+        return Some(retain_gcc_summary(
             storage,
             name_hash_keys,
             count,
@@ -111,12 +111,21 @@ fn scan_gcc_lto_symbols<'link>(
             LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_) => true,
         })
         .collect::<Vec<_>>();
-    Some(retain_summary(
+    Some(retain_gcc_summary(
         storage,
         name_hash_keys,
         symbols.len(),
         symbols.into_iter(),
     ))
+}
+
+fn retain_gcc_summary<'link>(
+    storage: &'link LinkStorage,
+    keys: &NameHashKeys,
+    count: usize,
+    symbols: impl Iterator<Item = LazySym<'link>>,
+) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
+    retain_summary_flags(storage, keys, count, symbols, GsymMeta::GCC_IR_DEFINITION)
 }
 
 /// LLVM bitcode's IR symbol table as an archive summary, as lld reads it to
@@ -154,6 +163,15 @@ pub fn retain_summary<'link>(
     count: usize,
     symbols: impl Iterator<Item = LazySym<'link>>,
 ) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
+    retain_summary_flags(storage, name_hash_keys, count, symbols, 0)
+}
+fn retain_summary_flags<'link>(
+    storage: &'link LinkStorage,
+    name_hash_keys: &NameHashKeys,
+    count: usize,
+    symbols: impl Iterator<Item = LazySym<'link>>,
+    definition_flags: u32,
+) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
     let (meta, syms) = storage.with_arena(|arena| {
         (
             arena.slice_zeroed::<GsymMeta>(count),
@@ -174,7 +192,14 @@ pub fn retain_summary<'link>(
             flags: default_version_flag(
                 matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_)),
                 name,
-            ),
+            ) | if matches!(
+                symbol,
+                LazySym::StrongDef(_) | LazySym::Def(_) | LazySym::Common(_)
+            ) {
+                definition_flags
+            } else {
+                0
+            },
             h: name_bytes_hash(name),
             c: name_confirm(name_hash_keys, name),
         };

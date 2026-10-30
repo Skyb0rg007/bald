@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-rank = { path = "../bald-input-rank" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-storage = { path = "../bald-input-storage" }

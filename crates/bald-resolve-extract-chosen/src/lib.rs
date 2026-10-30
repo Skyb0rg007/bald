@@ -223,14 +223,12 @@ impl<'tracking> Chosen<'tracking> {
         chosen.group_passes.seed(files, lazy, roots, keys, rename);
         chosen
     }
-
     /// Note that the regular input at `file` defines `entry`'s name
     /// strongly, including before the first archive's COMMON provider.
     pub fn note_strong_definer(&mut self, entry: EntryRef<'_>, file: usize) {
         let first = self.strong_definers.entry(entry.key()).or_insert(file);
         *first = (*first).min(file);
     }
-
     /// Whether a common in the member at input `member` keeps its storage
     /// rather than take `upgrade`'s definition: a regular input that GNU
     /// ld reads before it scans `upgrade` defines the name strongly, and a
@@ -701,7 +699,6 @@ impl<'tracking> Chosen<'tracking> {
             self.claim_name(order, member, claim, key);
         }
     }
-
     /// Ordered extraction has no speculative weak-definer bookkeeping.
     /// Classify the member once, before sharing its definition-state walk.
     /// The claim depends on immutable metadata, not definition states.
@@ -719,7 +716,6 @@ impl<'tracking> Chosen<'tracking> {
             Claim::Lld
         })
     }
-
     #[inline]
     pub fn claim_ordered_name(
         &mut self,
@@ -730,7 +726,6 @@ impl<'tracking> Chosen<'tracking> {
     ) {
         self.claim_name(order, member, claim.0, key);
     }
-
     #[inline]
     fn claim_name(&mut self, order: &ScanOrder, member: usize, claim: Claim, key: usize) {
         let chosen = *self.providers.entry(key).or_insert((member, claim));
@@ -739,7 +734,6 @@ impl<'tracking> Chosen<'tracking> {
             *self.contested.get_mut() = true;
         }
     }
-
     /// The table keys of the names more than one archive provides that a
     /// member defines, as a common symbol too: GNU ld finds such a name
     /// defined, so only a common upgrade extracts another provider.
@@ -852,8 +846,14 @@ where
         LazySym::Def(_) | LazySym::Common(_) => !real,
         LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => false,
     };
-    members(member).is_some_and(|(symbols, _, resolved)| {
-        let mut slots = symbols.iter().zip(resolved);
-        slots.any(|(symbol, slot)| defines(symbol) && slot.is_some_and(|e| e.key() == key))
+    members(member).is_some_and(|(symbols, metadata, resolved)| {
+        symbols
+            .iter()
+            .zip(metadata)
+            .zip(resolved)
+            .any(|((symbol, meta), slot)| {
+                (defines(symbol) || meta.flags & GsymMeta::GCC_IR_DEFINITION != 0)
+                    && slot.is_some_and(|e| e.key() == key)
+            })
     })
 }

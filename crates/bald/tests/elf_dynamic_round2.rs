@@ -326,3 +326,96 @@ fn gnu_anonymous_script_hides_explicit_executable_versions() {
     let versions = readelf_stdout(&["-V"], &t.path("anon"));
     assert!(!versions.contains("Name: V0"), "{versions}");
 }
+
+#[test]
+fn gnu_got_definitions_export_only_on_riscv_and_s390() {
+    let t = TestDir::new();
+    for (target, expected) in [
+        ("riscv64-linux-gnu", true),
+        ("s390x-linux-gnu", true),
+        ("aarch64-linux-gnu", false),
+        ("x86_64-linux-gnu", false),
+    ] {
+        std::fs::write(t.path("got.c"), "int gv=5; int *get(void){return &gv;}").unwrap();
+        let status = Command::new("clang")
+            .args(["-target", target, "-fPIC", "-O1", "-c"])
+            .arg(t.path("got.c"))
+            .arg("-o")
+            .arg(t.path("got.o"))
+            .output()
+            .unwrap();
+        assert!(
+            status.status.success(),
+            "{}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+        for lld in [false, true] {
+            success(&link(
+                &t,
+                lld,
+                "got",
+                &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so"],
+                &[&t.path("got.o")],
+            ));
+            let syms = dynsym(&t, "got");
+            assert_eq!(
+                syms.lines()
+                    .any(|l| l.split_whitespace().last() == Some("gv")),
+                expected && !lld,
+                "{target} lld={lld}: {syms}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gnu_symbolic_tls_binding_follows_backend() {
+    let t = TestDir::new();
+    for (target, local) in [
+        ("powerpc64le-linux-gnu", true),
+        ("powerpc-linux-gnu", true),
+        ("loongarch64-linux-gnu", true),
+        ("x86_64-linux-gnu", false),
+        ("riscv64-linux-gnu", false),
+        ("s390x-linux-gnu", false),
+    ] {
+        std::fs::write(
+            t.path("tls.c"),
+            "__thread int tlsvar=4; int get(void){return tlsvar;}",
+        )
+        .unwrap();
+        let status = Command::new("clang")
+            .args(["-target", target, "-fPIC", "-O1", "-c"])
+            .arg(t.path("tls.c"))
+            .arg("-o")
+            .arg(t.path("tls.o"))
+            .output()
+            .unwrap();
+        assert!(
+            status.status.success(),
+            "{}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+        let list = t.path("list");
+        std::fs::write(&list, "{ get; };").unwrap();
+        for flag in [
+            "-Bsymbolic-functions".to_owned(),
+            format!("--dynamic-list={}", list.display()),
+            "--dynamic-list-data".to_owned(),
+        ] {
+            success(&link(
+                &t,
+                false,
+                "tls.so",
+                &["-shared", &flag],
+                &[&t.path("tls.o")],
+            ));
+            let relocs = readelf_stdout(&["-rW"], &t.path("tls.so"));
+            assert_eq!(
+                relocs.contains("tlsvar"),
+                !local,
+                "{target} {flag}: {relocs}"
+            );
+        }
+    }
+}

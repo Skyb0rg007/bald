@@ -29,22 +29,9 @@ pub struct ScanPre {
     pub global_flags: Vec<u8>,
     pub per_file_got: Vec<ScanResult>,
 }
-/// Classify in index order, parallel only above the measured threshold.
-#[inline]
-fn scan_globals<'g, T: Send>(
-    globals: &'g [Global],
-    classify: impl Fn((usize, &'g Global)) -> Option<T> + Sync + Send,
-) -> Vec<T> {
-    if bald_performance_policy::symbols::PRODUCTION.parallel_export_scan(globals.len()) {
-        globals
-            .par_iter()
-            .enumerate()
-            .filter_map(classify)
-            .collect()
-    } else {
-        globals.iter().enumerate().filter_map(classify).collect()
-    }
-}
+
+use bald_layout_gnu_got_exports::scan_globals;
+
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
@@ -128,43 +115,15 @@ pub fn drop_unneeded_exports(
     (exports, library_exports): (&mut Vec<GlobalId>, usize),
     explicit_ver: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
 ) {
-    if opts.lld_exports
-        || opts.shared
-        || library_exports == exports.len() && resolution.start_stop_defined.is_empty()
-    {
-        return;
-    }
-    let needed = opts.needed;
-    let kept = bald_layout_dyn_common::needed::kept_by_selection(dsos, used_dsos, needed);
-    if let Some(kept) = &kept {
-        let wanted: FxHashSet<GlobalId> = (kept.libraries(dsos, needed).into_iter())
-            .flat_map(|dso| bald_dynamic::export_candidate_names(std::slice::from_ref(dso), &[]))
-            .filter_map(|name| resolution.lookup_idx(name))
-            .map(|gidx| exported_spelling(files, resolution, gidx))
-            .collect();
-        let mut index = 0;
-        exports.retain(|gidx| {
-            index += 1;
-            let keep = index <= library_exports || wanted.contains(gidx);
-            if !keep {
-                explicit_ver.remove(gidx);
-            }
-            keep
-        });
-    }
-    if opts.script.is_some() || !resolution.start_stop_defined.is_empty() {
-        let libraries = kept.map_or_else(
-            || dsos.iter().chain(&needed.libraries).collect(),
-            |kept| kept.libraries(dsos, needed),
-        );
-        bald_layout_dyn_common::export_versions::finish(
-            &libraries,
-            resolution,
-            opts.script,
-            (exports, library_exports),
-            explicit_ver,
-        );
-    }
+    bald_layout_gnu_got_exports::drop_unneeded_exports(
+        files,
+        dsos,
+        resolution,
+        (opts.lld_exports, opts.shared, opts.needed, opts.script),
+        used_dsos,
+        (exports, library_exports),
+        explicit_ver,
+    );
 }
 
 pub fn scan_prepare(
@@ -669,11 +628,11 @@ pub fn scan_pre(
 ) -> Result<ScanPre> {
     let pic = opts.pie || opts.prepare.shared;
     let ScanPrepare {
-        exports,
+        mut exports,
         dso_name_globals,
-        library_exports,
-        export_node,
-        explicit_ver,
+        mut library_exports,
+        mut export_node,
+        mut explicit_ver,
         preemptible,
         mut gflags,
         has_interposable,
@@ -768,6 +727,26 @@ pub fn scan_pre(
             Ok(result)
         }))?;
 
+    if bald_layout_gnu_got_exports::enabled(
+        opts.arch,
+        opts.prepare.shared || opts.prepare.export_dynamic || opts.prepare.lld_exports,
+        opts.prepare.pie_loader || !dsos.is_empty(),
+    ) {
+        bald_layout_gnu_got_exports::append(
+            files,
+            resolution,
+            &per_file_got,
+            opts.prepare.version_script,
+            opts.prepare.exclude_libs,
+            opts.prepare.excluded_lto_symbols,
+            (
+                &mut exports,
+                &mut library_exports,
+                &mut export_node,
+                &mut explicit_ver,
+            ),
+        );
+    }
     let direct_sites = if opts.noinhibit_exec && opts.prepare.lld_exports {
         bald_reloc_recovery::capture(&scan_context, dsos, &per_file_got, placements, scan_file)?
     } else {

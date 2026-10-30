@@ -6,6 +6,8 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 /// Each input's `Origin::rank` and the first input of its archive.
 pub struct ScanOrder {
     rank: Vec<u32>,
+    /// Only repeated archives and post-plugin rescans need this side table.
+    read_until: Option<Vec<u32>>,
     explicit_groups: Vec<u64>,
     /// A member's references find its own archive's members first, wherever
     /// they sit in it: GNU ld rescans an archive until it extracts nothing.
@@ -60,7 +62,12 @@ impl ScanOrder {
                 explicit_groups[index / 64] |= 1 << (index % 64);
             }
         }
+        let read_until = files
+            .iter()
+            .any(|file| file.read_until() > file.rank())
+            .then(|| files.iter().map(T::read_until).collect());
         Self {
+            read_until,
             explicit_groups,
             rank,
             start,
@@ -124,6 +131,10 @@ impl ScanOrder {
             provider < referrer
         } else {
             self.backward(provider, referrer)
+                && self
+                    .read_until
+                    .as_ref()
+                    .is_none_or(|until| until[provider] <= self.rank[referrer])
         }
     }
 
@@ -344,6 +355,7 @@ mod tests {
     fn a_group_revisits_its_earlier_archives_in_the_next_pass() {
         // An object, then a group of two archives of two members each.
         let order = ScanOrder {
+            read_until: None,
             explicit_groups: Vec::new(),
             rank: vec![2, 4, 4, 4, 4],
             start: vec![0, 1, 1, 3, 3],
@@ -366,9 +378,31 @@ mod tests {
     }
 
     #[test]
+    fn common_upgrades_revisit_only_archives_read_after_the_common() {
+        let mut order = ScanOrder {
+            read_until: None,
+            explicit_groups: Vec::new(),
+            rank: vec![2, 4],
+            start: vec![0, 1],
+            lld: false,
+            keeps_commons: false,
+            skip_backward: false,
+            skip_backward_from_dsos: false,
+        };
+        assert!(order.common_backward(0, 1));
+        order.read_until = Some(vec![4, 4]);
+        assert!(order.common_backward(0, 1));
+        order.read_until = Some(vec![u32::MAX, 4]);
+        assert!(!order.common_backward(0, 1));
+        order.choose_as_lld();
+        assert!(order.common_backward(0, 1));
+    }
+
+    #[test]
     fn a_reference_to_an_earlier_member_waits_for_the_next_sweep() {
         // An object, then an archive of three members.
         let order = ScanOrder {
+            read_until: None,
             explicit_groups: Vec::new(),
             rank: vec![2, 4, 4, 4],
             start: vec![0, 1, 1, 1],

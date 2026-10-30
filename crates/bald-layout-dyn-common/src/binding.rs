@@ -88,10 +88,8 @@ impl<'a> BindingPolicy<'a> {
                 ))
     }
 
-    /// [`Self::may_preempt`], or a GNU ld link with an input that may define
-    /// an STB_GNU_UNIQUE symbol (the GNU OSABI marks those), which no
-    /// symbolic binding binds locally: the loader keeps one copy per
-    /// process. lld binds them like any other.
+    /// Include GNU UNIQUE symbols: the loader keeps one copy per process.
+    /// GNU never binds these locally; lld treats them like other symbols.
     pub fn may_preempt_any(&self, files: &[FileRef]) -> bool {
         self.may_preempt() || (self.shared && !self.lld && files.iter().any(|f| f.name_flags.gnu()))
     }
@@ -104,8 +102,7 @@ impl<'a> BindingPolicy<'a> {
         id: GlobalId,
     ) -> bool {
         let global = &resolution.globals[id.index()];
-        // Protection applies to every definition, including COMMON whose
-        // storage has not yet been assigned to an input section.
+        // Protection applies to COMMON too, before storage is assigned.
         if !self.lld
             && matches!(global.def, Definition::LinkerDefined)
             && resolution.start_stop_defined.contains(&id)
@@ -124,9 +121,7 @@ impl<'a> BindingPolicy<'a> {
             | Definition::Dynamic { .. }
             | Definition::DiscardedCommon { .. } => None,
         };
-        // Script assignments can inherit OBJECT/TLS/IFUNC too. Their emitted
-        // type determines binding just as an input symbol's does; they have
-        // no backing input record to inspect.
+        // Script assignments bind according to their emitted symbol type.
         let sym_type = symbol.map(|symbol| symbol.sym_type()).or_else(|| {
             matches!(global.def, Definition::LinkerDefined)
                 .then(|| resolution.script_symbol(id).map(|symbol| symbol.sym_type))
@@ -140,8 +135,7 @@ impl<'a> BindingPolicy<'a> {
         {
             return true;
         }
-        // GNU calls protected functions locally, but their address words
-        // follow an executable's canonical PLT unless symbolic binding applies.
+        // Protected function addresses may follow an executable's canonical PLT.
         if global.visibility() == 3 && (self.lld || sym_type != Some(STT_FUNC)) {
             return false;
         }
@@ -159,11 +153,28 @@ impl<'a> BindingPolicy<'a> {
         // GNU leaves exported TLS and IFUNC lookup to the loader, including
         // with a dynamic list; DT_SYMBOLIC supplies full symbolic binding.
         if !self.lld && sym_type.is_some_and(|kind| matches!(kind, STT_TLS | STT_GNU_IFUNC)) {
-            return true;
+            let local_tls = sym_type == Some(STT_TLS)
+                && files.first().is_some_and(|file| {
+                    matches!(
+                        file.e_machine,
+                        bald_elf_types::EM_PPC
+                            | bald_elf_types::EM_PPC64
+                            | bald_elf_types::EM_LOONGARCH
+                            | bald_elf_types::EM_68K
+                    )
+                });
+            if !local_tls {
+                return true;
+            }
+            // These GNU backends exempt only explicitly listed TLS, and
+            // --dynamic-list-data covers OBJECT rather than TLS here.
+            return self
+                .dynamic_list
+                .is_some_and(|list| list.matches(global.name, false))
+                || (self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic)
+                || symbol.is_some_and(|symbol| symbol.st_info >> 4 == STB_GNU_UNIQUE);
         }
-        // Function-only binding leaves TLS interposable even when an
-        // explicit list replaces its ordinary data exemption. IFUNCs also
-        // retain their established implicit exemption.
+        // Function-only binding exempts TLS and, without a list, IFUNCs.
         if matches!(
             self.bsymbolic,
             Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
@@ -181,8 +192,7 @@ impl<'a> BindingPolicy<'a> {
         {
             return true;
         }
-        // TLS data must keep loader lookup too: binding its module/offset
-        // locally under -Bsymbolic-functions would bypass interposition.
+        // Unbound data keeps loader lookup.
         let is_data = sym_type.is_some_and(|sym_type| matches!(sym_type, STT_OBJECT | STT_TLS))
             || matches!(
                 global.def,
@@ -195,8 +205,7 @@ impl<'a> BindingPolicy<'a> {
         {
             return true;
         }
-        // A --defsym alias of a weak body is emitted GLOBAL; its binding
-        // policy must use that strength too, rather than the input body's.
+        // A --defsym alias of a weak body binds as GLOBAL.
         if matches!(
             self.bsymbolic,
             Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions

@@ -98,6 +98,80 @@ pub fn select<'link>(
         return Ok(None);
     };
     if !roots.ld_lld
+        && raw.iter().zip(&selection.live).any(|(unit, live)| {
+            *live && matches!(unit, RawInput::Lto(input)
+                if input.syms.into_iter().flatten().any(|symbol| matches!(symbol, bald_input_types::LazySym::Common(_))))
+        })
+        && let Some((first, member)) =
+            raw.iter()
+                .zip(&selection.live)
+                .enumerate()
+                .find_map(|(i, (unit, live))| match unit {
+                    RawInput::Lto(unit) if *live => Some((i, unit.archive_name_len != 0)),
+                    RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
+                })
+    {
+        // COMMON in claimed IR must see the same archive upgrades before
+        // codegen chooses its prevailing definition, as in the plugin rescan.
+        bald_input_rank::rescan_after_plugin(raw, first, member);
+        loop {
+            // Already claimed IR is eager during GNU's rescan. In particular,
+            // its COMMON must not choose its own lazy archive row as an
+            // upgrade and stop before an earlier archive's strong definition.
+            let inputs: Vec<_> = raw
+                .iter()
+                .zip(&selection.live)
+                .map(|(unit, live)| {
+                    match unit {
+                        RawInput::Lto(input) if *live && input.lazy => {
+                            let copy = bald_input_types::LtoUnit {
+                                grouped: input
+                                    .grouped
+                                    .load(std::sync::atomic::Ordering::Relaxed)
+                                    .into(),
+                                lazy: false,
+                                ..**input
+                            };
+                            // SAFETY: metadata teardown never reads borrowed inputs.
+                            RawInput::Lto(
+                                context
+                                    .storage()
+                                    .with_arena(|arena| unsafe { arena.boxed_borrowed(copy) }),
+                            )
+                        }
+                        RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => unit.clone(),
+                    }
+                })
+                .collect();
+            why.clear();
+            let mut next = select_raw_recorded(
+                context.storage(),
+                &inputs,
+                roots,
+                record.then_some(&mut why),
+            )?
+            .unwrap();
+            let same = next.live == selection.live;
+            let mut order = selection.order.clone();
+            order.extend(
+                next.order
+                    .iter()
+                    .copied()
+                    .filter(|member| !selection.live[*member]),
+            );
+            next.order = order;
+            for &position in &selection.load_at {
+                if !next.load_at.contains(&position) {
+                    next.load_at.push(position);
+                }
+            }
+            selection = next;
+            if same {
+                break;
+            }
+        }
+    }
+    if !roots.ld_lld
         || !raw
             .iter()
             .zip(&selection.live)

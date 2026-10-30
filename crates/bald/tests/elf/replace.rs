@@ -884,7 +884,9 @@ fn replaced_bss_and_tls_symbols_describe_current_storage() {
     if !elf_x86_64_host() {
         return;
     }
-    for tls in [false, true] {
+    for mode in 0..3 {
+        let tls = mode != 0;
+        let initializer = if mode == 2 { "={1}" } else { "" };
         let mut t = TestDir::new();
         let main = t.obj(
             "main.c",
@@ -893,14 +895,14 @@ fn replaced_bss_and_tls_symbols_describe_current_storage() {
         );
         let qualifier = if tls { "__thread" } else { "static" };
         let initial = format!(
-            "{qualifier} int counter[4]; int fa(int x){{counter[x&3]+=x; return counter[x&3];}}"
+            "{qualifier} int counter[4]{initializer}; int fa(int x){{counter[x&3]+=x; return counter[x&3];}}"
         );
         let object = t.obj("a.c", &initial, FLAGS);
         let inputs = [main, object];
         link(&t, &inputs, false);
         for count in [2, 1] {
             let source = format!(
-                "{qualifier} int counter[{count}]; int other[8]={{1}}; int fa(int x){{counter[x%{count}]+=x*2; for(int i=0;i<x;i++)counter[i%{count}]^=i; return counter[x%{count}]+other[0];}}"
+                "{qualifier} int counter[{count}]{initializer}; int other[8]={{1}}; int fa(int x){{counter[x%{count}]+=x*2; for(int i=0;i<x;i++)counter[i%{count}]^=i; return counter[x%{count}]+other[0];}}"
             );
             t.obj("a.c", &source, FLAGS);
             let (image, log) = link(&t, &inputs, false);

@@ -470,7 +470,6 @@ fn definitions_of<'o>(
     }
     Ok(Definitions { pinned_in, defined })
 }
-
 /// An object's live sections, and its unwind records for them.
 type Live = (Vec<bool>, Option<Selected>);
 
@@ -590,7 +589,6 @@ fn liveness(
         }
     }
 }
-
 #[allow(clippy::too_many_arguments)]
 fn lay_out(
     (object, old): (&Object<'_>, &Old),

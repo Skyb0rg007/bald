@@ -50,7 +50,7 @@ pub fn rewrite(
             && !matches!(symbol.kind(), STT_FILE | STT_SECTION)
             && if symbol.kind() == STT_TLS {
                 let address = image.addressed(*symbol).value;
-                in_old(address)
+                (image.tls.is_some_and(|tls| address < tls.initialized) && in_old(address))
                     || objects.iter().enumerate().any(|(k, (object, old))| {
                         old.present.is_none()
                             && object.symbols.iter().enumerate().any(|(i, new)| {

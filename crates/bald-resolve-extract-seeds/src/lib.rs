@@ -39,7 +39,6 @@ impl<'table> DefinitionSeed<'table> {
             state,
         }
     }
-
     /// A shared library's definition, which only default-visibility
     /// references bind to.
     fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: u8) -> Self {
@@ -50,7 +49,6 @@ impl<'table> DefinitionSeed<'table> {
             state,
         }
     }
-
     pub fn read_at(&self, input: usize) -> bald_resolve_extract_queue::ReadDefinition<'table> {
         bald_resolve_extract_queue::ReadDefinition {
             input,
@@ -65,7 +63,6 @@ impl<'table> DefinitionSeed<'table> {
         self.reference = reference;
         self
     }
-
     #[inline]
     pub fn apply(&self) {
         raise_definition_state(self.target, self.state);
@@ -338,8 +335,17 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
             continue;
         }
         for (symbol, meta) in syms.iter().zip(meta) {
-            let LazySym::StrongDef(name) = *symbol else {
-                continue;
+            let name = match *symbol {
+                LazySym::StrongDef(name) => name,
+                LazySym::Def(name) | LazySym::Common(name)
+                    if !lazy.order().is_lld() && meta.flags & GsymMeta::GCC_IR_DEFINITION != 0 =>
+                {
+                    name
+                }
+                LazySym::StrongUndef(_)
+                | LazySym::WeakUndef(_)
+                | LazySym::Def(_)
+                | LazySym::Common(_) => continue,
             };
             for &index in wanted.get(&meta.c).into_iter().flatten() {
                 let (file, common, _, common_name, upgrade) = &mut late[index];
@@ -651,11 +657,8 @@ fn define<'table>(
     }
 }
 
-/// A common symbol. One before the name's first archive provider may be
-/// upgraded to the member's real definition (GNU ld); one after it is read
-/// after the archive and, as in GNU ld and lld, extracts nothing: it shadows
-/// the provider like any later definition, unless an archive defining the
-/// name is scanned again after it (see `settle_late_commons`).
+/// COMMON upgrades accept native strong definitions or GNU plugin IR definitions.
+/// An earlier archive is eligible only if GNU scans it again after this input.
 #[inline(always)]
 fn common<'link, 'table>(
     lazy: &'table LazyTable,
@@ -763,7 +766,6 @@ fn collect_summary_seed<'link, 'table, R>(
         }
     }
 }
-
 fn collect_dso_definitions<'link, 'table>(
     name_hash_keys: &NameHashKeys,
     dso: &bald_dynamic::SharedObject<'link>,
@@ -818,8 +820,7 @@ fn collect_dso_definitions<'link, 'table>(
     if bald_performance_policy::extraction::PRODUCTION
         .parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
     {
-        // Preserve this key iteration and hit order. Only immutable probes
-        // are parallel; applying states and recording shadows stay ordered.
+        // Parallel probes preserve key order; states are applied in order.
         let names: Vec<_> = dso.defs.keys().copied().collect();
         let targets: Vec<_> = names
             .par_iter()
