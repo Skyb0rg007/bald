@@ -58,3 +58,56 @@ pub fn needs_copy(
     }
     Ok(cache.as_ref().unwrap().contains(&global))
 }
+
+/// GC can remove the last direct access that justified a weak provider's COPY.
+pub fn after_gc(
+    resolution: &mut Resolution<'_>,
+    files: &[FileRef<'_>],
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    discarded: &[Option<Vec<bool>>],
+) -> Result<()> {
+    use bald_resolve_types::{Definition, PositionalHistory, RANK_COMMON};
+    if !resolution.has_common || dsos.is_empty() {
+        return Ok(());
+    }
+    let mut cache = None;
+    let mut restored = FxHashSet::default();
+    for event in &resolution.positional_history {
+        let PositionalHistory::CommonDefinition {
+            global,
+            copy_alignment,
+        } = *event
+        else {
+            continue;
+        };
+        if copy_alignment == 0 {
+            continue;
+        }
+        let symbol = &resolution.globals[global.index()];
+        let Definition::Dynamic { source, size, .. } = symbol.def else {
+            continue;
+        };
+        let Some(provider) = source.dso() else {
+            continue;
+        };
+        if !dsos[provider.index()]
+            .defs
+            .get(symbol.name)
+            .is_some_and(|definition| definition.weak)
+            || needs_copy(&mut cache, files, resolution, global, discarded)?
+        {
+            continue;
+        }
+        let symbol = &mut resolution.globals[global.index()];
+        symbol.def = Definition::Common {
+            size,
+            align: 1u64 << (copy_alignment - 1),
+        };
+        symbol.rank = RANK_COMMON;
+        restored.insert(global);
+    }
+    resolution
+        .strong_dynamic_references
+        .retain(|id| !restored.contains(id));
+    Ok(())
+}

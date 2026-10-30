@@ -35,3 +35,12 @@ pub fn bind(
     }
     replay::bind(resolution, dsos, files, input)
 }
+
+pub fn after_gc(
+    resolution: &mut Resolution<'_>,
+    files: &[FileRef<'_>],
+    dsos: &[SharedObject<'_>],
+    discarded: &[Option<Vec<bool>>],
+) -> anyhow::Result<()> {
+    references::after_gc(resolution, files, dsos, discarded)
+}

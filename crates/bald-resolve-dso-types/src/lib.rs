@@ -554,3 +554,13 @@ mod tests {
         assert!(version_type_conflict(STT_OBJECT, STT_FUNC));
     }
 }
+
+/// Reconcile weak COMMON copy provenance with the final live relocation set.
+pub fn after_gc(
+    resolution: &mut Resolution<'_>,
+    files: &[FileRef<'_>],
+    dsos: &[SharedObject<'_>],
+    discarded: &[Option<Vec<bool>>],
+) -> anyhow::Result<()> {
+    bald_resolve_dso_commons::after_gc(resolution, files, dsos, discarded)
+}

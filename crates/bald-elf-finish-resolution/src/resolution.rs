@@ -462,6 +462,9 @@ pub fn run<'link>(
         }
     };
     if gc.enabled {
+        if !resolve.symbols.ld_lld && !resolve.relocatable {
+            bald_resolve_dso_types::after_gc(&mut resolution, files, dsos, &discarded)?;
+        }
         bald_gc_start_stop::unbracket_collected(
             files,
             &discarded,
