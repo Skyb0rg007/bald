@@ -19,6 +19,8 @@ fn coalescing_preserves_every_protected_byte_and_every_gap() {
                 vec![0, 8, 16],
                 vec![0, 9, 24],
                 vec![24, 0, 8, 8, 4, 32, 48],
+                vec![0, 8, 32, 24, 16, 48, 40],
+                vec![32, 40, 48, 24, 16, 8, 0],
             ] {
                 let mut expected = [false; 64];
                 for &offset in &offsets {
