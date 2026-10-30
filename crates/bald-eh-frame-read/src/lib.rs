@@ -293,6 +293,51 @@ pub fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordSpan>, E
     }
 }
 
+/// Find a zero terminator using only checked record lengths. Partial links
+/// need no CIE id, pointer encoding or record-body decoding on this pass.
+pub fn terminator_offset(bytes: &[u8], big: bool) -> Option<usize> {
+    let mut at = 0usize;
+    loop {
+        let raw: [u8; 4] = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        let size = if big {
+            u32::from_be_bytes(raw)
+        } else {
+            u32::from_le_bytes(raw)
+        };
+        if size == 0 {
+            return Some(at);
+        }
+        let (header, size, minimum) = if size == u32::MAX {
+            let raw: [u8; 8] = bytes
+                .get(at.checked_add(4)?..at.checked_add(12)?)?
+                .try_into()
+                .ok()?;
+            (
+                12,
+                usize::try_from(if big {
+                    u64::from_be_bytes(raw)
+                } else {
+                    u64::from_le_bytes(raw)
+                })
+                .ok()?,
+                8,
+            )
+        } else {
+            if size >= 0xfffffff0 {
+                return None;
+            }
+            (4, size as usize, 4)
+        };
+        if size < minimum {
+            return None;
+        }
+        at = at.checked_add(header)?.checked_add(size)?;
+        if at > bytes.len() {
+            return None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,48 +495,3 @@ mod tests {
 
 pub mod augmentation;
 pub mod relative;
-
-/// Find a zero terminator using only checked record lengths. Partial links
-/// need no CIE id, pointer encoding or record-body decoding on this pass.
-pub fn terminator_offset(bytes: &[u8], big: bool) -> Option<usize> {
-    let mut at = 0usize;
-    loop {
-        let raw: [u8; 4] = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        let size = if big {
-            u32::from_be_bytes(raw)
-        } else {
-            u32::from_le_bytes(raw)
-        };
-        if size == 0 {
-            return Some(at);
-        }
-        let (header, size, minimum) = if size == u32::MAX {
-            let raw: [u8; 8] = bytes
-                .get(at.checked_add(4)?..at.checked_add(12)?)?
-                .try_into()
-                .ok()?;
-            (
-                12,
-                usize::try_from(if big {
-                    u64::from_be_bytes(raw)
-                } else {
-                    u64::from_le_bytes(raw)
-                })
-                .ok()?,
-                8,
-            )
-        } else {
-            if size >= 0xfffffff0 {
-                return None;
-            }
-            (4, size as usize, 4)
-        };
-        if size < minimum {
-            return None;
-        }
-        at = at.checked_add(header)?.checked_add(size)?;
-        if at > bytes.len() {
-            return None;
-        }
-    }
-}
