@@ -202,6 +202,7 @@ pub fn assign_addresses<'link>(
             .ifunc_sections
             .is_some_and(|sections| sections.pac),
         lld: options.sections.lld,
+        ldata_segment: options.sections.control.ldata_segment,
     });
     let bulk_copies = layout.synthetic.dyn_info.as_mut().and_then(|dynamic| {
         bald_performance_policy::symbols::PRODUCTION
@@ -780,8 +781,7 @@ pub fn assign_addresses<'link>(
         gp_addr: prep.gp_addr,
     })
 }
-/// `-z unique-symbol`, as GNU ld numbers locals: each name but a source
-/// file's gets `.N`, N counting that name's locals across the link in hex.
+/// GNU `-z unique-symbol` numbers each name's locals across the link in hex.
 fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'link>]) {
     let mut counts: rustc_hash::FxHashMap<&[u8], u32> = rustc_hash::FxHashMap::default();
     let names: Vec<Vec<Vec<u8>>> = chunks
