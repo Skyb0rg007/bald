@@ -42,22 +42,6 @@ class Regressions(unittest.TestCase):
     def link(self, inputs, flags=(), flavor='ld', ok=True):
         return self.run_cmd([self.root / flavor, *flags, *inputs, '-o', 'out'], ok)
 
-
-    def test_f1562_tls_modular_offset(self):
-        for triple in ['x86_64-linux-gnu', 'riscv64-linux-gnu', 'aarch64-linux-gnu', 'powerpc64-linux-gnu']:
-            obj = self.asm('tls', '.globl tv\n.type tv,@tls_object\n.text\n.quad 0\ntv: .long 1\n.section .tdata,"awT",@progbits\n.long 5\n', triple)
-            for flavor in ['ld', 'ld.lld']:
-                self.link([obj], ['-shared'], flavor)
-                elf = Elf(self.root / 'out')
-                tls = next(p[3] for p in elf.segments if p[0] == 7)
-                value = elf.sections['.text'][3] + 8
-                self.assertEqual(elf.symbols(True)['tv'][0], (value - tls) % (1 << 64))
-
-
-
-
-
-
     def test_f1560_pe_dwarf_discarded_local(self):
         for triple, prefix in [('x86_64-w64-windows-gnu', 'x86_64-w64-mingw32-ld'), ('aarch64-windows-msvc', 'lld-link')]:
             objects = []
@@ -79,6 +63,37 @@ class Regressions(unittest.TestCase):
                 self.assertEqual(fields[2], 0)
                 self.assertEqual(fields[3], 0 if flavor == prefix and flavor != 'lld-link' else 7)
 
+    def test_f1562_tls_modular_offset(self):
+        for triple in ['x86_64-linux-gnu', 'riscv64-linux-gnu', 'aarch64-linux-gnu', 'powerpc64-linux-gnu']:
+            obj = self.asm('tls', '.globl tv\n.type tv,@tls_object\n.text\n.quad 0\ntv: .long 1\n.section .tdata,"awT",@progbits\n.long 5\n', triple)
+            for flavor in ['ld', 'ld.lld']:
+                self.link([obj], ['-shared'], flavor)
+                elf = Elf(self.root / 'out')
+                tls = next(p[3] for p in elf.segments if p[0] == 7)
+                value = elf.sections['.text'][3] + 8
+                self.assertEqual(elf.symbols(True)['tv'][0], (value - tls) % (1 << 64))
+
+    def test_f1563_f1564_eh_hosts(self):
+        src = self.source('eh.c', 'int d=1; int b; int f(int x){return x+b;}\nvoid _start(void){ for(;;); }\n')
+        self.run_cmd(['gcc', '-O1', '-fasynchronous-unwind-tables', '-c', src, '-o', 'eh.o'])
+        for flavor in ['ld', 'ld.lld']:
+            for noload in [False, True]:
+                for patterns in ['KEEP(*(.eh_frame)) *(.bss*)', '*(.bss*) KEEP(*(.eh_frame))']:
+                    script = self.source('m.ld', 'SECTIONS { .text : { *(.text*) } .a : { *(.data*) } .b ' + ('(NOLOAD)' if noload else '') + ' : { ' + patterns + ' } }')
+                    self.link(['eh.o'], ['-T', script], flavor)
+                    elf = Elf(self.root / 'out')
+                    h = elf.sections['.b']
+                    self.assertEqual(h[1], 8 if noload else 1)
+                    if not noload:
+                        self.assertTrue(any(elf.section_bytes(h)))
+
+    def test_f1563_header_noload(self):
+        src = self.source('eh.c', 'void _start(void){}')
+        self.run_cmd(['gcc', '-O1', '-fasynchronous-unwind-tables', '-c', src, '-o', 'eh.o'])
+        script = self.source('hdr.ld', 'SECTIONS { .text : { *(.text*) } .eh_frame : { *(.eh_frame) } .x (NOLOAD) : { *(.eh_frame_hdr) } }')
+        for flavor in ['ld', 'ld.lld']:
+            self.link(['eh.o'], ['--eh-frame-hdr', '-T', script], flavor)
+            self.assertEqual(Elf(self.root / 'out').sections['.x'][1], 8)
 
     def test_f1561_riscv_mixed_merge(self):
         a = self.asm('rv', '.globl _start\n.text\n_start: call f\nf: lui a0,%hi(s)\naddi a0,a0,%lo(s)\nret\n.section .rodata.str,"ax"\ns: .asciz "hello"\n', 'riscv64-linux-gnu')
@@ -94,7 +109,6 @@ class Regressions(unittest.TestCase):
                 self.assertIn(b'hello\0', elf.section_bytes(h))
                 sizes.append(elf.sections['.text'][5])
             self.assertLess(sizes[0], sizes[1])
-
 
     def test_f1566_discarded_archive_weak(self):
         self.source('h.h', 'inline int twice(int x){ return x*2; }\n')
@@ -115,6 +129,25 @@ class Regressions(unittest.TestCase):
         self.link([a, 'libw.a'], ['-shared', '-u', 'member', '--exclude-libs=ALL'])
         self.assertNotIn('foo', Elf(self.root / 'out').symbols(True))
 
+    def test_f1565_synthetic_tls_and_noload(self):
+        src = self.source('tb.c', '__thread int tb; int d=5; int *p(void){return &tb;}')
+        self.run_cmd(['gcc', '-O1', '-fPIC', '-c', src, '-o', 'tb.o'])
+        for synthetic in ['.dynamic', '.got*']:
+            script = self.source('m.ld', 'SECTIONS { .text : { *(.text*) } .y : { *(.data) } .x : { *(.tbss*) *(' + synthetic + ') } }')
+            self.link(['tb.o'], ['-shared', '-T', script])
+            self.assertNotEqual(Elf(self.root / 'out').sections['.x'][1], 8)
+            p = self.link(['tb.o'], ['-shared', '-T', script], 'ld.lld', False)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(b'incompatible section flags', p.stderr)
+        for synthetic in ['.dynamic', '.dynsym', '.got*', '.got.plt']:
+            script = self.source('m.ld', 'SECTIONS { .text : { *(.text*) } .data : { *(.data*) } .x (NOLOAD) : { *(' + synthetic + ') } }')
+            for flavor in ['ld', 'ld.lld']:
+                p = self.link(['tb.o'], ['-shared', '-T', script], flavor, False)
+                self.assertNotEqual(p.returncode, 101, p.stderr)
+                if flavor == 'ld.lld':
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                elif p.returncode:
+                    self.assertIn(b'no contents', p.stderr)
 
 if __name__ == '__main__':
     unittest.main(argv=[__file__, *rest])

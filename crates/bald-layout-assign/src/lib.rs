@@ -2,14 +2,13 @@ mod registers;
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_abi::Sym;
-use bald_elf_types::STB_LOCAL;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold, SymbolValue};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
     alias_records, bulk_copy_records, filter_global_records, localize_script_records,
-    script_symbol_records,
+    script_symbol_records, symtab_record,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::{SectionOptions, prepare};
@@ -631,12 +630,8 @@ pub fn assign_addresses<'link>(
         retain: retain_set.as_ref(),
         folded,
     };
-    let local = |mut symbol: Sym, is_local: bool| {
-        if is_local {
-            symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
-        }
-        symbol
-    };
+    // Parsed input metadata keeps ordinary symbol tables off the name-scan path.
+    let versions = options.sections.lld && files.iter().any(|file| file.versioned_globals);
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
@@ -648,14 +643,17 @@ pub fn assign_addresses<'link>(
                     prep.record_origins,
                     |record| is_local_record(&record.symbol, record.name),
                     |record, is_local| {
-                        ((local(record.symbol, is_local), record.name), record.origin)
+                        (
+                            symtab_record(record.symbol, record.name, is_local, versions),
+                            record.origin,
+                        )
                     },
                 ),
                 GlobalRecords::Fast(records) => compact_global_records(
                     records,
                     false,
                     |record| is_local_record(&record.symbol, record.name),
-                    |record, is_local| ((local(record.symbol, is_local), record.name), None),
+                    |r, local| (symtab_record(r.symbol, r.name, local, versions), None),
                 ),
             }
         },
