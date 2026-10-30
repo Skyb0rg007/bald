@@ -131,6 +131,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             incremental: opts.image.incremental,
             script: opts.script.sections,
             orphan_diagnostics: bald_layout_orphan_diagnostics::Options {
+                pic: opts.image.pie || opts.image.shared,
                 arch: opts.target.arch,
                 lld: opts.dynamic.lld_exports,
                 handling: opts.script.orphan_handling,

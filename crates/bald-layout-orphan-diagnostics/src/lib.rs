@@ -10,6 +10,7 @@ use bald_script_sections::{Command, Sections};
 pub struct Options {
     pub arch: Arch,
     pub lld: bool,
+    pub pic: bool,
     pub symbol_tables: bool,
     pub section_headers: bool,
     pub handling: OrphanHandling,
@@ -64,13 +65,31 @@ pub fn report(
             }
         }
     } else {
-        // GNU creates these backend input sections even when they remain empty.
-        names.extend([b".got".as_slice(), b".got.plt", b".iplt", b".igot.plt"]);
-        names.extend(if opts.arch.uses_rela() {
-            [b".rela.got".as_slice(), b".rela.iplt"]
-        } else {
-            [b".rel.got".as_slice(), b".rel.iplt"]
-        });
+        // Empty backend inputs depend on the target and output kind.
+        let x86 = matches!(opts.arch, Arch::X86 | Arch::X86_64);
+        let pic_only = matches!(
+            opts.arch,
+            Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv32 | Arch::Riscv64
+        );
+        if !pic_only || opts.pic {
+            names.extend([b".got".as_slice(), b".got.plt"]);
+            names.push(if opts.arch.uses_rela() {
+                b".rela.got"
+            } else {
+                b".rel.got"
+            });
+        }
+        if x86 && opts.pic {
+            names.push(b".plt.got");
+        }
+        if !pic_only && (!x86 || !opts.pic) {
+            names.extend([b".iplt".as_slice(), b".igot.plt"]);
+            names.push(if opts.arch.uses_rela() {
+                b".rela.iplt"
+            } else {
+                b".rel.iplt"
+            });
+        }
     }
     names.sort_unstable();
     names.dedup();
