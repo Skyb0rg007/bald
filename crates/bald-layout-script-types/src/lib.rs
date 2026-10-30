@@ -785,7 +785,7 @@ pub fn update_output_size(
             .iter()
             .any(|item| item.input_like() && !item.assignment_only_or_absent(made))
     {
-        output.sh_type = array_type(&output.name, bald_elf_types::SHT_PROGBITS);
+        output.sh_type = nonallocated_output_type(&output.name);
     }
     if plan.metadata_input_available()
         && update_attribute_flags(plan, output, made, script, synthetic_padding)
@@ -889,7 +889,11 @@ pub fn restore_script_only_note_type(
 pub fn nonallocated_output_type(name: &[u8]) -> u32 {
     array_type(
         name,
-        if name.starts_with(b".note") {
+        if name == b".rela" || name.starts_with(b".rela.") {
+            bald_elf_types::SHT_RELA
+        } else if name == b".rel" || name.starts_with(b".rel.") {
+            bald_elf_types::SHT_REL
+        } else if name.starts_with(b".note") {
             bald_elf_types::SHT_NOTE
         } else {
             bald_elf_types::SHT_PROGBITS
