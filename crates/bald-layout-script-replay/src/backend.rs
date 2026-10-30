@@ -1,6 +1,6 @@
 //! Empty linker-made inputs used by default-script replay.
 use bald_layout_merge_types::OutputSection;
-use bald_layout_script_state::EmptySections;
+use bald_layout_script_empty::EmptySections;
 
 /// Empty backend inputs still contribute alignment and permissions; replay
 /// skips their contents and does not create an otherwise empty output section.

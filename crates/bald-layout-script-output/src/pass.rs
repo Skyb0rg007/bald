@@ -87,7 +87,7 @@ pub fn absent_header(
     let address = output
         .addr
         .as_ref()
-        .map_or(Ok(start), |e| eval(e, start, true))?;
+        .map_or(Ok(start), |e| eval(e, dot, true))?;
     let alignment = output.align.as_ref().map_or(Ok(1), |e| eval(e, dot, false));
     let alignment = if lld {
         alignment?
@@ -122,6 +122,11 @@ pub fn absent_header(
             .as_ref()
             .map(|e| eval(e, address, false))
             .transpose()?
+    } else if !lld {
+        output
+            .at
+            .as_ref()
+            .and_then(|e| eval(e, address, false).ok())
     } else {
         None
     };

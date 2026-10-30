@@ -53,8 +53,20 @@ pub fn branch14<A: Abi>(b: &mut [u8], o: usize, v: i64, hint: Option<bool>) {
 pub const fn insn(off: usize) -> usize {
     off & !3
 }
-/// Store a DS-form displacement, keeping the two low bits that select the
-/// instruction.
+/// Required displacement alignment, preserving the DS or DQ opcode bits.
+pub fn ds_alignment<A: Abi>(b: &[u8], o: usize) -> u64 {
+    let Some(bytes) = b.get(insn(o)..insn(o) + 4) else {
+        return 4;
+    };
+    let word = A::get32(bytes);
+    if word >> 26 == 56 || (word >> 26 == 61 && matches!(word & 7, 1 | 5)) {
+        16
+    } else {
+        4
+    }
+}
+/// Store a DS/DQ displacement, preserving instruction and register bits.
 pub fn write_ds<A: Abi>(b: &mut [u8], o: usize, v: u64) {
-    write16::<A>(b, o, (read16::<A>(b, o) & 3) | (v as u16 & 0xfffc));
+    let mask = ds_alignment::<A>(b, o) as u16 - 1;
+    write16::<A>(b, o, (read16::<A>(b, o) & mask) | (v as u16 & !mask));
 }

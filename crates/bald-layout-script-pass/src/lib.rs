@@ -7,12 +7,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
+use bald_layout_script_empty::EmptySections;
 use bald_layout_script_order::Plan;
 use bald_layout_script_phdr::{DeclaredPhdrInputs, apply_at_padding, declared_phdrs, phdr_count};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_state::{
-    EmptySections, ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs,
-    ScriptSymbols, refresh_common_symbols, refresh_objsyms,
+    ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs, ScriptSymbols,
+    refresh_common_symbols, refresh_objsyms,
 };
 use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
 use bald_script_expr::AssignId;

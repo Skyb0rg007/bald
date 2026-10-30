@@ -149,8 +149,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             );
         }
     }
-    // Like wasm-ld, PIC links import an undefined function only when code
-    // calls it; taking its address goes through a GOT.func import alone.
+    // PIC address-only references use GOT.func; calls need a function import.
     let called_directly = std::cell::OnceCell::new();
     let exported_functions = std::cell::OnceCell::new();
     let called_directly = || {
@@ -301,6 +300,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         if !s.undefined() {
             continue;
         }
+        let explicit_name = bald_wasm_import_names::explicit_name(&import_names, s);
         let external = output_name(opts, s.name);
         let shared = shared_definitions.get(external);
         let dynamic = dynamic || shared.is_some();
@@ -464,12 +464,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 let allowed = shared.is_some()
                     || allow_undefined_other
                     || opts.allowed_undefined.contains(external)
-                    || s.flags & 0x40 != 0;
+                    || explicit_name;
                 if !(allowed || dynamic) {
                     unresolved_errors.extend(undefined(*r));
                 }
                 check_dynamic(s, *r, allowed);
-                if allowed && !opts.allowed_undefined.contains(external) && s.flags & 0x40 == 0 {
+                if allowed && !opts.allowed_undefined.contains(external) && !explicit_name {
                     warn(s, *r);
                 }
             }
@@ -519,7 +519,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(external)
                         && !stubs.contains_key(external)
-                        && s.flags & 0x40 == 0) =>
+                        && !explicit_name) =>
             {
                 warn(s, *r);
                 if dynamic && s.flags & 4 != 0 {
@@ -534,7 +534,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     || opts.allow_undefined
                     || opts.allowed_undefined.contains(external)
                     || stubs.contains_key(external)
-                    || s.flags & 0x40 != 0 =>
+                    || explicit_name =>
             {
                 check_dynamic(
                     s,
@@ -543,7 +543,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         || opts.allow_undefined
                         || opts.allowed_undefined.contains(external)
                         || stubs.contains_key(external)
-                        || s.flags & 0x40 != 0,
+                        || explicit_name,
                 );
                 if opts.pic()
                     && !called_directly().contains(r)
@@ -579,7 +579,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 if dynamic
                     || allow_undefined_other
                     || opts.allowed_undefined.contains(external)
-                    || s.flags & 0x40 != 0 =>
+                    || explicit_name =>
             {
                 check_dynamic(
                     s,
@@ -587,9 +587,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     shared.is_some()
                         || allow_undefined_other
                         || opts.allowed_undefined.contains(external)
-                        || s.flags & 0x40 != 0,
+                        || explicit_name,
                 );
-                if !opts.allowed_undefined.contains(external) && s.flags & 0x40 == 0 {
+                if !opts.allowed_undefined.contains(external) && !explicit_name {
                     warn(s, *r);
                 }
                 if s.kind == 2 {

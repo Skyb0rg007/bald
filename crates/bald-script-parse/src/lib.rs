@@ -78,6 +78,7 @@ pub fn parse_linking_bytes_with_memory(
             memory,
             classes: None,
             defer_classes: false,
+            search_dirs: None,
         },
     )
 }
@@ -85,6 +86,7 @@ pub fn parse_linking_bytes_with_memory(
 /// Explicit scripts share a class namespace across the whole command line.
 #[derive(Default)]
 pub struct Context<'a> {
+    pub search_dirs: Option<std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>>,
     pub memory: Option<&'a bald_script_types::memory::Memory>,
     pub classes: Option<&'a bald_script_sections::Classes>,
     pub defer_classes: bool,
@@ -155,8 +157,10 @@ fn parse_with_inner(
         memory,
         classes,
         defer_classes,
+        search_dirs,
     } = context;
     let mut state = State {
+        search_dirs,
         classes: classes.cloned().unwrap_or_default(),
         defer_classes,
         pages,

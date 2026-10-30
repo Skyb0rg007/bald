@@ -48,6 +48,8 @@ pub struct Object {
     pub hash: u64,
     /// Its loaded sections: address, size, executable.
     pub ranges: Vec<(u64, u64, bool)>,
+    pub tls: Vec<(u64, u64)>,
+    pub locals: Vec<Vec<u8>>,
     pub names: Vec<Name>,
     /// Undefined names in this placed revision, for archive selection checks.
     pub undefined: Vec<Vec<u8>>,
@@ -125,7 +127,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x06";
+const MAGIC: &[u8; 8] = b"BALDERP\x07";
 
 struct Writer(Vec<u8>);
 
@@ -211,6 +213,15 @@ impl State {
                 w.u64(size);
                 w.u64(u64::from(executable));
             }
+            w.u64(object.tls.len() as u64);
+            for &(at, size) in &object.tls {
+                w.u64(at);
+                w.u64(size);
+            }
+            w.u64(object.locals.len() as u64);
+            for name in &object.locals {
+                w.bytes(name);
+            }
             w.u64(object.names.len() as u64);
             for name in &object.names {
                 w.bytes(&name.name);
@@ -286,6 +297,12 @@ impl State {
                 object.ranges.push((r.u64()?, r.u64()?, r.u64()? != 0));
             }
             for _ in 0..r.count()? {
+                object.tls.push((r.u64()?, r.u64()?));
+            }
+            for _ in 0..r.count()? {
+                object.locals.push(r.bytes()?.to_vec());
+            }
+            for _ in 0..r.count()? {
                 object.names.push(Name {
                     name: r.bytes()?.to_vec(),
                     address: r.u64()?,
@@ -349,6 +366,8 @@ mod tests {
                 key: "lib.a(x.o)".into(),
                 hash: 9,
                 ranges: vec![(0x1000, 16, true)],
+                tls: vec![(0x8000, 4)],
+                locals: vec![b"old_helper".to_vec()],
                 names: vec![Name {
                     name: b"f".to_vec(),
                     address: 0x1000,

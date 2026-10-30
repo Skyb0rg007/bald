@@ -1,8 +1,9 @@
 use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_script_empty::EmptySections;
 use bald_layout_script_output::{data_writes, write_relocatable_bytes};
-use bald_layout_script_state::{EmptySections, ObjSym, ScriptSymbols};
+use bald_layout_script_state::{ObjSym, ScriptSymbols};
 use bald_layout_script_types::ScriptDataSite;
 use bald_script_decls::MemoryRegion;
 use bald_script_expr::{Assign, AssignId, DataCommandId, Expr};

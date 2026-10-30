@@ -45,6 +45,8 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
     let record = state.objects.iter().find(|o| o.key == key)?;
     let mut old = Old {
         ranges: record.ranges.clone(),
+        tls: record.tls.clone(),
+        locals: record.locals.clone(),
         debug: record.debug.clone(),
         present: (record.present.as_ref())
             .map(|present| present.iter().map(|&(i, a)| (i as usize, a)).collect()),
@@ -185,6 +187,9 @@ pub fn from_cache(
             }
         }
         if input.index() < entry.first_global as usize {
+            if !matches!(symbol.kind(), STT_SECTION | bald_elf_types::STT_FILE) {
+                old.locals.push(name.to_vec());
+            }
             continue;
         }
         // A slot names the definition the name resolved to, which can be

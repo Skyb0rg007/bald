@@ -627,7 +627,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 let d = &objects[oi].data[di];
                 for rel in objects[oi].relocs(d) {
                     let target = resolve((oi, rel.index()));
-                    if !d.tls
+                    if !(opts.multithreaded() && d.tls)
                         && matches!(rel.kind, 2 | 5 | 16 | 19)
                         && dynamic_got.contains_key(&target)
                     {

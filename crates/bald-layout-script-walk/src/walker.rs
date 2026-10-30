@@ -8,15 +8,16 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
+use bald_layout_script_empty::EmptySections;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_regions::{
     RegionChecks, contains_address, declared_in, insert_dot, insert_entry, needs_region, replay,
 };
 use bald_layout_script_state::{
-    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions,
+    Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions,
 };
-use bald_layout_script_types::{ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
+use bald_layout_script_types::{ReplayOut, ScriptSecPlan, region_slot};
 use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_assignment;
 use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
@@ -187,7 +188,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     match &script.commands()[index] {
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
                         Command::Output(_) => {
-                            if let Some(resume) = self.section_resume.take() {
+                            if let Some(resume) = self.section_resume.take()
+                                && !matches!(&script.commands()[index], Command::Output(o) if o.addr.is_some())
+                            {
                                 self.dot = resume;
                             }
                         }
@@ -201,7 +204,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if let Some(dot) = self.rejected_resume.take() {
                     self.dot = dot;
                 }
-                if let Some(resume) = self.section_resume.take() {
+                if let Some(resume) = self.section_resume.take()
+                    && !command.is_some_and(
+                        |c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some()),
+                    )
+                {
                     self.dot = resume;
                 }
                 let before = self.dot;
@@ -303,7 +310,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let region = declared_in(inputs, &self.regions, output)?;
                 let start = if output.overwrite_orphan && output.nonalloc {
                     0
-                } else if let Some(index) = region.filter(|_| assigns.clone().next().is_some()) {
+                } else if let Some(index) = region {
                     self.regions[index].cursor
                 } else if output.overlay.is_some() && output.overlay == self.overlay.group {
                     self.overlay.vma
@@ -325,9 +332,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         }
                     },
                 )?;
-                self.empty
-                    .listed
-                    .insert(output.name.to_vec(), (body_dot, align));
+                self.empty.remember(
+                    &output.name,
+                    (body_dot, align),
+                    inputs.lld || has_assignments,
+                );
                 let load = at.or_else(|| {
                     output.lma_region.as_deref().and_then(|name| {
                         self.regions
@@ -416,8 +425,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
     fn place_section(&mut self, section: usize, command: Option<usize>) -> Result<()> {
-        let before = self.dot;
-        let raw = self.inputs.layout.headerless && !self.inputs.lld;
+        let (before, raw) = (self.dot, self.inputs.layout.headerless && !self.inputs.lld);
         let description = command.and_then(|c| self.inputs.layout.sections.commands().get(c));
         let raw_noload = raw && matches!(description, Some(Command::Output(o)) if o.noload);
         let (declared_align, vma_region, padding) = self.place_vma(section, command)?;
@@ -441,16 +449,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = before;
         }
         if vma_region.is_none()
-            && !self.inputs.retained_empty_output(&self.outsecs[section])
-            && !(self.inputs.lld && self.outsecs[section].inputs.any())
-            && self.outsecs[section].size == 0
-            && !(self.inputs.lld && self.outsecs[section].inputs.boundary())
-            && plan.is_some_and(|p| {
-                p.items
-                    .iter()
-                    .all(|item| item.assignment_only_or_absent(self.inputs.linker_made))
-                    || p.items.iter().all(ScriptItem::input_like)
-            })
+            && self
+                .inputs
+                .resume_empty_output(&self.outsecs[section], plan)
         {
             self.section_resume = Some(before);
         }

@@ -173,18 +173,17 @@ pub fn load<'link>(
                     );
                 }
                 if !input.binary && is_module_definition_input(&pe_args.definitions, &path) {
-                    if module_definition.is_some() {
-                        bail!("a PE link accepts only one module-definition (.def) file");
-                    }
                     let data = mmap_input(input_context, &path).map_err(|e| {
                         let path = path.display();
                         ctx(e, format!("cannot read module-definition file {path}"))
                     })?;
-                    module_definition = Some(parse_module_definition(
-                        &path.display().to_string(),
-                        data,
-                        !pe_args.lld_link && !request.ld_lld,
-                    )?);
+                    let gnu = !pe_args.lld_link && !request.ld_lld;
+                    let next = parse_module_definition(&path.display().to_string(), data, gnu)?;
+                    if gnu && let Some(old) = module_definition.as_mut() {
+                        old.merge(next);
+                    } else {
+                        module_definition = Some(next);
+                    }
                 } else {
                     paths.push(path);
                     modes.push(InputMode {

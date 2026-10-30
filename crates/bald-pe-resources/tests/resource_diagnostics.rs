@@ -220,3 +220,37 @@ fn precompiled_resources_round_trip_and_leave_the_original_image() {
     assert!(objects[0].is_droppable_section(0));
     assert_eq!(leaves(&merged), vec![(name, 0x409, b"<xml/>".to_vec())]);
 }
+
+#[test]
+fn res_version_and_characteristics_do_not_require_an_external_converter() {
+    let dir = tempfile::tempdir().unwrap();
+    let name: Vec<_> = "metadata".encode_utf16().collect();
+    let file = dir.path().join("metadata.res");
+    let plain = stream(&[(&name, 0x409, b"payload")]);
+    std::fs::write(&file, &plain).unwrap();
+    let (expected, _) = emit(std::slice::from_ref(&file), 0x8664);
+    let mut metadata = plain;
+    let header_size = u32::from_le_bytes(metadata[36..40].try_into().unwrap()) as usize;
+    let fields = 32 + header_size - 16;
+    for offset in [8, 12] {
+        metadata[fields + offset..fields + offset + 4].copy_from_slice(&123u32.to_le_bytes());
+    }
+    std::fs::write(&file, metadata).unwrap();
+    let mut objects = [CoffObject::parse("plain.obj", &expected).unwrap()];
+    let actual = build(
+        &[file],
+        &mut objects,
+        &PeArgs {
+            force_multiple_res: true,
+            timestamp: 0x12345678,
+            ..Default::default()
+        },
+        0x8664,
+        (true, false),
+        CacheRecorder::default(),
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(leaves(&actual), leaves(&expected));
+}

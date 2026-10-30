@@ -56,6 +56,7 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
             (None, None),
             0x1000,
             bald_script_parse::Context {
+                search_dirs: None,
                 memory: None,
                 classes,
                 defer_classes: true,
@@ -84,6 +85,7 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
         (None, None),
         0x1000,
         bald_script_parse::Context {
+            search_dirs: None,
             memory: None,
             classes: definitions.classes.as_deref(),
             defer_classes: true,

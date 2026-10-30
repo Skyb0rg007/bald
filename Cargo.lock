@@ -4372,6 +4372,7 @@ dependencies = [
  "bald-layout-default-queries",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-empty",
  "bald-layout-script-imports",
  "bald-layout-script-order",
  "bald-layout-script-output",
@@ -4864,6 +4865,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-default-names",
  "bald-layout-merge-types",
+ "bald-layout-script-empty",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-types",
@@ -5816,11 +5818,21 @@ dependencies = [
  "bald-address-domains",
  "bald-error",
  "bald-layout-merge-types",
+ "bald-layout-script-empty",
  "bald-layout-script-state",
  "bald-output-section-bits",
  "bald-script-early",
  "bald-script-expr",
  "bald-script-symbol-types",
+]
+
+[[package]]
+name = "bald-layout-script-empty"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-script-symbol-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -5939,6 +5951,7 @@ dependencies = [
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-empty",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-output-section-bits",
@@ -5969,6 +5982,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-bounds",
  "bald-layout-script-defaults",
+ "bald-layout-script-empty",
  "bald-layout-script-order",
  "bald-layout-script-phdr",
  "bald-layout-script-phdr-members",
@@ -5999,6 +6013,7 @@ dependencies = [
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-empty",
  "bald-layout-script-output",
  "bald-layout-script-phdr-expr",
  "bald-layout-script-phdr-members",
@@ -6093,6 +6108,7 @@ dependencies = [
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-empty",
  "bald-layout-script-flags",
  "bald-layout-script-state",
  "bald-layout-script-types",
@@ -6134,6 +6150,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-bounds",
+ "bald-layout-script-empty",
  "bald-layout-script-types",
  "bald-output-section-bits",
  "bald-relink-reuse",
@@ -6189,6 +6206,7 @@ dependencies = [
  "bald-layout-script-body-index",
  "bald-layout-script-defaults",
  "bald-layout-script-early",
+ "bald-layout-script-empty",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-phdr",

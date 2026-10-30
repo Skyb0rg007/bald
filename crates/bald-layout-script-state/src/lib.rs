@@ -3,6 +3,7 @@ use anyhow::Result;
 use bald_input_types::{GlobalId, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
+use bald_layout_script_empty::EmptySections;
 use bald_layout_script_types::{
     LinkerMade, MemoryRegionUsage, ReplayOut, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
 };
@@ -13,29 +14,6 @@ use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 use bald_script_symbol_types::snapshots::{Region, SectionSnapshot};
 use rustc_hash::FxHashMap;
-#[derive(Default)]
-pub struct EmptySections {
-    pub next_section: Option<usize>,
-    pub memory_cursor: Option<u64>,
-    pub made: &'static [(&'static [u8], u64)],
-    pub listed: FxHashMap<Vec<u8>, (u64, u64)>,
-    pub load_addresses: FxHashMap<Vec<u8>, u64>,
-}
-impl EmptySections {
-    pub fn new(made: &'static [(&'static [u8], u64)]) -> Self {
-        Self {
-            made,
-            ..Self::default()
-        }
-    }
-    pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
-        bald_script_symbol_types::snapshots::made_sections(arch)
-    }
-    fn made_align(&self, name: &[u8]) -> Option<u64> {
-        let made = self.made.iter().find(|(made, _)| *made == name);
-        made.map(|&(_, align)| align)
-    }
-}
 pub struct LayoutEnv<'a> {
     pub relocatable: bool,
     pub assignment: Option<&'a [u8]>,
@@ -570,12 +548,7 @@ impl BaseEnv for LayoutEnv<'_> {
             .iter()
             .find(|o| o.name.as_ref() == name)
             .map(|o| bald_layout_script_bounds::alignment(o, made, defaults))
-            .or_else(|| {
-                self.empty
-                    .listed
-                    .contains_key(name)
-                    .then_some(u64::from(self.sc.lld))
-            })
+            .or_else(|| self.empty.alignments.get(name).copied())
             .or(made)
             // Listed but not reached yet: the next pass has it.
             .or_else(|| {
@@ -883,6 +856,23 @@ impl PassInputs<'_> {
         use bald_elf_types::{SHF_EXECINSTR, SHF_WRITE};
         let flags = outsecs[section].flags & (SHF_WRITE | SHF_EXECINSTR);
         previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
+    }
+    pub fn resume_empty_output(
+        &self,
+        output: &OutputSection,
+        plan: Option<&ScriptSecPlan>,
+    ) -> bool {
+        !self.lld
+            && output.size == 0
+            && !self.retained_empty_output(output)
+            && plan.is_some_and(|p| {
+                p.items
+                    .iter()
+                    .all(|item| item.assignment_only_or_absent(self.linker_made))
+                    || p.items
+                        .iter()
+                        .all(bald_layout_script_types::ScriptItem::input_like)
+            })
     }
     pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
         output.size == 0

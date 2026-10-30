@@ -2,9 +2,8 @@
 use anyhow::Result;
 use bald_elf_types::{Arch, PT_LOAD};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_script_state::{
-    EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
-};
+use bald_layout_script_empty::EmptySections;
+use bald_layout_script_state::{LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions};
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 use std::cell::Cell;

@@ -1,4 +1,5 @@
-use bald_layout_script_state::{EmptySections, LayoutEnv, ObjSym, evaluate_memory_regions};
+use bald_layout_script_empty::EmptySections;
+use bald_layout_script_state::{LayoutEnv, ObjSym, evaluate_memory_regions};
 use bald_script_decls::MemoryRegion;
 use bald_script_env::Env;
 use bald_script_expr::Expr;

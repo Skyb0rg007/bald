@@ -535,6 +535,7 @@ fn expand_input_script<'link>(
         } else {
             parent
         };
+    let parsed_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
     let included = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         let found = std::iter::once(name.to_path_buf())
@@ -544,6 +545,7 @@ fn expand_input_script<'link>(
                     .all_dirs(context.input)
                     .map(|dir| dir.join(name)),
             )
+            .chain(parsed_dirs.borrow().iter().map(|dir| dir.join(name)))
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
         included.borrow_mut().insert(
@@ -556,7 +558,7 @@ fn expand_input_script<'link>(
             .with_kind(ErrorKind::Environment)?;
         Ok(text)
     };
-    let Some(mut script) = bald_input_script::parse_with_memory(
+    let Some(mut script) = bald_input_script::parse_with_memory_and_dirs(
         data,
         Some(&load),
         context.input.lld(),
@@ -566,6 +568,7 @@ fn expand_input_script<'link>(
         } else {
             context.memory
         },
+        Some(parsed_dirs.clone()),
     )
     .with_context(|| format!("{}: invalid linker script", path.as_path().display()))?
     else {

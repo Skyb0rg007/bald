@@ -11,9 +11,8 @@ use rustc_hash::FxHashMap;
 
 use bald_elf_types::SHT_NOBITS;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_script_state::{
-    EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
-};
+use bald_layout_script_empty::EmptySections;
+use bald_layout_script_state::{LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions};
 use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_expr::DataCommandId;
 use bald_script_sections::{Command, DataCommand, SecCommand, Sections};

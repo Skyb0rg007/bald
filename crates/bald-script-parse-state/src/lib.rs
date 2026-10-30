@@ -369,6 +369,7 @@ pub struct Parser<'a> {
 
 #[derive(Default)]
 pub struct State {
+    pub search_dirs: Option<std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>>,
     /// Page options in force when the script is read; unset fill constants are zero.
     pub pages: (Option<u64>, Option<u64>),
     /// Effective target default used by section TYPE, which evaluates after options.

@@ -9,13 +9,12 @@ use bald_elf_abi::Phdr;
 use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, ehdr_size};
+use bald_layout_script_empty::EmptySections;
 use bald_layout_script_output::congruent;
 use bald_layout_script_phdr_members::{
     load_members_with_anchors, phdr_members, phdr_members_with_anchors,
 };
-use bald_layout_script_state::{
-    EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
-};
+use bald_layout_script_state::{LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions};
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};

@@ -122,7 +122,8 @@ fn entry(out: &mut [u8], at: usize, id: u16, offset: usize, child: bool) -> Opti
 }
 
 /// The resources of a `.res` file, or `None` unless it is one this
-/// converter handles (default metadata only).
+/// converter handles. Resource version and characteristics are discarded,
+/// like lld-link's resource directory writer.
 fn res_resources(bytes: &[u8]) -> Option<Vec<Resource<'_>>> {
     // The canonical null resource header distinguishes .res from COFF.
     if bytes.get(..32)?
@@ -144,11 +145,7 @@ fn res_resources(bytes: &[u8]) -> Option<Vec<Resource<'_>>> {
         let typ = name(header, &mut pos)?;
         let name = name(header, &mut pos)?;
         pos = align4(pos)?;
-        if pos.checked_add(16)? != header.len()
-            || u32_at(header, pos)? != 0
-            || u32_at(header, pos + 8)? != 0
-            || u32_at(header, pos + 12)? != 0
-        {
+        if pos.checked_add(16)? != header.len() || u32_at(header, pos)? != 0 {
             return None;
         }
         let language = u16_at(header, pos + 6)?;
@@ -405,12 +402,17 @@ mod tests {
     }
 
     #[test]
-    fn nondefault_metadata_and_malformed_resources_use_the_converter() {
+    fn ignored_version_metadata_is_accepted_but_malformed_resources_use_the_converter() {
         let input = super::super::manifest_resource(b"abc", 1).unwrap();
-        for at in [32 + 4, 32 + 8, 32 + 12, 32 + 16, 32 + 24, 32 + 28] {
+        for at in [32 + 4, 32 + 8, 32 + 12, 32 + 16] {
             let mut modified = input.clone();
             modified[at] ^= 1;
             assert!(object(&[modified], 0x8664, 0).is_none());
+        }
+        for at in [32 + 24, 32 + 28] {
+            let mut modified = input.clone();
+            modified[at] ^= 1;
+            assert!(object(&[modified], 0x8664, 0).is_some());
         }
         let mut truncated = input;
         put32(&mut truncated, 32, u32::MAX);

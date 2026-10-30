@@ -293,6 +293,24 @@ pub fn record(
         key: changed.key.clone(),
         hash: changed.hash,
         ranges,
+        tls,
+        locals: object
+            .symbols
+            .iter()
+            .enumerate()
+            .filter_map(|(i, symbol)| {
+                if !symbol.in_section() {
+                    return None;
+                }
+                let base = laid.address.get(symbol.shndx as usize).copied().flatten()?;
+                let name = object.symbol_name(i);
+                (symbol.binding() == bald_elf_types::STB_LOCAL
+                    || plan.defined[k]
+                        .get(name)
+                        .is_some_and(|p| p.address != base + symbol.value))
+                .then(|| name.to_vec())
+            })
+            .collect(),
         names,
         undefined: object
             .symbols

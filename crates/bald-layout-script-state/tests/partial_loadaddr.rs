@@ -1,7 +1,8 @@
 use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_script_state::{EmptySections, LayoutEnv};
+use bald_layout_script_empty::EmptySections;
+use bald_layout_script_state::LayoutEnv;
 use bald_script_env::Env;
 use bald_script_sections::Sections;
 use bald_script_symbol_types::snapshots::SectionSnapshot;

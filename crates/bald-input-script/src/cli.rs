@@ -1,6 +1,5 @@
 //! Numeric CLI prefixes stay in their existing storage until ordering is needed.
 use crate::{CliScriptEvent, CliScriptOrder};
-
 #[inline]
 pub fn push(
     slot: &mut Option<Box<CliScriptOrder>>,
@@ -21,7 +20,6 @@ pub fn push(
     };
     slot.as_mut().unwrap().events.push((position, event));
 }
-
 #[cold]
 pub fn start(slot: &mut Option<Box<CliScriptOrder>>, numbers: usize) {
     if slot.is_none() {

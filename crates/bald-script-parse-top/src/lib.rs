@@ -96,7 +96,11 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "SEARCH_DIR" => {
                     self.expect("(")?;
-                    acc.script.search_dirs.push(self.script_filename()?);
+                    let dir = self.script_filename()?;
+                    if let Some(dirs) = &self.st.search_dirs {
+                        dirs.borrow_mut().push(dir.clone());
+                    }
+                    acc.script.search_dirs.push(dir);
                     self.expect(")")?;
                 }
                 "HLL" | "SYSLIB" if !self.st.lld => {

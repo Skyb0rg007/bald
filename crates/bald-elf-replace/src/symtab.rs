@@ -36,14 +36,7 @@ pub fn rewrite(
         .collect();
     let locals: rustc_hash::FxHashSet<&[u8]> = objects
         .iter()
-        .flat_map(|(object, _)| {
-            object
-                .symbols
-                .iter()
-                .enumerate()
-                .filter(|(_, symbol)| symbol.in_section() && symbol.binding() == STB_LOCAL)
-                .map(|(i, _)| object.symbol_name(i))
-        })
+        .flat_map(|(_, old)| old.locals.iter().map(Vec::as_slice))
         .collect();
     let replaced = |symbol: &Symbol| {
         symbol.in_section()

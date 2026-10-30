@@ -22,6 +22,18 @@ pub fn spelling<'a>(names: &ImportNames<'a>, symbol: &str, import: &Import<'a>) 
     }
 }
 
+/// Whether any merged declaration supplies an explicit import name.
+pub fn explicit_name(
+    names: &ImportNames<'_>,
+    symbol: &bald_wasm_object::object::Symbol<'_>,
+) -> bool {
+    symbol.flags & 0x40 != 0
+        || (symbol.kind == 0
+            && names
+                .get(symbol.name)
+                .is_some_and(|entry| entry.3.is_some()))
+}
+
 /// Like wasm-ld, every reference to a symbol shares its one import: an
 /// explicit import name or module must agree with the references before it,
 /// and a reference without an explicit name takes the one given elsewhere.

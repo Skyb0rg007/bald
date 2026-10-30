@@ -5,17 +5,14 @@
 //! reads the file list itself; the rest travels back to the driver in an
 //! [`ImplicitScript`], since it changes options that were settled before
 //! any input was opened.
-
 use anyhow::Result;
 use bald_script_expr::Assign;
 use bald_script_sections::{Command, Sections};
 use bald_script_types::{IncludeLoader, Script};
-
 pub mod cli;
 pub mod opening;
 pub mod provide;
 pub mod registration;
-
 /// What an implicit script asks of the link besides its files.
 #[derive(Default)]
 pub struct ImplicitScript {
@@ -56,7 +53,6 @@ pub struct ImplicitScript {
     /// that `-T` was probably meant, and lld applies it as `-T` would.
     pub sections: Option<Sections>,
 }
-
 impl ImplicitScript {
     pub fn has_directives(&self) -> bool {
         self.output_format.is_some()
@@ -64,7 +60,6 @@ impl ImplicitScript {
             || !self.target_constraints.is_empty()
             || self.has_other_directives()
     }
-
     /// Effects beyond format replay and invocation-local literal bindings.
     pub fn has_other_directives(&self) -> bool {
         self.entry.is_some()
@@ -81,7 +76,6 @@ impl ImplicitScript {
             || self.command_fragment.is_some()
     }
 }
-
 /// Parse possible linker-script text, including scripts without directives.
 /// Return None for data that cannot be a script.
 /// Syntax errors stay errors so their precise diagnostics are not replaced
@@ -90,7 +84,6 @@ impl ImplicitScript {
 pub fn parse(data: &[u8], load: Option<&IncludeLoader<'_>>) -> Result<Option<Script>> {
     parse_for(data, load, false)
 }
-
 pub fn parse_for(
     data: &[u8],
     load: Option<&IncludeLoader<'_>>,
@@ -98,7 +91,6 @@ pub fn parse_for(
 ) -> Result<Option<Script>> {
     parse_with_pages(data, load, lld, (None, None))
 }
-
 pub fn parse_with_pages(
     data: &[u8],
     load: Option<&IncludeLoader<'_>>,
@@ -107,7 +99,6 @@ pub fn parse_with_pages(
 ) -> Result<Option<Script>> {
     parse_with_memory(data, load, lld, pages, None)
 }
-
 pub fn parse_with_memory(
     data: &[u8],
     load: Option<&IncludeLoader<'_>>,
@@ -115,11 +106,32 @@ pub fn parse_with_memory(
     pages: (Option<u64>, Option<u64>),
     memory: Option<&bald_script_types::memory::Memory>,
 ) -> Result<Option<Script>> {
+    parse_with_memory_and_dirs(data, load, lld, pages, memory, None)
+}
+
+pub fn parse_with_memory_and_dirs(
+    data: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+    memory: Option<&bald_script_types::memory::Memory>,
+    search_dirs: Option<std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>>,
+) -> Result<Option<Script>> {
     if data.contains(&0) || data.starts_with(b"\x7fELF") {
         return Ok(None);
     }
-    let mut script = bald_script_parse::parse_linking_bytes_with_memory(
-        data, load, false, lld, pages, 0x1000, memory,
+    let mut script = bald_script_parse::parse_linking_bytes_with_context(
+        data,
+        load,
+        false,
+        lld,
+        pages,
+        0x1000,
+        bald_script_parse::Context {
+            memory,
+            search_dirs,
+            ..Default::default()
+        },
     )
     .map_err(bald_error::Error::into_anyhow)?;
     if !lld && script.has_invalid_characters {

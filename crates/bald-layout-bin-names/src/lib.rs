@@ -639,7 +639,7 @@ pub fn synthetic_constraints(
     let always = if relocatable {
         &[][..]
     } else {
-        arch.map_or(&[][..], bald_layout_script_state::EmptySections::made)
+        arch.map_or(&[][..], bald_layout_script_empty::EmptySections::made)
     };
     let dynamic_names: &[(&[u8], u64)] = if dynamic {
         &[

@@ -129,7 +129,7 @@ pub fn assign_addresses(
     let mut script_relro = None;
     let mut block_bases = Default::default();
     let mut replay_objects = None;
-    let mut empty = bald_layout_script_state::EmptySections::default();
+    let mut empty = bald_layout_script_empty::EmptySections::default();
     let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
         prepared_script.type_choices = plan.replayed.type_choices;
         empty = plan.replayed.empty;

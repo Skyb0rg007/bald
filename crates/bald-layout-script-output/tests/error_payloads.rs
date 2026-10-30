@@ -19,7 +19,7 @@ fn invalid_absent_section_alignment_keeps_flavor_and_literal_error_payload() {
 }
 
 #[test]
-fn assignment_owned_empty_output_retains_at_without_forcing_unused_at() {
+fn removed_sections_keep_valid_at_and_tolerate_unused_at_errors() {
     let output = OutputSection {
         at: Some(Expr::Num(0x700000)),
         align: Some(Expr::Num(4096)),
@@ -37,6 +37,19 @@ fn assignment_owned_empty_output_retains_at_without_forcing_unused_at() {
     );
     assert_eq!(
         absent_header(&output, 0x403008, 0x403008, false, false, evaluate)
+            .unwrap()
+            .2,
+        Some(0x700000)
+    );
+    let invalid_at = |expression: &Expr, dot, address| {
+        if matches!(expression, Expr::Num(0x700000)) {
+            anyhow::bail!("undefined AT expression");
+        }
+        evaluate(expression, dot, address)
+    };
+    assert!(absent_header(&output, 0, 0, false, true, invalid_at).is_err());
+    assert_eq!(
+        absent_header(&output, 0, 0, false, false, invalid_at)
             .unwrap()
             .2,
         None

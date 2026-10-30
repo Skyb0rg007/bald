@@ -34,6 +34,31 @@ impl DefImport {
     }
 }
 impl ModuleDefinition {
+    /// GNU adds exports and imports across DEF files; scalar directives use
+    /// the last file that specifies them.
+    pub fn merge(&mut self, mut next: Self) {
+        if next.name.is_some() {
+            self.name = next.name;
+            self.library = next.library;
+        }
+        if next.image_base.is_some() {
+            self.image_base = next.image_base;
+        }
+        if next.stack.is_some() {
+            self.stack = next.stack;
+        }
+        if next.heap.is_some() {
+            self.heap = next.heap;
+        }
+        if next.image_version.is_some() {
+            self.image_version = next.image_version;
+        }
+        self.exports.append(&mut next.exports);
+        self.excluded_symbols.append(&mut next.excluded_symbols);
+        self.directives.append(&mut next.directives);
+        self.imports.append(&mut next.imports);
+    }
+
     /// The output lld-link names after `name` when the command line has no
     /// `/OUT`: `name` itself, directory included, with `.dll` for a
     /// `LIBRARY` or `.exe` for a `NAME` unless its file name has an

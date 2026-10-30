@@ -153,6 +153,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     if !(relocatable
                         && (is_linker_ir_section(in_name)
                             || shdr.sh_flags & SHF_EXCLUDE != 0
+                                && !(strip_debug == bald_layout_bin_names::DebugOutput::Strip
+                                    && bald_layout_bin_names::gnu_debugging_section(in_name))
                             || in_name.starts_with(b".gnu.warning.")))
                     {
                         continue;

@@ -166,7 +166,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 if opts.pic() {
                     !(opts.multithreaded() && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19)
                 } else {
-                    !d.tls
+                    !(opts.multithreaded() && d.tls)
                         && matches!(rel.kind, 2 | 5 | 16 | 19)
                         && dynamic_got.contains_key(&resolve((oi, rel.index())))
                 }
@@ -299,6 +299,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     // order in one walk, without materializing a temporary list of chunks.
     let mut tabled = HashSet::new();
     let mut imported_slots = HashMap::new();
+    let mut undefined_slots = HashMap::new();
     for (i, chunk) in chunks.filter(|(_, chunk)| chunk.needs_table_or_got()) {
         for r in objects[i].relocs(chunk) {
             let got_function = matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0;
@@ -317,13 +318,16 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                     && !(served && dynamic_got.contains_key(&target))
                     && if objects[target.0].symbols[target.1].undefined() {
                         let slot = opts.table_base + table_functions.len() as u64;
-                        match imported_slots.entry(target) {
+                        let name = objects[target.0].symbols[target.1].name;
+                        let first = match undefined_slots.entry(name) {
                             hashbrown::hash_map::Entry::Vacant(entry) => {
                                 entry.insert(slot);
                                 true
                             }
                             hashbrown::hash_map::Entry::Occupied(_) => false,
-                        }
+                        };
+                        imported_slots.insert(target, undefined_slots[&name]);
+                        first
                     } else {
                         tabled.insert(value)
                     }

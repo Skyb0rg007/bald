@@ -1,0 +1,39 @@
+//! Removed output descriptions and their queryable geometry.
+#![forbid(unsafe_code)]
+use rustc_hash::FxHashMap;
+#[derive(Default)]
+pub struct EmptySections {
+    pub next_section: Option<usize>,
+    pub memory_cursor: Option<u64>,
+    pub made: &'static [(&'static [u8], u64)],
+    pub listed: FxHashMap<Vec<u8>, (u64, u64)>,
+    pub load_addresses: FxHashMap<Vec<u8>, u64>,
+    pub alignments: FxHashMap<Vec<u8>, u64>,
+}
+impl EmptySections {
+    /// Record the evaluated address and frontend-specific ALIGNOF value.
+    pub fn remember(
+        &mut self,
+        name: &[u8],
+        (address, alignment): (u64, u64),
+        query_alignment: bool,
+    ) {
+        self.alignments
+            .insert(name.to_vec(), if query_alignment { alignment } else { 0 });
+        self.listed.insert(name.to_vec(), (address, alignment));
+    }
+
+    pub fn new(made: &'static [(&'static [u8], u64)]) -> Self {
+        Self {
+            made,
+            ..Self::default()
+        }
+    }
+    pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
+        bald_script_symbol_types::snapshots::made_sections(arch)
+    }
+    pub fn made_align(&self, name: &[u8]) -> Option<u64> {
+        let made = self.made.iter().find(|(made, _)| *made == name);
+        made.map(|&(_, align)| align)
+    }
+}

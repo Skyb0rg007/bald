@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-empty = { path = "../bald-layout-script-empty" }
 bald-script-inserts = { path = "../bald-script-inserts" }
 bald-layout-script-phdr-members = { path = "../bald-layout-script-phdr-members" }
 bald-input-types = { path = "../bald-input-types" }

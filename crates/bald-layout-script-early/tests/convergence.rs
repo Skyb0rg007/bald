@@ -1,7 +1,8 @@
 use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_script_state::{EmptySections, LayoutEnv, ObjSym};
+use bald_layout_script_empty::EmptySections;
+use bald_layout_script_state::{LayoutEnv, ObjSym};
 use bald_script_expr::Expr;
 use bald_script_symbol_types::snapshots::SectionSnapshot;
 use std::cell::{Cell, RefCell};

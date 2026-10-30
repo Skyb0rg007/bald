@@ -4,7 +4,7 @@ use bald_output_apply_util::ppc64::put34;
 mod tls;
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
-use bald_elf_ppc64::field::{branch14, patch, write_ds, write16, write32, write64};
+use bald_elf_ppc64::field::{branch14, ds_alignment, patch, write_ds, write16, write32, write64};
 use bald_elf_ppc64::{
     Abi, DTP_OFFSET, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN,
     R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH,
@@ -141,16 +141,13 @@ impl Section<'_, '_> {
                 [sym - self.obj.first_global]
         })
     }
-
     fn flags(&self, sym: usize) -> u8 {
         self.global(sym)
             .map_or(0, |g| self.layout.global_flags[g.index()])
     }
-
     fn interposable(&self, sym: usize) -> bool {
         self.flags(sym) & GF_INTERPOSABLE != 0
     }
-
     fn tpoff(&self, rela: &Rela, sym: usize, gnu_le: bool) -> Result<i64> {
         let value = self.value_of(rela, sym)?;
         let id = InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym));
@@ -163,7 +160,6 @@ impl Section<'_, '_> {
             value.wrapping_sub(self.tp)
         })
     }
-
     fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
         use bald_input_types::symbol_flags::{DISCARDED, MERGE};
         let file = self.job.section.file().index();
@@ -201,7 +197,6 @@ impl Section<'_, '_> {
         };
         Ok((value as i64).wrapping_add(rela.r_addend))
     }
-
     /// The address of this symbol's GOT slot of the given kind.
     fn slot(&self, sym: usize, kind: fn(GotTarget) -> GotEntry) -> Result<i64> {
         if self.layout.symbol_flags[self.job.section.file().index()][sym]
@@ -217,7 +212,6 @@ impl Section<'_, '_> {
         )?;
         Ok((self.layout.got_addr + self.layout.got.offset_of(kind(target))?) as i64)
     }
-
     fn address_slot(&self, sym: usize, addend: i64) -> Result<i64> {
         if self.layout.lld || addend == 0 {
             return Ok(self.slot(sym, GotEntry::Addr)?.wrapping_add(addend));
@@ -607,8 +601,13 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_DTPREL16_DS
                     | R_PPC64_GOT_DTPREL16_DS => {
                         s.check16(rtype, sym, v)?;
-                        if v & 3 != 0 {
-                            return Err(s.err(rtype, sym, "is not 4-byte aligned"));
+                        let alignment = ds_alignment::<A>(dst, off);
+                        if u & (alignment - 1) != 0 {
+                            return Err(s.err(
+                                rtype,
+                                sym,
+                                &format!("is not {alignment}-byte aligned"),
+                            ));
                         }
                         write_ds::<A>(dst, off, u);
                     }
@@ -619,8 +618,13 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_TPREL16_LO_DS
                     | R_PPC64_DTPREL16_LO_DS
                     | R_PPC64_GOT_DTPREL16_LO_DS => {
-                        if v & 3 != 0 {
-                            return Err(s.err(rtype, sym, "is not 4-byte aligned"));
+                        let alignment = ds_alignment::<A>(dst, off);
+                        if u & (alignment - 1) != 0 {
+                            return Err(s.err(
+                                rtype,
+                                sym,
+                                &format!("is not {alignment}-byte aligned"),
+                            ));
                         }
                         write_ds::<A>(dst, off, u);
                     }

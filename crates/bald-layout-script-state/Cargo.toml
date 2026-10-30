@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-empty = { path = "../bald-layout-script-empty" }
 bald-script-empty-policy = { path = "../bald-script-empty-policy" }
 bald-script-type-choices = { path = "../bald-script-type-choices" }
 bald-address-domains = { path = "../bald-address-domains" }

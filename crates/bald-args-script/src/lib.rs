@@ -180,6 +180,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bytes;
     let dirs = state.lib_dirs.clone();
+    let parsed_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
     // Replay earlier INCLUDEs in source order when joining INSERT scripts.
     let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
@@ -197,6 +198,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             direct
         } else {
             dirs.iter()
+                .chain(parsed_dirs.borrow().iter())
                 .map(|d| d.join(name))
                 .find(|p| chroot(root, p).exists())
                 .unwrap_or_else(|| PathBuf::from(name))
@@ -227,6 +229,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.pages,
         state.default_max_page_size,
         bald_script_parse::Context {
+            search_dirs: Some(parsed_dirs.clone()),
             memory: memory.as_ref(),
             classes: state.sections.as_ref().and_then(|s| s.classes.as_deref()),
             defer_classes: true,
@@ -246,6 +249,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 state.aux_files.push(file);
                 include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
             }
+            parsed_dirs.borrow_mut().clear();
             parsed = bald_script_parse::parse_linking_bytes_with_context(
                 &text,
                 Some(&load),
@@ -254,6 +258,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 state.pages,
                 state.default_max_page_size,
                 bald_script_parse::Context {
+                    search_dirs: Some(parsed_dirs.clone()),
                     memory: memory.as_ref(),
                     classes: state.sections.as_ref().and_then(|s| s.classes.as_deref()),
                     defer_classes: true,
@@ -315,6 +320,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
+        parsed_dirs.borrow_mut().clear();
         let joined = bald_script_parse::parse_linking_bytes_with_context(
             &text,
             Some(&load),
@@ -323,6 +329,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             state.pages,
             state.default_max_page_size,
             bald_script_parse::Context {
+                search_dirs: Some(parsed_dirs.clone()),
                 memory: replay_memory.as_ref(),
                 classes: None,
                 defer_classes: true,
