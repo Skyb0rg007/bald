@@ -58,8 +58,6 @@ pub fn plan<'link>(
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
     bald_output_rel_policy::validate(files, bin, deletions)?;
-    // Re-emit COMDAT groups before their members for later deduplication;
-    // count them first because they shift every header index.
     let mut surviving_group: Vec<Vec<SectionId>> = Vec::with_capacity(files.len());
     for (file_index, object) in files.iter().enumerate() {
         let mut groups = Vec::new();
@@ -85,9 +83,6 @@ pub fn plan<'link>(
             .checked_add(groups.len())
             .context("relocatable COMDAT-group count overflows usize")
     })?;
-    // --- Section header slots: null, SHT_GROUP sections, content sections,
-    // .note.GNU-stack, then one .rela.X per relocated section, then
-    // symtab/strtab/shstrtab. shndx_of[i] = header index of output section i.
     let n_content = outsecs.len();
     // Real ET_REL section indices can exceed 65535.
     let first_section = n_groups
@@ -932,10 +927,16 @@ pub fn plan<'link>(
                     0
                 };
                 if target.is_none() && input_section.sh_flags & SHF_ALLOC == 0 {
-                    let value = u64::from(matches!(
-                        obj.section_name(input_section),
-                        b".debug_ranges" | b".debug_loc" | b".zdebug_ranges" | b".zdebug_loc"
-                    ));
+                    let value = u64::from(
+                        matches!(
+                            obj.section_name(input_section),
+                            b".debug_ranges" | b".zdebug_ranges"
+                        ) || options.lld
+                            && matches!(
+                                obj.section_name(input_section),
+                                b".debug_loc" | b".zdebug_loc"
+                            ),
+                    );
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }
                 // LLD preserves explicit addends on neutralized section-symbol

@@ -766,3 +766,36 @@ pub fn absolute_cfi(machine: u16, rtype: u32) -> bool {
         _ => false,
     }
 }
+
+/// GNU partial links remove a terminator and its trailing alignment bytes,
+/// so the next input's FDEs remain visible to the final link's record walk.
+pub fn partial_deletions(
+    files: &[FileRef<'_>],
+    deletions: &mut bald_layout_placement::Deletions,
+) -> Result<()> {
+    use bald_layout_placement::SectionDels;
+    for (fi, file) in files.iter().enumerate() {
+        for (si, section) in file.sections.iter().enumerate() {
+            let name = file.section_name(section);
+            if name != b".eh_frame" && !name.starts_with(b".eh_frame.") {
+                continue;
+            }
+            let bytes = file.section_bytes(si)?;
+            for entry in bald_eh_frame_read::records_in(bytes, file.big_endian) {
+                match entry {
+                    Ok(bald_eh_frame_read::Entry::Terminator { offset }) => {
+                        let id = InputSectionId::from_usize_unchecked(fi, si);
+                        let mut ranges = deletions.ranges(id).to_vec();
+                        ranges.push((u32::try_from(offset)?, u32::try_from(bytes.len() - offset)?));
+                        deletions.insert(id, SectionDels::new(ranges));
+                        break;
+                    }
+                    // BFD preserves an input it cannot parse.
+                    Err(_) => break,
+                    Ok(bald_eh_frame_read::Entry::Record(_)) => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}

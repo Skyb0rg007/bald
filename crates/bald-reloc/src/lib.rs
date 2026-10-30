@@ -30,10 +30,6 @@ pub struct BaseRelativeDynamic<'a> {
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub copies: &'a [CopyRelocation],
 }
-/// The PLT entries that are their functions' addresses, for the targets
-/// whose other entries are not (ELFv2 uses TOC-independent twins; ppc32,
-/// x86-64, AArch64 and RISC-V, where an executable's call-only imports, or
-/// ones only writable data points at, get plain entries).
 pub fn canonical_plts(
     arch: Arch,
     metadata: Option<&DynamicMetadata>,
@@ -46,8 +42,6 @@ pub fn canonical_plts(
         _ => FxHashMap::default(),
     }
 }
-/// Targets on which an executable's PLT entry is its function's address
-/// only when canonical. ELFv1 function descriptors are not code stubs.
 pub fn plain_plts(arch: Arch) -> bool {
     matches!(
         arch,
@@ -65,13 +59,10 @@ pub fn plain_plts(arch: Arch) -> bool {
         || arch.is_arm()
         || arch.is_sh4()
 }
-/// Build the per-global flag array used by relocation scanning.
 pub fn build_global_flags(
     files: &[FileRef],
     resolution: &Resolution,
     preemptible: &GlobalSet,
-    // The flags of a weak undefined symbol left for a runtime loader to bind
-    // (GF_INTERPOSABLE | GF_UNDEFINED_WEAK, and GF_NOTEXT_WORD), 0 for none:
     loader_weak: u8,
     loader_strong_undefs: bool,
     local_weak_tls: bool,
@@ -92,8 +83,6 @@ pub fn build_global_flags(
                 if !s.is_abs() {
                     f |= GF_BASE_REL;
                 }
-                // A preemptible IFUNC is reached through the GOT like any
-                // interposable function; only one bound here gets a stub.
                 if s.sym_type() == STT_GNU_IFUNC && !preempt {
                     f |= GF_IFUNC;
                 }
@@ -101,7 +90,6 @@ pub fn build_global_flags(
                     f |= GF_RELAXABLE;
                 }
             }
-            // A script's fixed value is fixed like --defsym's.
             Definition::LinkerDefined
                 if absolute_assigned(resolution, g)
                     && resolution
@@ -121,10 +109,6 @@ pub fn build_global_flags(
                     }
                 }
             }
-            // With a loader in the picture some other object may define
-            // a weak undefined symbol, which is how `__gmon_start__` and
-            // the `_ITM_*` hooks work. Hidden/protected/internal weak
-            // undefineds are locally bound to zero; only a
             // default-visible weak name can be supplied by the
             // process-wide dynamic scope.
             Definition::WeakUndef
@@ -192,7 +176,22 @@ pub fn base_relative_global(
 ) -> bool {
     // A preemptible export's address is chosen by the loader (it may be
     // interposed): a symbolic dynamic relocation binds it, never RELATIVE.
-    if dynamic.is_some_and(|d| d.preemptible.contains(&gidx)) {
+    let global = &resolution.globals[gidx.index()];
+    let protected_object = global.visibility() == 3
+        && match global.def {
+            Definition::Section(r) => {
+                files[r.file.index()].symbols[r.sym.index()].sym_type()
+                    == bald_elf_types::STT_OBJECT
+            }
+            Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::Dynamic { .. }
+            | Definition::DiscardedCommon { .. } => false,
+        };
+    if !protected_object && dynamic.is_some_and(|d| d.preemptible.contains(&gidx)) {
         return false;
     }
     match resolution.globals[gidx.index()].def {
@@ -269,6 +268,7 @@ pub fn base_relative_site(
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
         flags & GF_BASE_REL != 0
+            && (flags & GF_INTERPOSABLE == 0 || flags & GF_DYNAMIC != 0)
             // GNU SHN_ABS expression results keep absolute *data words*,
             // while a GOT slot still holds their moving address.
             && (resolution.absolute_assigned.is_empty() || !absolute_assigned(resolution, gidx.index()))

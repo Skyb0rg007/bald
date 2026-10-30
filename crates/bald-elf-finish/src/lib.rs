@@ -211,8 +211,6 @@ pub fn finish_link_expanded<'link>(
         undefined,
         args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty(),
     );
-    // Resolution must see literal __real_X until wrapper binding is captured;
-    // roots::real then promotes the original and normalizes that forced alias.
     let undefined = bald_script_wrap::roots::wrap_roots(
         undefined,
         &args.elf.dynamic.wrap,
@@ -467,11 +465,14 @@ pub fn finish_link_expanded<'link>(
                 "shared libraries cannot appear in a relocatable (-r) link",
             ));
         }
-        let deletions = if args.elf.layout.gc_sections {
+        let mut deletions = if args.elf.layout.gc_sections {
             bald_output_rel_metadata::unwind::deletions(&files, &resolution, &discarded)?
         } else {
             Default::default()
         };
+        if !args.elf.linking.ld_lld {
+            bald_eh_frame_policy::partial_deletions(&files, &mut deletions)?;
+        }
         let mut bin = bald_layout_bin::bin_sections(
             bald_layout_bin::BinInputs {
                 storage: input_context.storage(),
@@ -669,7 +670,6 @@ pub fn finish_link_expanded<'link>(
             && !args.elf.diagnostics.debug_names
             && args.elf.diagnostics.separate_debug_file.is_none()
         {
-            // Include deduplicated strings now (TensorFlow: 4.3 GB, 200 ms allocation wait).
             prepared.grow_to(|| {
                 let bytes = live_unmerged_section_bytes(&files, &discarded);
                 let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());

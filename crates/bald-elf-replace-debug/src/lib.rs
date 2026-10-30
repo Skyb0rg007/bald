@@ -41,8 +41,8 @@ pub fn supported(name: &[u8]) -> bool {
 
 /// The value a full link writes for a reference to a discarded section, as
 /// `bald-output-apply-routing` chooses it.
-pub fn tombstone(section: &[u8]) -> u64 {
-    u64::from(matches!(section, b".debug_ranges" | b".debug_loc"))
+pub fn tombstone(section: &[u8], lld: bool) -> u64 {
+    u64::from(section == b".debug_ranges" || lld && section == b".debug_loc")
 }
 
 /// What a debug relocation's symbol is.
@@ -65,6 +65,7 @@ pub fn relocate(
     bytes: &mut [u8],
     resolve: &dyn Fn(usize) -> Result<Resolved, String>,
     tls: Option<u64>,
+    lld: bool,
 ) -> Result<(), String> {
     let name = object.section_name(index);
     for rela in object.relocations_of(index) {
@@ -74,7 +75,7 @@ pub fn relocate(
             Resolved::Address(address) | Resolved::Offset(address) => {
                 address.wrapping_add(rela.addend as u64)
             }
-            Resolved::Discarded => tombstone(name),
+            Resolved::Discarded => tombstone(name, lld),
         };
         let thread_local = matches!(rela.kind, R_X86_64_DTPOFF64 | R_X86_64_DTPOFF32);
         if thread_local && let Resolved::Address(_) = resolved {

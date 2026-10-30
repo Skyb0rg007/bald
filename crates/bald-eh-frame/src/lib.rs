@@ -1,15 +1,4 @@
-//! .eh_frame rebuilding.
-//!
-//! Input .eh_frame sections are parsed into CIE and FDE records rather than
-//! concatenated blindly, because:
-//!   1. FDEs describing COMDAT-discarded functions must be dropped, or the
-//!      unwind table contains entries pointing at garbage addresses;
-//!   2. identical CIEs (one or two per TU) collapse to one — with hundreds of
-//!      input files this is a real size win;
-//!   3. .eh_frame_hdr (the binary-search table unwinders actually use, found
-//!      via PT_GNU_EH_FRAME) requires knowing every FDE's pc_begin anyway.
-//!
-//! Both mold and wild parse and rebuild .eh_frame for the same reasons.
+//! Parse, deduplicate and lay out input unwind records.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_eh_frame_read::augmentation::parse_cie;
@@ -29,7 +18,6 @@ use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
-// DW_EH_PE pointer encodings
 const DW_EH_PE_ABSPTR: u8 = 0x00;
 const DW_EH_PE_UDATA2: u8 = 0x02;
 const DW_EH_PE_UDATA4: u8 = 0x03;
@@ -45,9 +33,7 @@ const DW_EH_PE_OMIT: u8 = 0xff;
 #[derive(PartialEq, Eq, Hash)]
 struct CieKey<'link> {
     bytes: &'link [u8],
-    // Pack record-relative offset and relocation type together: equal bytes
-    // and symbols can still have different rules
-    // (for example, R_RISCV_ADD8 versus R_RISCV_SUB8).
+    opaque: Option<InputSectionId>,
     relocs: Vec<(u64, GotTarget, i64)>,
 }
 fn cie_fragment(_key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
@@ -120,7 +106,30 @@ pub fn collect_with_policy<'link>(
             } else {
                 parse_section::<false>(files, resolution, placements, section, obj, policy)
             };
-            parsed.map_err(|e| context_error(e, format!("{}: bad .eh_frame", obj.name)))
+            match parsed {
+                Err(_) if !policy.lld => {
+                    let bytes = obj.section_bytes(section.section().index())?;
+                    Ok((
+                        vec![Rec {
+                            in_off: 0,
+                            len: u32::try_from(bytes.len())?,
+                            payload: 0,
+                            pc_enc: 0,
+                            is_cie: 1,
+                        }],
+                        vec![CieKey {
+                            bytes,
+                            relocs: Vec::new(),
+                            opaque: Some(section),
+                        }],
+                        8,
+                        None,
+                    ))
+                }
+                other => {
+                    other.map_err(|e| context_error(e, format!("{}: bad .eh_frame", obj.name)))
+                }
+            }
         })
         .collect();
     let parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
@@ -135,7 +144,7 @@ pub fn collect_with_policy<'link>(
     let parsed: Vec<_> = parsed
         .into_iter()
         .map(|(recs, keys, flags, proof)| {
-            input |= flags & 6;
+            input |= flags & 14;
             if let Some(proof) = proof {
                 header.as_mut().unwrap().append((*proof).finish());
             }
@@ -159,7 +168,9 @@ pub fn collect_with_policy<'link>(
     }
     eh.unsorted = unsorted;
     eh.input = bald_eh_frame_policy::input(usize::from(input & 2 != 0), policy.lld);
-    if policy.header {
+    if input & 8 != 0 {
+        eh.table = bald_eh_frame_policy::Table::Omit;
+    } else if policy.header {
         bald_eh_frame_plan::plan(diagnostics, &mut eh, *header.unwrap())?;
     }
     if input & 4 != 0 {
@@ -167,17 +178,12 @@ pub fn collect_with_policy<'link>(
     }
     Ok(eh)
 }
-
 /// The fragment list built in parallel: per-section counts, a serial plan
 /// over CIEs only, then each section's fragments into its own slice.
 fn collect_parallel<'link>(
     sections: &[InputSectionId],
     parsed: Vec<(Vec<Rec>, Vec<CieKey<'link>>)>,
 ) -> Result<EhFrames> {
-    // Records keep section order. Only CIE deduplication is order-dependent,
-    // and each section has few CIEs: count every section's FDEs in parallel,
-    // assign fragment indices and offsets with a serial walk over CIEs only,
-    // then emit each section's fragments into its own slice in parallel.
     struct Counts {
         fdes: usize,
         fde_bytes: u64,
@@ -203,7 +209,6 @@ fn collect_parallel<'link>(
             counts
         })
         .collect();
-
     struct SectionPlan {
         first: usize,
         out_off: u64,
@@ -211,10 +216,6 @@ fn collect_parallel<'link>(
         /// Each CIE's canonical fragment and whether this section emits it.
         cies: Vec<(EhFrameFragmentId, bool)>,
     }
-    // CIEs deduplicate by first occurrence in record order. Chrome has 40k
-    // sections but two distinct CIEs, and planning them in one serial walk
-    // took 12 ms: chunks find each key's first occurrence in parallel, then
-    // sections count what they emit, and only a prefix sum is serial.
     fn cie_key<'a, 'link>(keys: &'a [CieKey<'link>], rec: &Rec) -> Result<&'a CieKey<'link>> {
         keys.get(rec.payload as usize)
             .ok_or_else(|| missing("CIE record has no deduplication key"))
@@ -247,7 +248,6 @@ fn collect_parallel<'link>(
             firsts.entry(key).or_insert(first);
         }
     }
-    // Each section's emitted CIEs (by ordinal) and their bytes.
     let emitted: Vec<(Vec<usize>, u64)> = parsed
         .par_iter()
         .enumerate()
@@ -270,7 +270,6 @@ fn collect_parallel<'link>(
         size += counts.fde_bytes + bytes;
         fde_count += counts.fdes;
     }
-    // An emitted CIE's fragment follows the FDEs and emitted CIEs before it.
     let fragment = |section: usize, ordinal: usize| -> Result<EhFrameFragmentId> {
         let (ordinals, _) = &emitted[section];
         let rank = ordinals.partition_point(|&emitted| emitted < ordinal);
@@ -310,7 +309,6 @@ fn collect_parallel<'link>(
             })
         })
         .collect::<Result<_>>()?;
-
     let mut frags: Vec<Frag> = Vec::with_capacity(frag_count);
     let mut rest = &mut frags.spare_capacity_mut()[..frag_count];
     let mut slots = Vec::with_capacity(plans.len());
@@ -381,7 +379,6 @@ fn collect_parallel<'link>(
     }
     Ok(eh)
 }
-
 /// The fragment list in one pass over every section's records, for links
 /// too small to repay the parallel count/plan/emit passes. Produces the same
 /// fragments: CIEs deduplicated in record order, each FDE owned by the CIE
@@ -445,7 +442,6 @@ fn collect_serial<'link>(
     }
     Ok(eh)
 }
-
 /// Parse one .eh_frame section into records, in input order. Pure: touches
 /// only this section, so sections can be parsed in parallel.
 /// Parsed flags retain unsorted relocations (bit 0) and input CFI before pruning (bit 1).
@@ -573,7 +569,6 @@ fn parse_records<'link, const HEADER: bool>(
         {
             prefetch_read(placement);
         }
-
         if cie_ptr == 0 {
             let absptr = if obj.elf32 { 4 } else { 8 };
             let encoding = parse_cie(bytes, absptr)?;
@@ -607,7 +602,11 @@ fn parse_records<'link, const HEADER: bool>(
             }
             let key_index =
                 u32::try_from(keys.len()).map_err(|e| integer(e, "too many CIE records"))?;
-            let key = CieKey { bytes, relocs };
+            let key = CieKey {
+                bytes,
+                relocs,
+                opaque: None,
+            };
             keys.push(key);
             let record_index =
                 u32::try_from(out.len()).map_err(|e| integer(e, "too many .eh_frame records"))?;
@@ -894,6 +893,7 @@ mod fragment_tests {
     fn key(bytes: &'static [u8]) -> CieKey<'static> {
         CieKey {
             bytes,
+            opaque: None,
             relocs: Vec::new(),
         }
     }

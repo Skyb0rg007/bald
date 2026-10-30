@@ -271,6 +271,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut outsecs,
         &mut placements,
         (incremental, opts.lld),
+        None,
     );
     bald_arm_purecode::merge(files, &placements, &mut outsecs.secs);
     if !relocatable {
@@ -418,7 +419,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             {
                 *item = ScriptItem::Commons { align, size };
             } else {
-                // No explicit COMMON command: retain the default tail placement.
                 plan.items.push(ScriptItem::Commons { align, size });
             }
         } else {

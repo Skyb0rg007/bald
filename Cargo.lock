@@ -1813,6 +1813,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-eh-frame-policy",
  "bald-elf-common-policy",
  "bald-elf-cross-refs",
  "bald-elf-diagnostics",
@@ -4376,6 +4377,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-finish",
+ "bald-layout-assign-link-order",
  "bald-layout-assign-locals",
  "bald-layout-assign-records",
  "bald-layout-assign-relocs",
@@ -4465,6 +4467,26 @@ dependencies = [
  "bald-layout-types",
  "bald-resolve-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-assign-link-order"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-elf-types",
+ "bald-folded-sections",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-assign-sections",
+ "bald-layout-assign-state",
+ "bald-layout-bin-ordering",
+ "bald-layout-bin-types",
+ "bald-layout-dyn",
+ "bald-layout-placement",
+ "bald-relink-reuse",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -4962,6 +4984,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-order",
  "bald-layout-script-types",
  "bald-output-io",
  "bald-rayon",

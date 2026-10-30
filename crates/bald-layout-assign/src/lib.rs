@@ -5,13 +5,14 @@ use bald_elf_abi::Sym;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold, SymbolValue};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
+use bald_layout_assign_link_order::prepare;
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
     alias_records, bulk_copy_records, filter_global_records, localize_script_records,
     script_symbol_records, symtab_record,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
-use bald_layout_assign_sections::{SectionOptions, prepare};
+use bald_layout_assign_sections::SectionOptions;
 use bald_layout_assign_state::{Prepared, PreparedLayout};
 use bald_layout_assign_symbols::prep::{GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
@@ -81,6 +82,7 @@ pub fn assign_addresses<'link>(
         emit_reloc_secs,
     } = prepare(
         (reuse.as_deref(), diagnostics),
+        storage,
         files,
         resolution,
         bin,
@@ -163,7 +165,6 @@ pub fn assign_addresses<'link>(
             session.report_plans();
         }
     }
-    // A script's merged blocks move where the final replay put them.
     let sections = &mut layout.sections;
     bald_layout_script_merge::rebase(
         storage,

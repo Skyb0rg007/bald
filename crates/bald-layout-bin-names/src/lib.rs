@@ -106,76 +106,7 @@ pub fn is_crt_list_file(obj_name: &str) -> bool {
 /// input section gets an output section of its own". Without a script of its
 /// own a link still has ld's, and this is it.
 pub fn named_by_default_script(name: &[u8]) -> bool {
-    const PREFIXES: &[&[u8]] = &[
-        b".bss",
-        b".comment",
-        b".ctors",
-        b".data",
-        b".data1",
-        b".data.rel.ro",
-        b".debug",
-        b".dtors",
-        b".dynamic",
-        b".dynbss",
-        b".dynlbss",
-        b".dynstr",
-        b".dynsym",
-        b".eh_frame",
-        b".eh_frame_entry",
-        b".eh_frame_hdr",
-        b".exception_ranges",
-        b".fini",
-        b".fini_array",
-        b".gcc_except_table",
-        b".gnu.attributes",
-        b".gnu.build.attributes",
-        b".gnu_debuglink",
-        b".gnu_extab",
-        b".gnu.hash",
-        b".gnu.linkonce",
-        b".gnu.lto_",
-        b".gnu.version",
-        b".gnu.version_d",
-        b".gnu.version_r",
-        b".gnu.warning",
-        b".got",
-        b".got.plt",
-        b".hash",
-        b".init",
-        b".init_array",
-        b".interp",
-        b".jcr",
-        b".lbss",
-        b".ldata",
-        b".line",
-        b".lrodata",
-        b".note",
-        b".plt",
-        b".preinit_array",
-        b".rela",
-        b".relr.auth.dyn",
-        b".relr.dyn",
-        b".rodata",
-        b".rodata1",
-        b".sframe",
-        b".shstrtab",
-        b".stab",
-        b".stabstr",
-        b".strtab",
-        b".symtab",
-        b".tbss",
-        b".tdata",
-        b".text",
-    ];
-    PREFIXES.iter().any(|p| {
-        if *p == b".preinit_array" {
-            name == *p
-        } else {
-            section_prefix(name, p)
-        }
-    }) || name.starts_with(b".debug_")
-        || name.starts_with(b".gnu.linkonce.")
-        || name.starts_with(b".gnu.lto_")
+    bald_layout_default_names::named_by_default_script(name)
 }
 /// Under `-z keep-text-section-prefix`, the output section a `.text.hot`,
 /// `.text.unknown`, `.text.unlikely`, `.text.startup`, `.text.exit` or
@@ -313,6 +244,16 @@ pub fn output_name(name: &[u8]) -> &[u8] {
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub struct InitPriority(u32);
 impl InitPriority {
+    pub fn gnu_compare(self, other: Self, a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+        if self.0 == u32::MAX || other.0 == u32::MAX {
+            return self.cmp(&other);
+        }
+        if self.0 == u32::MAX - 1 || other.0 == u32::MAX - 1 || self.0 == 0 || other.0 == 0 {
+            a.cmp(b)
+        } else {
+            self.cmp(&other).then_with(|| a.cmp(b))
+        }
+    }
     #[inline]
     const fn numbered(value: u32) -> Self {
         Self(value)

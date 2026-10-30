@@ -52,7 +52,24 @@ pub fn finalize_global_flags(
     // address. Keep the scan's locally bound, base-relative classification.
     if dynamic.is_some() {
         for gidx in preemptible.iter() {
-            global_flags[gidx.index()] &= !GF_BASE_REL;
+            let global = &resolution.globals[gidx.index()];
+            let protected_object = global.visibility() == 3
+                && match global.def {
+                    Definition::Section(r) => {
+                        _files[r.file.index()].symbols[r.sym.index()].sym_type()
+                            == bald_elf_types::STT_OBJECT
+                    }
+                    Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => false,
+                };
+            if !protected_object {
+                global_flags[gidx.index()] &= !GF_BASE_REL;
+            }
         }
     }
 

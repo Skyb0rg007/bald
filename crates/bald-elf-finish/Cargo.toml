@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-script-wrap = { path = "../bald-script-wrap" }
 bald-input-script = { path = "../bald-input-script" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }

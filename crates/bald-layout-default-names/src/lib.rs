@@ -218,3 +218,103 @@ impl LinkMode {
         )
     }
 }
+
+/// GNU default-script input patterns used for orphan diagnostics.
+pub fn named_by_default_script(name: &[u8]) -> bool {
+    const EXACT: &[&[u8]] = &[
+        b".comment",
+        b".data1",
+        b".rodata1",
+        b".debug",
+        b".dynamic",
+        b".dynbss",
+        b".dynlbss",
+        b".dynstr",
+        b".dynsym",
+        b".eh_frame_hdr",
+        b".fini",
+        b".gnu.attributes",
+        b".gnu_debuglink",
+        b".gnu_extab",
+        b".gnu.hash",
+        b".gnu.version",
+        b".gnu.version_d",
+        b".gnu.version_r",
+        b".got",
+        b".got.plt",
+        b".igot",
+        b".igot.plt",
+        b".hash",
+        b".init",
+        b".interp",
+        b".jcr",
+        b".line",
+        b".note.gnu.build-id",
+        b".plt",
+        b".iplt",
+        b".plt.got",
+        b".plt.sec",
+        b".preinit_array",
+        b".relr.auth.dyn",
+        b".relr.dyn",
+        b".shstrtab",
+        b".stab",
+        b".stabstr",
+        b".strtab",
+        b".symtab",
+        b".tcommon",
+    ];
+    const PREFIXES: &[&[u8]] = &[
+        b".bss",
+        b".ctors",
+        b".data",
+        b".dtors",
+        b".eh_frame",
+        b".eh_frame_entry",
+        b".fini_array",
+        b".gcc_except_table",
+        b".init_array",
+        b".lbss",
+        b".ldata",
+        b".lrodata",
+        b".rodata",
+        b".sframe",
+        b".tbss",
+        b".tdata",
+        b".text",
+    ];
+    EXACT.contains(&name)
+        || PREFIXES.iter().any(|p| section_prefix(name, p))
+        || matches!(
+            name,
+            b".debug_aranges"
+                | b".debug_pubnames"
+                | b".debug_info"
+                | b".debug_abbrev"
+                | b".debug_line"
+                | b".debug_frame"
+                | b".debug_str"
+                | b".debug_loc"
+                | b".debug_macinfo"
+                | b".debug_weaknames"
+                | b".debug_funcnames"
+                | b".debug_typenames"
+                | b".debug_varnames"
+                | b".debug_pubtypes"
+                | b".debug_ranges"
+                | b".debug_addr"
+                | b".debug_line_str"
+                | b".debug_loclists"
+                | b".debug_macro"
+                | b".debug_names"
+                | b".debug_rnglists"
+                | b".debug_str_offsets"
+                | b".debug_sup"
+        )
+        || name.starts_with(b".gnu.linkonce.")
+        || name.starts_with(b".gnu.lto_")
+        || name.starts_with(b".gnu.warning")
+        || name.starts_with(b".gnu.build.attributes")
+        || name.starts_with(b".exception_ranges")
+        || matches!(name, b".rela.dyn" | b".rela.plt" | b".rela.iplt")
+}
