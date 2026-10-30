@@ -47,13 +47,14 @@ def main():
     p.add_argument("--objects", type=int, default=160)
     p.add_argument("--bytes", type=int, default=16384)
     p.add_argument("--relocations", type=int, default=1)
+    p.add_argument("--relocation-gap", type=int, default=0, help="Zero bytes between relocation fields")
     p.add_argument("--cpu", type=int, default=3)
     p.add_argument("--settle-ms", type=float, default=40)
     p.add_argument("--sequence", choices=["broad", "phase-shift", "burst", "unchanged"], default="broad")
     p.add_argument("--unique-inputs", action="store_true", help="Give each staged object a fixed distinct data word")
     p.add_argument("--same-size", action="store_true", help="Change object bodies without resizing")
     args = p.parse_args()
-    if min(args.rounds, args.train, args.objects, args.bytes) < 1 or args.settle_ms < 0 or args.relocations < 0:
+    if min(args.rounds, args.train, args.objects, args.bytes) < 1 or args.settle_ms < 0 or args.relocations < 0 or args.relocation_gap < 0:
         p.error("counts must be positive and settling nonnegative")
     os.sched_setaffinity(0, {args.cpu})
     binaries = {"candidate": args.candidate.resolve(), "baseline": args.baseline.resolve(),
@@ -63,10 +64,11 @@ def main():
     work.mkdir(parents=True, exist_ok=False)
     env = {key: value for key, value in os.environ.items() if not key.startswith("BALD_")}
     env.update(DEBUGINFOD_URLS="", BALD_CACHE=str(work / "cache"))
+    gap = f".fill {args.relocation_gap},1,0\n" if args.relocation_gap else ""
     for name, size, value in [("base", args.bytes, 1), ("resize", args.bytes if args.same_size else args.bytes + 16, 2),
                                ("local", args.bytes, 3)]:
         (work / f"{name}.s").write_text(
-            f".data\n.rept {args.relocations}\n.quad entry\n.endr\n.fill 32,1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
+            f".data\n.rept {args.relocations}\n.quad entry\n{gap}.endr\n.fill 32,1,0\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n")
         helpers["checked"](["clang", "-c", f"{name}.s", "-o", f"{name}.o"], work)
     (work / "entry.s").write_text(".text\n.globl entry\nentry: ret\n.section .note.GNU-stack,\"\",@progbits\n")
     helpers["checked"](["clang", "-c", "entry.s", "-o", "entry.o"], work)
@@ -87,7 +89,7 @@ def main():
             at = section_table + section_size * index
             name = struct.unpack_from("<I", data, at)[0]
             if names[name:names.find(b"\0", name)] == b".data":
-                data_word = struct.unpack_from("<Q", data, at + 24)[0] + args.relocations * 8
+                data_word = struct.unpack_from("<Q", data, at + 24)[0] + args.relocations * (8 + args.relocation_gap)
                 break
         if data_word is None or data[data_word:data_word + 8] != bytes(8):
             raise RuntimeError("unique input marker does not fit the staged data gap")

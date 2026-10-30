@@ -150,16 +150,22 @@ fn cold_records_null_and_lazy_data_proofs_then_recovers_structural_edits() {
         fresh_equal(dir);
     }
     let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
+    let binding = history(dir).cold_inputs;
     let proof = std::fs::read(dir.join("cache.null")).unwrap();
     assert!(proof.len() < 65536, "null-only record must stay compact");
     assert_eq!(&proof[16..24], &0u64.to_le_bytes());
     for _ in 0..3 {
         assert!(link(dir, false, &[]).contains("null-link"));
     }
+    let mut after_null = history(dir);
+    assert_ne!(after_null.cold_inputs, binding);
+    after_null.cold_inputs = binding;
     assert_eq!(
+        after_null.encode(),
         advice,
-        std::fs::read(dir.join("cache.relink-policy")).unwrap()
+        "null must change only the advisory binding"
     );
+    let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
     assert_eq!(before, std::fs::read(dir.join("cache")).unwrap());
     std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
     let patch = link(dir, false, &[]);

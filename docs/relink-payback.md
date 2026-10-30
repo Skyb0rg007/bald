@@ -111,8 +111,12 @@ unsupported relocation kinds, dynamic/TLS outputs and compressed or aliased
 data decline to full primary recovery. The metadata is correctness evidence,
 never policy advice. Capturing and sealing it count in cold-link costs.
 
-A null link's timestamp update can also expire the advisory cold summary, causing the next broad edit to
-prepare again. Compact publication and content sealing cost real work and
+A verified compact null captures the output identity before and after its
+successful timestamp update. After commit, advice can rebind an existing cold
+summary only when its original output binding and scoped policy checksum still
+match. Source records and model observations stay unchanged. This preserves
+broad-edit advice across nulls without using advice as correctness evidence.
+Missing or mismatched summaries still prepare; data patches do not rebind them. Compact publication and content sealing cost real work and
 count in cold observations and complete-sequence benchmarks.
 
 A recovery full link is a censored fast opportunity: the policy caused the

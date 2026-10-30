@@ -55,7 +55,9 @@ pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::R
             tx.write_header(&CacheHeader::output_times_patch(mtime_ns, ctime_ns));
         }
     }
-    mark_fast_relink_committed(cache);
+    if let Some(completion) = cache.fast_completion() {
+        completion.mark_null();
+    }
     Ok(())
 }
 

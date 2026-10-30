@@ -1,15 +1,39 @@
-//! A prospective compact proof can fall back to a primary full recording.
+//! Cache session configuration and invocation-local fast completion.
 use bald_cache_metadata_types::ArgumentIdentity;
 use bald_input_cache_format::Loaded;
 use bald_input_name::NameHashKeys;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 pub struct Recovery {
     pub path: PathBuf,
     pub arguments: ArgumentIdentity,
     pub work: u64,
     pub lazy: bool,
+}
+
+/// Invocation-local completed fast path; never an input/output reuse proof.
+#[derive(Default)]
+pub struct FastCompletion {
+    kind: AtomicU8,
+}
+impl FastCompletion {
+    #[inline]
+    pub fn mark_fast(&self) {
+        self.kind.store(1, Ordering::Relaxed);
+    }
+    #[inline]
+    pub fn mark_null(&self) {
+        self.kind.store(2, Ordering::Relaxed);
+    }
+    #[inline]
+    pub fn is_fast(&self) -> bool {
+        self.kind.load(Ordering::Relaxed) != 0
+    }
+    #[inline]
+    pub fn is_null(&self) -> bool {
+        self.kind.load(Ordering::Relaxed) == 2
+    }
 }
 
 pub struct Configuration<'a> {

@@ -1,7 +1,7 @@
 use bald_cache_gc_codec::GcPreParts;
 use bald_cache_metadata_types::{ArgumentIdentity, BuildIdRecord, CacheInvariantError};
 use bald_cache_output_metadata::{OutputMetadata, OutputMetadataSnapshot, ensure_recording};
-use bald_cache_session_config::{Configuration as CacheConfiguration, Recovery};
+use bald_cache_session_config::{Configuration as CacheConfiguration, FastCompletion, Recovery};
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
 use bald_input_cache_io::output_digest::OutputDigests;
@@ -81,6 +81,10 @@ impl<'link> CacheHandles<'link> {
 }
 
 impl<'link> CacheRead<'link> {
+    pub fn null_committed(self) -> bool {
+        self.0
+            .is_some_and(|s| s.status.fast_relink_committed.is_null())
+    }
     pub fn cold_layout(self) -> Option<&'link bald_relink_lazy_layout::Capture<'link>> {
         self.0?.configuration.capture()
     }
@@ -241,6 +245,9 @@ impl Default for CacheRecorder<'_> {
 }
 
 impl<'link> CacheCommit<'link> {
+    pub fn fast_completion(self) -> Option<&'link FastCompletion> {
+        self.0.map(|s| &s.status.fast_relink_committed)
+    }
     #[inline]
     pub fn read(self) -> CacheRead<'link> {
         CacheRead(self.0)
@@ -353,7 +360,7 @@ struct CacheStatus {
     /// Cleared when the output depends on direct inputs' names in a way the
     /// arguments cannot show (see `veto_rename`).
     rename_allowed: AtomicBool,
-    fast_relink_committed: AtomicBool,
+    fast_relink_committed: FastCompletion,
     recent_fast_relink: AtomicBool,
     stale: AtomicBool,
     /// The output's identity, recorded before the build system was released.
@@ -434,7 +441,7 @@ impl<'link> CacheSession<'link> {
                 replan_allowed: AtomicBool::new(true),
                 null_allowed: AtomicBool::new(true),
                 rename_allowed: AtomicBool::new(true),
-                fast_relink_committed: AtomicBool::new(false),
+                fast_relink_committed: FastCompletion::default(),
                 recent_fast_relink: AtomicBool::new(false),
                 stale: AtomicBool::new(false),
                 settled_output: std::sync::OnceLock::new(),
@@ -641,17 +648,14 @@ pub fn null_allowed(cache: CacheRead<'_>) -> bool {
 
 pub fn mark_fast_relink_committed(cache: CacheCommit<'_>) {
     if let Some(session) = cache.0 {
-        session
-            .status
-            .fast_relink_committed
-            .store(true, Ordering::Relaxed);
+        session.status.fast_relink_committed.mark_fast();
     }
 }
 
 pub fn fast_relink_committed(cache: CacheRead<'_>) -> bool {
     cache
         .0
-        .is_some_and(|session| session.status.fast_relink_committed.load(Ordering::Relaxed))
+        .is_some_and(|session| session.status.fast_relink_committed.is_fast())
 }
 
 pub fn recent_fast_relink(cache: CacheRead<'_>) -> bool {

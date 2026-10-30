@@ -221,12 +221,16 @@ fn compact_broad_edits_preserve_measured_cold_advice_and_local_recovery() {
             fresh_equal(dir);
         }
         let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
+        let binding = history(dir).cold_inputs;
         for _ in 0..2 {
             assert!(link(dir, false).contains("null-link"));
         }
+        let mut after_null = history(dir);
+        after_null.cold_inputs = binding;
         assert_eq!(
+            after_null.encode(),
             advice,
-            std::fs::read(dir.join("cache.relink-policy")).unwrap()
+            "null must preserve model observations"
         );
         std::fs::copy(dir.join("body.o"), dir.join("input-0.o")).unwrap();
         let local = link(dir, false);
@@ -308,5 +312,65 @@ fn broad_compact_edits_keep_expensive_unchanged_work() {
     let log = link(dir, false);
     assert!(log.contains("lazy data patch"), "{log}");
     assert!(!log.contains("cold execution"), "{log}");
+    fresh_equal(dir);
+}
+
+#[test]
+fn compact_null_preserves_cold_summary_for_the_next_broad_change() {
+    let temp = fixture();
+    let dir = temp.path();
+    let prior = history(dir);
+    let mut h = History {
+        executable: prior.executable,
+        arguments: prior.arguments,
+        ..History::default()
+    };
+    h.samples = 32;
+    h.full_samples = 32;
+    h.full = Cost {
+        wall: 10_000_000,
+        cpu: 10_000_000,
+    };
+    h.refresh = Cost {
+        wall: 100_000_000,
+        cpu: 100_000_000,
+    };
+    std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
+    stage(dir, "body");
+    let cold = link(dir, false);
+    assert!(cold.contains("cache preparation deferred"), "{cold}");
+    stage(dir, "base");
+    let cold_again = link(dir, false);
+    assert!(
+        cold_again.contains("cache preparation deferred"),
+        "{cold_again}"
+    );
+    fresh_equal(dir);
+    let null_log = link(dir, false);
+    assert!(null_log.contains("null-link"), "{null_log}");
+    let history_after_null = history(dir);
+    stage(dir, "body");
+    let after_null = link(dir, false);
+    assert!(
+        after_null.contains("cache preparation deferred"),
+        "{after_null}; null {null_log}; history {history_after_null:?}"
+    );
+    fresh_equal(dir);
+    for index in 0..128 {
+        std::fs::File::open(dir.join(format!("input-{index}.o")))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+    }
+    let timestamp_only = link(dir, false);
+    assert!(
+        timestamp_only.contains("null-link") || timestamp_only.contains("lazy data patch"),
+        "{timestamp_only}"
+    );
+    fresh_equal(dir);
+    assert!(link(dir, false).contains("null-link"));
+    std::fs::copy(dir.join("base.o"), dir.join("input-0.o")).unwrap();
+    let patch = link(dir, false);
+    assert!(patch.contains("lazy data patch"), "{patch}");
     fresh_equal(dir);
 }

@@ -40,6 +40,8 @@ pub struct Strategy<'link> {
     started: Option<Snapshot>,
     execution: Cost,
     inspection: Cost,
+    before_null: Option<u64>,
+    rebound: Option<(u64, u64)>,
     work: u64,
     cold: bool,
     capture_layout: bool,
@@ -65,6 +67,8 @@ impl<'link> Strategy<'link> {
             started: None,
             execution: Cost::default(),
             inspection: Cost::default(),
+            before_null: None,
+            rebound: None,
             work: 0,
             cold: false,
             capture_layout: args.elf.layout.build_id.is_none()
@@ -96,6 +100,7 @@ impl<'link> Strategy<'link> {
             return strategy;
         }
         if let Some(recovery) = cache.read().recovery() {
+            strategy.before_null = cache.output_path().and_then(inputs::output_identity);
             strategy.path = Some(bald_input_cache_io::side_file(
                 &recovery.path,
                 ".relink-policy",
@@ -251,11 +256,39 @@ impl<'link> Strategy<'link> {
         std::mem::take(&mut self.opened)
     }
 
+    fn rebind_null(&self, before: u64, after: u64) {
+        let (Some(path), Some(recovery)) = (&self.path, self.cache.read().recovery()) else {
+            return;
+        };
+        let scope = History {
+            executable: bald_input_cache_format::exe_identity(),
+            arguments: recovery.arguments.args_hash(),
+            ..History::default()
+        };
+        let Some(mut history) = read_history(path, &scope).filter(|h| h.skipped) else {
+            return;
+        };
+        let Some(data) = inputs::rebind(path, history.cold_inputs, before, after) else {
+            return;
+        };
+        if write_advice(&inputs::path(path), &data).is_ok() {
+            history.cold_inputs = inputs::checksum(&data);
+            write_history(path, &history);
+        }
+    }
+
     /// Capture execution before publication and teardown. Failed links never
     /// train the model. After a long fast episode, discard old full-heavy odds.
     pub fn linked(&mut self, cache: CacheCommit<'_>) {
         self.fast = bald_input_cache_state::fast_relink_committed(cache.read());
         if self.fast && bald_input_cache_state::recent_fast_relink(cache.read()) {
+            if let Some(before) = self.before_null
+                && cache.read().null_committed()
+                && let Some(after) = cache.output_path().and_then(inputs::output_identity)
+                && before != after
+            {
+                self.rebound = Some((before, after));
+            }
             self.history = None;
             return;
         }
@@ -317,6 +350,9 @@ impl<'link> Strategy<'link> {
         bald_input_cache_store::finalize_output_best_effort(cache);
         input.run_deferred();
         result?;
+        if let Some((before, after)) = self.rebound.take() {
+            self.rebind_null(before, after);
+        }
         if let Some(history) = &mut self.history {
             history.cold_inputs = 0;
             if let Some(records) = &self.cold_inputs

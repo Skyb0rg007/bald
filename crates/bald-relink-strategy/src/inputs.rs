@@ -58,7 +58,7 @@ pub(super) fn encode(records: &[Record], output: &Path) -> Option<Vec<u8>> {
     }
     Some(data)
 }
-fn output_identity(path: &Path) -> Option<u64> {
+pub(super) fn output_identity(path: &Path) -> Option<u64> {
     let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() {
         return None;
@@ -76,6 +76,33 @@ pub(super) fn checksum(data: &[u8]) -> u64 {
         (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
     })
 }
+/// Rebind only the output timestamp of a proven null. The caller captures
+/// both identities before release and verifies the policy's original scope.
+pub(super) fn rebind(history: &Path, expected: u64, before: u64, after: u64) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    bald_input_cache_io::open_regular(&path(history), false)
+        .ok()?
+        .take((MAX_LEN + 1) as u64)
+        .read_to_end(&mut data)
+        .ok()?;
+    if expected == 0
+        || data.len() < HEADER_LEN
+        || data.get(..8)? != MAGIC
+        || checksum(&data) != expected
+    {
+        return None;
+    }
+    let count = usize::try_from(u64::from_le_bytes(data.get(8..16)?.try_into().ok()?)).ok()?;
+    if !(129..=65536).contains(&count)
+        || data.len() != HEADER_LEN + count * RECORD_LEN
+        || u64::from_le_bytes(data.get(16..24)?.try_into().ok()?) != before
+    {
+        return None;
+    }
+    data[16..24].copy_from_slice(&after.to_le_bytes());
+    Some(data)
+}
+
 pub(super) fn read(
     history: &Path,
     expected: u64,
@@ -123,7 +150,7 @@ pub(super) fn read(
 
 #[cfg(test)]
 mod tests {
-    use super::{HEADER_LEN, Record, checksum, encode, path, read};
+    use super::{HEADER_LEN, Record, checksum, encode, output_identity, path, read, rebind};
     use bald_input_name::NoteTime;
 
     #[test]
@@ -157,7 +184,7 @@ mod tests {
         std::fs::write(path(&history), &data).unwrap();
         assert_eq!(
             read(&history, checksum(&data), records.len(), &output),
-            Some(records)
+            Some(records.clone())
         );
         // Even with a matching checksum, invalid optional-sample indices and
         // stamps, and the old wire format, must fall back to preparing.
@@ -172,7 +199,18 @@ mod tests {
             assert!(read(&history, checksum(&bad), 129, &output).is_none());
         }
         std::fs::write(path(&history), &data).unwrap();
+        let before = output_identity(&output).unwrap();
         std::fs::write(&output, b"a different output").unwrap();
+        assert!(read(&history, checksum(&data), 129, &output).is_none());
+        let after = output_identity(&output).unwrap();
+        assert!(rebind(&history, checksum(&data), before ^ 1, after).is_none());
+        assert!(rebind(&history, checksum(&data) ^ 1, before, after).is_none());
+        let rebound = rebind(&history, checksum(&data), before, after).unwrap();
+        std::fs::write(path(&history), &rebound).unwrap();
+        assert_eq!(
+            read(&history, checksum(&rebound), 129, &output),
+            Some(records)
+        );
         assert!(read(&history, checksum(&data), 129, &output).is_none());
     }
 }

@@ -18,6 +18,8 @@ fn execution_observations_exclude_separately_charged_inspection() {
             wall: u64::MAX,
             cpu: u64::MAX,
         },
+        before_null: None,
+        rebound: None,
         work: 1,
         cold: false,
         capture_layout: false,
