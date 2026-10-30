@@ -318,11 +318,10 @@ fn transitions<'s>(
             .iter()
             .map(|c| c.object.elf.data.as_ptr() as usize)
             .collect();
-        let (seen, _) = shelf.scan(tables, &possibly_lost, &skip);
-        if seen.incomplete.is_some() {
-            return Err("cannot prove existing import references".into());
-        }
-        if let Some(name) = possibly_lost.iter().find(|name| !seen.used.contains(*name)) {
+        let used = tables
+            .references(&possibly_lost, &skip)
+            .ok_or("cannot prove existing import references")?;
+        if let Some(name) = possibly_lost.iter().find(|name| !used.contains(*name)) {
             return Err(format!("{} loses its last import reference", lossy(name)));
         }
     }
@@ -360,11 +359,10 @@ fn transitions<'s>(
             .iter()
             .map(|c| c.object.elf.data.as_ptr() as usize)
             .collect();
-        let (seen, _) = shelf.scan(tables, &queried, &skip);
-        if seen.incomplete.is_some() {
-            return Err("an unchanged binding input is unreadable".into());
-        }
-        if let Some(name) = seen.used.iter().find(|n| queried.contains(*n)) {
+        let used = tables
+            .references(&queried, &skip)
+            .ok_or("an unchanged binding input is unreadable")?;
+        if let Some(name) = used.iter().find(|n| queried.contains(*n)) {
             return Err(format!("{} is bound in unchanged code", lossy(name)));
         }
     }

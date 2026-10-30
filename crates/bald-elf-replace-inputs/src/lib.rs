@@ -51,6 +51,10 @@ pub struct Shelf<'l, 'c> {
 pub struct Tables<'a> {
     tables: Vec<Table<'a>>,
     incomplete: Option<String>,
+    lookup: OnceCell<Lookup>,
+}
+
+struct Lookup {
     /// Each table's globals, and all of them by name: the name's hash, the
     /// table, and the global's place in its table's, sorted. Tables whose
     /// symbols cannot all be read are in `unreadable`.
@@ -70,12 +74,99 @@ struct Global {
 }
 
 impl Tables<'_> {
+    fn lookup(&self) -> &Lookup {
+        self.lookup.get_or_init(|| Lookup::new(&self.tables))
+    }
+
     /// The globals named by `hash`: each table, and the global.
     fn named(&self, hash: u64) -> impl Iterator<Item = (usize, Global)> + '_ {
-        let at = self.index.partition_point(|&(h, _, _)| h < hash);
-        (self.index[at..].iter())
+        let lookup = self.lookup();
+        let at = lookup.index.partition_point(|&(h, _, _)| h < hash);
+        (lookup.index[at..].iter())
             .take_while(move |&&(h, _, _)| h == hash)
-            .map(|&(_, k, at)| (k as usize, self.globals[k as usize][at as usize]))
+            .map(|&(_, k, at)| (k as usize, lookup.globals[k as usize][at as usize]))
+    }
+
+    /// References from selected, unchanged objects. A binding-only query needs
+    /// neither definitions nor the globals of unselected archive members.
+    /// Reuse the full index if another proof already needed it.
+    pub fn references(
+        &self,
+        names: &FxHashSet<Vec<u8>>,
+        skip: &FxHashSet<usize>,
+    ) -> Option<FxHashSet<Vec<u8>>> {
+        if self.incomplete.is_some() {
+            return None;
+        }
+        let mut used = FxHashSet::default();
+        if let Some(lookup) = self.lookup.get() {
+            if lookup
+                .unreadable
+                .iter()
+                .any(|&k| !skip.contains(&(self.tables[k].member.data.as_ptr() as usize)))
+            {
+                return None;
+            }
+            for name in names {
+                for (k, global) in self.named(name_hash(name)) {
+                    let table = &self.tables[k];
+                    if global.defined
+                        || table.member.recorded.is_none()
+                        || skip.contains(&(table.member.data.as_ptr() as usize))
+                    {
+                        continue;
+                    }
+                    let symbol = Symbol::read(table.symtab, global.symbol as usize * SYMBOL_SIZE)?;
+                    if string(table.strtab, symbol.name) == Some(name.as_slice()) {
+                        used.insert(name.clone());
+                    }
+                }
+            }
+        } else {
+            for table in self.tables.iter().filter(|table| {
+                table.member.recorded.is_some()
+                    && !skip.contains(&(table.member.data.as_ptr() as usize))
+            }) {
+                let count = table.symtab.len() / SYMBOL_SIZE;
+                for i in table.first_global.min(count)..count {
+                    let symbol = Symbol::read(table.symtab, i * SYMBOL_SIZE)?;
+                    if symbol.binding() == STB_LOCAL || symbol.shndx != u32::from(SHN_UNDEF) {
+                        continue;
+                    }
+                    if let Some(name) =
+                        string(table.strtab, symbol.name).filter(|n| names.contains(*n))
+                    {
+                        used.insert(name.to_vec());
+                    }
+                }
+            }
+        }
+        Some(used)
+    }
+}
+
+impl Lookup {
+    fn new(tables: &[Table<'_>]) -> Self {
+        let read: Vec<Option<Vec<Global>>> = tables.par_iter().map(indexed).collect();
+        let mut unreadable = Vec::new();
+        let mut globals = Vec::with_capacity(read.len());
+        for (k, found) in read.into_iter().enumerate() {
+            if found.is_none() {
+                unreadable.push(k);
+            }
+            globals.push(found.unwrap_or_default());
+        }
+        let mut index: Vec<(u64, u32, u32)> = (globals.iter().enumerate())
+            .flat_map(|(k, found)| {
+                (found.iter().enumerate()).map(move |(at, g)| (g.hash, k as u32, at as u32))
+            })
+            .collect();
+        index.par_sort_unstable();
+        Self {
+            globals,
+            index,
+            unreadable,
+        }
     }
 }
 
@@ -308,27 +399,10 @@ impl<'l, 'c> Shelf<'l, 'c> {
                 Err(member) => incomplete = incomplete.or_else(|| Some(self.key(&member))),
             }
         }
-        let read: Vec<Option<Vec<Global>>> = tables.par_iter().map(indexed).collect();
-        let mut unreadable = Vec::new();
-        let mut globals = Vec::with_capacity(read.len());
-        for (k, found) in read.into_iter().enumerate() {
-            if found.is_none() {
-                unreadable.push(k);
-            }
-            globals.push(found.unwrap_or_default());
-        }
-        let mut index: Vec<(u64, u32, u32)> = (globals.iter().enumerate())
-            .flat_map(|(k, found)| {
-                (found.iter().enumerate()).map(move |(at, g)| (g.hash, k as u32, at as u32))
-            })
-            .collect();
-        index.par_sort_unstable();
         Tables {
             tables,
             incomplete,
-            globals,
-            index,
-            unreadable,
+            lookup: OnceCell::new(),
         }
     }
 
@@ -341,7 +415,7 @@ impl<'l, 'c> Shelf<'l, 'c> {
         skip: &FxHashSet<usize>,
     ) -> (Seen, Vec<Held<'t>>) {
         let incomplete = tables.incomplete.clone();
-        let (tables_, unreadable) = (tables, &tables.unreadable);
+        let (tables_, unreadable) = (tables, &tables.lookup().unreadable);
         let tables = &tables.tables;
         // Each name's symbols, by the index.
         let mut found: Vec<Found> = vec![(Vec::new(), Vec::new(), false); tables.len()];
@@ -408,6 +482,9 @@ impl<'l, 'c> Shelf<'l, 'c> {
         (seen, held)
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 impl Shelf<'_, '_> {
     /// DSOs already mapped for this link; malformed tables force a cold link.

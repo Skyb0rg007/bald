@@ -175,6 +175,54 @@ fn edits_a_re_placing_patch_cannot_place_link_in_full() {
     }
 }
 
+#[test]
+fn unchanged_boundary_references_still_require_full_links() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nextern char _end[], __bss_start[];\nint value(int);\nint main(int argc, char **argv) { printf(\"%ld %d\\n\", _end - __bss_start, value(argc)); }\n",
+        FLAGS,
+    );
+    let body = |size| {
+        format!(
+            "static volatile char bytes[{size}];\nint value(int x) {{ bytes[x] = x; return bytes[x] + sizeof bytes; }}\n"
+        )
+    };
+    let lib = t.obj("lib.c", &body(32), FLAGS);
+    let inputs = [main, lib];
+    link(&t, &inputs, false);
+    t.obj("lib.c", &body(160), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert!(log.contains("is bound in unchanged code"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
+}
+
+#[test]
+fn an_unchanged_object_can_keep_an_import_the_edit_stops_using() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\n#include <stdlib.h>\nint value(int);\nint main(int argc, char **argv) { printf(\"%d %d\\n\", getenv(\"BALD_UNSET\") != 0, value(argc)); }\n",
+        FLAGS,
+    );
+    let lib = t.obj(
+        "lib.c",
+        "#include <stdlib.h>\nint value(int x) { return x + (getenv(\"BALD_UNSET\") != 0); }\n",
+        FLAGS,
+    );
+    let inputs = [main, lib];
+    link(&t, &inputs, false);
+    t.obj("lib.c", "int value(int x) { return x * 7 + 3; }\n", FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
 /// What gdb says at a breakpoint on line `line` of `lib.c`.
 fn gdb(image: &std::path::Path, line: usize) -> String {
     let out = Command::new("gdb")

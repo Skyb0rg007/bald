@@ -11,7 +11,8 @@ use rustc_hash::FxHashSet;
 /// members leave undefined in turn. A shared library's definitions count;
 /// its references select nothing.
 pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSet<usize>, String> {
-    if !tables.unreadable.is_empty() {
+    let lookup = tables.lookup();
+    if !lookup.unreadable.is_empty() {
         return Err("an archive symbol table is unreadable".into());
     }
     let mut defined: FxHashSet<u64> = FxHashSet::default();
@@ -21,7 +22,7 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
             continue;
         }
         let shared = table.member.data.get(16) == Some(&3);
-        for global in &tables.globals[k] {
+        for global in &lookup.globals[k] {
             if global.defined {
                 defined.insert(global.hash);
             } else if !global.weak && !shared && table.member.recorded.is_some() {
@@ -60,7 +61,7 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
         if !selected.insert(k) {
             continue;
         }
-        for global in &tables.globals[k] {
+        for global in &lookup.globals[k] {
             if global.defined {
                 defined.insert(global.hash);
             } else if !global.weak {
