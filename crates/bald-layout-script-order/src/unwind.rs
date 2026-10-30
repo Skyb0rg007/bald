@@ -3,7 +3,6 @@
 //! its first input's type even though our writer emits PROGBITS.
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{LinkerMade, ScriptItem, ScriptSecPlan};
-
 pub fn input_types(
     plans: &[ScriptSecPlan],
     made: &[LinkerMade],
@@ -23,7 +22,8 @@ pub fn input_types(
         // A script host takes its first content's type. Do not replace the
         // identity of an ordinary input or data directive preceding unwind.
         let first = plan.items.iter().find_map(|item| match item {
-            ScriptItem::Input { .. }
+            ScriptItem::DynamicRelocs { .. }
+            | ScriptItem::Input { .. }
             | ScriptItem::Merged { .. }
             | ScriptItem::Data { .. }
             | ScriptItem::Commons { size: 1.., .. } => Some(None),

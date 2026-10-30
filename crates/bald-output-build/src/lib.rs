@@ -3,7 +3,10 @@ pub mod symbol_metadata;
 use anyhow::{Context, Result, bail};
 use bald_address_domains::FileOffset;
 use bald_elf_abi::Chdr;
-use bald_elf_types::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
+use bald_elf_types::{
+    ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_CREL, SHT_NOBITS, SHT_REL,
+    SHT_RELA,
+};
 use bald_error::InternalErrorExt as _;
 use bald_error::implementation::integer_context as int_context;
 use bald_input_cache_state as cache;
@@ -11,8 +14,7 @@ use bald_input_cache_types::{SectionCopyRecord, SectionDeletion};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::Deletions;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{Deletions, Placement};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::{Job, JobSpan, OutputRange, RelocationLayout};
 use bald_output_bytes::copy_bytes;
@@ -413,7 +415,6 @@ pub fn build_jobs<'link>(
         outsec: OutputSectionId,
     }
     const _: [(); 16] = [(); std::mem::size_of::<StagedJob>()];
-
     // Stage 1: per-file job lists (section order) + per-output-section counts.
     // Stage 1 also proves each job's ranges (`check_job`) on this same walk
     // instead of a separate pass over every section header.
@@ -438,7 +439,8 @@ pub fn build_jobs<'link>(
             if record && shdr.sh_size == 0 {
                 file_jobs.push(SectionCopyRecord::unwritten(shndx));
             }
-            if shdr.sh_type == SHT_NOBITS
+            if matches!(shdr.sh_type, SHT_REL | SHT_RELA | SHT_CREL)
+                    || shdr.sh_type == SHT_NOBITS
                     || shdr.sh_size == 0
                     // --icf: a folded placement aliases its representative's
                     // range; the representative's job writes the bytes.
@@ -665,7 +667,7 @@ fn build_sparse_jobs(
                 };
                 let output = &layout.outsecs[output_id];
                 let input = InputSectionId::from_usize_unchecked(fi, si);
-                if section.sh_type == SHT_NOBITS
+                if matches!(section.sh_type, SHT_NOBITS | SHT_REL | SHT_RELA | SHT_CREL)
                     || section.sh_size == 0
                     || output.is_nobits()
                     || output.ignores_input_contents()
@@ -846,7 +848,7 @@ fn validate_job_inputs(
                 let output = layout.outsecs.get(output_id.index()).internal_context(
                     "internal error: copy-job placement references missing output section",
                 )?;
-                if section.sh_type == SHT_NOBITS
+                if matches!(section.sh_type, SHT_NOBITS | SHT_REL | SHT_RELA | SHT_CREL)
                     || section.sh_size == 0
                     || output.is_nobits()
                     || output.ignores_input_contents()

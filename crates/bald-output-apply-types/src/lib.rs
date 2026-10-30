@@ -234,7 +234,9 @@ impl<'a> UnappliedPlaces<'a> {
     /// The places of `layout`, when it has dynamic relocations at all.
     pub fn of(layout: &'a Layout<'_>) -> Option<Self> {
         let dynamic = layout.dynamic.info.as_ref()?;
-        dynamic.layout.rela_dyn_sec?;
+        if dynamic.layout.rela_dyn_sec.is_none() && dynamic.layout.input_relocations.is_none() {
+            return None;
+        }
         Some(Self {
             abs64_sites: &layout.relocations.abs64_sites,
             glob_dat: &dynamic.metadata.glob_dat,

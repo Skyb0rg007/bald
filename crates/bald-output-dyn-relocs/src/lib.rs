@@ -55,22 +55,21 @@ pub fn write_dynamic<'link>(
     layout: RelocationLayout<'_, 'link>,
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
-    let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
-        // Only enabled CET needs a walk when RELR leaves no RELA section.
+    if dynamic.rela_dyn_sec.is_none() && layout.route.is_none() {
         if layout.cet.is_some() && layout.pie && dynamic.relr_dyn_sec.is_some() {
             let mut unused = 0;
             write_pie_relative::<Track>(out, files, resolution, layout, dynamic, &mut unused)?;
         }
         return Ok(());
-    };
-    let rela_dyn = &layout.outsecs[rela_dyn_sec];
-    if rela_dyn.is_nobits() {
+    }
+    let rela_dyn = dynamic.rela_dyn_sec.map(|id| &layout.outsecs[id]);
+    if rela_dyn.is_some_and(|s| s.is_nobits()) && layout.route.is_none() {
         return Ok(());
     }
-    // DT_RELACOUNT reserves the relative prefix despite interleaved discovery.
     let stride = layout.arch.reloc_entry_size() as usize;
-    let mut relative_offset = rela_dyn.offset.get() as usize;
-    let mut symbolic_offset = rela_dyn.offset.get() as usize + dynamic.relacount as usize * stride;
+    let pool = rela_dyn.map_or(0, |s| s.offset.get()) as usize;
+    let mut relative_offset = pool;
+    let mut symbolic_offset = pool + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     bald_output_dyn_records::tls::write(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     let auth = bald_aarch64_pauth_got::DynamicGot {
@@ -120,7 +119,7 @@ pub fn write_dynamic<'link>(
         let symbolic = collect_non_pie_symbolic(files, resolution, layout, dynamic)?;
         (symbolic, Vec::new(), Vec::new())
     };
-    let prefix = (rela_dyn.offset.get(), dynamic.relacount, stride);
+    let prefix = (pool as u64, dynamic.relacount, stride);
     bald_output_record_copy::coverage::check_end(prefix, relative_offset)?;
     for (address, global_index, kind, addend) in symbolic {
         let symbol = if global_index == u32::MAX {
@@ -537,27 +536,45 @@ fn pie_file_relocations<C: Capture>(
                 );
             }
             if rela {
-                found.relative.push(Rela {
+                let record = Rela {
                     r_offset: address,
                     r_info: r_relative(layout.arch) as u64,
                     r_addend: value as i64,
-                });
+                };
+                layout.note_input(
+                    InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+                    record,
+                );
+                found.relative.push(record);
             }
         } else if let Some(global_index) =
             bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target, true)
         {
-            found.symbolic.push((
+            let record = (
                 address,
                 global_index.get(),
                 symbolic_type(layout.arch, relocation.rtype()),
                 relocation.r_addend,
-            ));
+            );
+            layout.note_symbolic(
+                dynamic,
+                InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+                record,
+            );
+            found.symbolic.push(record);
         } else if bald_reloc_scan::tp_word(layout.arch, relocation.rtype()) {
             let value = layout.values[file_index][relocation.sym() as usize].resolved_value();
             let value = value.wrapping_add_signed(relocation.r_addend);
-            found
-                .tp_words
-                .push((address, value.wrapping_sub(layout.tls_base) as i64));
+            let offset = value.wrapping_sub(layout.tls_base) as i64;
+            layout.note_input(
+                InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+                Rela {
+                    r_offset: address,
+                    r_info: r_tpoff64(layout.arch) as u64,
+                    r_addend: offset,
+                },
+            );
+            found.tp_words.push((address, offset));
         } else if matches!(layout.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1)
             && let Some(ifunc) = bald_reloc::irelative_site(
                 object,
@@ -570,10 +587,21 @@ fn pie_file_relocations<C: Capture>(
             let resolver = resolver
                 .and_then(|slot| layout.iplt_resolvers.get(slot))
                 .internal_context("internal error: an IFUNC word without an .iplt stub")?;
-            found.irelative.push((
-                address,
-                (*resolver as i64).wrapping_add(relocation.r_addend),
-            ));
+            let value = (*resolver as i64).wrapping_add(relocation.r_addend);
+            let kind = if layout.arch == Arch::Ppc64V1 {
+                bald_elf_ppc64::R_PPC64_IRELATIVE
+            } else {
+                r_irelative(layout.arch)
+            };
+            layout.note_input(
+                InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+                Rela {
+                    r_offset: address,
+                    r_info: kind as u64,
+                    r_addend: value,
+                },
+            );
+            found.irelative.push((address, value));
         }
     }
     Ok(found)
@@ -589,7 +617,7 @@ fn put_relocation_runs<C: Capture>(
     runs: &[FileRelocations<C>],
     offset: &mut usize,
 ) -> Result<()> {
-    if layout.arch.is_32bit() {
+    if layout.arch.is_32bit() || layout.route.is_some() {
         for relocation in runs.iter().flat_map(|run| &run.relative) {
             layout.put(out, offset, *relocation)?;
         }
@@ -632,6 +660,7 @@ fn write_pie_relative<C: Capture>(
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
     if dynamic.rela_dyn_sec.is_none()
+        && layout.route.is_none()
         && runs.iter().any(|run| {
             !run.relative.is_empty()
                 || !run.symbolic.is_empty()
@@ -747,12 +776,18 @@ fn non_pie_file_symbolic(
                 .slots
                 .get(&ifunc)
                 .internal_context("missing ELFv1 IFUNC word resolver")?;
-            symbolic.push((
+            let record = (
                 output_section.addr + placement.offset + relocation.r_offset,
                 u32::MAX,
                 bald_elf_ppc64::R_PPC64_IRELATIVE,
                 layout.iplt_resolvers[slot.index()] as i64,
-            ));
+            );
+            layout.note_symbolic(
+                dynamic,
+                InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+                record,
+            );
+            symbolic.push(record);
             continue;
         }
         let Some(global_index) = bald_reloc::symbolic_word_gidx(
@@ -781,12 +816,18 @@ fn non_pie_file_symbolic(
             relocation.r_offset,
         );
         let r_offset = legacy::offset(object, section_index, name, r_offset)?;
-        symbolic.push((
+        let record = (
             output_section.addr + placement.offset + r_offset,
             global_index.get(),
             symbolic_type(layout.arch, relocation.rtype()),
             relocation.r_addend,
-        ));
+        );
+        layout.note_symbolic(
+            dynamic,
+            InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+            record,
+        );
+        symbolic.push(record);
     }
     Ok(symbolic)
 }
@@ -879,6 +920,7 @@ fn write_auth_data<'link>(
             return Ok(());
         }
         if let Some(relocation) = record.relocation(dynamic.dynsym_map)? {
+            layout.note_input(record.source, relocation);
             layout.put(out, offset, relocation)?;
         }
         Ok(())

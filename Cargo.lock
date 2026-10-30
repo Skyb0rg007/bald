@@ -1262,6 +1262,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-dynamic-reloc-inputs"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-eh-dynamic"
 version = "1.0.0"
 dependencies = [
@@ -4747,6 +4758,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-bin-types",
  "bald-layout-default-names",
+ "bald-layout-dynamic-inputs",
  "bald-layout-mbind",
  "bald-layout-merge-types",
  "bald-layout-orphan-diagnostics",
@@ -5169,6 +5181,7 @@ dependencies = [
  "bald-layout-dyn-select",
  "bald-layout-dyn-version-nodes",
  "bald-layout-dynamic-discard",
+ "bald-layout-dynamic-inputs",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
@@ -5328,6 +5341,7 @@ dependencies = [
  "bald-aarch64-pauth",
  "bald-args-elf",
  "bald-dynamic",
+ "bald-dynamic-reloc-inputs",
  "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-error",
@@ -5510,6 +5524,27 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-types",
  "bald-script-sections",
+]
+
+[[package]]
+name = "bald-layout-dynamic-inputs"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic-reloc-inputs",
+ "bald-elf-types",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-bin-names",
+ "bald-layout-bin-script",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-pauth-data",
+ "bald-script-sections",
+ "memchr",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -6178,6 +6213,7 @@ dependencies = [
 name = "bald-layout-script-types"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic-reloc-inputs",
  "bald-eh-frame-policy",
  "bald-eh-frame-rewrite",
  "bald-elf-types",
@@ -6185,6 +6221,7 @@ dependencies = [
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-section-init",
  "bald-output-section-bits",
  "bald-plt-unwind-types",
@@ -6337,6 +6374,7 @@ dependencies = [
  "bald-arm-attributes",
  "bald-bumpalloc",
  "bald-comdat-twins",
+ "bald-dynamic-reloc-inputs",
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
  "bald-elf-types",
@@ -9684,6 +9722,8 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-android-relocs",
+ "bald-dynamic-reloc-inputs",
+ "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
  "bald-elf-types",
  "bald-got-types",
@@ -9730,6 +9770,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-pauth",
+ "bald-dynamic-reloc-inputs",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-types",

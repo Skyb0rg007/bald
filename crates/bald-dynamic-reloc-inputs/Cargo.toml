@@ -1,0 +1,16 @@
+[package]
+name = "bald-dynamic-reloc-inputs"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+include.workspace = true
+
+[dependencies]
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

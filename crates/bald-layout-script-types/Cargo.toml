@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-dynamic-reloc-inputs = { path = "../bald-dynamic-reloc-inputs" }
 bald-eh-frame-rewrite = { path = "../bald-eh-frame-rewrite" }
 bald-plt-unwind-types = { path = "../bald-plt-unwind-types" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }

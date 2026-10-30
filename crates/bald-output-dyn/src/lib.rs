@@ -146,11 +146,16 @@ pub fn write_dynamic<'link>(
         },
     )?;
     let relocation_layout = bald_output_dyn_records::context::RelocationLayout {
+        route: None,
         lld: metadata.lld,
         compare_reused: layout.compare_reused,
         cet: layout
             .cet
-            .filter(|_| sections.android_reloc_count == 0 && layout.arch == Arch::X86_64)
+            .filter(|_| {
+                sections.android_reloc_count == 0
+                    && sections.input_relocations.is_none()
+                    && layout.arch == Arch::X86_64
+            })
             .map(|session| (session, cache.next_generation(), cache.read())),
         arch: layout.arch,
         outsecs: layout.outsecs,
@@ -191,7 +196,38 @@ pub fn write_dynamic<'link>(
         loader: sections.interp_sec.is_some() || layout.shared,
     };
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
-    relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
+    let route = sections.input_relocations.as_deref().map(|groups| {
+        bald_dynamic_reloc_inputs::Route::new(
+            groups,
+            layout.arch.reloc_entry_size(),
+            bald_elf_arch_dynamic::r_relative(layout.arch),
+            sections
+                .rela_dyn_sec
+                .is_some_and(|id| !layout.outsecs[id].is_nobits()),
+            |g| {
+                g.output
+                    .filter(|&output| !layout.outsecs[output].is_nobits())
+                    .map(|output| {
+                        layout.outsecs[output].offset.get()
+                            + layout.placements[g.table.file().index()][g.table.section().index()]
+                                .offset
+                    })
+            },
+        )
+    });
+    relocs::write_dynamic(
+        out,
+        files,
+        resolution,
+        bald_output_dyn_records::context::RelocationLayout {
+            route: route.as_ref(),
+            ..relocation_layout
+        },
+        relocation_info,
+    )?;
+    if let Some(route) = route {
+        route.finish()?;
+    }
     if let Some(section) = sections.rela_dyn_sec
         && !layout.outsecs[section].is_nobits()
         && (metadata.lld || files.iter().any(|file| file.symbol_features.has_ifunc()))
@@ -271,6 +307,32 @@ pub fn write_dynamic<'link>(
                 init_array: sections.init_array_sec,
                 fini_array: sections.fini_array_sec,
                 preinit_array: sections.preinit_array_sec,
+                relocation_range: sections.input_relocations.as_deref().and_then(|groups| {
+                    let mut range = sections.rela_dyn_sec.map(|id| {
+                        let s = &layout.outsecs[id];
+                        (s.addr, s.addr + s.size)
+                    });
+                    for g in groups.iter().filter(|g| g.present) {
+                        if let Some(id) = g.output {
+                            let s = &layout.outsecs[id];
+                            if s.flags & bald_elf_types::SHF_ALLOC == 0 || s.is_nobits() {
+                                continue;
+                            }
+                            let start = s.addr
+                                + layout.placements[g.table.file().index()]
+                                    [g.table.section().index()]
+                                .offset;
+                            let end = start + g.count() * layout.arch.reloc_entry_size();
+                            if start == end {
+                                continue;
+                            }
+                            range = Some(
+                                range.map_or((start, end), |(a, b)| (a.min(start), b.max(end))),
+                            );
+                        }
+                    }
+                    range.map(|(a, b)| (a, b - a))
+                }),
                 rela_dyn: sections.rela_dyn_sec,
                 relr_dyn: sections.relr_dyn_sec,
                 auth_relr_dyn: sections.auth_relr.as_ref().and_then(|state| state.section),
@@ -299,7 +361,11 @@ pub fn write_dynamic<'link>(
             },
             packed_size,
             dynstr_len: metadata.dynstr.len(),
-            relacount: sections.relacount,
+            relacount: if sections.input_relocations.is_some() {
+                0
+            } else {
+                sections.relacount
+            },
             verneed_count: metadata.verneeds.len(),
             verdef_count: metadata.verdefs.len(),
             dt_flags: sections.dt_flags,
@@ -316,7 +382,13 @@ pub fn write_dynamic<'link>(
         },
     )?;
     if layout.arch.big_endian() {
-        swap_tables(out, layout.arch, layout.outsecs, sections);
+        swap_tables(
+            out,
+            layout.arch,
+            layout.outsecs,
+            sections,
+            layout.placements,
+        );
     }
     Ok(addends)
 }
@@ -326,6 +398,7 @@ fn swap_tables(
     arch: Arch,
     outsecs: &[OutputSection],
     sections: &bald_layout_types::DynamicLayout,
+    placements: &[&mut [Placement]],
 ) {
     use bald_elf_byteorder::{
         Class, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
@@ -365,4 +438,15 @@ fn swap_tables(
     bytes(sections.gnu_version_r_sec, &|b| swap_verneed(b, false));
     bytes(sections.gnu_version_d_sec, &|b| swap_verdef(b, false));
     bytes(Some(sections.dynamic_sec), &|b| swap_records(b, class.dyn_));
+    if let Some(groups) = sections.input_relocations.as_deref() {
+        for g in groups {
+            if let Some(id) = g.output.filter(|&id| !outsecs[id].is_nobits()) {
+                let start = (outsecs[id].offset.get()
+                    + placements[g.table.file().index()][g.table.section().index()].offset)
+                    as usize;
+                let end = start + (g.count() * arch.reloc_entry_size()) as usize;
+                swap_records(&mut out[start..end], relocation);
+            }
+        }
+    }
 }

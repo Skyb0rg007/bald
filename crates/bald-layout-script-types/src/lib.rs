@@ -88,6 +88,11 @@ const _: [(); std::mem::size_of::<(String, u64, u64, u64)>()] =
 /// known until layout hands one out.
 #[derive(Clone, Debug)]
 pub enum ScriptItem {
+    DynamicRelocs {
+        section: InputSectionId,
+        align: u64,
+        advance: u64,
+    },
     /// An input section: `advance` is its size plus any --incremental slack.
     Input {
         section: InputSectionId,
@@ -172,58 +177,18 @@ impl ScriptOrderGroup {
 /// whatever else its body places, behind only its leading symbols and fill
 /// commands: slot-table writers fill their
 /// section from the start. Notes and `.eh_frame` retain their pattern positions.
-/// ld would put the slot tables where their pattern stands —
-/// `.got : { *(.got.plt) *(.igot.plt) *(.got) *(.igot) }`, its `-z now`
-/// script, leads with the PLT's slots — and bald keeps the slot tables
-/// apart instead. `order_groups` index `items` and are kept pointing at the
-/// same items.
-pub fn own_contents_first(
-    items: &mut Vec<ScriptItem>,
-    order_groups: &mut [ScriptOrderGroup],
-    name: &'static [u8],
-) {
-    if name == b".eh_frame" {
-        return;
-    }
-    let Some(from) = items
-        .iter()
-        .position(|item| matches!(item, ScriptItem::Synthetic { name: n } if *n == name))
-    else {
-        return;
-    };
-    let to = items
-        .iter()
-        .position(|item| !matches!(item, ScriptItem::Symbol { .. } | ScriptItem::Fill { .. }))
-        .unwrap_or(0);
-    if to >= from {
-        return;
-    }
-    let item = items.remove(from);
-    items.insert(to, item);
-    // Items in `to..from` moved up one.
-    for group in order_groups {
-        if let ScriptOrderGroup::Sorted(sorted) = group
-            && sorted.range.contains(&from)
-        {
-            sorted.keys.remove(from - sorted.range.start);
-        }
-        let range = group.range_mut();
-        if (to..=from).contains(&range.start) {
-            range.start += 1;
-        }
-        if to < range.end && range.end <= from {
-            range.end += 1;
-        }
-    }
-}
 impl ScriptItem {
     pub fn input_like(&self) -> bool {
-        matches!(self, Self::Input { .. } | Self::Synthetic { .. })
+        matches!(
+            self,
+            Self::Input { .. } | Self::Synthetic { .. } | Self::DynamicRelocs { .. }
+        )
     }
     /// Whether this item places nothing: a section of only such items
     /// is not allocated in ld unless they moved the location counter.
     pub fn assignment_only_or_absent(&self, made: &[LinkerMade]) -> bool {
         self.assignment_only()
+            || matches!(self, Self::DynamicRelocs { advance: 0, .. })
             || matches!(self, Self::Synthetic { name } if !made.iter().any(|input| input.name == *name))
     }
     pub fn assignment_only(&self) -> bool {
@@ -305,7 +270,8 @@ impl ScriptSecPlan {
         self.items
             .iter()
             .map(|item| match item {
-                ScriptItem::Input { align, .. }
+                ScriptItem::DynamicRelocs { align, .. }
+                | ScriptItem::Input { align, .. }
                 | ScriptItem::Commons { align, .. }
                 | ScriptItem::Merged { align, .. } => *align,
                 ScriptItem::Synthetic { name } => made
@@ -390,6 +356,7 @@ pub type SectionNames = hashbrown::HashMap<Box<[u8]>, OutputSectionId, rustc_has
 
 #[derive(Clone, Default)]
 pub struct OutSecs {
+    pub dynamic_relocations: Vec<bald_dynamic_reloc_inputs::Group>,
     pub secs: Vec<OutputSection>,
     pub by_name: SectionNames,
     pub by_command: FxHashMap<usize, OutputSectionId>,
@@ -737,7 +704,10 @@ pub fn update_attribute_flags(
                     }
                 }
             }
-            ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. } => {
+            ScriptItem::DynamicRelocs { .. }
+            | ScriptItem::Input { .. }
+            | ScriptItem::Commons { .. }
+            | ScriptItem::Merged { .. } => {
                 if let Some(sh_type) = attribute_type
                     && !description.is_some_and(|description| description.noload)
                 {
@@ -995,5 +965,23 @@ pub fn update_output(
     );
     if lld {
         lld_empty_header(plan, outsecs, made, script);
+    }
+}
+
+impl OutSecs {
+    /// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
+    pub fn has_inputs(
+        &self,
+        placements: &[&mut [bald_layout_placement::Placement]],
+        name: &[u8],
+    ) -> bool {
+        let Some(&section) = self.by_name.get(name) else {
+            return false;
+        };
+        self.secs[section].size > 0
+            || placements.iter().any(|file| {
+                file.iter()
+                    .any(|p| p.out_sec.output_section() == Some(section))
+            })
     }
 }

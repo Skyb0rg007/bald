@@ -410,6 +410,11 @@ pub fn apply_script_order(
         }
         _ => 0..0,
     };
+    let dynamic_tables: FxHashSet<_> = outsecs
+        .dynamic_relocations
+        .iter()
+        .map(|g| g.table)
+        .collect();
     let mut plans: Vec<ScriptSecPlan> = Vec::new();
     // Which pattern claims each section the linker makes, if one does.
     // A description of a linker-made section's own name holds its contents
@@ -614,7 +619,12 @@ pub fn apply_script_order(
         let mut kept_inputs = false;
         // ld names dynamic relocations after their section (`.rela.data`): the
         // body's first pattern is where they match. Other contents follow it.
-        let mut own = own_orphan.map(|&(name, _)| name);
+        let has_dynamic = contribs
+            .iter()
+            .any(|c| c.out_sec == idx && dynamic_tables.contains(&c.section));
+        let mut own = own_orphan
+            .map(|&(name, _)| name)
+            .filter(|name| !has_dynamic || !name.starts_with(b".rel"));
         for c in &os.body {
             match c {
                 SecCommand::Assign(a) if a.is_dot() => match bald_script_dot::dot_step(a, &cenv) {
@@ -709,9 +719,10 @@ pub fn apply_script_order(
             .map(|&(n, _)| n)
             .chain(own_orphan.map(|o| o.0)))
         .find(|n| *n == os.name.as_bytes())
+            && !has_dynamic
             && !bald_layout_script_types::metadata_name(own)
         {
-            bald_layout_script_types::own_contents_first(&mut items, &mut order_groups, own);
+            bald_layout_script_input_order::own_contents_first(&mut items, &mut order_groups, own);
         }
         outsecs.secs[idx].align = sec_align;
         let address_sensitive = outsecs.secs[idx].flags & SHF_ALLOC != 0
@@ -762,6 +773,7 @@ pub fn apply_script_order(
             .push(ScriptOrderGroup::Unsorted(begin..plan.items.len()));
     }
     bald_layout_script_input_order::order_link_order_items(files, link_order_inputs, &mut plans)?;
+    bald_layout_script_input_order::dynamic_inputs(&mut plans, &dynamic_tables);
     bald_layout_script_input_order::merge_types(
         &plans,
         files,
@@ -854,7 +866,9 @@ pub fn apply_backend_inputs(
     if !plan.items.iter().any(|item| {
         matches!(
             item,
-            ScriptItem::Input { .. } | ScriptItem::Commons { size: 1.., .. }
+            ScriptItem::Input { .. }
+                | ScriptItem::DynamicRelocs { .. }
+                | ScriptItem::Commons { size: 1.., .. }
         )
     }) {
         let mut flags = None;

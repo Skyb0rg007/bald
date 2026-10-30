@@ -446,8 +446,13 @@ fn run_fresh<'link>(
                 if record && section.sh_size == 0 {
                     file_jobs.push(SectionCopyRecord::unwritten(section_index));
                 }
-                if section.sh_type == SHT_NOBITS
-                    || section.sh_size == 0
+                if matches!(
+                    section.sh_type,
+                    bald_elf_types::SHT_REL
+                        | bald_elf_types::SHT_RELA
+                        | bald_elf_types::SHT_CREL
+                        | SHT_NOBITS
+                ) || section.sh_size == 0
                     || (!writer.icf_folded.is_empty() && writer.icf_folded.contains(&section_id))
                 {
                     continue;

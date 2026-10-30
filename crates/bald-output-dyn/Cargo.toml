@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
+bald-dynamic-reloc-inputs = { path = "../bald-dynamic-reloc-inputs" }
 bald-output-dyn-records = { path = "../bald-output-dyn-records" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-output-reloc-order = { path = "../bald-output-reloc-order" }

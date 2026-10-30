@@ -14,8 +14,9 @@ use bald_reloc::{BaseRelativeDynamic, base_relative_site, irelative_site, symbol
 use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::{Definition, Resolution};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct DynamicRelocCounts {
+    pub input_relocations: Option<Box<Vec<bald_dynamic_reloc_inputs::Group>>>,
     pub relative: u64,
     /// The `relative` sites `.relr.dyn` cannot hold (see
     /// [`bald_reloc::relr_packable`]): they stay in `.rela.dyn` under RELR.
@@ -80,6 +81,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     placed: (&[OutputSection], &[&mut [Placement]]),
     (arch, lld): (bald_elf_types::Arch, bool),
     deletions: &Deletions,
+    input_relocations: &[bald_dynamic_reloc_inputs::Group],
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
         return Ok(DynamicRelocCounts::default());
@@ -90,7 +92,18 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     let per_file: Vec<DynamicRelocCounts> = par_collect_ok(files.par_iter().enumerate().map(
         |(file_idx, object)| -> Result<DynamicRelocCounts> {
             let mut counts = DynamicRelocCounts::default();
+            if SCRIPTED && !input_relocations.is_empty() {
+                let groups: Vec<_> = input_relocations
+                    .iter()
+                    .filter(|g| g.table.file().index() == file_idx)
+                    .cloned()
+                    .collect();
+                if !groups.is_empty() {
+                    counts.input_relocations = Some(Box::new(groups));
+                }
+            }
             for &site in &abs64_sites[file_idx] {
+                let before = (counts.relative, counts.relative_unpackable, counts.symbolic);
                 let rela = &object
                     .relas_for(site.section().index())?
                     .at(site.relocation().index());
@@ -206,6 +219,23 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 } else {
                     false
                 };
+                if SCRIPTED
+                    && dynamic
+                    && let Some(group) = counts
+                        .input_relocations
+                        .as_deref_mut()
+                        .into_iter()
+                        .flatten()
+                        .find(|g| g.target.section() == site.section())
+                {
+                    group.present = true;
+                    group.relative += if relr_word.is_some() {
+                        counts.relative_unpackable - before.1
+                    } else {
+                        counts.relative - before.0
+                    };
+                    group.symbolic += counts.symbolic - before.2;
+                }
                 if dynamic
                     && counts.first_textrel.is_none()
                     // Scripts may merge read-only inputs into writable
@@ -230,7 +260,13 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     ))?;
 
     let mut counts = DynamicRelocCounts::default();
-    for file in per_file {
+    for mut file in per_file {
+        if let Some(mut groups) = file.input_relocations.take() {
+            counts
+                .input_relocations
+                .get_or_insert_with(|| Box::new(Vec::new()))
+                .append(&mut groups);
+        }
         counts.relative += file.relative;
         counts.relative_unpackable += file.relative_unpackable;
         counts.symbolic += file.symbolic;
@@ -349,5 +385,16 @@ pub fn without_textrel(
         placed,
         (arch, true),
         deletions,
+        &[],
     )
+}
+
+/// Counts emitted outside the pooled relocation input, including discarded rows.
+pub fn claimed(counts: &DynamicRelocCounts) -> (u64, u64) {
+    counts
+        .input_relocations
+        .as_deref()
+        .into_iter()
+        .flatten()
+        .fold((0, 0), |(r, s), g| (r + g.relative, s + g.symbolic))
 }

@@ -15,9 +15,7 @@ use inputs::DynamicInputs;
 use relocations::{
     count_abs64_dynamic_relocations, count_got_relative_relocations, finalize_global_flags,
 };
-use sections::{
-    DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs,
-};
+use sections::{DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter};
 #[derive(Clone, Copy)]
 pub struct DynamicOptions<'a> {
     pub scan: ScanOptions<'a>,
@@ -406,18 +404,20 @@ pub fn build_dynamic_shape(
         (&outsecs.secs, placements),
         (opts.output.arch, opts.output.lld),
         deletions,
+        &outsecs.dynamic_relocations,
     )?;
     if let Some(sites) = auth_data_sites.as_deref() {
-        let authenticated = bald_pauth_data::count(
-            bald_pauth_data::Binding {
-                files,
-                resolution: access.get(),
-                global_flags: &global_flags,
-                preemptible: dynamic.preemptible(),
-            },
+        let binding = bald_pauth_data::Binding {
+            files,
+            resolution: access.get(),
+            global_flags: &global_flags,
+            preemptible: dynamic.preemptible(),
+        };
+        let authenticated = bald_pauth_data::count(binding, sites, &outsecs.secs, placements)?;
+        bald_layout_dynamic_inputs::count_authenticated(
+            &mut counts.input_relocations,
+            binding,
             sites,
-            &outsecs.secs,
-            placements,
         )?;
         counts.symbolic += authenticated.total;
         counts.first_textrel = counts.first_textrel.or(authenticated.first_textrel);
@@ -498,7 +498,7 @@ pub fn build_dynamic_shape(
                 relr_ok: relr.enabled,
                 relr_hint: relr.size_hint,
                 has_dsos: !dsos.is_empty(),
-                interp_inputs: opts.output.shared && has_inputs(outsecs, placements, b".interp"),
+                interp_inputs: opts.output.shared && outsecs.has_inputs(placements, b".interp"),
             },
             opts.output,
         )
@@ -512,6 +512,7 @@ pub fn build_dynamic_shape(
             info,
             opts.script,
             opts.pack_relative_relocs
+                && outsecs.dynamic_relocations.is_empty()
                 && (auth_data_sites.is_some() || !got.authenticated().is_empty()),
             auth_hints,
         )?;

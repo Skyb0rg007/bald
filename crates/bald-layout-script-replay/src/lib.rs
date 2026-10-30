@@ -87,6 +87,24 @@ pub fn replay_script_section(
     }
     for item in &plan.items {
         match *item {
+            ScriptItem::DynamicRelocs {
+                section,
+                align,
+                advance,
+            } => {
+                let start = aligned(
+                    rel,
+                    if advance == 0 {
+                        1
+                    } else {
+                        plan.subalign.unwrap_or(align).max(1)
+                    },
+                )?;
+                pad(rel, start, &fill, fill_origin, &mut out);
+                placements[section.file().index()][section.section().index()].offset = start;
+                rel = add(start, advance)?;
+                fill_origin = rel;
+            }
             ScriptItem::Input {
                 section,
                 align,
