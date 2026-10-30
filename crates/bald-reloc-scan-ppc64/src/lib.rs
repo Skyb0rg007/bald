@@ -47,7 +47,7 @@ use bald_elf_ppc64::{
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{SHF_WRITE, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
-use bald_layout_placement::{DROPPED, Placement};
+use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
@@ -487,20 +487,6 @@ impl<A: Abi> RelocScan for Ppc64<'_, A> {
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
-        // An unsplit ELFv1 descriptor's lost code word stays zero, including
-        // in PIE: do not turn that tombstone into the image base at load time.
-        // Other allocated uses still receive the applier's discarded-target error.
-        if A::V1
-            && rtype == R_PPC64_ADDR64
-            && (rela.sym() as usize) < cx.obj.first_global
-            && cx
-                .obj
-                .sym_real_section(rela.sym() as usize)
-                .and_then(|section| self.0.get(section.index()))
-                .is_some_and(|placement| placement.out_sec == DROPPED)
-        {
-            return Ok(None);
-        }
         if A::V1 && power10(rtype) {
             return Err(bald_error::unsupported(format!(
                 "{}: {} is Power10 code, which the big-endian ELFv1 ABI does not have",

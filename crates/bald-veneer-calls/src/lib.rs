@@ -377,15 +377,16 @@ pub fn file_calls(
                         value = entry;
                     }
                     let place =
-                        (plt.is_none() && is_place(files, layout, file_idx, sym)).then(|| {
-                            let bytes = obj.section_bytes(shndx).unwrap_or_default();
-                            let at = rela.r_offset as usize;
-                            if obj.big_endian {
-                                place_state::<true>(bytes, at, rela.rtype())
-                            } else {
-                                place_state::<false>(bytes, at, rela.rtype())
-                            }
-                        });
+                        (layout.lld && plt.is_none() && is_place(files, layout, file_idx, sym))
+                            .then(|| {
+                                let bytes = obj.section_bytes(shndx).unwrap_or_default();
+                                let at = rela.r_offset as usize;
+                                if obj.big_endian {
+                                    place_state::<true>(bytes, at, rela.rtype())
+                                } else {
+                                    place_state::<false>(bytes, at, rela.rtype())
+                                }
+                            });
                     let undef_weak = value == 0
                         && sym >= obj.first_global
                         && layout.resolution.is_some_and(|resolution| {

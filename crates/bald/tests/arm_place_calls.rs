@@ -3,8 +3,10 @@
 //! the state its instruction names, as lld does ("interworking not
 //! performed"): such a label carries no Thumb bit, so its value cannot say.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::{bald_ok, clang_object};
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::clang_object;
 use std::process::Command;
 
 const CALLER: &str = ".arch armv7-a\n.syntax unified\n.thumb\n.text\n\
@@ -40,7 +42,15 @@ fn thumb_calls_to_labels_keep_their_encoded_state() {
     let caller = clang_object(&t.path("caller.s"), CALLER, &flags);
     let callees = clang_object(&t.path("callees.s"), CALLEES, &flags);
     let image = t.path("calls");
-    bald_ok(&image, &[], &[&caller, &callees]);
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    output_ok(
+        Command::new(lld)
+            .arg("-o")
+            .arg(&image)
+            .args([&caller, &callees]),
+        "LLVM link",
+    );
     let calls = start_calls(&image);
     if calls.is_empty() {
         eprintln!("skipping: no llvm-objdump");
@@ -49,4 +59,24 @@ fn thumb_calls_to_labels_keep_their_encoded_state() {
     // `label` is Thumb code but no function: BL stays BL, and BLX to the ARM
     // label `alabel` stays BLX. `other` is a Thumb function, so BL.
     assert_eq!(calls, ["bl", "bl", "blx", "bl"]);
+}
+
+#[test]
+fn gnu_absolute_notype_targets_use_arm_state() {
+    let t = TestDir::new();
+    let source = ".arch armv7-a\n.syntax unified\n.thumb\n.text\n.globl _start\n.thumb_func\n_start: bl rom\n bx lr\n.globl rom\n.set rom, 0x11000\n";
+    let object = clang_object(
+        &t.path("rom.s"),
+        source,
+        &["--target=armv7a-linux-gnueabihf"],
+    );
+    let image = t.path("rom");
+    output_ok(
+        Command::new(bald_executable())
+            .args(["--no-fork", "--section-start=.text=0x10000", "-o"])
+            .arg(&image)
+            .arg(object),
+        "GNU link",
+    );
+    assert_eq!(start_calls(&image).first().map(String::as_str), Some("blx"));
 }

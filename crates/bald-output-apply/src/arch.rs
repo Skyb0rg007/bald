@@ -4,7 +4,6 @@ use bald_got_types::GotEntry;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_resolve_types::Resolution;
-
 use bald_output_apply_errors::reloc_err;
 
 pub(super) struct ApplyInput<'a, 'link> {
@@ -162,7 +161,8 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             global,
             layout.word_symbol(global, symbol),
         );
-    let place_state = place_symbol.then(|| branch::place_state::<BE>(dst, off, rtype));
+    let place_state =
+        (layout.lld && place_symbol).then(|| branch::place_state::<BE>(dst, off, rtype));
     let thumb_target = !plt_entry && branch::target_is_thumb(s as u64, place_state);
     bald_output_apply_arm::apply::<BE>(
         dst,
