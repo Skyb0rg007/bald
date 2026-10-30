@@ -778,7 +778,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (allocated, in_overlay),
         )?;
         let last = self.loads.last[region_slot(vma_region)]
-            .filter(|_| !self.inputs.lld || self.loads.previous == Some((declared, None)));
+            .filter(|_| !self.inputs.lld || self.loads.previous == Some((vma_region, None)));
         pass::warn_inherited_backwards(
             script,
             (&self.outsecs[section], output),
@@ -839,12 +839,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         if let Some(index) = lma_region
-            && (!self.inputs.lld || lma_region != vma_region)
             && size != 0
             && (self.inputs.lld || contains_address(&self.regions[index], lma))
             && (!self.outsecs[section].is_nobits() || self.inputs.lld)
         {
-            self.regions[index].cursor = lma.saturating_add(size);
+            let shared = self.inputs.lld && lma_region == vma_region;
+            self.regions[index].cursor = lma.saturating_add(if shared { 0 } else { size });
             self.region_checks
                 .check(&self.regions[index], index, &self.outsecs[section].name);
         }

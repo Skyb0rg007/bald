@@ -215,6 +215,7 @@ pub fn apply_symbol_order(
     resolution: &Resolution,
     relocatable: bool,
     scripted: bool,
+    lld: bool,
     plans: &mut [ScriptSecPlan],
     symbol_order: &[Vec<u8>],
     warn_missing: bool,
@@ -235,6 +236,13 @@ pub fn apply_symbol_order(
         let mut ranked: Vec<(usize, InputSectionId)> = Vec::with_capacity(symbol_order.len());
         let mut found = vec![false; symbol_order.len()];
         for (at, name) in symbol_order.iter().enumerate() {
+            if lld
+                && resolution
+                    .lookup(name)
+                    .is_some_and(|g| matches!(g.def, Definition::Common { .. }))
+            {
+                found[at] = true;
+            }
             if let Some(g) = resolution.lookup(name)
                 && let Definition::Section(r) = g.def
                 && let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index())
@@ -281,6 +289,16 @@ pub fn apply_symbol_order(
             &mut outsecs.secs,
             incremental,
         )?;
+        if lld && !scripted {
+            bald_layout_bin_order::place_arrays(
+                &wanted,
+                files,
+                deletions,
+                placements,
+                &mut outsecs.secs,
+                incremental,
+            );
+        }
     }
     Ok(())
 }

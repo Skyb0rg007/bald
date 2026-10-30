@@ -543,9 +543,7 @@ impl Sections {
         if self.lld && !self.inserts.is_empty() {
             return None;
         }
-        let &(_, flags) = bald_script_linker_made::LINKER_MADE
-            .iter()
-            .find(|(n, _)| *n == name)?;
+        let flags = bald_script_linker_made::input_flags(name)?;
         match self.claim(self.linker_file(), name, flags)? {
             Place::Into { name: out, .. } if out == name => None,
             place => Some(place),

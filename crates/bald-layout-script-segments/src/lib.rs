@@ -276,7 +276,8 @@ pub fn layout(
         && policy.rules.paging == Paging::Demand
         && first.is_some_and(|o| {
             header_address & (page - 1) >= headers_size
-                || (policy.load_headers
+                || (policy.rules.lld.is_none()
+                    && policy.load_headers
                     && header_address >= headers_size
                     && o.lma.get() >= headers_size
                     && o.addr >= headers_size)

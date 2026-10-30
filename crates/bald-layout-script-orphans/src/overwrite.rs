@@ -145,7 +145,7 @@ fn plan(
         Entry::Empty(_, value) => value,
         Entry::Command(_) => unreachable!(),
     };
-    orphans.sort_by_key(|&entry| {
+    orphans.sort_by_cached_key(|&entry| {
         let ci = match entry {
             Entry::Orphan(oi) => outsecs[oi].script_index().unwrap_or(usize::MAX),
             Entry::Empty(ci, _) => ci,

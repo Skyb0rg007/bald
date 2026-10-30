@@ -15117,6 +15117,7 @@ dependencies = [
  "bald-error",
  "bald-script-clause-policy",
  "bald-script-decls",
+ "bald-script-expr",
  "bald-script-fill-eval",
  "bald-script-name",
  "bald-script-name-lex",
