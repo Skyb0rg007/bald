@@ -1,6 +1,4 @@
-//! What the objects a relink did not change say about the names its changed
-//! objects stop defining or start needing: whether one still uses a name
-//! that goes, and which defines a name the image dropped.
+//! Unchanged objects' references and definitions for names affected by a relink.
 
 pub mod dso;
 mod selection;
@@ -312,62 +310,71 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         })
     }
 
-    /// Every unchanged object the link has or could select, and an input
-    /// that could not be read. `changed` holds the changed objects' keys.
+    /// Every unchanged object the link has or could select, and any unreadable input.
     fn objects(&self) -> (Vec<Member<'_>>, Option<String>) {
-        let mut objects = Vec::new();
-        let mut incomplete = None;
         let maps = self.maps();
         let placed: FxHashSet<&str> = (self.state.iter().flat_map(|s| &s.objects))
             .map(|o| o.key.as_str())
             .collect();
         let keys = AllRecordedKeys::new(self.loaded);
-        let inputs = (maps
+        let inputs: Vec<_> = (maps
             .iter()
             .map(|(path, map)| (path.as_str(), map.as_deref())))
-        .chain((self.changes.files.iter()).map(|f| (f.cache_path.as_str(), Some(f.data))));
+        .chain((self.changes.files.iter()).map(|f| (f.cache_path.as_str(), Some(f.data))))
+        .enumerate()
+        .collect();
+        // Pointer-based exclusion cannot distinguish shared aliases. Check all
+        // occurrences before distributing member collection across workers.
         let mut occurrences = FxHashSet::default();
-        for (input, (path, data)) in inputs.enumerate() {
-            let Some(data) = data else {
-                incomplete = Some(path.to_owned());
-                continue;
-            };
-            // Pointer-based exclusion cannot distinguish shared aliases. Keep
-            // every occurrence by deferring these proofs to the full linker.
-            if !occurrences.insert(data.as_ptr() as usize) {
-                return (Vec::new(), Some(format!("{path} shares an input mapping")));
-            }
-            let changed = input >= maps.len();
-            if !data.starts_with(b"!<arch>\n") {
-                if !changed {
-                    objects.push(Member {
+        if let Some((_, (path, _))) = inputs.iter().find(|(_, (_, data))| {
+            data.is_some_and(|data| !occurrences.insert(data.as_ptr() as usize))
+        }) {
+            return (Vec::new(), Some(format!("{path} shares an input mapping")));
+        }
+        let read: Vec<_> = inputs
+            .into_par_iter()
+            .map(|(input, (path, data))| {
+                let Some(data) = data else {
+                    return (Vec::new(), Some(path.to_owned()));
+                };
+                if !data.starts_with(b"!<arch>\n") {
+                    let objects = (input < maps.len()).then(|| Member {
                         input,
                         name: None,
                         data,
                         recorded: Some(path.to_owned()),
                     });
+                    return (objects.into_iter().collect(), None);
                 }
-                continue;
-            }
-            let Some(members) = bald_elf_archive_patch::regular_members(data) else {
-                incomplete = Some(path.to_owned());
-                continue;
-            };
-            // A rebuilt archive's members are renamed: each is its unit.
-            for (name, data) in members {
-                let key = format!("{path}({name})");
-                let recorded = keys.get(&key).or_else(|| {
-                    placed
-                        .contains(bald_elf_replace_old::stable(&key).as_str())
-                        .then_some(key)
-                });
-                objects.push(Member {
-                    input,
-                    name: Some(name),
-                    data,
-                    recorded,
-                });
-            }
+                let Some(members) = bald_elf_archive_patch::regular_members(data) else {
+                    return (Vec::new(), Some(path.to_owned()));
+                };
+                // A rebuilt archive's members are renamed: each is its unit.
+                let objects = members
+                    .into_iter()
+                    .map(|(name, data)| {
+                        let key = format!("{path}({name})");
+                        let recorded = keys.get(&key).or_else(|| {
+                            placed
+                                .contains(bald_elf_replace_old::stable(&key).as_str())
+                                .then_some(key)
+                        });
+                        Member {
+                            input,
+                            name: Some(name),
+                            data,
+                            recorded,
+                        }
+                    })
+                    .collect();
+                (objects, None)
+            })
+            .collect();
+        let mut objects = Vec::new();
+        let mut incomplete = None;
+        for (members, error) in read {
+            objects.extend(members);
+            incomplete = error.or(incomplete);
         }
         (objects, incomplete)
     }
@@ -383,11 +390,6 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             Some(name) => format!("{path}({name})"),
             None => path.clone(),
         }
-    }
-
-    /// The key the cache records `member` under, if the link has it.
-    fn recorded(&self, member: &Member<'_>) -> Option<String> {
-        member.recorded.clone()
     }
 
     /// Every object's symbol tables.
@@ -437,13 +439,11 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         skip: &FxHashSet<usize>,
     ) -> (Seen, Vec<Held<'t>>) {
         let incomplete = tables.incomplete.clone();
-        let (tables_, unreadable) = (tables, &tables.lookup().unreadable);
-        let tables = &tables.tables;
         // Each name's symbols, by the index.
-        let mut found: Vec<Found> = vec![(Vec::new(), Vec::new(), false); tables.len()];
+        let mut found: Vec<Found> = vec![(Vec::new(), Vec::new(), false); tables.tables.len()];
         for name in names {
-            for (k, global) in tables_.named(name_hash(name)) {
-                let table = &tables[k];
+            for (k, global) in tables.named(name_hash(name)) {
+                let table = &tables.tables[k];
                 if skip.contains(&(table.member.data.as_ptr() as usize)) {
                     continue;
                 }
@@ -462,10 +462,10 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 }
             }
         }
-        for &k in unreadable {
-            found[k].2 = !skip.contains(&(tables[k].member.data.as_ptr() as usize));
+        for &k in &tables.lookup().unreadable {
+            found[k].2 = !skip.contains(&(tables.tables[k].member.data.as_ptr() as usize));
         }
-        let objects: Vec<&Member<'_>> = tables.iter().map(|t| &t.member).collect();
+        let objects: Vec<&Member<'_>> = tables.tables.iter().map(|t| &t.member).collect();
         let mut seen = Seen {
             incomplete,
             ..Seen::default()
@@ -479,7 +479,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 continue;
             }
             // Only the objects the link has use names.
-            let key = self.recorded(member);
+            let key = member.recorded.clone();
             if key.is_some() {
                 seen.used.extend(used);
             }
