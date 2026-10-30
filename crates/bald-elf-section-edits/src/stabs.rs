@@ -4,9 +4,12 @@ use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
 
 pub fn needed(files: &[FileRef<'_>], discarded: &[Option<Vec<bool>>]) -> bool {
-    files.iter().zip(discarded).any(|(file, mask)| mask.as_ref().is_some_and(|mask|
-        memchr::memmem::find(file.shstrtab, b".stab\0").is_some()
-            && mask.iter().any(|&gone| gone)))
+    files.iter().zip(discarded).any(|(file, mask)| {
+        mask.as_ref().is_some_and(|mask| {
+            memchr::memmem::find(file.shstrtab, b".stab\0").is_some()
+                && mask.iter().any(|&gone| gone)
+        })
+    })
 }
 
 pub fn discard<'link>(
@@ -18,7 +21,8 @@ pub fn discard<'link>(
     for fi in 0..files.len() {
         let Some(mask) = &discarded[fi] else { continue };
         if memchr::memmem::find(files[fi].shstrtab, b".stab\0").is_none()
-            || !mask.iter().any(|&gone| gone) {
+            || !mask.iter().any(|&gone| gone)
+        {
             continue;
         }
         for si in 0..files[fi].sections.len() {
@@ -49,9 +53,12 @@ pub fn discard<'link>(
                         Definition::Section(input) => files[input.file.index()]
                             .sym_real_section(input.sym.index())
                             .map(|s| (input.file.index(), s.index())),
-                        Definition::Common { .. } | Definition::LinkerDefined
-                        | Definition::Absolute { .. } | Definition::WeakUndef
-                        | Definition::DeferredUndef | Definition::Dynamic { .. }
+                        Definition::Common { .. }
+                        | Definition::LinkerDefined
+                        | Definition::Absolute { .. }
+                        | Definition::WeakUndef
+                        | Definition::DeferredUndef
+                        | Definition::Dynamic { .. }
                         | Definition::DiscardedCommon { .. } => None,
                     }
                 };
@@ -69,7 +76,10 @@ pub fn discard<'link>(
                     u32::from_le_bytes(word)
                 }
             };
-            let strings_section = original.sections.iter().position(|s| original.section_name(s) == b".stabstr");
+            let strings_section = original
+                .sections
+                .iter()
+                .position(|s| original.section_name(s) == b".stabstr");
             let mut strings = Vec::new();
             let mut string_offsets = std::collections::HashMap::new();
             if let Some(index) = strings_section {
@@ -86,7 +96,13 @@ pub fn discard<'link>(
                     offset += name.len() as u32;
                 }
             }
-            let encode32 = |value: u32| if original.big_endian { value.to_be_bytes() } else { value.to_le_bytes() };
+            let encode32 = |value: u32| {
+                if original.big_endian {
+                    value.to_be_bytes()
+                } else {
+                    value.to_le_bytes()
+                }
+            };
             let mut data = Vec::with_capacity(bytes.len());
             let mut offsets = vec![None; dead.len()];
             let mut dropping = false;
@@ -144,14 +160,19 @@ pub fn discard<'link>(
             let mut edited = original.clone();
             let sections = storage.with_arena(|arena| arena.copy_slice(original.sections));
             sections[si].sh_size = data.len() as u64;
-            if let Some(index) = strings_section { sections[index].sh_size = strings.len() as u64; }
+            if let Some(index) = strings_section {
+                sections[index].sh_size = strings.len() as u64;
+            }
             edited.sections = sections;
             let mut contents = original.decompressed.cloned().unwrap_or_default();
             let data = storage.with_arena(|arena| arena.copy_slice(&data));
             contents.insert(si as u32, (data, original.sections[si].sh_addralign));
             if let Some(index) = strings_section {
                 let strings = storage.with_arena(|arena| arena.copy_slice(&strings));
-                contents.insert(index as u32, (strings, original.sections[index].sh_addralign));
+                contents.insert(
+                    index as u32,
+                    (strings, original.sections[index].sh_addralign),
+                );
             }
             // SAFETY: the map and object borrow only this link's storage.
             edited.decompressed = Some(unsafe { storage.retain_borrowed(contents) });

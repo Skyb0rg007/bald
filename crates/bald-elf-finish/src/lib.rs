@@ -391,7 +391,8 @@ pub fn finish_link_expanded<'link>(
             discarded: &mut discarded,
         },
     )?;
-    let edit_stabs = args.elf.layout.gc_sections && !args.elf.linking.ld_lld
+    let edit_stabs = args.elf.layout.gc_sections
+        && !args.elf.linking.ld_lld
         && !args.elf.output_kind.is_relocatable()
         && bald_elf_section_edits::stabs::needed(&files, &discarded);
     let common_storage = (!args.elf.output_kind.is_relocatable() || args.elf.linking.force_common)
@@ -404,15 +405,20 @@ pub fn finish_link_expanded<'link>(
         );
     let opts = if common_storage || edit_stabs {
         drop(opts);
-        let edited = edit_stabs && bald_elf_section_edits::stabs::discard(&mut files, &discarded, &resolution)?;
-        let added = if common_storage { bald_layout_common_storage::materialize_all(
-            input_context.storage(),
-            args.elf.script.script_sections.as_deref(),
-            &mut files,
-            &mut resolution,
-            &mut discarded,
-            args.elf.linking.sort_common,
-        )? } else { Vec::new() };
+        let edited = edit_stabs
+            && bald_elf_section_edits::stabs::discard(&mut files, &discarded, &resolution)?;
+        let added = if common_storage {
+            bald_layout_common_storage::materialize_all(
+                input_context.storage(),
+                args.elf.script.script_sections.as_deref(),
+                &mut files,
+                &mut resolution,
+                &mut discarded,
+                args.elf.linking.sort_common,
+            )?
+        } else {
+            Vec::new()
+        };
         if edited || !added.is_empty() {
             pre_core = None;
         }
