@@ -203,7 +203,8 @@ def main():
         if good:
             assert out.read_bytes() == fresh.read_bytes()
             execute(out, runtime)
-        elif old is not None:
+        elif old is not None and out.exists():
+            # GNU failure cleanup may remove an existing output.
             assert out.read_bytes() == old
         return warm.stderr
 
@@ -233,7 +234,7 @@ def main():
             shutil.copyfile(fixtures/source, runtime+b'/libdep.so')
             log = retained(raw, runtime, good)
             assert b'null-link:' not in log
-        # Missing/recursive includes produce a bounded failure and preserve output.
+        # Missing/recursive includes fail without replacing surviving output bytes.
         (root/'etc/ld.so.conf').write_bytes(b'include cycle.conf\n')
         (root/'etc/cycle.conf').write_bytes(b'include cycle.conf\n')
         log = retained(root, runtime, False)

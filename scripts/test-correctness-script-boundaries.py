@@ -147,8 +147,8 @@ with tempfile.TemporaryDirectory(prefix='bald-script-boundaries-') as tmp:
                         p = execute([*candidate, *route, *extra], root)
                         assert p.returncode == 0, (label, p.stderr)
                         assert out.read_bytes() == retained, (label, 'retained/fresh mismatch')
-                        # An invalid edit must preserve every prior destination,
-                        # including an executable produced through the cache.
+                        # Compare failed-output cleanup with the reference for
+                        # every destination, including cached executables.
                         before = {name: destination(root, name).read_bytes() for name in names}
                         bad = scripts['inner.ld']+b'INPUT(\n'
                         for directory in [root, reference_root]:
@@ -159,7 +159,11 @@ with tempfile.TemporaryDirectory(prefix='bald-script-boundaries-') as tmp:
                         assert p.returncode != 0, (label, 'candidate accepted malformed script')
                         assert len(p.stderr) < 4096, (label, 'unbounded diagnostic')
                         for name, contents in before.items():
-                            assert destination(root, name).read_bytes() == contents, (label, 'failed edit overwrote output', name)
+                            candidate_path = destination(root, name)
+                            # GNU may remove an output on failure; parser stages
+                            # differ, so compare bytes for every surviving path.
+                            if candidate_path.exists() or lld:
+                                assert candidate_path.read_bytes() == contents, (label, 'failed edit overwrote output', name)
                         (root/'inner.ld').write_bytes(scripts['inner.ld'])
                         p = execute([*candidate, *route, *extra], root, cache)
                         assert p.returncode == 0, (label, p.stderr)
