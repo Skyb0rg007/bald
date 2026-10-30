@@ -863,6 +863,7 @@ pub fn prepare<'link>(
         opts.script,
         &named,
         opts.lld,
+        |name| resolution.active_provide(name),
         || {
             (
                 fed_sections(&outsecs, &placements),

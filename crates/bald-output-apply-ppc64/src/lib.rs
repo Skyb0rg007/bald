@@ -453,7 +453,7 @@ fn apply_in<'link, A: Abi>(
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             R_PPC64_GOT_PCREL34 | R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
-                let v = s.slot(sym, GotEntry::Addr)?.wrapping_add(rela.r_addend);
+                let v = s.address_slot(sym, rela.r_addend)?;
                 put34::<A>(&s, dst, off, v.wrapping_sub(p), rtype, sym)?;
             }
             R_PPC64_TPREL34 => {
