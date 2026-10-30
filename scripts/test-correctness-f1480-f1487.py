@@ -56,6 +56,16 @@ class Repairs(Audit):
                             word = struct.unpack_from(endian + 'I', words, 4)[0]
                             self.assertEqual((word >> 21) & 31, reg if flavor == 'bald' else 3)
 
+    def test_f1482_overlapping_loh(self):
+        for hints in ['.loh AdrpAdrp L1,L3\n.loh AdrpLdr L1,L2\n.loh AdrpLdr L3,L4\n',
+                      '.loh AdrpLdr L1,L2\n.loh AdrpLdr L3,L4\n.loh AdrpAdrp L1,L3\n']:
+            obj = self.obj('loh', '.text\n.globl _main\n_main:\nL1: adrp x16,_a@PAGE\nmov x5,#1\nL2: ldr x14,[x16,_a@PAGEOFF]\nL3: adrp x16,_b@PAGE\nL4: ldr x15,[x16,_b@PAGEOFF]\nadd x0,x14,x15\nret\n.data\n_a: .quad 40\n_b: .quad 2\n' + hints, 'arm64-apple-macos11')
+            result, path = self.link('ld64.lld', [obj], ['-arch', 'arm64', '-platform_version', 'macos', '11', '11', '-static', '-e', '_main'])
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            code = macho(path)['sections'][('__TEXT', '__text')][3]
+            # Both data loads are PC-relative literals; neither reads stale x16.
+            for off in [8, 16]:
+                self.assertEqual(struct.unpack_from('<I', code, off)[0] & 0xff000000, 0x58000000)
 
 
 

@@ -487,7 +487,19 @@ fn apply_object(
     }
     let mut applied = 0usize;
     let code = code_ranges(object);
-    for hint in &object.optimization_hints {
+    // Redundant-page hints depend on their first ADRP surviving the other
+    // rewrites. Two filtered passes preserve order without allocating.
+    for hint in object
+        .optimization_hints
+        .iter()
+        .filter(|hint| hint.kind != LOH_ARM64_ADRP_ADRP)
+        .chain(
+            object
+                .optimization_hints
+                .iter()
+                .filter(|hint| hint.kind == LOH_ARM64_ADRP_ADRP),
+        )
+    {
         let Some(first) = loh_location(out.len(), out_secs, placements, &code, oi, hint.args[0])
         else {
             continue;
