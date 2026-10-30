@@ -54,6 +54,7 @@ pub struct SectionOptions<'a> {
     pub section_start: &'a [(String, u64)],
     pub execute_only: bool,
     pub spare_program_headers: u64,
+    pub s390_pgste: bool,
     pub gnu_stack: bool,
     pub headerless: bool,
     pub now: bool,
@@ -355,7 +356,7 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
-    let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
+    let (emit_reloc_secs, mut named) = bald_layout_emit_relocs::plan_sections(
         (opts.emit_relocs, opts.lld),
         arch,
         files,
@@ -442,7 +443,8 @@ pub fn prepare<'link>(
             Some(sc) if !sc.default_precedes => sc.marks_relro_end() || lld_relro.is_some(),
             _ => dyn_info.is_some() || !opts.headerless,
         };
-    let note_groups = bald_layout_segments::note_groups_for(&outsecs, &order, opts.script);
+    let note_groups =
+        bald_layout_segments::note_groups_for(&outsecs, &order, opts.script, opts.section_start);
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || bald_layout_builtin_segments::has_relro(
@@ -462,6 +464,7 @@ pub fn prepare<'link>(
     let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = mbind_phdrs
         + opts.gnu_stack as u64
+        + opts.s390_pgste as u64
         + attribute_phdrs
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
@@ -696,7 +699,7 @@ pub fn prepare<'link>(
         file_data_end,
         block_bases,
         mut script,
-        script_syms,
+        mut script_syms,
         script_sym_sections,
         relro_addr,
         relro_offset,
@@ -756,6 +759,13 @@ pub fn prepare<'link>(
         script.script_phdrs.as_mut(),
     )?;
     let base = headers_addr.unwrap_or(base);
+    if !opts.lld
+        && opts.script.is_none()
+        && requested_image_base & (page - 1) != 0
+        && requested_image_base != base
+    {
+        script_syms.insert(b"__executable_start".to_vec(), requested_image_base);
+    }
     let unmapped_phdr = phdr_counted
         && phdr
         && (interp_phdr.is_none() || opts.lld && opts.script.is_some())
@@ -858,6 +868,22 @@ pub fn prepare<'link>(
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last, align)| (order[first], order[last], align))
         .collect();
+    // A zero-length copy still defines a symbol in its storage section.
+    if let Some(dynamic) = dyn_info.as_ref().filter(|d| !d.metadata.copies.is_empty()) {
+        for name in [b".bss".as_slice(), b".data.rel.ro".as_slice()] {
+            if let Some(&id) = by_name.get(name)
+                && outsecs[id].size == 0
+                && dynamic
+                    .metadata
+                    .copies
+                    .iter()
+                    .any(|copy| copy.readonly == (name == b".data.rel.ro"))
+            {
+                named.resize(outsecs.len(), false);
+                named[id.index()] = true;
+            }
+        }
+    }
     bald_layout_segments::drop_empty_sections(
         &outsecs,
         &mut order,

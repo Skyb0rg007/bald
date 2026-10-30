@@ -1454,6 +1454,13 @@ fn power10_initial_exec_add_into_another_register_moves_the_address() {
 fn powerpc_options_are_accepted_or_refused_with_a_reason() {
     let Some(p) = setup() else { return };
     for option in [
+        "--dotsyms",
+        "--no-dotsyms",
+        "--no-opd-optimize",
+        "--non-overlapping-opd",
+        "--sdata-got",
+        "--no-ppc476-workaround",
+        "--vle-reloc-fixup",
         "--no-tls-get-addr-optimize",
         "--tls-get-addr-optimize",
         "--no-toc-optimize",
@@ -1467,6 +1474,13 @@ fn powerpc_options_are_accepted_or_refused_with_a_reason() {
     ] {
         link_f(&p, "opt", "bl ext\nnop", &["-shared", option], "");
     }
+    link_f(
+        &p,
+        "workaround",
+        "nop",
+        &["--ppc476-workaround"],
+        "not implemented",
+    );
     link_f(&p, "chain", "nop", &["--plt-static-chain"], "static chain");
 }
 

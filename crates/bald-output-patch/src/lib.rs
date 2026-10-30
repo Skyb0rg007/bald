@@ -73,6 +73,7 @@ pub struct ElfHeaderLayout<'a> {
     pub tls: Option<TlsInfo>,
     pub stack_exec: bool,
     pub gnu_stack: Option<u64>,
+    pub s390_pgste: bool,
 }
 
 pub fn write_elf_headers(
@@ -340,6 +341,13 @@ pub fn write_elf_headers(
         phdrs.extend(bald_layout_mbind::segments(layout.outsecs, layout.paged));
         phdrs.extend(relro);
     }
+    if layout.s390_pgste {
+        phdrs.push(Phdr {
+            p_type: 0x7000_0000,
+            p_align: 8,
+            ..bytemuck::Zeroable::zeroed()
+        });
+    }
     // A segment that describes sections inside a LOAD is loaded where they
     // are: its p_paddr follows the LOAD's, which a script's AT can move.
     let loads: Vec<(u64, u64, u64)> = layout
@@ -349,7 +357,7 @@ pub fn write_elf_headers(
         .collect();
     for phdr in phdrs
         .iter_mut()
-        .filter(|p| !matches!(p.p_type, PT_LOAD | PT_GNU_STACK | PT_NULL))
+        .filter(|p| !matches!(p.p_type, PT_LOAD | PT_GNU_STACK | PT_NULL | 0x7000_0000))
     {
         if let Some(&(vaddr, _, paddr)) = loads
             .iter()
