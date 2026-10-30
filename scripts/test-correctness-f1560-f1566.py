@@ -80,5 +80,21 @@ class Regressions(unittest.TestCase):
                 self.assertEqual(fields[3], 0 if flavor == prefix and flavor != 'lld-link' else 7)
 
 
+    def test_f1561_riscv_mixed_merge(self):
+        a = self.asm('rv', '.globl _start\n.text\n_start: call f\nf: lui a0,%hi(s)\naddi a0,a0,%lo(s)\nret\n.section .rodata.str,"ax"\ns: .asciz "hello"\n', 'riscv64-linux-gnu')
+        b = self.asm('strings', '.section .rodata.str,"aMS",@progbits,1\n.asciz "world"\n.asciz "hello"\n', 'riscv64-linux-gnu')
+        for flavor in ['ld', 'ld.lld']:
+            sizes = []
+            for flags in [[], ['--no-relax']]:
+                self.link([a, b], flags, flavor)
+                elf = Elf(self.root / 'out')
+                h = elf.sections.get('.rodata.str', elf.sections.get('.rodata'))
+                self.assertIsNotNone(h)
+                self.assertIn(b'world\0', elf.section_bytes(h))
+                self.assertIn(b'hello\0', elf.section_bytes(h))
+                sizes.append(elf.sections['.text'][5])
+            self.assertLess(sizes[0], sizes[1])
+
+
 if __name__ == '__main__':
     unittest.main(argv=[__file__, *rest])
