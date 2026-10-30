@@ -155,9 +155,10 @@ pub fn seed<'link, 'table>(
     want_why: bool,
 ) {
     for read in reads {
-        if read.scan_position >= seeds.len() {
+        let index = read.scan_position.min(seeds.len().saturating_sub(1));
+        let Some(seed) = seeds.get_mut(index) else {
             continue;
-        }
+        };
         let Some(target) = lazy.entry_by_name(keys, read.name.as_bytes()) else {
             continue;
         };
@@ -167,10 +168,9 @@ pub fn seed<'link, 'table>(
             read.scan_position,
         );
         queued.blocked |= lazy.order().backward(queued.target(), read.scan_position);
-        seeds[read.scan_position].queue.push(queued);
+        seed.queue.push(queued);
         if want_why {
-            seeds[read.scan_position]
-                .names
+            seed.names
                 .push(storage.retain(read.name.clone().into_bytes()));
         }
     }

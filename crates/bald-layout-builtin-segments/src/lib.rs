@@ -180,7 +180,6 @@ pub fn layout_reusing(
     let detached: Vec<bool> = (0..segments.len())
         .map(|seg_idx| {
             !address_first
-                && seg_idx > 0
                 && !(script_addresses.is_some()
                     && outsecs[order[segments[seg_idx].first]]
                         .script_index()
@@ -219,7 +218,8 @@ pub fn layout_reusing(
             Some((first, _)) => (first..segments.len()).chain(0..first).collect(),
             None => (0..segments.len())
                 .filter(|&i| low[i])
-                .chain((0..segments.len()).filter(|&i| !low[i]))
+                .chain((0..segments.len()).filter(|&i| !low[i] && !(i == 0 && detached[i])))
+                .chain((detached.first() == Some(&true) && !low[0]).then_some(0))
                 .collect(),
         };
         (*vaddr, *off, *base) = (initial_vaddr, initial_off, initial_base);
@@ -253,7 +253,7 @@ pub fn layout_reusing(
                         )
                     })?;
             }
-            if visit == 0 && headers_apart && placed[seg_idx].is_none() {
+            if !headers_taken && headers_apart && placed[seg_idx].is_none() {
                 headers_taken = true;
                 *vaddr = align_up(*vaddr, page);
                 *off = align_up(*off, page);
@@ -365,6 +365,7 @@ pub fn layout_reusing(
             let placed_first = !address_first
                 && visit == 0
                 && seg_idx == 0
+                && !detached
                 && placed_addr
                     .is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
             // Explicit unpaged starts leave headers unmapped and file bytes compact.
@@ -405,10 +406,10 @@ pub fn layout_reusing(
             let leads_headers = lld_carrier
                 || !compact
                     && (takes_headers && !(headers_apart && carrier)
-                        || (seg_idx == 0
-                            && placed_addr.is_none()
-                            && !headerless
-                            && !headers_taken));
+                        || (placed_addr.is_none() && !headerless && !headers_taken));
+            if leads_headers {
+                headers_taken = true;
+            }
             // Runtime alignment needs matching p_align and file-offset congruence.
             if address_first && !leads_headers {
                 let aligned = align_up(*vaddr, outsecs[order[seg.first]].align.max(1));
@@ -676,13 +677,14 @@ pub fn headers_apart(
         })
         .collect();
     let detached: Vec<bool> = (segments.iter().enumerate())
-        .map(|(i, seg)| i > 0 && placed[i].is_some() && orphan_placement(name(seg), section_start))
+        .map(|(i, seg)| placed[i].is_some() && orphan_placement(name(seg), section_start))
         .collect();
     if !control.ld_lld
         && segments
-            .first()
-            .is_some_and(|segment| segment.flags & PF_X != 0)
-        && placed.first().is_some_and(Option::is_none)
+            .iter()
+            .enumerate()
+            .find(|(i, _)| !detached[*i])
+            .is_some_and(|(i, segment)| segment.flags & PF_X != 0 && placed[i].is_none())
         && placed.iter().flatten().all(|&addr| addr >= base)
     {
         return true;

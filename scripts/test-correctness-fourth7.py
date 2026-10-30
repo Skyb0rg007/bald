@@ -125,14 +125,24 @@ class FourthSeven(unittest.TestCase):
             self.run_cmd(['ar', 'rcs', 'libw.a', obj])
             for inp in [obj, self.root / 'libw.a']:
                 for gc in [[], ['--gc-sections']]:
-                    p = self.link([root, inp], gc)
-                    self.assertEqual(p.stderr.count(b'file warns'), 1, p.stderr)
-                    self.assertNotIn('.gnu.warning', Elf(self.root / 'out').sections)
+                    for cache in [False, True, True]:
+                        p = self.link([root, inp], gc, cache=cache)
+                        self.assertEqual(p.stderr.count(b'file warns'), 1, (alloc, inp.name, gc, cache, p.stderr))
+                        self.assertNotIn('.gnu.warning', Elf(self.root / 'out').sections)
                     p = self.link([root, inp], [*gc, '--fatal-warnings'], ok=False)
                     self.assertNotEqual(p.returncode, 0)
             # Unextracted members do not warn.
             quiet = self.obj('quiet', '.globl _start\n_start: ret\n')
             self.assertNotIn(b'file warns', self.link([quiet, self.root / 'libw.a']).stderr)
+
+    def test_f1540_warning_payload_edits(self):
+        root = self.obj('root', '.globl _start\n_start: ret\n')
+        for message in ['old message', 'new message']:
+            warning = self.obj('warning', '.section .gnu.warning,"a"\n.asciz "' + message + '"\n')
+            for _ in range(2):
+                p = self.link([root, warning], cache=True)
+                self.assertEqual(p.stderr.count(message.encode()), 1, p.stderr)
+                self.assertNotIn('.gnu.warning', Elf(self.root / 'out').sections)
 
     def test_f1541_cref_demangles(self):
         obj = self.obj('cpp', '.globl _start,_Z2f1i\n_start: call _Z2f1i\n_Z2f1i: ret\n')
@@ -150,7 +160,9 @@ class FourthSeven(unittest.TestCase):
             for address in ['0x500000', '0x300000']:
                 self.link([obj], [*flags, '--section-start=.note.foo=' + address])
                 image = Elf(self.root / 'out')
-                self.assertEqual(image.symbols()['_start'][0], baseline, (flags, address))
+                self.run_cmd(['ld', *flags, '--section-start=.note.foo=' + address, obj, '-o', 'reference'])
+                expected = Elf(self.root / 'reference').symbols()['_start'][0]
+                self.assertEqual(image.symbols()['_start'][0], expected, (flags, address))
                 self.assertEqual(image.sections['.note.foo'][3], int(address, 16))
 
     def test_f1543_incremental_slot_relaxation(self):
@@ -161,8 +173,19 @@ class FourthSeven(unittest.TestCase):
             for flags in [[], ['--incremental'], ['--incremental', '--no-relax']]:
                 self.link([src, target], flags, flavor)
                 first = (self.root / 'out').read_bytes()
-                self.link([src, target], flags, flavor)
-                self.assertEqual(first, (self.root / 'out').read_bytes())
+                if '--incremental' in flags and '--no-relax' not in flags:
+                    image = Elf(self.root / 'out')
+                    place = image.symbols()['_start'][0] + 22 * 4
+                    insn = int.from_bytes(image.bytes_at(place, 4), 'little')
+                    self.assertEqual(insn & 0x7f, 0x6f)
+                    imm = ((insn >> 31) << 20 | ((insn >> 12) & 255) << 12 |
+                           ((insn >> 20) & 1) << 11 | ((insn >> 21) & 1023) << 1)
+                    if imm & (1 << 20):
+                        imm -= 1 << 21
+                    self.assertEqual(place + imm, image.symbols()['target'][0])
+                for _ in range(2):
+                    self.link([src, target], flags, flavor, cache=True)
+                    self.assertEqual(first, (self.root / 'out').read_bytes())
 
 if __name__ == '__main__':
     unittest.main(argv=[__file__, *rest])

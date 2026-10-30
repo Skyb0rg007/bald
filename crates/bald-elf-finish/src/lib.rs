@@ -734,6 +734,7 @@ pub fn finish_link_expanded<'link>(
                 symbol_uses: bald_elf_diagnostics::SymbolUseOptions {
                     trace: &[],
                     cross_reference: args.elf.diagnostics.cref,
+                    demangle: diagnostics.demangles(),
                 },
                 print_memory_usage: args.elf.optimization.print_memory_usage,
                 warning_entry: if opts.image.entry_warning {

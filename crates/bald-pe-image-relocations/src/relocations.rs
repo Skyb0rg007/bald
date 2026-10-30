@@ -2,6 +2,8 @@ use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_error::implementation::integer_context as int_context;
 use bald_parallel_write::SharedMut;
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
+use bald_pe_incr_refs::RelocationOptions;
 use bald_pe_relocation_routing::{maybe_write_range_thunk, target_section};
 use bald_pe_resolve_target::{DiscardedLocal, RelocTargetContext, resolve_target};
 use bald_pe_write_plan::Placement;
@@ -9,11 +11,6 @@ use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::RelocInput;
 use bald_pe_write_types::RelocationSite;
 use rayon::prelude::*;
-
-use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
-
-use bald_pe_incr_refs::RelocationOptions;
-
 #[derive(Default)]
 pub struct Applied {
     pub base_relocations: Vec<(u64, u16)>,
@@ -21,7 +18,6 @@ pub struct Applied {
     pub absolute_sections: Vec<usize>,
     deferred: Vec<(usize, usize)>,
 }
-
 struct SectionJob {
     object: usize,
     section: usize,
@@ -29,7 +25,6 @@ struct SectionJob {
     file_end: usize,
     rva: u64,
 }
-
 pub fn apply(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
@@ -87,7 +82,6 @@ fn concat(results: Vec<Result<Applied>>) -> Result<Applied> {
     }
     Ok(applied)
 }
-
 /// Run `each` on every retained, file-backed section relocation job in one object.
 fn object_jobs(
     object_index: usize,
@@ -122,7 +116,6 @@ fn object_jobs(
     }
     Ok(())
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "the relocation job keeps its immutable link contexts explicit"
@@ -372,21 +365,24 @@ fn apply_section(
         }
         // Applied directly: a retained memo per field made Rust's MinGW
         // std link 30x slower through the cache than without it.
-        bald_pe_write_reloc::apply_reloc(
-            file,
-            RelocInput {
-                target_absolute,
-                machine: opts.machine,
-                field: reloc.virtual_address as usize,
-                rtype: reloc.rtype,
-                target_rva,
-                target_section_offset,
-                target_section_number,
-                site_rva,
-                image_base: opts.image_base,
-            },
-            base_relocations,
-        )?;
+        let input = RelocInput {
+            target_absolute,
+            machine: opts.machine,
+            field: reloc.virtual_address as usize,
+            rtype: reloc.rtype,
+            target_rva,
+            target_section_offset,
+            target_section_number,
+            site_rva,
+            image_base: opts.image_base,
+        };
+        if opts.gnu
+            && (0x0f..=0x14).contains(&input.rtype)
+            && bald_pe_write_reloc::gnu_extensions::apply(file, input, base_relocations, opts.fixed)?
+        {
+            continue;
+        }
+        bald_pe_write_reloc::apply_reloc(file, input, base_relocations)?;
     }
     if deferred {
         applied.deferred.push((job.object, job.section));

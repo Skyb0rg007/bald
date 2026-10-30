@@ -285,7 +285,7 @@ fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8], machine: u16) -> boo
         || name == b".eh_frame" || name.starts_with(b".eh_frame.")
         // These bytes are diagnostics, not an output contribution. Replaying
         // yesterday's warnings after a payload edit loses the current message.
-        || name.starts_with(b".gnu.warning.")
+        || name == b".gnu.warning" || name.starts_with(b".gnu.warning.")
         // Converted legacy arrays reverse their pointer entries. The patch
         // copier assumes linear input/output offsets, so edits need a full link.
         || matches!(name, b".ctors" | b".dtors")

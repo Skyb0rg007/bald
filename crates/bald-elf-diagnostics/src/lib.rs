@@ -55,6 +55,7 @@ impl Drop for ScriptWarningFlush<'_> {
 pub struct SymbolUseOptions<'a> {
     pub trace: &'a [String],
     pub cross_reference: bool,
+    pub demangle: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -319,6 +320,7 @@ fn report_requested_symbol_uses(
         options.trace,
         options.cross_reference,
         lld,
+        options.demangle,
     );
     for dso in dsos {
         for name in options.trace {
@@ -516,6 +518,21 @@ fn report_link_warnings(
     gc: bool,
     diagnostics: &Diagnostics,
 ) -> Result<()> {
+    for object in files.iter().filter(|o| o.name_flags.gnu_warnings()) {
+        if let Some((index, _)) = object
+            .sections
+            .iter()
+            .enumerate()
+            .find(|(_, h)| object.section_name(h) == b".gnu.warning")
+        {
+            let text = String::from_utf8_lossy(object.section_bytes(index)?);
+            diagnostics.warn(format_args!(
+                "{}: warning: {}",
+                object.name,
+                text.trim_end_matches('\0')
+            ));
+        }
+    }
     let all_warnings;
     let warnings = if gc {
         // GNU diagnostics belong to the input's warning contract even when

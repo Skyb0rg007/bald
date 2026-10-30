@@ -24,6 +24,7 @@ fn main() {
             machine: IMAGE_FILE_MACHINE_AMD64,
             mingw: false,
             gnu: false,
+            fixed: false,
             image_base: 0,
             data_crcs: None,
             interiors: Some(&targets),
