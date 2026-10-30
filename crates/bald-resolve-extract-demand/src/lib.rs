@@ -102,6 +102,7 @@ struct Interest {
     slots: FxHashMap<(u64, usize), usize>,
     bloom: Vec<u64>,
     mask: u64,
+    renames: FxHashMap<(u64, usize), (u64, usize)>,
 }
 
 impl Interest {
@@ -119,6 +120,7 @@ impl Interest {
         let bits = (total * 16).next_power_of_two().max(64);
         let mut interest = Self {
             slots: FxHashMap::default(),
+            renames: FxHashMap::default(),
             bloom: vec![0; bits / 64],
             mask: bits as u64 - 1,
         };
@@ -247,8 +249,10 @@ impl DemandScan {
         demand: &Demand<'a, T>,
         libraries: Vec<usize>,
         dsos: &[&SharedObject<'link>],
+        renames: FxHashMap<(u64, usize), (u64, usize)>,
     ) -> Self {
-        let (interest, slots) = Interest::new(demand.name_hash_keys, dsos);
+        let (mut interest, slots) = Interest::new(demand.name_hash_keys, dsos);
+        interest.renames = renames;
         let limit = group_limit(demand.files, libraries.last().copied().unwrap_or(0));
         let mut scan = Self {
             libraries,
@@ -282,6 +286,7 @@ impl DemandScan {
         name_hash_keys: &NameHashKeys,
         files: &[T],
         lazy: &LazyTable,
+        renames: &bald_resolve_types::WrapRenames<'_>,
     ) -> Option<Self> {
         if lazy.order().is_lld() {
             return None;
@@ -304,7 +309,16 @@ impl DemandScan {
             }
         }
         let limit = group_limit(files, *libraries.last()?);
-        let (interest, slots) = Interest::new(name_hash_keys, &dsos);
+        let (mut interest, slots) = Interest::new(name_hash_keys, &dsos);
+        interest.renames = renames
+            .iter()
+            .map(|(from, to)| {
+                (
+                    (name_confirm(name_hash_keys, from), from.len()),
+                    (name_confirm(name_hash_keys, to), to.len()),
+                )
+            })
+            .collect();
         Some(Self {
             libraries,
             seen: FirstSeen {
@@ -431,7 +445,14 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             {
                 scan.update(self);
             }
-            _ => *cache = Some(DemandScan::new(self, asked.clone(), &dsos)),
+            _ => {
+                let renames = cache
+                    .as_ref()
+                    .map(|scan| scan.interest.renames.clone())
+                    .unwrap_or_default();
+                let scan = DemandScan::new(self, asked.clone(), &dsos, renames);
+                *cache = Some(scan);
+            }
         }
         let Some(scan) = cache.as_ref() else {
             return;
@@ -693,8 +714,16 @@ fn scan_object(
     // Most symbols die at the Bloom filter on their compact metadata.
     if metadata.len() >= globals {
         for (offset, meta) in metadata[..globals].iter().enumerate() {
-            if interest.may_contain(meta.c)
-                && let Some(slot) = interest.find(meta.c, meta.len as usize)
+            let raw = (meta.c, meta.len as usize);
+            let (confirm, len) = if !interest.renames.is_empty()
+                && object.symbols[first_global + offset].is_undef()
+            {
+                interest.renames.get(&raw).copied().unwrap_or(raw)
+            } else {
+                raw
+            };
+            if interest.may_contain(confirm)
+                && let Some(slot) = interest.find(confirm, len)
             {
                 note(first_global + offset, slot);
             }
@@ -703,7 +732,16 @@ fn scan_object(
     }
     for index in first_global..object.symbols.len() {
         let (name, _, confirm) = object.sym_name_hashed2_at(name_hash_keys, index);
-        if let Some(slot) = interest.find(confirm, name.len()) {
+        let (confirm, len) = if object.symbols[index].is_undef() {
+            interest
+                .renames
+                .get(&(confirm, name.len()))
+                .copied()
+                .unwrap_or((confirm, name.len()))
+        } else {
+            (confirm, name.len())
+        };
+        if let Some(slot) = interest.find(confirm, len) {
             note(index, slot);
         }
     }
@@ -716,7 +754,18 @@ fn scan_summary(
     hits: &mut Vec<(usize, DemandKind)>,
 ) {
     for (meta, symbol) in meta.iter().zip(syms) {
-        if !interest.may_contain(meta.c) {
+        let (confirm, len) = if !interest.renames.is_empty()
+            && matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_))
+        {
+            interest
+                .renames
+                .get(&(meta.c, meta.len as usize))
+                .copied()
+                .unwrap_or((meta.c, meta.len as usize))
+        } else {
+            (meta.c, meta.len as usize)
+        };
+        if !interest.may_contain(confirm) {
             continue;
         }
         let kind = match symbol {
@@ -729,7 +778,7 @@ fn scan_summary(
             LazySym::Def(_) => DemandKind::WeakDefinition,
             LazySym::StrongDef(_) => DemandKind::StrongDefinition,
         };
-        if let Some(slot) = interest.find(meta.c, meta.len as usize) {
+        if let Some(slot) = interest.find(confirm, len) {
             hits.push((slot, kind));
         }
     }

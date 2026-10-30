@@ -359,7 +359,6 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
         default
     }
 }
-
 /// Linker-owned intermediate-representation sections that are never copied
 /// into a final output.
 /// Which non-allocated debug inputs reach the output.
@@ -375,7 +374,6 @@ pub enum DebugOutput {
     Strip,
     StripLld,
 }
-
 impl DebugOutput {
     pub const fn new(strip_debug: bool, omit_gnu_pubnames: bool, ld_lld: bool) -> Self {
         if strip_debug {
@@ -386,7 +384,6 @@ impl DebugOutput {
             Self::Keep
         }
     }
-
     /// Under gold's `--strip-debug-gdb`, unless everything goes anyway.
     #[expect(clippy::wildcard_enum_match_arm)]
     pub const fn with_gdb_only(self, gdb_only: bool) -> Self {
@@ -915,11 +912,14 @@ pub fn mark_metadata_storage(
             }
             bald_layout_script_types::ScriptItem::Merged { .. } => plan.memory_eligible,
             bald_layout_script_types::ScriptItem::Synthetic { name } => {
-                let allocated = name.starts_with(b".note")
-                    && sections
-                        .iter()
-                        .flatten()
-                        .any(|id| outsecs[*id].name.as_ref() == *name && outsecs[*id].size != 0);
+                let allocated = bald_script_linker_made::LINKER_MADE
+                    .iter()
+                    .any(|(input, flags)| input == name && flags & SHF_ALLOC != 0)
+                    && (!name.starts_with(b".note")
+                        || outsecs[plan.out_sec].size != 0
+                        || outsecs
+                            .iter()
+                            .any(|section| section.name.as_ref() == *name && section.size != 0));
                 plan.memory_eligible |= allocated;
                 allocated
             }

@@ -64,6 +64,7 @@ pub fn has_needed_libraries<'link>(
             // This probe decides presence, not diagnostics. The ordinary final
             // selector retains its full unresolved/version checks after GC.
             unresolved: UnresolvedPolicy {
+                undef_action: bald_args_elf::UndefAction::Fail,
                 shared: true,
                 no_undefined: false,
                 unresolved: bald_args_elf::Unresolved::IgnoreAll,
