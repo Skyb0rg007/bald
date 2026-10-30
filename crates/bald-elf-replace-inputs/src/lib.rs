@@ -611,6 +611,16 @@ impl Shelf<'_, '_> {
                 );
             }
         }
+        self.check_archive_demand(&risky, changed, tables)
+    }
+
+    /// Refusal-only archive selection check, shared with the early demand probe.
+    pub fn check_archive_demand<'s>(
+        &'s self,
+        risky: &FxHashSet<u64>,
+        changed: &[bald_elf_replace::Changed<'_>],
+        tables: &std::cell::OnceCell<Tables<'s>>,
+    ) -> Result<(), String> {
         if risky.is_empty() {
             return Ok(());
         }

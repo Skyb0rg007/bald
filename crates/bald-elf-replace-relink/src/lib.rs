@@ -195,6 +195,20 @@ pub fn run(
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
     let image: &[u8] = &map;
     capacity::check(image, state.as_ref(), &attempt.changes, attempt.gc)?;
+    let shelf = bald_elf_replace_inputs::Shelf::new(
+        loaded,
+        &attempt.changes,
+        state.as_ref(),
+        cache.name_hash_keys().ok_or("no cache name keys")?,
+    );
+    let tables = std::cell::OnceCell::new();
+    bald_elf_replace_demand::preflight(
+        state.as_ref(),
+        &attempt.changes,
+        &shelf,
+        cache.name_hash_keys().ok_or("no cache name keys")?,
+        &tables,
+    )?;
     let (inputs, verified) =
         bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes)?;
     // A changed archive may contain no live edits. Preserve that null proof
@@ -231,16 +245,10 @@ pub fn run(
             old: input.old,
         });
     }
-    let shelf = bald_elf_replace_inputs::Shelf::new(
-        loaded,
-        &attempt.changes,
-        state.as_ref(),
-        cache.name_hash_keys().ok_or("no cache name keys")?,
-    );
     let parsed = bald_elf_replace_image::Image::parse(image)?;
     let named = changed.len();
     let (changed, mut unused) =
-        complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf)?;
+        complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
     unused.retain(|name| !attempt.required.contains(name));
     timer.phase("replace-scan");
     if attempt.stats {

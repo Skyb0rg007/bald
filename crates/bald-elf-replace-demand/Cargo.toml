@@ -1,0 +1,25 @@
+[package]
+name = "bald-elf-replace-demand"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
+bald-elf-replace = { path = "../bald-elf-replace" }
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
+bald-elf-replace-object = { path = "../bald-elf-replace-object" }
+bald-elf-replace-old = { path = "../bald-elf-replace-old" }
+bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-name = { path = "../bald-input-name" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

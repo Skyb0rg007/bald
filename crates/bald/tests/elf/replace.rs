@@ -798,6 +798,14 @@ fn a_member_still_demanded_stays_selected() {
     t.obj("lib.c", &lib("return first(x) + second(x);"), FLAGS);
     let inputs = [main, t.path("lib.o"), archive];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    // Establish saved undefined names before testing a removed demand.
+    t.obj(
+        "lib.c",
+        &lib("static int calls = 1; calls += x; return first(calls) + second(calls);"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
     t.obj(
         "lib.c",
         &lib("static int calls = 1; calls += x; return second(calls);"),
@@ -805,6 +813,19 @@ fn a_member_still_demanded_stays_selected() {
     );
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // Losing the final demand uses the same refusal before member fingerprints.
+    t.obj(
+        "lib.c",
+        &lib("static int calls = 1; calls += x; return calls;"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
+    assert!(
+        log.contains("no longer demands its selected archive member"),
+        "{log}"
+    );
+    assert!(!log.contains("bald: replace-inputs:"), "{log}");
 }
 
 /// An edit to code using thread-local variables, in each access model: the

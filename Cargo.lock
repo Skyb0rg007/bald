@@ -2473,6 +2473,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-demand"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-archive-patch",
+ "bald-elf-replace",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-inputs",
+ "bald-elf-replace-object",
+ "bald-elf-replace-old",
+ "bald-elf-replace-state",
+ "bald-elf-types",
+ "bald-fast-relink-plan",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-eh"
 version = "1.0.0"
 dependencies = [
@@ -2589,6 +2607,7 @@ dependencies = [
  "bald-elf-archive-units",
  "bald-elf-replace",
  "bald-elf-replace-churn",
+ "bald-elf-replace-demand",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-inputs",
