@@ -71,11 +71,12 @@ impl<'a> Preview<'a> {
                 }
                 ValidatedPatchOperation::Window(patch) => {
                     // Limit gap planning to disjoint windows intersecting this read.
-                    let windows = patch.windows();
+                    let base = patch.output().as_range().start;
+                    let windows = patch.relative_windows();
                     let windows = if windows.len() > 16 && range.len() < patch.output().len() {
-                        let first = windows.partition_point(|w| w.end() <= range.start);
+                        let first = windows.partition_point(|w| base + w.end <= range.start);
                         let windows = &windows[first..];
-                        let last = windows.partition_point(|w| w.as_range().start < range.end);
+                        let last = windows.partition_point(|w| base + w.start < range.end);
                         &windows[..last]
                     } else {
                         windows
@@ -87,14 +88,14 @@ impl<'a> Preview<'a> {
                         let output = patch.output().as_range();
                         let mut at = output.start;
                         for window in windows {
-                            let end = window.as_range().start;
+                            let end = base + window.start;
                             overlay(
                                 &range,
                                 &mut bytes,
                                 at..end,
                                 &patch.input()[at - output.start..end - output.start],
                             );
-                            at = window.end();
+                            at = base + window.end;
                         }
                         overlay(
                             &range,

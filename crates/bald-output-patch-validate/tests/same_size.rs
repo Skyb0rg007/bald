@@ -1,5 +1,5 @@
 use bald_input_cache_patch::{PatchFile, PatchMode, PatchPlan, PatchSec};
-use bald_input_patch_spans::GapCopy;
+use bald_input_patch_spans::{GapCopy, PatchWindow};
 use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 
 fn mode(window: bool, zero_to: u64) -> PatchMode {
@@ -161,4 +161,65 @@ fn protected_synthetic_tails_need_a_completed_owner_proof() {
         pending.files[0].protected_tails.clear();
         assert!(validate_patch_plan(&[0; 16], &pending).is_ok());
     }
+}
+
+#[test]
+fn window_view_borrows_the_checked_plan_and_rejects_late_invalid_ranges() {
+    let len = 16_384;
+    let mut sec = section(
+        PatchMode::Window {
+            windows: (0..1024)
+                .map(|i| PatchWindow {
+                    start: i * 16 + 3,
+                    end: i * 16 + 11,
+                })
+                .collect(),
+            zero_to: 0,
+        },
+        Some(17),
+    );
+    sec.size = len as u64;
+    let mut pending = plan(sec);
+    pending.files[0].data = vec![0x5a; len].into();
+    pending.files[0].input_size = len as u64;
+    let image = vec![0xa5; 17 + len + 9];
+    let (operations, _) = validate_patch_plan(&image, &pending).unwrap().into_parts();
+    let ValidatedPatchOperation::Window(patch) = &operations[0] else {
+        panic!("expected a window patch");
+    };
+    assert_eq!(patch.output().as_range(), 17..17 + len);
+    let borrowed = patch.relative_windows();
+    drop(operations);
+    let PatchMode::Window { windows, .. } = &pending.files[0].secs[0].mode else {
+        panic!("expected source windows");
+    };
+    assert!(std::ptr::eq(borrowed.as_ptr(), windows.as_ptr()));
+    assert_eq!(borrowed.len(), 1024);
+    assert_eq!((borrowed[1023].start, borrowed[1023].end), (16371, 16379));
+    for (start, end) in [
+        (16362, 16379), // Overlap the preceding field, late in a large table.
+        (16371, 16370),
+        (len, len + 1),
+        (usize::MAX, usize::MAX),
+    ] {
+        let PatchMode::Window { windows, .. } = &mut pending.files[0].secs[0].mode else {
+            panic!("expected source windows");
+        };
+        windows[1023] = PatchWindow { start, end };
+        assert_eq!(
+            validate_patch_plan(&image, &pending)
+                .err()
+                .unwrap()
+                .to_string(),
+            "patch relocation windows overlap or exceed their section"
+        );
+    }
+    let PatchMode::Window { windows, .. } = &mut pending.files[0].secs[0].mode else {
+        panic!("expected source windows");
+    };
+    windows[1023] = PatchWindow {
+        start: len,
+        end: len,
+    };
+    assert!(validate_patch_plan(&image, &pending).is_ok());
 }

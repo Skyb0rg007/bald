@@ -110,7 +110,7 @@ impl ValidatedRange {
 pub struct ValidatedWindowPatch<'a> {
     output: ValidatedRange,
     input: &'a [u8],
-    windows: Vec<ValidatedRange>,
+    windows: &'a [bald_input_patch_spans::PatchWindow],
     slot: ValidatedRange,
 }
 impl<'a> ValidatedWindowPatch<'a> {
@@ -123,8 +123,10 @@ impl<'a> ValidatedWindowPatch<'a> {
         self.input
     }
     #[inline]
-    pub fn windows(&self) -> &[ValidatedRange] {
-        &self.windows
+    /// Sorted, disjoint section-relative windows, checked against this output.
+    /// Borrowing the immutable plan retains their bounds for the patch lifetime.
+    pub const fn relative_windows(&self) -> &'a [bald_input_patch_spans::PatchWindow] {
+        self.windows
     }
     #[inline]
     pub const fn slot(&self) -> ValidatedRange {
@@ -330,7 +332,6 @@ pub fn validate_patch_plan<'a>(
                         destinations.push(slot.as_range());
                     }
                     let mut previous_end = 0usize;
-                    let mut validated_windows = Vec::with_capacity(windows.len());
                     for window in windows {
                         if window.start < previous_end
                             || window.end < window.start
@@ -341,15 +342,11 @@ pub fn validate_patch_plan<'a>(
                             );
                         }
                         previous_end = window.end;
-                        validated_windows.push(ValidatedRange {
-                            start: output.start + window.start,
-                            end: output.start + window.end,
-                        });
                     }
                     operations.push(ValidatedPatchOperation::Window(ValidatedWindowPatch {
                         output,
                         input: &patch_file.data[section.src_off..input_end],
-                        windows: validated_windows,
+                        windows,
                         slot,
                     }));
                 }

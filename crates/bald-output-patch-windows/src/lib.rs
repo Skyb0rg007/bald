@@ -20,14 +20,13 @@ fn copy_gap(output: &mut [u8], input: &[u8]) {
 #[inline]
 pub fn copy_window(output: &mut [u8], patch: &ValidatedWindowPatch<'_>) {
     assert_eq!(output.len(), patch.output().len());
-    let base = patch.output().as_range().start;
     let mut at = 0;
-    for window in patch.windows() {
-        let end = window.as_range().start - base;
+    for window in patch.relative_windows() {
+        let end = window.start;
         if at < end {
             copy_gap(&mut output[at..end], &patch.input()[at..end]);
         }
-        at = window.end() - base;
+        at = window.end;
     }
     if at < output.len() {
         copy_gap(&mut output[at..], &patch.input()[at..]);
@@ -57,7 +56,11 @@ pub fn parallel_windows(output: &mut [u8], operations: &[ValidatedPatchOperation
         if patch.slot().end() != patch.output().end() || patch.output().end() > output.len() {
             return false;
         }
-        let protected = patch.windows().iter().map(|w| w.len()).sum::<usize>();
+        let protected = patch
+            .relative_windows()
+            .iter()
+            .map(|w| w.end - w.start)
+            .sum::<usize>();
         copied = copied.saturating_add(patch.output().len().saturating_sub(protected));
         if !patch.output().is_empty() {
             patches.push(patch);
