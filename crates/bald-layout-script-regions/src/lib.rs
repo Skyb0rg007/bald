@@ -262,17 +262,28 @@ pub fn check_spent(regions: &[bald_layout_script_types::MemoryRegionUsage]) -> R
 }
 
 /// INSERT's LLD default layout resets an inherited LMA at the next orphan.
-pub fn needs_insert_placement(
+pub fn replay(
     inputs: &bald_layout_script_state::PassInputs<'_>,
-    loads: &LoadTracking,
-    output: &bald_layout_merge_types::OutputSection,
-    dot: u64,
-) -> bool {
+    (outputs, section): (&[bald_layout_merge_types::OutputSection], usize),
+    (loads, dot): (&LoadTracking, &mut u64),
+) -> Result<bool> {
+    if let Some(command) = outputs[section].script_index() {
+        *dot = insert_entry(inputs, outputs, command, *dot)?;
+    }
+    if trailing_insert_dot(inputs, outputs, section) {
+        *dot = resume_default(inputs, outputs, section, *dot)?;
+        return Ok(true);
+    }
+    let output = &outputs[section];
     let script = inputs.layout.sections;
-    !script.regions().is_empty()
-        || inputs.lld
+    Ok(!script.regions().is_empty()
+        || !inputs.lld
             && !inputs.injected_tails.is_empty()
-            && output.addr < dot
+            && output.name.as_ref() == b".bss"
+            && output.script_index().is_none()
+        || text_prefix(inputs, output)
+        || !inputs.injected_tails.is_empty()
+            && output.addr < *dot
             && !(output.is_nobits() && output.flags & bald_elf_types::SHF_TLS != 0)
         || output.script_index().is_some_and(|command| {
             script.command_owns_address(command)
@@ -286,8 +297,9 @@ pub fn needs_insert_placement(
                 .first()
                 .copied()
                 .flatten()
-                .is_some_and(|(_, reset)| reset)
+                .is_some_and(|(_, reset)| reset))
 }
+
 /// LLD starts a new virtual page at a default permission/LMA transition,
 /// keeping the within-page cursor before applying the section's alignment.
 pub fn insert_dot(
@@ -435,7 +447,7 @@ pub fn insert_entry(
     else {
         return Ok(dot);
     };
-    if insert.after {
+    if insert.after && !matches!(insert.section.as_bytes(), b".rodata" | b".eh_frame") {
         return Ok(dot);
     }
     let order = inputs.layout.order;
@@ -458,12 +470,10 @@ pub fn insert_entry(
     let address = previous.map_or(inputs.layout.base + inputs.headers_size, |s| {
         s.addr + s.size
     });
-    if insert.section.as_bytes() == b".text" && !inputs.layout.segments.separate_code {
-        return Ok(address);
-    }
+
     let transition = match insert.section.as_bytes() {
         b".text" => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_EXECINSTR == 0),
-        b".rodata" => {
+        b".rodata" | b".eh_frame" => {
             inputs.layout.segments.separate_code
                 && previous.is_some_and(|s| s.flags & bald_elf_types::SHF_EXECINSTR != 0)
         }
@@ -474,7 +484,9 @@ pub fn insert_entry(
         return Ok(dot);
     }
     let page = inputs.layout.page;
-    let offset = if insert.section.as_bytes() == b".data" {
+    let offset = if insert.section.as_bytes() == b".data"
+        && previous.is_some_and(|s| s.flags & bald_elf_types::SHF_EXECINSTR == 0)
+    {
         address & (page - 1)
     } else {
         0
@@ -486,4 +498,93 @@ pub fn insert_entry(
         .ok_or_else(|| {
             bald_error::invalid_invocation("INSERT default alignment overflows the address space")
         })
+}
+
+/// Replayed GNU INSERT statements may advance the next builtin description.
+pub fn resume_default(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[bald_layout_merge_types::OutputSection],
+    section: usize,
+    dot: u64,
+) -> Result<u64> {
+    let output = &outputs[section];
+    if text_prefix(inputs, output) {
+        return Ok(dot);
+    }
+    if trailing_insert_dot(inputs, outputs, section) {
+        let order = inputs.layout.order;
+        let position = order.iter().position(|id| id.index() == section).unwrap();
+        let previous = order[..position]
+            .iter()
+            .rev()
+            .map(|id| &outputs[*id])
+            .find(|s| s.size != 0 && s.flags & bald_elf_types::SHF_ALLOC != 0)
+            .unwrap();
+        let page = inputs.layout.page;
+        if output.flags & bald_elf_types::SHF_WRITE != 0
+            && previous.flags & bald_elf_types::SHF_WRITE == 0
+            && output.addr / page > previous.addr / page
+        {
+            return dot
+                .checked_add(page - 1)
+                .map(|v| v & !(page - 1))
+                .and_then(|v| v.checked_add(dot & (page - 1)))
+                .ok_or_else(|| {
+                    bald_error::invalid_invocation(
+                        "INSERT default alignment overflows the address space",
+                    )
+                });
+        }
+        return Ok(dot);
+    }
+    Ok(output.addr)
+}
+
+/// Transfer a group's final dot statement to the following builtin output.
+pub fn trailing_insert_dot(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[bald_layout_merge_types::OutputSection],
+    section: usize,
+) -> bool {
+    let script = inputs.layout.sections;
+    if inputs.lld || inputs.injected_tails.is_empty() || outputs[section].script_index().is_some() {
+        return false;
+    }
+    let order = inputs.layout.order;
+    let Some(position) = order.iter().position(|id| id.index() == section) else {
+        return false;
+    };
+    let Some(command) = order[..position]
+        .iter()
+        .rev()
+        .find(|id| outputs[**id].flags & bald_elf_types::SHF_ALLOC != 0 && outputs[**id].size != 0)
+        .and_then(|id| outputs[*id].script_index())
+    else {
+        return false;
+    };
+    script.insert_groups().any(|(_, range)| {
+        range.contains(&command)
+            && script.commands()[command + 1..range.end]
+                .iter()
+                .any(|c| matches!(c, bald_script_sections::Command::Assign(a) if a.is_dot()))
+    })
+}
+
+fn text_prefix(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    output: &bald_layout_merge_types::OutputSection,
+) -> bool {
+    !inputs.lld
+        && !inputs.injected_tails.is_empty()
+        && output.name.as_ref() == b".text"
+        && inputs
+            .layout
+            .sections
+            .insert_groups()
+            .any(|(insert, _)| !insert.after && insert.section.as_bytes() == b".text")
+}
+
+/// GNU advances a load-region cursor only for addresses within that region.
+pub fn contains_address(region: &Region, address: u64) -> bool {
+    (region.origin..region.origin.saturating_add(region.length)).contains(&address)
 }

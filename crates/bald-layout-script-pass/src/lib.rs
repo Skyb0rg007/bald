@@ -624,9 +624,25 @@ pub fn symbols(
     if moved_inputs || !bounds.is_empty() {
         objects.to_mut().extend(bounds);
     }
+    let bss = geometry
+        .filter(|_| !inputs.sections.lld)
+        .and_then(|_| {
+            outsecs
+                .iter()
+                .position(|s| s.name.as_ref() == b".bss" && s.script_index().is_none())
+        })
+        .map(|i| (i, outsecs[i].size));
     let mut previous: Option<PassResult> = None;
     let mut placed = snapshots(outsecs);
     for _ in 0..8 {
+        if let Some((i, size)) = bss {
+            let end = outsecs[i]
+                .addr
+                .checked_add(size)
+                .and_then(|end| bald_arithmetic::checked_align_up_pow2(end, arch.word_size()))
+                .context("GNU BSS end alignment overflow")?;
+            outsecs[i].size = end - outsecs[i].addr;
+        }
         if moved_inputs {
             refresh_objsyms(objects.to_mut(), placements);
             if let Some(last) = &previous {

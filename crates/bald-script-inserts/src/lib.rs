@@ -104,7 +104,11 @@ pub fn has_body_alignment(sections: &Sections) -> bool {
 }
 
 pub fn needs_address_reflow(sections: &Sections) -> bool {
-    sections.has_output_addresses()
+    !sections.lld
+        && sections
+            .insert_groups()
+            .any(|(i, _)| !i.after && i.section.as_bytes() == b".text")
+        || sections.has_output_addresses()
         || !sections.regions().is_empty()
         || !sections.lld
             && sections.insert().is_some()

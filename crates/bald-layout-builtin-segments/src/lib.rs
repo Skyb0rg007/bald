@@ -143,7 +143,7 @@ pub fn layout_reusing(
             && gnu_insert.is_some_and(|script| {
                 section
                     .script_index()
-                    .is_some_and(|ci| bald_script_inserts::relative_address(script, ci))
+                    .is_none_or(|ci| bald_script_inserts::relative_address(script, ci))
             })
     };
     let placed: Vec<Option<u64>> = (0..segments.len())
@@ -174,7 +174,6 @@ pub fn layout_reusing(
     } else {
         separate
     };
-    // GNU places explicit orphans ahead of its default script.
     let detached: Vec<bool> = (0..segments.len())
         .map(|seg_idx| {
             !address_first
@@ -190,7 +189,6 @@ pub fn layout_reusing(
                 )
         })
         .collect();
-    // The lowest LOAD carries the headers, as in GNU ld.
     let low: Vec<bool> = (0..segments.len())
         .map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base))
         .collect();
@@ -201,7 +199,6 @@ pub fn layout_reusing(
         .flatten()
         .filter(|&(addr, _)| align_up(initial_off, page) + (addr & (page - 1)) <= addr)
         .map(|(_, i)| i);
-    // `first` carries headers; `restore` resumes earlier sections at the base.
     let mut rotation = named_low.map(|first| (first, true));
     let (initial_base, initial_relro) = (*base, (*relro_start, *relro_end));
     // Unpaged headers stay unmapped except for dynamic LLD images.
@@ -826,7 +823,6 @@ fn relro_base(
             )
         })
         .collect();
-    // A `.tbss` takes no address space in the segment.
     let size = |section: &OutputSection| {
         if section.flags & SHF_TLS != 0 && section.is_nobits() {
             0
@@ -932,7 +928,11 @@ fn insert_data_base(
     script: &bald_script_sections::Sections,
 ) -> u64 {
     let base = align_up(previous, page);
-    if relro {
+    if relro
+        && order
+            .iter()
+            .any(|id| insert_relro(script, &outsecs[*id], now, outsecs))
+    {
         relro_base(outsecs, order, base, page, now, Some(script))
     } else {
         base + (previous & (page - 1))

@@ -11,7 +11,7 @@ use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_regions::{
-    RegionChecks, declared_in, insert_dot, insert_entry, needs_insert_placement, needs_region,
+    RegionChecks, contains_address, declared_in, insert_dot, insert_entry, needs_region, replay,
 };
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions,
@@ -397,7 +397,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
     fn read_placed_section(&mut self, section: usize) -> Result<()> {
-        if needs_insert_placement(self.inputs, &self.loads, &self.outsecs[section], self.dot) {
+        if replay(
+            self.inputs,
+            (self.outsecs, section),
+            (&self.loads, &mut self.dot),
+        )? {
             return self.place_section(section, self.outsecs[section].script_index());
         }
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
@@ -836,12 +840,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if let Some(index) = lma_region
             && (!self.inputs.lld || lma_region != vma_region)
             && size != 0
-            && (self.inputs.lld
-                || (self.regions[index].origin
-                    ..self.regions[index]
-                        .origin
-                        .saturating_add(self.regions[index].length))
-                    .contains(&lma))
+            && (self.inputs.lld || contains_address(&self.regions[index], lma))
             && (!self.outsecs[section].is_nobits() || self.inputs.lld)
         {
             self.regions[index].cursor = lma.saturating_add(size);

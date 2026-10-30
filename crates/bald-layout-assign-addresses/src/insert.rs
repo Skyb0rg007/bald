@@ -29,9 +29,9 @@ fn split_addresses(
         for end in segment.first..=segment.last {
             if end == segment.last
                 || addresses[order[end + 1].index()].is_some()
-                    && !outputs[order[end + 1]]
+                    && outputs[order[end + 1]]
                         .script_index()
-                        .is_some_and(|ci| bald_script_inserts::relative_address(script, ci))
+                        .is_some_and(|ci| !bald_script_inserts::relative_address(script, ci))
             {
                 segments.push(Segment {
                     first,
@@ -69,11 +69,22 @@ pub(super) fn assign(
         input.script_plans,
         placements,
     )?;
+    let bss = (!script.lld)
+        .then(|| {
+            outputs
+                .iter()
+                .position(|s| s.name.as_ref() == b".bss" && s.script_index().is_none())
+        })
+        .flatten();
+    let bss_size = bss.map_or(0, |i| outputs[i].size);
     let mut addresses = vec![None; outputs.len()];
     let mut headers = input.headers_size;
     let mut extra_headers = None;
     let mut previous = None;
     for _ in 0..16 {
+        if let Some(i) = bss {
+            outputs[i].size = bss_size;
+        }
         let (mut segments, _) = bald_layout_segments::build_load_segments(
             input.diagnostics,
             outputs,
@@ -102,6 +113,10 @@ pub(super) fn assign(
             },
         );
         let (mut relro_start, mut relro_end) = (None, 0);
+        let headers_apart = input.headers_apart
+            && segments.first().is_some_and(|s| {
+                outputs[input.order[s.first]].flags & bald_elf_types::SHF_EXECINSTR != 0
+            });
         bald_layout_builtin_reuse::layout(
             BuiltinLayout {
                 outsecs: outputs,
@@ -126,7 +141,7 @@ pub(super) fn assign(
                 relro_enabled: input.relro_enabled,
                 headerless: input.headerless,
                 separate: input.separate,
-                headers_apart: input.headers_apart,
+                headers_apart,
                 ld_relro: input.ld_relro,
                 vaddr: &mut vaddr,
                 off: &mut off,
@@ -161,7 +176,11 @@ pub(super) fn assign(
                         )
                     };
                 let extras = initial
-                    .checked_sub(segments.len() as u64 + u64::from(planned_relro))
+                    .checked_sub(
+                        segments.len() as u64
+                            + u64::from(planned_relro)
+                            + u64::from(input.headers_apart && !headers_apart),
+                    )
                     .context("INSERT LOAD count exceeds its initial header reservation")?;
                 extra_headers = Some(extras);
                 extras
@@ -179,6 +198,10 @@ pub(super) fn assign(
                 input.magic == bald_args_elf::Magic::OMagic,
             ),
         };
+        // Replay pads BSS at its final address, using its payload size.
+        if let Some(i) = bss {
+            outputs[i].size = bss_size;
+        }
         let builtin_addresses: Vec<_> = outputs.iter().map(|output| output.addr).collect();
         bald_layout_default_queries::finish_empty(
             outputs,
@@ -267,10 +290,14 @@ pub(super) fn assign(
         let phnum = extras + laid.segments.len() as u64 + u64::from(effective_relro.is_some());
         bald_layout_segments::validate_elf_program_header_count(phnum)?;
         let next_headers = ehdr_size(input.arch) + phnum * phdr_size(input.arch);
+        let cursor_owned = cursor_owners(script, outputs, input.order);
         let next_addresses: Vec<_> = outputs
             .iter()
             .enumerate()
             .map(|(index, section)| {
+                if section.script_index().is_none() {
+                    return cursor_owned[index].then_some(section.addr);
+                }
                 (addresses[index].is_some()
                     || builtin_addresses[index] != section.addr
                     || section.script_index().is_some_and(|command| {
@@ -367,4 +394,37 @@ pub(super) fn assign(
     Err(bald_error::invalid_invocation(
         "INSERT addresses and program headers do not settle",
     ))
+}
+
+/// Only a following default statement that consumes an INSERT cursor needs a
+/// hint. Other builtin addresses must be recomputed after their predecessor.
+fn cursor_owners(
+    script: &bald_script_sections::Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Vec<bool> {
+    let text_prefix = script
+        .insert_groups()
+        .any(|(i, _)| !i.after && i.section.as_bytes() == b".text");
+    let mut owned = vec![false; outputs.len()];
+    let mut previous = None;
+    for id in order {
+        let output = &outputs[*id];
+        if output.flags & bald_elf_types::SHF_ALLOC == 0 || output.size == 0 {
+            continue;
+        }
+        if output.script_index().is_none() {
+            let trailing = previous.is_some_and(|command| {
+                script.insert_groups().any(|(_, range)| {
+                    range.contains(&command)
+                        && script.commands()[command + 1..range.end].iter().any(
+                            |c| matches!(c, bald_script_sections::Command::Assign(a) if a.is_dot()),
+                        )
+                })
+            });
+            owned[id.index()] = trailing || text_prefix && output.name.as_ref() == b".text";
+        }
+        previous = output.script_index();
+    }
+    owned
 }
