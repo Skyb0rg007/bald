@@ -2601,6 +2601,12 @@ GNU-style PE scripts accept exact `OUTPUT_FORMAT(pei-*)` and
 including Go's `.debug_gdb_scripts` NOLOAD fragment. A fragment matching real
 input sections, generating bytes, defining symbols, or declaring memory or
 program headers is refused; general PE linker-script placement is unsupported.
+This includes GNU ld's default `i386pep` script from `ld --verbose` and
+`INSERT AFTER .data` fragments collecting actual `.mydata` inputs between
+start/end symbols. Use the built-in PE layout without those scripts, or use
+GNU ld when script-defined placement or boundary symbols are required. F1147
+covers only the absent-section and target-constraint subset; F1645 records
+this remaining limitation.
 
 GNU-style links define the symbols GNU ld's PE script and emulation do:
 `__data_start__`/`__data_end__`, `__bss_start__`/`__bss_end__`,

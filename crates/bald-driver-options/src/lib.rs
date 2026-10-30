@@ -183,9 +183,9 @@ pub fn validate(driver: Driver, arg: &str) -> Option<Matched> {
         if !arg.starts_with("--")
             && short.is_some_and(|c| {
                 if arg.len() == 2 {
-                    b"abdcDeEfFgGhHiIlLmMnNoOpPqQrRsStTuUvVxXyYz".contains(&c)
+                    b"aAbdcDeEfFgGhHiIlLmMnNoOpPqQrRsStTuUvVxXyYz".contains(&c)
                 } else {
-                    b"abefFGhIlLmNoOpPRuUyYz".contains(&c)
+                    b"aAbefFGhIlLmNoOpPRuUyYz".contains(&c)
                 }
             })
         {

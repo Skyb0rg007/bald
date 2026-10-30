@@ -67,18 +67,17 @@ fn recorded_units(loaded: &Loaded<'_>, archive: &str) -> FxHashMap<String, Optio
 pub struct AllRecordedKeys<'a, 'b> {
     loaded: &'b Loaded<'a>,
     units: FxHashMap<&'b str, FxHashMap<String, Option<String>>>,
-    paths: Vec<(usize, &'b str)>,
+    /// Member lookup needs no archive-prefix index.
+    paths: std::sync::OnceLock<Vec<(usize, &'b str)>>,
 }
 
 impl<'a, 'b> AllRecordedKeys<'a, 'b> {
     pub fn new(loaded: &'b Loaded<'a>) -> Self {
         let mut units: FxHashMap<&'b str, FxHashMap<String, Option<String>>> = FxHashMap::default();
-        let mut paths = Vec::with_capacity(loaded.index.len());
-        for (order, key) in loaded.index.keys().enumerate() {
+        for key in loaded.index.keys() {
             let Some(key) = std::str::from_utf8(key).ok() else {
                 continue;
             };
-            paths.push((order, key));
             let Some((archive, _)) = key.strip_suffix(')').and_then(|k| k.rsplit_once('(')) else {
                 continue;
             };
@@ -89,18 +88,27 @@ impl<'a, 'b> AllRecordedKeys<'a, 'b> {
                 .and_modify(|seen| *seen = None)
                 .or_insert_with(|| Some(key.to_owned()));
         }
-        paths.sort_unstable_by_key(|&(_, key)| key);
         Self {
             loaded,
             units,
-            paths,
+            paths: std::sync::OnceLock::new(),
         }
     }
 
     /// All keys beginning with `archive(`, in their original cache order.
     /// Keep ambiguous units and literal parentheses, as a full index scan does.
     pub fn in_archive(&self, archive: &str) -> Vec<&'b str> {
-        archive_keys(&self.paths, archive)
+        let paths = self.paths.get_or_init(|| {
+            let mut paths = Vec::with_capacity(self.loaded.index.len());
+            for (order, key) in self.loaded.index.keys().enumerate() {
+                if let Ok(key) = std::str::from_utf8(key) {
+                    paths.push((order, key));
+                }
+            }
+            paths.sort_unstable_by_key(|&(_, key)| key);
+            paths
+        });
+        archive_keys(paths, archive)
     }
 
     /// As [`RecordedKeys::get`], for a member key `archive(member)`.
