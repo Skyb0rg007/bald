@@ -171,7 +171,7 @@ pub fn classify<'link, const HEADER_START: bool>(
                 tls_candidates.push(index);
             }
             global.def = dynamic;
-            if matches!(global.strong_ref, Some(StrongReference::File(_))) {
+            if global.strong_ref.is_some() {
                 strong_dynamic_references.push(index);
             }
         } else if (global.visibility == 0 || inputs.relocatable)
@@ -209,7 +209,7 @@ pub fn classify<'link, const HEADER_START: bool>(
             };
             if weak_unresolved {
                 global.strong_ref = None;
-            } else if matches!(global.strong_ref, Some(StrongReference::File(_))) {
+            } else if global.strong_ref.is_some() {
                 strong_dynamic_references.push(index);
             }
         } else if weak_unresolved {

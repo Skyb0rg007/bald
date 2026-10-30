@@ -1595,6 +1595,7 @@ dependencies = [
 name = "bald-elf-cross-reference"
 version = "1.0.0"
 dependencies = [
+ "bald-demangle",
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-file-name",

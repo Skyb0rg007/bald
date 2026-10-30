@@ -62,7 +62,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         }
     }
     let default_position = if lld {
-        0
+        end
     } else {
         args.elf
             .script
@@ -73,7 +73,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
     let mut definitions: FxHashMap<&[u8], Vec<(usize, usize, u64)>> = FxHashMap::default();
     let anchor = |position: usize, group: u32| {
         if lld {
-            return 0;
+            return end;
         }
         let index = group_starts.get(&group).copied();
         index
@@ -114,6 +114,11 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         .map(|s| s.symbols().into_iter().map(|(name, ..)| name).collect())
         .unwrap_or_default();
     let read_expr = |expr: &Expr, position: usize, scan_position: usize| {
+        let (position, scan_position) = if lld {
+            (end, end)
+        } else {
+            (position, scan_position)
+        };
         let mut names = Vec::new();
         expr.extraction_refs(&mut names, lld);
         names
@@ -193,11 +198,15 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         }
     }
     for (name, target) in &args.elf.dynamic.defsym_aliases {
-        let (position, scan_position) = definitions
-            .get(name.as_bytes())
-            .and_then(|ps| ps.first())
-            .map(|&(position, scan, _)| (position, scan))
-            .unwrap_or((0, 0));
+        let (position, scan_position) = if lld {
+            (end, end)
+        } else {
+            definitions
+                .get(name.as_bytes())
+                .and_then(|ps| ps.first())
+                .map(|&(position, scan, _)| (position, scan))
+                .unwrap_or((0, 0))
+        };
         plan.reads.push(Read {
             name: target.as_str().into(),
             position,

@@ -301,7 +301,6 @@ pub fn scripted_orphan_name<'link>(
         _ => name,
     }
 }
-
 /// Map an input section name to its output section name (mold-style binning).
 #[inline(always)]
 pub fn output_name(name: &[u8]) -> &[u8] {
@@ -313,14 +312,12 @@ pub fn output_name(name: &[u8]) -> &[u8] {
 #[repr(transparent)]
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub struct InitPriority(u32);
-
 impl InitPriority {
     #[inline]
     const fn numbered(value: u32) -> Self {
         Self(value)
     }
 }
-
 /// The init/fini priority encoded in an input section name: `.init_array.101`
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered.
@@ -471,6 +468,9 @@ pub fn section_disposition_in<'link>(
     warnings: WarningSections,
 ) -> SectionDisposition<'link> {
     debug_assert!(!name_irrelevant_type(shdr.sh_type) || name == b".stabstr");
+    if warnings == WarningSections::Gnu && name == b".gnu.warning" {
+        return SectionDisposition::Dropped;
+    }
     if warnings == WarningSections::Gnu
         && name.get(1) == Some(&b'g')
         && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())

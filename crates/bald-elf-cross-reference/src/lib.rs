@@ -20,6 +20,7 @@ pub fn render(
     trace: &[String],
     cref: bool,
     lld: bool,
+    demangle: bool,
 ) -> Vec<u8> {
     let traced: rustc_hash::FxHashSet<&[u8]> = trace.iter().map(|s| s.as_bytes()).collect();
     let mut table: BTreeMap<Vec<u8>, Uses> = BTreeMap::new();
@@ -112,8 +113,18 @@ pub fn render(
         let mut first = true;
         for file in definitions.iter().chain(&references) {
             if first {
-                out.extend_from_slice(&name);
-                out.resize(out.len() + 50usize.saturating_sub(name.len()), b' ');
+                let demangled = demangle
+                    .then(|| {
+                        if lld {
+                            bald_demangle::llvm(&name)
+                        } else {
+                            bald_demangle::gnu(&name)
+                        }
+                    })
+                    .flatten();
+                let display = demangled.as_ref().map_or(name.as_slice(), |s| s.as_bytes());
+                out.extend_from_slice(display);
+                out.resize(out.len() + 50usize.saturating_sub(display.len()), b' ');
                 first = false;
             } else {
                 out.extend_from_slice(&[b' '; 50]);

@@ -275,6 +275,7 @@ fn link_output<'a>(
         machine: opts.machine,
         mingw: !opts.stdcall.msvc || opts.stdcall.mingw,
         gnu: opts.gnu_ld,
+        fixed: opts.fixed,
         image_base: opts.image_base,
         data_crcs: data_crcs.as_ref(),
         interiors: interiors.as_ref(),
