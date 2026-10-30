@@ -194,6 +194,13 @@ pub fn layout_reusing(
     let low: Vec<bool> = (0..segments.len())
         .map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base))
         .collect();
+    // GNU's script starts sections at the requested base plus headers,
+    // but the header mapping itself must be page congruent with offset zero.
+    if !control.ld_lld && !headerless && magic == Magic::Normal && scriptless {
+        let skew = *base & (page - 1);
+        *base -= skew;
+        *off += skew;
+    }
     // The lowest named paged LOAD carries headers below the base.
     let (initial_vaddr, initial_off) = (*vaddr, *off);
     let named_low = (!headerless && magic == Magic::Normal && !low.contains(&true))
