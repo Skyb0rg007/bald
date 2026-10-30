@@ -162,6 +162,25 @@ fn windows_of(
     alloc: bool,
     size_relocations: &mut bool,
 ) -> Option<Vec<(usize, usize)>> {
+    // Dispatch once per table so the common allocated x86-64 loop does not
+    // repeatedly select an architecture or load unused explicit addends.
+    if arch == Arch::X86_64 && alloc {
+        windows_for::<true>(arch, relocations, section_len, alloc, size_relocations)
+    } else {
+        windows_for::<false>(arch, relocations, section_len, alloc, size_relocations)
+    }
+}
+
+fn windows_for<const X86_ALLOC: bool>(
+    arch: Arch,
+    relocations: impl ExactSizeIterator<Item = Option<(u64, u32, u64)>>,
+    section_len: usize,
+    alloc: bool,
+    size_relocations: &mut bool,
+) -> Option<Vec<(usize, usize)>> {
+    let arch = if X86_ALLOC { Arch::X86_64 } else { arch };
+    let alloc = alloc || X86_ALLOC;
+    let mut saw_sizes = false;
     let mut windows: Vec<(usize, usize)> = Vec::with_capacity(relocations.len());
     // Most tables walk adjacent fields in address order. Collapse those runs
     // before storing every record; unordered tables still pass
@@ -178,8 +197,7 @@ fn windows_of(
     };
     for relocation in relocations {
         let (offset, rtype, addend) = relocation?;
-        *size_relocations |=
-            arch == Arch::X86_64 && matches!(rtype, R_X86_64_SIZE32 | R_X86_64_SIZE64);
+        saw_sizes |= arch == Arch::X86_64 && matches!(rtype, R_X86_64_SIZE32 | R_X86_64_SIZE64);
         let offset = usize::try_from(offset).ok()?;
         if alloc && arch == Arch::Riscv64 && rtype == R_RISCV_ALIGN {
             let end = usize::try_from(addend)
@@ -226,6 +244,7 @@ fn windows_of(
             None => win_range(offset, section_len),
         });
     }
+    *size_relocations |= saw_sizes;
     windows.sort_unstable();
     // Fingerprints and copy plans need the same union of protected bytes.
     // Coalesce adjacency too: it adds no bytes to the proof or restored range.
