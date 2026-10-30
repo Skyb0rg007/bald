@@ -1982,10 +1982,16 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
     if !elf_x86_64_host() || !available("llvm-ar") {
         return;
     }
-    for format in ["gnu", "bsd"] {
+    for (format, unwind) in [("gnu", false), ("gnu", true), ("bsd", false), ("bsd", true)] {
         let mut t = TestDir::new();
-        // Re-placement requires an image with unwind tables.
-        t.compile("start.s", ".global _start\n.text\n_start: .cfi_startproc\ncall f; mov %eax,%ebx; call g; add %ebx,%eax; mov %eax,%edi; mov $60,%eax; syscall\n.cfi_endproc\n", &[]);
+        // An unselected member can change without re-placing any object,
+        // including in an image without unwind tables.
+        let (begin, end) = if unwind {
+            (".cfi_startproc\n", ".cfi_endproc\n")
+        } else {
+            ("", "")
+        };
+        t.compile("start.s", &format!(".global _start\n.text\n_start: {begin}call f; mov %eax,%ebx; call g; add %ebx,%eax; mov %eax,%edi; mov $60,%eax; syscall\n{end}"), &[]);
         t.compile(
             "g.s",
             ".global g\n.section .text.g,\"ax\"\ng: mov $2,%eax; ret\n.size g,.-g\n",

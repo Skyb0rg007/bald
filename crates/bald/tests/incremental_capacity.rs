@@ -100,6 +100,68 @@ fn unsupported_output_declines_before_foreign_input_proof() {
     broad_local_data(false);
 }
 
+fn localized_resize_without_unwind_tables(unwind: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "entry",
+        &format!(
+            ".text\n.globl entry\nentry: {}\n.section .note.GNU-stack,\"\",@progbits\n",
+            if unwind {
+                ".cfi_startproc\nret\n.cfi_endproc"
+            } else {
+                "ret"
+            }
+        ),
+    );
+    let inputs = [
+        "entry.o",
+        "input.o",
+        if unwind {
+            "--no-eh-frame-hdr"
+        } else {
+            "--eh-frame-hdr"
+        },
+    ];
+    for (size, value) in [(4096, 1), (4112, 2), (4112, 3)] {
+        compile_asm(
+            dir,
+            "x86_64-linux-gnu",
+            "input",
+            &format!(
+                ".data\n.local payload\npayload: .quad entry\n.fill {size},1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
+            ),
+        );
+        let log = link(dir, false, &inputs);
+        if value == 2 {
+            assert!(log.contains("no unwind tables for re-placement"), "{log}");
+            for phase in ["replace-scan:", "replace-plan:"] {
+                assert!(!log.contains(phase), "{log}");
+            }
+        } else if value == 3 {
+            assert!(log.contains("patch-link"), "{log}");
+        }
+        link(dir, true, &inputs);
+        assert_eq!(
+            std::fs::read(dir.join("out")).unwrap(),
+            std::fs::read(dir.join("fresh")).unwrap()
+        );
+        assert!(link(dir, false, &inputs).contains("null-link"));
+    }
+}
+
+#[test]
+fn localized_resize_without_eh_frame_declines_before_binding_scan() {
+    localized_resize_without_unwind_tables(false);
+}
+
+#[test]
+fn localized_resize_without_eh_frame_header_declines_before_binding_scan() {
+    localized_resize_without_unwind_tables(true);
+}
+
 #[test]
 fn localized_resize_without_unwind_declines_before_binding_scan() {
     let temp = tempfile::tempdir().unwrap();
@@ -126,6 +188,8 @@ fn localized_resize_without_unwind_declines_before_binding_scan() {
     let log = link(dir, false, &["entry.o", "input.o"]);
     assert!(log.contains("no unwind tables for re-placement"), "{log}");
     assert!(!log.contains("replace-inputs:"), "{log}");
+    assert!(!log.contains("replace-scan:"), "{log}");
+    assert!(!log.contains("replace-plan:"), "{log}");
     link(dir, true, &["entry.o", "input.o"]);
     assert_eq!(
         std::fs::read(dir.join("out")).unwrap(),
