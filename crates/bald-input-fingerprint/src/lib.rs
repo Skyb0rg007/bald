@@ -309,6 +309,8 @@ pub struct SecFp {
     pub eligible: bool,
     /// True iff the layout pads this section to its incremental slot.
     pub pad: bool,
+    /// SHF_EXECINSTR: code repairs may change bytes before patch copies run.
+    pub executable: bool,
     /// File range of the section's bytes (zero-length for NOBITS/empty).
     pub body: FileSpan,
     /// The section's relocation records, if it has any.
@@ -845,6 +847,7 @@ fn fingerprint_keeping(
                 && section_name_or_empty(view, sh).starts_with(b".text"),
             body: section.body,
             rela,
+            executable: section.flags & SHF_EXECINSTR != 0,
             alloc: section.flags & SHF_ALLOC != 0,
             relocated: rela_idx.is_some(),
         });

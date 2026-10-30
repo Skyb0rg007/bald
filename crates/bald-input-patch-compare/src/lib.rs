@@ -1,7 +1,82 @@
 //! Compare input contributions against existing output outside relocation fields.
 #![forbid(unsafe_code)]
 use bald_input_fingerprint::SecFp;
-use bald_input_patch_spans::{PatchWindow, gap_copies};
+use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies};
+/// The result of comparing a contribution against the authenticated output.
+pub enum Comparison {
+    Unchanged,
+    Changed,
+    /// Only these gaps differ; every omitted gap already equals its new input.
+    Gaps(Vec<GapCopy>),
+}
+
+impl Comparison {
+    pub fn is_unchanged(&self) -> bool {
+        matches!(self, Self::Unchanged)
+    }
+}
+
+/// Retain changed spans only when multiple windows leave redundant copies.
+/// Code repairs and relaxation keep their existing whole-window patch path.
+/// `windows` has the same sorted, bounded union contract as `matches_output`.
+pub fn compare_output(
+    windows: &[(usize, usize)],
+    sec: &SecFp,
+    data: &[u8],
+    job: Option<&(u64, u64)>,
+    deletions: Option<&Vec<(u32, u32)>>,
+    output: &[u8],
+) -> Comparison {
+    if !sec.executable
+        && deletions.is_none()
+        && windows.len() > 1
+        && let Some(copies) = changed_gaps(windows, sec, data, job, output)
+    {
+        return if copies.is_empty() {
+            Comparison::Unchanged
+        } else {
+            Comparison::Gaps(copies)
+        };
+    }
+    if matches_output(windows, sec, data, job, deletions, output) {
+        Comparison::Unchanged
+    } else {
+        Comparison::Changed
+    }
+}
+
+fn changed_gaps(
+    windows: &[(usize, usize)],
+    sec: &SecFp,
+    data: &[u8],
+    job: Option<&(u64, u64)>,
+    output: &[u8],
+) -> Option<Vec<GapCopy>> {
+    let len = sec.body.len;
+    let &(out_off, _) = job.filter(|&&(_, size)| size == len as u64)?;
+    let input = data.get(sec.body.offset..sec.body.offset.checked_add(len)?)?;
+    let out_off = usize::try_from(out_off).ok()?;
+    let out = output.get(out_off..out_off.checked_add(len)?)?;
+    let mut copies = Vec::new();
+    let mut at = 0;
+    for &(start, end) in windows.iter().chain([&(len, len)]) {
+        if start > at && input[at..start] != out[at..start] {
+            // Keep collection bounded when a body edit changes many gaps.
+            // Falling back reuses the ordinary window plan, never a prefix.
+            if copies.len() == 8 {
+                return None;
+            }
+            copies.push(GapCopy {
+                input_start: at,
+                input_end: start,
+                output_start: at,
+            });
+        }
+        at = at.max(end);
+    }
+    Some(copies)
+}
+
 /// Whether a placed section's new bytes equal the output's outside its
 /// relocation windows, whose input bytes the window hash covers. Anything
 /// unprovable counts as a change, which a window patch then rewrites.

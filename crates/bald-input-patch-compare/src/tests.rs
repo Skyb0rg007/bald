@@ -1,7 +1,7 @@
 use bald_elf_types::{Arch, R_RISCV_ALIGN, R_RISCV_CALL_PLT};
 use bald_input_fingerprint::{FileSpan, RelaRecords, SecFp, SectionCheck, relocation_windows};
 
-use super::matches_output;
+use super::{Comparison, compare_output, matches_output};
 
 fn section(len: usize, records: &[(u64, u32, u64)]) -> SecFp {
     let bytes = records
@@ -14,6 +14,7 @@ fn section(len: usize, records: &[(u64, u32, u64)]) -> SecFp {
         winhash: 0,
         eligible: true,
         pad: false,
+        executable: false,
         body: FileSpan { offset: 3, len },
         rela: (!records.is_empty()).then_some(RelaRecords::Decoded(bytes)),
         alloc: true,
@@ -119,4 +120,118 @@ fn retained_relaxed_windows_compare_gaps_at_their_shifted_offsets() {
     assert!(!compare(&output, &crossing, 40));
     assert!(!compare(&output, &deletions, 41));
     assert!(!compare(&output[..39], &deletions, 40));
+}
+
+#[test]
+fn changed_gap_plans_preserve_every_protected_and_unchanged_byte() {
+    let sec = section(64, &[]);
+    let windows = [(8, 16), (24, 32), (40, 48)];
+    let gaps = [(0, 8), (16, 24), (32, 40), (48, 64)];
+    let data: Vec<_> = (0..67).collect();
+    for mask in 0..16 {
+        let mut output = vec![197; 74];
+        output[5..69].copy_from_slice(&data[3..]);
+        for &(start, end) in &windows {
+            output[5 + start..5 + end].fill(211);
+        }
+        let mut expected = Vec::new();
+        for (bit, &(start, end)) in gaps.iter().enumerate() {
+            if mask & (1 << bit) != 0 {
+                output[5 + start] ^= 128;
+                output[4 + end] ^= 64;
+                expected.push((start, end, start));
+            }
+        }
+        let before = output.clone();
+        let comparison = compare_output(&windows, &sec, &data, Some(&(5, 64)), None, &output);
+        assert_eq!(comparison.is_unchanged(), mask == 0);
+        if mask == 0 {
+            continue;
+        }
+        let Comparison::Gaps(copies) = comparison else {
+            panic!("missing changed spans")
+        };
+        assert_eq!(
+            copies
+                .iter()
+                .map(|c| (c.input_start, c.input_end, c.output_start))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for copy in copies {
+            output
+                [5 + copy.output_start..5 + copy.output_start + copy.input_end - copy.input_start]
+                .copy_from_slice(&data[3 + copy.input_start..3 + copy.input_end]);
+        }
+        assert_eq!(&output[..5], &before[..5]);
+        assert_eq!(&output[69..], &before[69..]);
+        for &(start, end) in &windows {
+            assert_eq!(&output[5 + start..5 + end], &before[5 + start..5 + end]);
+        }
+        assert!(matches_output(
+            &windows,
+            &sec,
+            &data,
+            Some(&(5, 64)),
+            None,
+            &output
+        ));
+    }
+}
+
+#[test]
+fn changed_gap_plans_require_non_code_and_complete_placement() {
+    let mut sec = section(64, &[]);
+    let windows = [(8, 16), (24, 32)];
+    let data = vec![1; 67];
+    let output = vec![2; 64];
+    for job in [None, Some((0, 63)), Some((1, 64))] {
+        assert!(matches!(
+            compare_output(&windows, &sec, &data, job.as_ref(), None, &output),
+            Comparison::Changed
+        ));
+    }
+    sec.executable = true;
+    assert!(matches!(
+        compare_output(&windows, &sec, &data, Some(&(0, 64)), None, &output),
+        Comparison::Changed
+    ));
+    sec.executable = false;
+    assert!(matches!(
+        compare_output(&windows[..1], &sec, &data, Some(&(0, 64)), None, &output),
+        Comparison::Changed
+    ));
+    assert!(matches!(
+        compare_output(
+            &windows,
+            &sec,
+            &data,
+            Some(&(0, 64)),
+            Some(&vec![]),
+            &output
+        ),
+        Comparison::Changed
+    ));
+}
+
+#[test]
+fn many_changed_gaps_fall_back_to_a_complete_window_patch() {
+    let sec = section(320, &[]);
+    let windows: Vec<_> = (0..20).map(|i| (i * 16, i * 16 + 8)).collect();
+    let data = vec![1; 323];
+    let mut output = vec![1; 320];
+    for count in [8, 9, 20] {
+        for i in 0..count {
+            output[i * 16 + 8] = 2;
+        }
+        let comparison = compare_output(&windows, &sec, &data, Some(&(0, 320)), None, &output);
+        if count == 8 {
+            let Comparison::Gaps(copies) = comparison else {
+                panic!("missing eight spans")
+            };
+            assert_eq!(copies.len(), 8);
+        } else {
+            assert!(matches!(comparison, Comparison::Changed));
+        }
+    }
 }

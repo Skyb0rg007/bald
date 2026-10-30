@@ -61,6 +61,7 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
             winhash: 29,
             eligible: true,
             pad: false,
+            executable: false,
             body: FileSpan { offset: 0, len: 3 },
             rela: Some(RelaRecords::File(FileSpan { offset: 1, len: 3 })),
             alloc: true,
