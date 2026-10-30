@@ -132,7 +132,7 @@ impl Writes {
 /// The NUL-terminated string at `at` of `table`.
 pub fn string(table: &[u8], at: u32) -> Option<&[u8]> {
     let tail = table.get(usize::try_from(at).ok()?..)?;
-    Some(&tail[..tail.iter().position(|&b| b == 0)?])
+    Some(&tail[..memchr::memchr(0, tail)?])
 }
 
 /// The default symbol visibility (`st_other & 3`).

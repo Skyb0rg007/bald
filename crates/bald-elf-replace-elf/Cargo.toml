@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-types = { path = "../bald-elf-types" }
+memchr.workspace = true
 
 [lints]
 workspace = true
