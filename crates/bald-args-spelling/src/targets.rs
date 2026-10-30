@@ -5,6 +5,7 @@ pub enum Family {
     Aarch64,
     Riscv,
     Ppc64,
+    S390,
 }
 
 impl Family {
@@ -14,6 +15,7 @@ impl Family {
             Self::Aarch64 => "aarch64",
             Self::Riscv => "riscv",
             Self::Ppc64 => "ppc64",
+            Self::S390 => "s390x",
         }
     }
 }
@@ -39,6 +41,7 @@ macro_rules! target_options {
     };
 }
 target_options! {
+    "--s390-pgste" => S390,
     "--fix-cortex-a8" ["--no-fix-cortex-a8"] => Arm,
     "--be8" => Arm,
     "--be32" => Arm,

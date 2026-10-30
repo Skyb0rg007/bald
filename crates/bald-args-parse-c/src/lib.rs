@@ -2,9 +2,6 @@ mod compat;
 mod gold;
 mod joined;
 pub mod optimization;
-
-use std::path::PathBuf;
-
 use anyhow::{Result, bail};
 use bald_args_common::{IcfArg, InputKind};
 use bald_args_elf::DebugCompress;
@@ -19,58 +16,7 @@ use bald_args_state::{
 use bald_args_values::{
     check_oformat, fnv1a, parse_hash_style, parse_section_address, parse_u64, push_defsym,
 };
-
-/// GNU PowerPC tuning options; unsupported stub contracts are refused.
-fn powerpc_option(arg: &str) -> Result<bool> {
-    match arg {
-        "--plt-align"
-        | "--no-plt-align"
-        | "--plt-localentry"
-        | "--no-plt-localentry"
-        | "--no-plt-static-chain"
-        | "--no-plt-thread-safe"
-        | "--stub-group-multi"
-        | "--no-stub-group-multi"
-        | "--toc-sort"
-        | "--no-toc-sort"
-        | "--no-multi-toc"
-        | "--tls-optimize"
-        | "--no-tls-optimize"
-        | "--tls-get-addr-optimize"
-        | "--no-tls-get-addr-optimize"
-        | "--no-tls-get-addr-regsave"
-        | "--toc-optimize"
-        | "--no-toc-optimize"
-        | "--pcrel-optimize"
-        | "--no-pcrel-optimize"
-        | "--inline-optimize"
-        | "--no-inline-optimize"
-        | "--text-reorder"
-        | "--no-text-reorder"
-        | "--save-restore-funcs"
-        | "--emit-stub-syms"
-        | "--no-emit-stub-syms" => Ok(true),
-        s if s.starts_with("--plt-align=") => Ok(true),
-        "--plt-static-chain" => bail!(
-            "--plt-static-chain is not implemented: bald's PowerPC PLT stubs do not \
-             load r11, the static chain"
-        ),
-        "--plt-thread-safe" => bail!(
-            "--plt-thread-safe is not implemented: bald's PowerPC PLT stubs are the \
-             plain form; link with -z now for calls that are safe to bind concurrently"
-        ),
-        "--tls-get-addr-regsave" => bail!(
-            "--tls-get-addr-regsave is not implemented: bald's __tls_get_addr calls \
-             go through the ordinary PLT stub"
-        ),
-        "--no-save-restore-funcs" => bail!(
-            "--no-save-restore-funcs is not implemented: bald provides the PowerPC \
-             register save and restore routines a link needs"
-        ),
-        _ => Ok(false),
-    }
-}
-
+use std::path::PathBuf;
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
     pub common: &'state mut CommonState,
@@ -83,7 +29,6 @@ pub struct State<'state, 'arg> {
     pub pe: &'state mut PeArgs,
     pub script: &'state mut ScriptState,
 }
-
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,

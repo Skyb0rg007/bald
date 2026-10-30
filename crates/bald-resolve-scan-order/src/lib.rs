@@ -148,10 +148,13 @@ impl ScanOrder {
     /// comes last, where only lld looks.
     #[inline]
     pub fn key(&self, input: usize, referrer: usize) -> (u8, usize) {
+        // Final expression reads in lld occur after the last input. LLD
+        // uses command-line order and never needs the referrer's rank.
+        if self.lld {
+            return (0, input);
+        }
         let (rank, from) = (self.rank[input], self.rank[referrer]);
-        let class = if self.lld {
-            0
-        } else if rank == from {
+        let class = if rank == from {
             if input >= referrer || self.start[input] == self.start[referrer] {
                 0
             } else {

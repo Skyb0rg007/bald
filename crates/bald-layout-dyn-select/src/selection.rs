@@ -21,7 +21,6 @@ pub fn select_needed<'link>(
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<crate::NeededSelection> {
-    // GNU as-needed decisions precede GC, but these names do not join dynsym.
     let naked_dynamic_imports = if options.gc_sections && !options.lld {
         resolution.strong_dynamic_references.as_slice()
     } else {
@@ -110,6 +109,7 @@ fn collect_initial_demands<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
+    let mut forced_files = None;
     for &global_index in import_order {
         let global = &resolution.globals[global_index.index()];
         if let Definition::Dynamic {
@@ -126,7 +126,16 @@ fn collect_initial_demands<'link>(
                     }
                     None if resolution.positional_history.iter().any(|event| matches!(
                         event, PositionalHistory::CommonDefinition { global, .. } if *global == global_index)) => continue,
-                    Some(StrongReference::Forced) | None => {
+                    Some(StrongReference::Forced) => {
+                        let map = forced_files.get_or_insert_with(|| {
+                            bald_dso_selection_policy::forced::files(files, resolution)
+                        });
+                        let Some(&file) = map.get(global.name) else {
+                            continue;
+                        };
+                        order.file_positions.get(file).copied().unwrap_or(0)
+                    }
+                    None => {
                         let demand = state.unresolved.entry(global.name).or_default();
                         demand.regular = true;
                         demand.regular_diagnostic = true;
@@ -148,7 +157,6 @@ fn collect_initial_demands<'link>(
             }
         }
     }
-    let mut forced_files = None;
     for &global_index in naked_dynamic_imports {
         let global = &resolution.globals[global_index.index()];
         let Definition::Dynamic { source, .. } = global.def else {
@@ -161,22 +169,8 @@ fn collect_initial_demands<'link>(
             let file = match global.strong_reference() {
                 Some(StrongReference::File(file)) => file.index(),
                 Some(StrongReference::Forced) => {
-                    // CLI roots preserve forced-reference semantics for GC. Recover their independent regular-file demand only on this cold positional DSO-selection path (F1308).
                     let map = forced_files.get_or_insert_with(|| {
-                        let mut map = rustc_hash::FxHashMap::default();
-                        for (index, o) in files.iter().enumerate() {
-                            for s in &o.symbols[o.first_global..] {
-                                if s.is_undef() && s.binding() != bald_elf_types::STB_WEAK {
-                                    let name = o.sym_name(s);
-                                    if resolution.lookup(name).is_some_and(|g| {
-                                        g.strong_reference() == Some(StrongReference::Forced)
-                                    }) {
-                                        map.entry(name).or_insert(index);
-                                    }
-                                }
-                            }
-                        }
-                        map
+                        bald_dso_selection_policy::forced::files(files, resolution)
                     });
                     let Some(&file) = map.get(global.name) else {
                         continue;
@@ -232,7 +226,6 @@ fn collect_history_events<'link>(
                 }
             }
         }
-        // Chrome's DSOs hold hundreds of thousands of cold names: filter and look them up in parallel. Both sets only answer membership, so the order they fill in does not matter.
         let consider = |name: &[u8]| {
             if !filter.may_contain(name) {
                 return None;
@@ -334,7 +327,6 @@ fn mark_referenced_dso_definitions(
     after_reference: &[(GlobalId, FileId)],
     relevant: &mut FxHashSet<GlobalId>,
 ) {
-    // Probe references that resolution bound outside this DSO.
     let mut unproven = Vec::new();
     for &(global_index, file) in after_reference {
         match resolution.globals[global_index.index()].def {
@@ -347,7 +339,6 @@ fn mark_referenced_dso_definitions(
     let after_reference = unproven.as_slice();
     let definition_count: usize = dsos.iter().map(|dso| dso.defs.len()).sum();
     if after_reference.len().saturating_mul(dsos.len()) <= definition_count {
-        // Independent cold probes can fill the set in any order.
         let defined: Vec<GlobalId> = after_reference
             .par_iter()
             .filter_map(|&(global_index, _)| {
@@ -365,7 +356,6 @@ fn mark_referenced_dso_definitions(
             referenced[global_index.index()] = true;
             filter.insert(resolution.globals[global_index.index()].name);
         }
-        // DSO definitions are independent cold probes.
         let defined: Vec<GlobalId> = dsos
             .par_iter()
             .flat_map(|dso| {
@@ -553,7 +543,7 @@ fn apply_definitions_before<'link>(
         if InputBoundary::At(first.0.0) >= before {
             break;
         }
-        // The non-empty `PeekMut` guard is the capability required by `pop`.
+        // The non-empty PeekMut guard makes pop valid.
         let Reverse((_, global_index)) = std::collections::binary_heap::PeekMut::pop(first);
         let global = &resolution.globals[global_index.index()];
         let event = if matches!(global.def, Definition::Common { .. }) {
@@ -612,6 +602,7 @@ fn record_strong_references<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
+    // Kept libraries drive demand except for their available DT_NEEDED dependencies.
     for reference in &dsos[dso_index].refs {
         if reference.kind != DsoRefKind::Strong {
             continue;
@@ -743,8 +734,14 @@ fn check_unresolved(
         return Ok(());
     }
     missing.sort_unstable();
-    bail!(
-        "undefined reference to `{}'",
-        String::from_utf8_lossy(missing[0])
-    )
+    let name = String::from_utf8_lossy(missing[0]);
+    let message = format!("undefined reference to `{name}'");
+    match policy.undef_action {
+        bald_args_elf::UndefAction::Fail => bail!("{message}"),
+        bald_args_elf::UndefAction::Warn => eprintln!("bald: warning: {message}"),
+        bald_args_elf::UndefAction::ReportOnly => {
+            eprintln!("bald: error: {message} (--noinhibit-exec: writing the output anyway)")
+        }
+    }
+    Ok(())
 }

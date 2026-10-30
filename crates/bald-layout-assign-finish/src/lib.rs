@@ -44,6 +44,7 @@ pub struct FinishOptions<'a> {
     pub bare_page_default: bool,
     pub noinhibit_exec: bool,
     pub gnu_stack: Option<u64>,
+    pub s390_pgste: bool,
     pub dead_reloc: &'a [(String, u64)],
     pub android_relr_tags: bool,
     pub mark_plt: bool,
@@ -219,7 +220,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         Some(addr) if thumb_entry => addr | 1,
         Some(addr) => addr,
         // ld.lld never falls back to `.text`.
-        None => missing_entry(entry, shared || opts.lld, &outsecs, |what| {
+        None => missing_entry(entry, shared || opts.lld, arch, &outsecs, |what| {
             if entry_warning {
                 diagnostics.warn(format_args!(
                     "cannot find entry symbol {}; {what}",
@@ -403,6 +404,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             note_segs,
             no_section_headers: opts.no_section_headers,
             noinhibit_exec: opts.noinhibit_exec,
+            s390_pgste: opts.s390_pgste,
             gnu_stack: opts.gnu_stack,
             dead_reloc: opts.dead_reloc.to_vec(),
             load_align,
@@ -420,18 +422,24 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
 }
 
 /// ld's answer for an entry symbol nothing defines: a number is the
-/// address itself; otherwise an executable starts at `.text`, and anything
+/// address itself; otherwise an executable starts at `.text` (`.opd` for ELFv1), and anything
 /// else has no entry. `warn` hears what was chosen, in ld's words.
 fn missing_entry(
     entry: &[u8],
     shared: bool,
+    arch: Arch,
     outsecs: &[bald_layout_merge_types::OutputSection],
     warn: impl FnOnce(std::fmt::Arguments<'_>),
 ) -> u64 {
     if let Some(addr) = std::str::from_utf8(entry).ok().and_then(scan_vma) {
         return addr;
     }
-    match outsecs.iter().find(|o| o.name.as_ref() == b".text") {
+    let section: &[u8] = if arch == Arch::Ppc64V1 {
+        b".opd"
+    } else {
+        b".text"
+    };
+    match outsecs.iter().find(|o| o.name.as_ref() == section) {
         Some(text) if !shared => {
             warn(format_args!("defaulting to {:016x}", text.addr));
             text.addr

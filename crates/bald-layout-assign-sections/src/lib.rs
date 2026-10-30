@@ -54,6 +54,7 @@ pub struct SectionOptions<'a> {
     pub section_start: &'a [(String, u64)],
     pub execute_only: bool,
     pub spare_program_headers: u64,
+    pub s390_pgste: bool,
     pub gnu_stack: bool,
     pub headerless: bool,
     pub now: bool,
@@ -81,6 +82,7 @@ fn order_sections(
             as u16;
         if !opts.lld
             && script.is_none()
+            && !osec.inputs.unique()
             && osec.flags & SHF_ALLOC != 0
             && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
         {
@@ -441,7 +443,8 @@ pub fn prepare<'link>(
             Some(sc) if !sc.default_precedes => sc.marks_relro_end() || lld_relro.is_some(),
             _ => dyn_info.is_some() || !opts.headerless,
         };
-    let note_groups = bald_layout_segments::note_groups_for(&outsecs, &order, opts.script);
+    let note_groups =
+        bald_layout_segments::note_groups_for(&outsecs, &order, opts.script, opts.section_start);
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || bald_layout_builtin_segments::has_relro(
@@ -461,6 +464,7 @@ pub fn prepare<'link>(
     let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = mbind_phdrs
         + opts.gnu_stack as u64
+        + opts.s390_pgste as u64
         + attribute_phdrs
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64

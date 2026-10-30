@@ -115,6 +115,8 @@ pub fn inject<'link>(
     tls_candidates: &mut Vec<GlobalId>,
 ) -> Injected<'link> {
     if inputs.defsyms.is_empty()
+        && inputs.aliases.is_empty()
+        && inputs.script_reads.always.is_empty()
         && inputs.just_symbols.0.is_empty()
         && inputs.script_symbols.is_empty()
         && inputs.script_reads.provides.is_empty()
@@ -271,6 +273,49 @@ pub fn inject<'link>(
                 }
             }
         }
+        // LLD expression reads are regular uses for as-needed selection,
+        // even when every object reference to the operand is weak.
+        if inputs.lld && !inputs.dsos.is_empty() {
+            let reads = inputs
+                .script_reads
+                .always
+                .iter()
+                .copied()
+                .chain(
+                    inputs
+                        .script_reads
+                        .provides
+                        .iter()
+                        .filter(|(name, _)| taken.contains(name))
+                        .flat_map(|(_, reads)| reads.iter().copied()),
+                )
+                .chain(inputs.aliases.iter().map(|(_, target)| target.as_bytes()));
+            for name in reads {
+                let existing = lookup_gidx(shards, name_hash_keys, name);
+                if existing.is_some_and(|index| {
+                    !matches!(
+                        globals[index.index()].def,
+                        Definition::WeakUndef
+                            | Definition::DeferredUndef
+                            | Definition::Dynamic { .. }
+                    )
+                }) || !inputs.dsos.iter().any(|dso| dso.defs.contains_key(name))
+                {
+                    continue;
+                }
+                let index = existing.unwrap_or_else(|| {
+                    intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name))
+                });
+                let global = &mut globals[index.index()];
+                global
+                    .strong_ref
+                    .get_or_insert(bald_resolve_types::StrongReference::Forced);
+                if let Definition::Dynamic { weak, .. } = &mut global.def {
+                    *weak = false;
+                }
+            }
+        }
+
         // Inspect the syntax once before growing the existing value-pass set.
         // Keep lookahead bookkeeping out of the per-assignment visibility loop.
         let script = inputs
