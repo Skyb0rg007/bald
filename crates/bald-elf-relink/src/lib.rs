@@ -251,6 +251,7 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
     reason = "Completes the fast-relink inputs with optional map output"
 )]
 pub fn complete(
+    context: &InputContext<'_>,
     cache: input_cache::CacheCommit<'_>,
     plan: Plan,
     output: &std::path::Path,
@@ -284,7 +285,7 @@ pub fn complete(
         }
     }
     if let Some(attempt) = &plan.replace {
-        match bald_elf_replace_relink::run(attempt, cache, output, transaction, timer) {
+        match bald_elf_replace_relink::run(attempt, context, cache, output, transaction, timer) {
             Ok(()) => return Some(Ok(())),
             Err(reason) => {
                 // What the attempt cost before the full link.

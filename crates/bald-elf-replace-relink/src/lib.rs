@@ -176,6 +176,7 @@ fn commit(cache: CacheCommit<'_>, changes: &ForeignChanges, dirty: &[std::ops::R
 /// Patch the output and commit, or say why the link must run in full.
 pub fn run(
     attempt: &Attempt,
+    context: &InputContext<'_>,
     cache: CacheCommit<'_>,
     output: &std::path::Path,
     transaction: &bald_output_io::OutputTransaction,
@@ -212,6 +213,7 @@ pub fn run(
         &attempt.changes,
         state.as_ref(),
         cache.name_hash_keys().ok_or("no cache name keys")?,
+        context,
     );
     let tables = std::cell::OnceCell::new();
     bald_elf_replace_demand::preflight(

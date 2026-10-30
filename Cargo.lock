@@ -2568,10 +2568,10 @@ dependencies = [
  "bald-fast-relink-plan",
  "bald-input-cache-format",
  "bald-input-cache-notes",
+ "bald-input-load",
  "bald-input-name",
  "bald-input-types",
  "bald-rayon",
- "memmap2",
  "rustc-hash",
 ]
 

@@ -12,6 +12,7 @@ use bald_elf_types::{SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_format::Loaded;
 use bald_input_cache_notes::DecodedCacheNotes;
+use bald_input_load::InputContext;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
@@ -37,13 +38,16 @@ pub struct Seen {
     pub incomplete: Option<String>,
 }
 
+type Mapped<'a> = (String, Option<&'a [u8]>);
+
 /// The relink's unchanged objects, mapped on first use.
-pub struct Shelf<'l, 'c> {
+pub struct Shelf<'l, 'c, 'link> {
     loaded: &'l Loaded<'l>,
     changes: &'c ForeignChanges,
     state: Option<&'l State>,
     keys: &'l bald_input_name::NameHashKeys,
-    maps: OnceCell<Vec<(String, Option<memmap2::Mmap>)>>,
+    context: &'c InputContext<'link>,
+    maps: OnceCell<Vec<Mapped<'link>>>,
 }
 
 /// Every object's symbol tables, read once for a patch, and an input that
@@ -235,18 +239,20 @@ struct Member<'a> {
     recorded: Option<String>,
 }
 
-impl<'l, 'c> Shelf<'l, 'c> {
+impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     pub fn new(
         loaded: &'l Loaded<'l>,
         changes: &'c ForeignChanges,
         state: Option<&'l State>,
         keys: &'l bald_input_name::NameHashKeys,
+        context: &'c InputContext<'link>,
     ) -> Self {
         Self {
             loaded,
             changes,
             state,
             keys,
+            context,
             maps: OnceCell::new(),
         }
     }
@@ -268,7 +274,7 @@ impl<'l, 'c> Shelf<'l, 'c> {
         })
     }
     /// The unchanged input files the cache records, mapped.
-    fn maps(&self) -> &[(String, Option<memmap2::Mmap>)] {
+    fn maps(&self) -> &[Mapped<'link>] {
         self.maps.get_or_init(|| {
             let mut changed: FxHashSet<&str> = (self.changes.files.iter())
                 .map(|input| input.cache_path.as_str())
@@ -297,10 +303,9 @@ impl<'l, 'c> Shelf<'l, 'c> {
                 .into_par_iter()
                 .map(|path| {
                     let now = renamed.get(path.as_str()).copied().unwrap_or(&path);
-                    // SAFETY: an input of this link, read while it runs.
-                    let map = std::fs::File::open(now)
-                        .ok()
-                        .and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok());
+                    let map =
+                        bald_input_load::shared::read_raw(self.context, std::path::Path::new(now))
+                            .ok();
                     (path, map)
                 })
                 .collect()
@@ -321,11 +326,17 @@ impl<'l, 'c> Shelf<'l, 'c> {
             .iter()
             .map(|(path, map)| (path.as_str(), map.as_deref())))
         .chain((self.changes.files.iter()).map(|f| (f.cache_path.as_str(), Some(f.data))));
+        let mut occurrences = FxHashSet::default();
         for (input, (path, data)) in inputs.enumerate() {
             let Some(data) = data else {
                 incomplete = Some(path.to_owned());
                 continue;
             };
+            // Pointer-based exclusion cannot distinguish shared aliases. Keep
+            // every occurrence by deferring these proofs to the full linker.
+            if !occurrences.insert(data.as_ptr() as usize) {
+                return (Vec::new(), Some(format!("{path} shares an input mapping")));
+            }
             let changed = input >= maps.len();
             if !data.starts_with(b"!<arch>\n") {
                 if !changed {
@@ -497,7 +508,7 @@ impl<'l, 'c> Shelf<'l, 'c> {
 #[cfg(test)]
 mod tests;
 
-impl Shelf<'_, '_> {
+impl Shelf<'_, '_, '_> {
     /// DSOs already mapped for this link; malformed tables force a cold link.
     pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<dso::Facts, String> {
         let mut facts = dso::Facts::default();
@@ -514,11 +525,9 @@ impl Shelf<'_, '_> {
             .collect();
         for note in notes.into_notes().filter(|note| !gone.contains(note.path)) {
             let path = renamed.get(note.path).copied().unwrap_or(note.path);
-            let file = std::fs::File::open(path).map_err(|_| format!("{path} is unreadable"))?;
-            // SAFETY: the unchanged-input proof checked this mapping's file.
-            let map =
-                unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "a DSO input cannot be mapped")?;
-            if let Some(found) = dso::scan(&map, names)? {
+            let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
+                .map_err(|_| format!("{path} is unreadable"))?;
+            if let Some(found) = dso::scan(data, names)? {
                 for (name, version) in found.defined {
                     if facts
                         .defined
@@ -625,8 +634,8 @@ impl Shelf<'_, '_> {
             return Ok(());
         }
         let tables = tables.get_or_init(|| self.tables());
-        if tables.incomplete.is_some() {
-            return Err("an archive selection input is unreadable".into());
+        if let Some(input) = &tables.incomplete {
+            return Err(format!("an archive selection input is unreadable: {input}"));
         }
         // A member a name the edit stops demanding selected stays when a
         // full link would still select it for something else.
