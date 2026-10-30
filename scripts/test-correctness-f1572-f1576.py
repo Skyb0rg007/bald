@@ -57,7 +57,7 @@ class Repairs(Audit):
         script = self.root / 'rv.ld'
         script.write_text('SECTIONS { . = 0x10000; .text : { *(.text) } }')
         for flavor in ['bald', 'ld.lld']:
-            for flags in [['-T', script], ['-Ttext=0x10000']]:
+            for flags in [['-T', script], ['-Ttext=0x11000']]:
                 result, out = self.link(flavor, [obj], flags)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 dis = self.checked(['llvm-objdump', '-d', out])

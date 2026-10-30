@@ -164,7 +164,10 @@ fn order_sections(
             if !control.section_order.is_empty() {
                 user_placement::order::sort(&control.section_order, outsecs, &mut order)?;
             }
-            if opts.lld && script.is_none() && !section_start.is_empty() {
+            if opts.lld
+                && script.is_none_or(|sc| sc.insert().is_some())
+                && !section_start.is_empty()
+            {
                 bald_layout_builtin_order::address_first(outsecs, &mut order, section_start);
             }
         }

@@ -127,7 +127,7 @@ pub(super) fn assign(
                 magic: input.magic,
                 now: input.now,
                 script_addresses: Some(&addresses),
-                scriptless: false,
+                scriptless: script.lld,
                 gnu_insert: (!script.lld).then_some(script),
                 base: &mut base,
                 page: input.page,

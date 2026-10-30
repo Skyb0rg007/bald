@@ -207,6 +207,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub incremental_recording: bool,
     pub pac_iplt: bool,
     pub lld: bool,
+    pub ldata_segment: Option<u64>,
 }
 
 pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
@@ -234,6 +235,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         incremental_recording,
         pac_iplt,
         lld,
+        ldata_segment,
     } = request;
     // The traditional end symbols mark positions in the section order, as
     // GNU ld's default script and lld define them, not address maxima: a
@@ -313,6 +315,16 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let end_at_bss = empty_bss && image.last().is_none_or(|section| before_bss(&section));
     if end_at_bss {
         image_end = bss_start;
+    }
+    if !lld
+        && script.is_none_or(|s| s.insert().is_some())
+        && let Some(address) = ldata_segment
+    {
+        image_end = image
+            .iter()
+            .filter(|s| matches!(s.name.as_ref(), b".lrodata" | b".ldata"))
+            .map(end_of)
+            .fold(address, u64::max);
     }
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
