@@ -878,3 +878,79 @@ int main(int argc, char **argv) {
         assert_eq!(route(&log), "full", "{model}: {log}");
     }
 }
+
+#[test]
+fn replaced_bss_and_tls_symbols_describe_current_storage() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for tls in [false, true] {
+        let mut t = TestDir::new();
+        let main = t.obj(
+            "main.c",
+            "int fa(int); int main(void){return fa(3)==0;}",
+            FLAGS,
+        );
+        let qualifier = if tls { "__thread" } else { "static" };
+        let initial = format!(
+            "{qualifier} int counter[4]; int fa(int x){{counter[x&3]+=x; return counter[x&3];}}"
+        );
+        let object = t.obj("a.c", &initial, FLAGS);
+        let inputs = [main, object];
+        link(&t, &inputs, false);
+        for count in [2, 1] {
+            let source = format!(
+                "{qualifier} int counter[{count}]; int other[8]={{1}}; int fa(int x){{counter[x%{count}]+=x*2; for(int i=0;i<x;i++)counter[i%{count}]^=i; return counter[x%{count}]+other[0];}}"
+            );
+            t.obj("a.c", &source, FLAGS);
+            let (image, log) = link(&t, &inputs, false);
+            assert_eq!(route(&log), "replace", "{log}");
+            let symbols = bald_test_support_base::elf_tools::readelf_stdout(&["-sW"], &image);
+            let entries: Vec<_> = symbols
+                .lines()
+                .filter(|line| line.split_whitespace().last() == Some("counter"))
+                .collect();
+            assert_eq!(entries.len(), 1, "{symbols}");
+            assert_eq!(
+                entries[0]
+                    .split_whitespace()
+                    .nth(2)
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap(),
+                count * 4,
+                "{symbols}"
+            );
+        }
+    }
+}
+
+#[test]
+fn new_linker_set_contribution_under_gc_requires_full_link() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c",
+        "extern int __start_set_b[], __stop_set_b[]; int fa(void); int main(void){return fa()+(__stop_set_b-__start_set_b);}", FLAGS);
+    let b = t.obj(
+        "b.c",
+        r#"__attribute__((used,section("set_b"))) int b=9;"#,
+        FLAGS,
+    );
+    let a = t.obj("a.c", "int fa(void){return 1;}", FLAGS);
+    let inputs = [main, a, b];
+    link(&t, &inputs, false);
+    t.obj(
+        "a.c",
+        r#"__attribute__((used,section("set_b"))) int a=2; int fa(void){return 2;}"#,
+        FLAGS,
+    );
+    let (image, log) = link(&t, &inputs, false);
+    assert_ne!(route(&log), "replace", "{log}");
+    let fresh = link(&t, &inputs, true).0;
+    assert_eq!(
+        Command::new(image).status().unwrap().code(),
+        Command::new(fresh).status().unwrap().code()
+    );
+}

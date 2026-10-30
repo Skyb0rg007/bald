@@ -33,7 +33,33 @@ pub fn rewrite(
     let replaced = |symbol: &Symbol| {
         symbol.in_section()
             && !matches!(symbol.kind(), STT_FILE | STT_SECTION)
-            && in_old(symbol.value)
+            && if symbol.kind() == STT_TLS {
+                let address = image.addressed(*symbol).value;
+                in_old(address)
+                    || objects.iter().enumerate().any(|(k, (object, old))| {
+                        old.present.is_none()
+                            && object.symbols.iter().enumerate().any(|(i, new)| {
+                                new.kind() == STT_TLS
+                                    && new.in_section()
+                                    && object.symbol_name(i)
+                                        == string(&strtab, symbol.name).unwrap_or_default()
+                                    && plan.objects[k]
+                                        .address
+                                        .get(new.shndx as usize)
+                                        .copied()
+                                        .flatten()
+                                        .is_some_and(|base| base + new.value == address)
+                            })
+                    })
+                    || objects.iter().any(|(_, old)| {
+                        old.present.is_none()
+                            && old.tls.iter().any(|&(at, size)| {
+                                at <= address && address < at.saturating_add(size)
+                            })
+                    })
+            } else {
+                in_old(symbol.value)
+            }
     };
     let section_of = headers::section_of(image, state);
     let mut locals: Vec<Symbol> = Vec::new();
@@ -63,9 +89,7 @@ pub fn rewrite(
     for (k, (object, _)) in objects.iter().enumerate() {
         let laid = &plan.objects[k];
         for (i, symbol) in object.symbols.iter().enumerate().skip(1) {
-            // A changed object's thread-locals stay where they were, and so
-            // do their entries.
-            if !symbol.in_section() || matches!(symbol.kind(), STT_FILE | STT_SECTION | STT_TLS) {
+            if !symbol.in_section() || matches!(symbol.kind(), STT_FILE | STT_SECTION) {
                 continue;
             }
             let name = object.symbol_name(i);
@@ -90,15 +114,34 @@ pub fn rewrite(
             let offset = u32::try_from(strtab.len()).map_err(|_| ".strtab is too large")?;
             strtab.extend_from_slice(name);
             strtab.push(0);
+            let tls = symbol.kind() == STT_TLS;
+            let (value, shndx) = if tls {
+                let template = image.tls.ok_or("missing TLS template")?;
+                let kind = object.elf.sections[symbol.shndx as usize].kind;
+                let section = image
+                    .elf
+                    .sections
+                    .iter()
+                    .position(|s| {
+                        s.flags & bald_elf_types::SHF_TLS != 0
+                            && s.kind == kind
+                            && s.addr <= value
+                            && value <= s.addr.saturating_add(s.size)
+                    })
+                    .ok_or("TLS symbol has no output section")?;
+                (value.wrapping_sub(template.start), section as u32)
+            } else {
+                (value, section_of(value))
+            };
             let mut entry = Symbol {
                 name: offset,
                 value,
-                shndx: section_of(value),
+                shndx,
                 ..*symbol
             };
             // A moved pinned function's body is named too, as a local:
             // what runs there is the function, not its thunk.
-            if !local && value != base + symbol.value {
+            if !tls && !local && value != base + symbol.value {
                 let body = u32::try_from(strtab.len()).map_err(|_| ".strtab is too large")?;
                 strtab.extend_from_slice(name);
                 strtab.push(0);

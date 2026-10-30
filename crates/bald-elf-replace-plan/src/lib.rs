@@ -547,6 +547,12 @@ fn liveness(
                         || !definitions[k].pinned_in[i].is_empty()
                         || object.elf.sections[i].flags & SHF_GNU_RETAIN != 0
                         || object.ordered(i)
+                        || {
+                            let name = object.section_name(i);
+                            !name.is_empty()
+                                && (name[0].is_ascii_alphabetic() || name[0] == b'_')
+                                && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                        }
                         || object.elf.sections[i].kind == SHT_NOTE
                 })
                 .collect(),

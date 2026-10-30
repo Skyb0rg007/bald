@@ -10,7 +10,7 @@ use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Pinned};
 use bald_elf_replace_state::State;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHT_NOBITS, STB_GLOBAL, STT_FUNC, STT_SECTION, STT_TLS,
+    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHT_NOBITS, STT_FUNC, STT_SECTION, STT_TLS,
 };
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_format::Loaded;
@@ -158,9 +158,6 @@ pub fn from_cache(
         old.present = Some(present);
     }
     for (&input, &slot) in &blob.sym_slots {
-        if input.index() < entry.first_global as usize {
-            continue;
-        }
         let symbol = image.addressed(
             Symbol::read(symtab, slot.index() * SYMBOL_SIZE)
                 .ok_or("a symbol slot is out of range")?,
@@ -179,13 +176,16 @@ pub fn from_cache(
             None => (image.elf.sections.get(symbol.shndx as usize))
                 .is_some_and(|s| s.kind == SHT_NOBITS && s.flags & SHF_TLS == 0),
         };
-        if zeroed && symbol.binding() == STB_GLOBAL {
+        if zeroed && symbol.kind() != STT_SECTION {
             // Thread-local zero-filled data's addresses are the template's,
             // which the sections after it in memory share.
             match tls {
                 Some(_) => old.tls.push((symbol.value, symbol.size.max(1))),
                 None => old.ranges.push((symbol.value, symbol.size.max(1), false)),
             }
+        }
+        if input.index() < entry.first_global as usize {
+            continue;
         }
         // A slot names the definition the name resolved to, which can be
         // another object's (a weak copy that lost): only its own count.
