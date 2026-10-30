@@ -32,6 +32,7 @@ fn generic_machine_header_preserves_relocation_architecture_shape() {
                 sframe_sec: None,
                 tls: None,
                 stack_exec: false,
+                s390_pgste: false,
                 gnu_stack: None,
             };
             write_elf_headers(&mut bytes, layout, 0, 0).unwrap();

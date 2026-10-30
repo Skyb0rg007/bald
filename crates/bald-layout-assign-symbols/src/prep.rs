@@ -35,6 +35,7 @@ pub struct GlobalPrep {
     pub gp_addr: Option<u64>,
     pub emit_symtab: bool,
     pub record_origins: bool,
+    pub emit_relocs: bool,
     /// Header indices: see `bald_layout_placement::symbol_section`.
     pub sec_shndx: Vec<u32>,
     /// The commons' `(st_shndx, extended index)`.
@@ -244,7 +245,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         .iter()
         .map(|section| &outsecs[*section])
         .filter(|s| {
-            s.flags & SHF_ALLOC != 0 && s.size != 0 && !(s.flags & SHF_TLS != 0 && s.is_nobits())
+            s.flags & SHF_ALLOC != 0
+                && s.size != 0
+                && !(s.flags & SHF_TLS != 0 && s.is_nobits())
+                && (lld || s.rank != 99)
         })
         .collect();
     let end_of = |s: &&OutputSection| s.addr + s.size;
@@ -501,6 +505,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         gp_addr,
         emit_symtab,
         record_origins,
+        emit_relocs,
         common_shndx,
         tls_common_shndx: tls_common_sec
             .filter(|_| emit_symtab)

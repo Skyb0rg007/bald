@@ -101,7 +101,7 @@ pub fn growth_bound(headers: &[Shdr], shstrndx: usize, data: &[u8]) -> usize {
         match h.sh_type {
             // Rewritten copies of the symbol table, its strings and its
             // extended indices, each one entry longer and 8-aligned.
-            SHT_SYMTAB | SHT_STRTAB | SHT_SYMTAB_SHNDX => tables += size(h) + 8 + 24,
+            SHT_SYMTAB | SHT_STRTAB | SHT_SYMTAB_SHNDX => tables += 3 * size(h) + 8 + 24,
             SHT_PROGBITS if c_str(names, h.sh_name as usize) == b".opd" => {
                 descriptors += size(h) / 8;
             }
@@ -168,6 +168,7 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
         return Ok(len);
     };
     let syms: Vec<Sym> = table(out, &headers[symtab], name)?;
+    let original_symbols = syms.len();
     // `.TOC.` is named in, and appended to, the symbol table's strings.
     headers
         .get(headers[symtab].sh_link as usize)
@@ -234,14 +235,17 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
     // Extended symbol section indices would need their own table rewritten;
     // such an object keeps its `.opd` whole, which is only coarser.
     let xindex = object.headers.iter().any(|h| h.sh_type == SHT_SYMTAB_SHNDX);
+    let aliases = object.dot_entries(out, symtab, &opds, &mut len)?;
     let mut split = false;
     if !xindex {
-        for opd in opds {
+        for &opd in &opds {
             split |= object.split(out, opd, name)?;
         }
     }
     let (toc, added) = object.point_toc_at_symbol(out, symtab);
-    if !split && !toc {
+    let toc_added = added;
+    let added = added || aliases;
+    if !split && !toc && !aliases {
         return Ok(len);
     }
     for (section, list) in &object.relas {
@@ -251,7 +255,9 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
     }
     if added {
         let strtab = object.headers[symtab].sh_link as usize;
-        extend_section(out, &mut len, &mut object.headers[strtab], b".TOC.\0")?;
+        if toc_added {
+            extend_section(out, &mut len, &mut object.headers[strtab], b".TOC.\0")?;
+        }
         let bytes: &[u8] = bytemuck::cast_slice(&object.syms);
         let at = append(out, &mut len, bytes)?;
         object.headers[symtab].sh_offset = at as u64;
@@ -262,7 +268,8 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
             .iter()
             .position(|h| h.sh_type == SHT_SYMTAB_SHNDX && h.sh_link as usize == symtab)
         {
-            extend_section(out, &mut len, &mut object.headers[shndx], &[0; 4])?;
+            let extra = vec![0; 4 * (object.syms.len() - original_symbols)];
+            extend_section(out, &mut len, &mut object.headers[shndx], &extra)?;
         }
     } else {
         store(out, object.headers[symtab].sh_offset as usize, &object.syms);
@@ -282,6 +289,81 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
 }
 
 impl Object {
+    /// Old ELFv1 callers name the descriptor's code entry with a leading dot.
+    /// Preserve the descriptor binding and leave explicit code entries alone.
+    fn dot_entries(
+        &mut self,
+        out: &mut [u8],
+        symtab: usize,
+        opds: &[usize],
+        len: &mut usize,
+    ) -> Result<bool> {
+        if opds.is_empty() {
+            return Ok(false);
+        }
+        let strings = self.headers[symtab].sh_link as usize;
+        let base = self.headers[strings].sh_offset as usize;
+        let existing: std::collections::HashSet<&[u8]> = self
+            .syms
+            .iter()
+            .filter(|s| s.st_shndx != SHN_UNDEF)
+            .map(|s| c_str(out, base + s.st_name as usize))
+            .collect();
+        let headers = &self.headers;
+        let entries: std::collections::HashMap<_, _> = self
+            .relas
+            .iter()
+            .flat_map(|(i, rs)| {
+                rs.iter()
+                    .filter(|r| r.rtype() == R_PPC64_ADDR64)
+                    .map(move |r| ((headers[*i].sh_info, r.r_offset), r))
+            })
+            .collect();
+        let mut suffix = Vec::new();
+        let mut aliases = Vec::new();
+        for symbol in &self.syms {
+            if symbol.st_info >> 4 == 0 || !opds.contains(&usize::from(symbol.st_shndx)) {
+                continue;
+            }
+            let name = c_str(out, base + symbol.st_name as usize);
+            if name.is_empty() || name[0] == b'.' {
+                continue;
+            }
+            let mut dot = vec![b'.'];
+            dot.extend_from_slice(name);
+            if existing.contains(dot.as_slice()) {
+                continue;
+            }
+            let entry = entries
+                .get(&(u32::from(symbol.st_shndx), symbol.st_value))
+                .copied();
+            let Some(entry) = entry else {
+                continue;
+            };
+            let Some(code) = self.syms.get(entry.sym() as usize) else {
+                continue;
+            };
+            if code.st_shndx == SHN_UNDEF {
+                continue;
+            }
+            let mut alias = *code;
+            alias.st_name = (self.headers[strings].sh_size as usize + suffix.len()) as u32;
+            alias.st_value = code.st_value.wrapping_add(entry.r_addend as u64);
+            alias.st_info = (symbol.st_info & 0xf0) | bald_elf_types::STT_FUNC;
+            alias.st_size = 0;
+            alias.st_other = symbol.st_other;
+            aliases.push(alias);
+            suffix.extend_from_slice(&dot);
+            suffix.push(0);
+        }
+        if aliases.is_empty() {
+            return Ok(false);
+        }
+        extend_section(out, len, &mut self.headers[strings], &suffix)?;
+        self.syms.extend(aliases);
+        Ok(true)
+    }
+
     fn descriptor_group(&self, list: &[Rela], start: u64) -> Option<u32> {
         let rela = list
             .iter()
@@ -755,9 +837,19 @@ mod tests {
         let toc = syms.len() as u32 - 1;
         let name = c_str(
             &out,
-            (headers[7].sh_offset + u64::from(syms[5].st_name)) as usize,
+            (headers[7].sh_offset + u64::from(syms[toc as usize].st_name)) as usize,
         );
         assert_eq!(name, b".TOC.");
+        for (name, value) in [(b".f".as_slice(), 0), (b".g".as_slice(), 16)] {
+            let alias = syms
+                .iter()
+                .find(|s| {
+                    c_str(&out, (headers[7].sh_offset + u64::from(s.st_name)) as usize) == name
+                })
+                .unwrap();
+            assert_eq!((alias.st_shndx, alias.st_value), (1, value));
+        }
+
         // Its relocations are sorted, rebased, and name `.TOC.`.
         let second: Vec<(u64, u32, u32)> = table::<Rela>(&out, &headers[10], "t")
             .unwrap()

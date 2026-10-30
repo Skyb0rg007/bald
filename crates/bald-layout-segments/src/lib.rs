@@ -305,6 +305,7 @@ pub fn drop_empty_sections(
     script: Option<&bald_script_sections::Sections>,
     named: &[bool],
     keep_inputs: bool,
+    provided: impl Fn(&[u8]) -> bool,
     fed: impl FnOnce() -> (Vec<bool>, Vec<bool>),
 ) {
     if order.iter().all(|s| outsecs[*s].size != 0) {
@@ -340,7 +341,9 @@ pub fn drop_empty_sections(
                     spec.keep && fed().1.get(s.index()).copied().unwrap_or(false)
                 }
                 bald_script_sections::SecCommand::Assign(assignment)
-                    if assignment.is_dot_marker() || keep_inputs && !assignment.provide =>
+                    if assignment.is_dot_marker()
+                        || keep_inputs
+                            && (!assignment.provide || provided(assignment.name.as_bytes())) =>
                 {
                     true
                 }
@@ -729,13 +732,14 @@ pub fn note_groups(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
 ) -> Vec<(usize, usize, u64)> {
-    note_groups_for(outsecs, order, None)
+    note_groups_for(outsecs, order, None, &[])
 }
 
 pub fn note_groups_for(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     script: Option<&bald_script_sections::Sections>,
+    section_start: &[(String, u64)],
 ) -> Vec<(usize, usize, u64)> {
     let mut groups: Vec<(usize, usize, u64)> = Vec::new();
     for (pos, &i) in order.iter().enumerate() {
@@ -747,9 +751,19 @@ pub fn note_groups_for(
             // Adjacent in the order and equally aligned: one segment. The
             // gap between them is the alignment padding, which the note
             // walker skips the same way it skips a note's own padding.
+            // Before built-in address assignment, permissions and explicit
+            // placements identify boundaries that can introduce LOAD gaps.
             Some(last)
                 if last.1 + 1 == pos
                     && outsecs[order[last.1].index()].align == osec.align
+                    && !section_start.iter().any(|(name, _)| {
+                        name.as_bytes() == osec.name.as_ref()
+                            || name.as_bytes() == outsecs[order[last.1]].name.as_ref()
+                    })
+                    && (script.is_some()
+                        || (outsecs[order[last.1]].flags ^ osec.flags)
+                            & (SHF_WRITE | SHF_EXECINSTR)
+                            == 0)
                     && script.is_none_or(|sc| {
                         script_note_contiguous(&outsecs[order[last.1]], osec, sc)
                     }) =>

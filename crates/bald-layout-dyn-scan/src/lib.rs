@@ -1,4 +1,5 @@
 mod dispatch;
+mod ifunc_binding;
 mod noload;
 use anyhow::Result;
 use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
@@ -19,9 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct ScanPre {
     pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
-    /// Lookups in `export_candidate_names` order, when the export scan made them.
     pub dso_name_globals: Vec<Option<GlobalId>>,
-    /// Where `exports` turns to what only a shared library asked for.
     pub library_exports: usize,
     pub export_node: bald_version_script::ExportNodes,
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
@@ -46,24 +45,13 @@ pub struct ScanPrepareOptions<'a> {
     pub exclude_libs: &'a [String],
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
     pub dynamic_undefined_weak: Option<bool>,
-    /// A PIE with a named interpreter (`DynamicOutputOptions::pie_loader`).
     pub pie_loader: bool,
     pub pie: bool,
-    /// Script assignments export like object definitions.
     pub script: Option<&'a bald_script_sections::Sections>,
-    /// `--gc-sections`: only relocations in live sections make imports.
     pub gc_sections: bool,
-    /// `--allow-shlib-undefined`: an executable leaves what its shared
-    /// libraries need to the loader.
     pub allow_shlib_undefined: bool,
-    /// Export what a dropped --as-needed library references too, as lld
-    /// does (see `drop_unneeded_exports`).
     pub lld_exports: bool,
-    /// The libraries GNU ld loads for the DT_NEEDED of those on the line.
     pub needed: &'a bald_layout_dyn_common::needed::NeededLibraries<'a>,
-    /// A PIC image whose `-z notext` would keep read-only words dynamic
-    /// (`bald_reloc_scan::notext_words`): a loader-bound weak reference's
-    /// too (`GF_NOTEXT_WORD`), which `-z text` then refuses.
     pub notext_weak_words: bool,
 }
 #[derive(Clone, Copy)]
@@ -74,21 +62,14 @@ pub struct ScanOptions<'a> {
     pub pack_relative_relocs: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub x86_no_reloc_overflow: bool,
-    /// `-z notext` keeps read-only absolute words dynamic
-    /// (`bald_reloc_scan::notext_words`).
     pub notext_words: bool,
-    /// `bald_reloc_scan::notext_protected_words`.
     pub notext_protected: bool,
     pub no_copy_reloc: bool,
-    /// x86-64 and AArch64 GOT-load relaxation (off under `--no-relax`).
     pub x86_relax: bool,
-    /// Targets whose relaxed GOT loads an earlier layout found out of reach.
     pub x86_far_got: Option<&'a rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
     pub prepare: ScanPrepareOptions<'a>,
 }
 
-/// Resolution-dependent scan without placement or output-section inputs.
-/// Run beside `bin_core`; dense flags feed relocation scanning after placement.
 pub struct ScanPrepare {
     exports: Vec<GlobalId>,
     dso_name_globals: Vec<Option<GlobalId>>,
@@ -103,9 +84,6 @@ pub struct ScanPrepare {
 }
 
 mod collected;
-/// GNU exports definitions and references from kept --as-needed libraries and
-/// their DT_NEEDED dependencies (`kept_by_selection`); lld includes dropped ones.
-/// `exports[library_exports..]` contains exports requested only by libraries.
 pub fn drop_unneeded_exports(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -154,9 +132,6 @@ pub fn scan_prepare(
         needed,
         notext_weak_words,
     } = opts;
-    // A script's assignments define symbols as an object would, and ld
-    // exports them alike: `g = 5;` in a shared library's script is in
-    // its .dynsym. (HIDDEN ones are hidden by now.)
     let mut script_defined: FxHashSet<&[u8]> = script
         .map(|sc| sc.symbols().iter().map(|(name, ..)| *name).collect())
         .unwrap_or_default();
@@ -165,32 +140,17 @@ pub fn scan_prepare(
             script_defined.remove(resolution.globals[id.index()].name);
         }
     }
-    // An executable given only a dynamic list exports exactly the symbols the
-    // list names: a selective --export-dynamic.
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
-    // Settled once: this classification runs per global, and an
-    // export-dynamic Rust executable has hundreds of thousands of them.
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
     let mut exports: Vec<GlobalId> = Vec::new();
     let mut dso_name_globals = Vec::new();
     let mut export_node = bald_version_script::ExportNodes::default();
-    // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
-    // Their versym comes from this version, not the version-script node.
     let mut explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic || list_only_exports {
-        // Export-dynamic Rust executables can have hundreds of thousands of
-        // resolved globals. Classification is independent per global and the
-        // indexed parallel collect preserves resolution order, which is also
-        // dynsym order. Keep ordinary export tables serial to avoid paying a
-        // pool dispatch for a sub-millisecond scan.
         let exported_vis = |g: &Global| {
             if g.version_alias {
                 return false;
             }
-            // A dynamic list on an executable is an export filter, not an
-            // export switch: only the named symbols join .dynsym. In a shared
-            // library, or beside --export-dynamic, it filters nothing — there
-            // it only decides what stays interposable.
             if list_only_exports
                 && !dynamic_list.is_some_and(|list| {
                     list.matches(
@@ -222,11 +182,6 @@ pub fn scan_prepare(
             match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
-                    // --exclude-libs: definitions pulled from the named
-                    // archives are treated as hidden for export purposes.
-                    // After LTO the defining file is the plugin's own object,
-                    // so the file-name test cannot see where the symbol came
-                    // from; the names recorded at claim time carry it across.
                     if archive_member_is_excluded(
                         obj.name,
                         obj.origin.archive_name_len(),
@@ -236,17 +191,11 @@ pub fn scan_prepare(
                     {
                         return false;
                     }
-                    // STV_DEFAULT (0) and STV_PROTECTED (3) are both exported;
-                    // protected additionally binds non-interposably (below).
-                    // STV_HIDDEN (2) / STV_INTERNAL (1) stay module-internal.
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
                     matches!(g.visibility(), 0 | 3)
                 }
-                // A `--defsym` alias of a symbol the linker makes is a
-                // definition the command line asked for, which GNU ld and
-                // lld export; so is a standard bound (`_end`, `__bss_start`).
                 Definition::LinkerDefined
                     if bald_resolve_types::start_stop_suffix(g.name).is_some()
                         || bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
@@ -256,12 +205,7 @@ pub fn scan_prepare(
                 {
                     matches!(g.visibility(), 0 | 3)
                 }
-                // `--defsym name=value` (and `--just-symbols`) names a fixed
-                // address the library exports as SHN_ABS, as GNU ld does.
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
-                // Other linker-defined symbols (_GLOBAL_OFFSET_TABLE_,
-                // __ehdr_start, …) are module-internal; real linkers keep
-                // them out of a shared library's exported dynsym.
                 Definition::LinkerDefined
                 | Definition::WeakUndef
                 | Definition::DeferredUndef
@@ -269,10 +213,6 @@ pub fn scan_prepare(
             }
         };
         if version_script.is_none() {
-            // The overwhelmingly common path needs only the global index, so
-            // keep the classified table narrow: detect the rare `.symver`
-            // spelling during the same pass, and only then build its owned
-            // side table.
             use std::sync::atomic::{AtomicBool, Ordering};
             let has_symver = AtomicBool::new(false);
             let classify = |(gidx, g): (usize, &Global)| {
@@ -317,8 +257,6 @@ pub fn scan_prepare(
                 if !exported_vis(g) {
                     return None;
                 }
-                // GNU executables filter `.symver` names against every node;
-                // shared outputs use only the named version node.
                 let symver = split_symver(g.name).1;
                 let version = if lld_exports
                     && matches!(g.def, Definition::LinkerDefined)
@@ -338,8 +276,6 @@ pub fn scan_prepare(
                             .position(|node| node.name().is_some_and(|name| name == g.name))?,
                     )
                 } else if !lld_exports && symver.is_some() && shared && export_dynamic {
-                    // GNU -E preserves explicit versions even if their node
-                    // would otherwise localize them.
                     bald_version_script::ExportVersion::Base
                 } else if !lld_exports && symver.is_some() && !shared {
                     vs.classify(split_symver(g.name).0)?
@@ -441,6 +377,22 @@ pub fn scan_prepare(
             }
         }
     }
+    // rtld initializes gp before IFUNCs and constructors from this export.
+    if !shared
+        && !lld_exports
+        && let Some(id) = resolution.lookup_idx(b"__global_pointer$")
+        && files
+            .iter()
+            .find(|file| file.e_machine != 0)
+            .is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV)
+        && matches!(
+            resolution.globals[id.index()].def,
+            Definition::LinkerDefined
+        )
+        && !exports.contains(&id)
+    {
+        exports.push(id);
+    }
     let library_exports = exports.len();
     // Executables export definitions a DSO names so runtime lookup agrees
     // with internal binding. These exports never become preemptible. GNU
@@ -538,7 +490,7 @@ pub fn scan_prepare(
         excluded_lto_symbols,
     };
     let preemptible = if binding.may_preempt_any(files) {
-        let classify = |&gidx: &GlobalId| binding.preemptible_export(files, resolution, gidx);
+        let classify = |&gidx: &GlobalId| binding.preemptible_export(files, resolution, gidx, true);
         let indices: Vec<GlobalId> =
             if bald_performance_policy::symbols::PRODUCTION.parallel_export_filter(exports.len()) {
                 exports.par_iter().copied().filter(classify).collect()
@@ -723,6 +675,47 @@ pub fn scan_pre(
             }
             Ok(result)
         }))?;
+
+    if has_ifuncs && opts.arch == Arch::X86_64 && opts.prepare.shared && !opts.prepare.lld_exports {
+        let local = ifunc_binding::local_ifuncs(
+            files,
+            resolution,
+            opts.prepare,
+            &preemptible,
+            &per_file_got,
+        );
+        if !local.is_empty() {
+            let indices = preemptible
+                .iter()
+                .filter(|id| !local.contains(id))
+                .collect();
+            for id in local {
+                gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
+                    | bald_reloc_scan::GF_IFUNC
+                    | bald_reloc_scan::GF_RELAXABLE;
+            }
+            return scan_pre(
+                files,
+                dsos,
+                resolution,
+                placements,
+                sec_flags,
+                opts,
+                Some(ScanPrepare {
+                    exports,
+                    dso_name_globals,
+                    library_exports,
+                    export_node,
+                    explicit_ver,
+                    preemptible: GlobalSet::from_indices(indices, resolution.globals.len()),
+                    gflags,
+                    has_interposable,
+                    has_absolute,
+                    has_ifuncs,
+                }),
+            );
+        }
+    }
 
     if bald_layout_gnu_got_exports::enabled(
         opts.arch,

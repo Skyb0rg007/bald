@@ -32,7 +32,6 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC,
         R_ARM_TLS_IE32, R_ARM_TLS_LDM32, branch,
     };
-    use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
     use bald_output_apply_arm::TlsDesc;
     let ApplyInput {
         job,
@@ -132,25 +131,6 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     if layout.lld && undef_weak {
         s = bald_output_apply_arm::undefined_relative_weak(rtype, place).unwrap_or(s);
     }
-    // A place has no Thumb bit: a local, or a global defined in an object,
-    // that is no function or IFUNC (lld: "interworking not performed").
-    let place_symbol = if let Some(symbol) = global.and_then(|id| resolution.script_symbol(id)) {
-        !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)
-    } else {
-        match global.map(|global| &resolution.globals[global.index()].def) {
-            None => !matches!(obj.symbols[sym_idx].sym_type(), STT_FUNC | STT_GNU_IFUNC),
-            Some(bald_resolve_types::Definition::Section(id)) => !matches!(
-                layout.files[id.file.index()].symbols[id.sym.index()].sym_type(),
-                STT_FUNC | STT_GNU_IFUNC
-            ),
-            Some(
-                bald_resolve_types::Definition::Absolute { sym_type, .. }
-                | bald_resolve_types::Definition::Dynamic { sym_type, .. },
-            ) => !matches!(*sym_type, STT_FUNC | STT_GNU_IFUNC),
-            Some(bald_resolve_types::Definition::LinkerDefined) => true,
-            Some(_) => false,
-        }
-    };
     // An import's plain PLT entry (calls only) is no address the word
     // could hold: the loader fills it, as the dynamic writer decided.
     let symbolic = rtype == bald_elf_types::R_ARM_ABS32
@@ -161,8 +141,14 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             global,
             layout.word_symbol(global, symbol),
         );
-    let place_state =
-        (layout.lld && place_symbol).then(|| branch::place_state::<BE>(dst, off, rtype));
+    let place_state = bald_arm_symbol_state::place_policy(
+        layout.files,
+        Some(resolution),
+        layout.lld,
+        job.section.file().index(),
+        sym_idx,
+    )
+    .map(|caller| caller && branch::place_state::<BE>(dst, off, rtype));
     let thumb_target = !plt_entry && branch::target_is_thumb(s as u64, place_state);
     bald_output_apply_arm::apply::<BE>(
         dst,
