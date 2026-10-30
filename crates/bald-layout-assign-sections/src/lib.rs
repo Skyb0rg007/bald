@@ -81,6 +81,7 @@ fn order_sections(
             as u16;
         if !opts.lld
             && script.is_none()
+            && !osec.inputs.unique()
             && osec.flags & SHF_ALLOC != 0
             && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
         {
