@@ -125,9 +125,7 @@ impl CachePaths {
                 match std::fs::canonicalize(path) {
                     Ok(target) => self.check(&target)?,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        let target = std::fs::read_link(path)?;
-                        let target = path.parent().unwrap_or(Path::new(".")).join(target);
-                        self.check(&target)?;
+                        self.check_dangling(path)?;
                     }
                     Err(error) => return Err(error.into()),
                 }
@@ -139,6 +137,30 @@ impl CachePaths {
             }
         }
         Ok(())
+    }
+    #[cold]
+    fn check_dangling(&self, path: &Path) -> Result<()> {
+        let mut path = path.to_owned();
+        for _ in 0..40 {
+            let target = match std::fs::read_link(&path) {
+                Ok(target) => target,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+                    ) =>
+                {
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
+            };
+            path = path.parent().unwrap_or(Path::new(".")).join(target);
+            self.check(&path)?;
+        }
+        anyhow::bail!(
+            "too many symbolic links in declared output {}",
+            path.display()
+        )
     }
     #[cold]
     fn check_namespace(&self, path: &Path) -> Result<()> {

@@ -101,3 +101,17 @@ fn dangling_declared_outputs_keep_the_cache_namespace_reserved() {
         std::fs::remove_file(&output).unwrap();
     }
 }
+
+#[test]
+fn dangling_output_chains_cannot_alias_reserved_side_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = CachePaths::explicit(&CacheMode::Path(dir.path().join("record"))).unwrap();
+    let middle = dir.path().join("middle");
+    let output = dir.path().join("out");
+    std::os::unix::fs::symlink("middle", &output).unwrap();
+    for (target, accepted) in [("missing", true), ("record.elf-render-reuse", false)] {
+        std::os::unix::fs::symlink(target, &middle).unwrap();
+        assert_eq!(guard.check_declared(&output).is_ok(), accepted);
+        std::fs::remove_file(&middle).unwrap();
+    }
+}
