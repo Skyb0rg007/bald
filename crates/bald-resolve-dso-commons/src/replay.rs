@@ -198,10 +198,6 @@ pub fn bind(
         let mut initialized_provider = None;
         let mut common_size = 0;
         let mut common_align = 1;
-        let referenced = candidate
-            .events
-            .iter()
-            .any(|&(_, _, event)| matches!(event, Event::Reference));
         for (_, _, event) in candidate.events {
             match event {
                 Event::Provider(provider) => {
@@ -293,8 +289,7 @@ pub fn bind(
                         && !dsos[binding].enlarges_common(dsos[binding].defs[name])
                     {
                         let ignored = dsos[binding].defs[name];
-                        state = if referenced
-                            && ignored.weak
+                        state = if ignored.weak
                             && !matches!(ignored.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
                             && super::references::needs_copy(
                                 &mut copy_references,

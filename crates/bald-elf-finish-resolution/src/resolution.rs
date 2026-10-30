@@ -218,6 +218,7 @@ pub fn run<'link>(
                 (dsos, gc.needed),
                 (file_indices, dso_indices, None),
                 (resolve.symbols.ld_lld, resolve.shared),
+                gc.version_script,
             )?;
         }
         if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
