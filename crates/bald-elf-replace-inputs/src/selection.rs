@@ -15,7 +15,7 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
     if !lookup.unreadable.is_empty() {
         return Err("an archive symbol table is unreadable".into());
     }
-    let mut defined: FxHashSet<u64> = FxHashSet::default();
+    let mut settled: FxHashSet<u64> = FxHashSet::default();
     let mut wanted: Vec<u64> = Vec::new();
     for (k, table) in tables.tables.iter().enumerate() {
         if table.member.name.is_some() {
@@ -24,7 +24,7 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
         let shared = table.member.data.get(16) == Some(&3);
         for global in &lookup.globals[k] {
             if global.defined {
-                defined.insert(global.hash);
+                settled.insert(global.hash);
             } else if !global.weak && !shared && table.member.recorded.is_some() {
                 wanted.push(global.hash);
             }
@@ -38,7 +38,7 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
             }
             let hash = name_hash(c.object.symbol_name(i));
             if symbol.shndx != u32::from(SHN_UNDEF) {
-                defined.insert(hash);
+                settled.insert(hash);
             } else if symbol.binding() != STB_WEAK {
                 wanted.push(hash);
             }
@@ -48,7 +48,7 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
     // caller then links in full.
     let mut selected = FxHashSet::default();
     while let Some(hash) = wanted.pop() {
-        if defined.contains(&hash) {
+        if settled.contains(&hash) {
             continue;
         }
         // The first member that defines it, in the tables' order.
@@ -56,6 +56,8 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
             .find(|&(k, global)| global.defined && tables.tables[k].member.name.is_some())
             .map(|(k, _)| k)
         else {
+            // The fixed index cannot acquire a provider later in this walk.
+            settled.insert(hash);
             continue;
         };
         if !selected.insert(k) {
@@ -63,7 +65,7 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSe
         }
         for global in &lookup.globals[k] {
             if global.defined {
-                defined.insert(global.hash);
+                settled.insert(global.hash);
             } else if !global.weak {
                 wanted.push(global.hash);
             }

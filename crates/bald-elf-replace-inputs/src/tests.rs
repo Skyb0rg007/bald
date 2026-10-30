@@ -125,3 +125,17 @@ fn bounded_reference_names_require_exact_termination_and_match_the_full_index() 
         }
     }
 }
+
+#[test]
+fn unresolved_names_do_not_stop_archive_provider_selection() {
+    let (mut symbols, strings) = symbols();
+    symbols.truncate(3 * SYMBOL_SIZE);
+    symbols[2 * SYMBOL_SIZE + 4] = STB_GLOBAL << 4;
+    let mut provider = symbols.clone();
+    provider[SYMBOL_SIZE + 6] = 1;
+    let mut tables = fixture(&symbols, &strings);
+    tables.tables[0].member.name = None;
+    tables.tables[1].symtab = &provider;
+    let selected = super::selection::selected(&tables, &[]).unwrap();
+    assert_eq!(selected, [1].into_iter().collect());
+}
