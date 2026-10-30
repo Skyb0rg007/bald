@@ -80,7 +80,8 @@ pub fn sort_init_priority(
                     file.section_name(&file.sections[section.section().index()])
                 };
                 contribs.sort_by(|&(a, pa), &(b, pb)| {
-                    pa.gnu_compare(pb, name(a), name(b))
+                    pa.gnu_compare(pb)
+                        .unwrap_or_else(|| name(a).cmp(name(b)))
                         .then_with(|| {
                             if !sort_names
                                 && pa == init_priority(b".init_array", b".init_array", false)

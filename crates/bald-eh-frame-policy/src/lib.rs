@@ -781,19 +781,11 @@ pub fn partial_deletions(
                 continue;
             }
             let bytes = file.section_bytes(si)?;
-            for entry in bald_eh_frame_read::records_in(bytes, file.big_endian) {
-                match entry {
-                    Ok(bald_eh_frame_read::Entry::Terminator { offset }) => {
-                        let id = InputSectionId::from_usize_unchecked(fi, si);
-                        let mut ranges = deletions.ranges(id).to_vec();
-                        ranges.push((u32::try_from(offset)?, u32::try_from(bytes.len() - offset)?));
-                        deletions.insert(id, SectionDels::new(ranges));
-                        break;
-                    }
-                    // BFD preserves an input it cannot parse.
-                    Err(_) => break,
-                    Ok(bald_eh_frame_read::Entry::Record(_)) => {}
-                }
+            if let Some(offset) = bald_eh_frame_read::terminator_offset(bytes, file.big_endian) {
+                let id = InputSectionId::from_usize_unchecked(fi, si);
+                let mut ranges = deletions.ranges(id).to_vec();
+                ranges.push((u32::try_from(offset)?, u32::try_from(bytes.len() - offset)?));
+                deletions.insert(id, SectionDels::new(ranges));
             }
         }
     }

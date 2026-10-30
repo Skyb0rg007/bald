@@ -244,14 +244,15 @@ pub fn output_name(name: &[u8]) -> &[u8] {
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub struct InitPriority(u32);
 impl InitPriority {
-    pub fn gnu_compare(self, other: Self, a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    #[inline]
+    pub fn gnu_compare(self, other: Self) -> Option<std::cmp::Ordering> {
         if self.0 == u32::MAX || other.0 == u32::MAX {
-            return self.cmp(&other);
+            return Some(self.cmp(&other));
         }
         if self.0 == u32::MAX - 1 || other.0 == u32::MAX - 1 || self.0 == 0 || other.0 == 0 {
-            a.cmp(b)
+            None
         } else {
-            self.cmp(&other).then_with(|| a.cmp(b))
+            Some(self.cmp(&other))
         }
     }
     #[inline]
