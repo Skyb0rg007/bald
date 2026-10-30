@@ -776,6 +776,10 @@ pub struct WrapRenames<'link> {
 }
 
 impl<'link> WrapRenames<'link> {
+    pub fn iter(&self) -> impl Iterator<Item = (&&'link [u8], &&'link [u8])> {
+        self.names.iter()
+    }
+
     #[inline]
     pub fn get(&self, name: &[u8]) -> Option<&&'link [u8]> {
         if name.len() > self.max_len || self.lengths & (1 << (name.len() % 64)) == 0 {

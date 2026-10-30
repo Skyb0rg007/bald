@@ -645,6 +645,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         discard_sections: &args.elf.layout.content.discard_sections,
     };
     let dynamic = DynamicOptions {
+        undef_action: args.elf.linking.undef_action,
         no_combreloc: args.elf.linking.z_flags.no_combreloc,
         undefined_glob: &args.elf.dynamic.undefined_glob,
         require_defined: &args.elf.dynamic.require_defined,
