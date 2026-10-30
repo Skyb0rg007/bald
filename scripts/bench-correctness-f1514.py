@@ -17,7 +17,7 @@ from bench_host import assert_no_compilers
 from correctness_elf_support import Elf
 
 
-def main():
+def main(extra_cases=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path)
@@ -59,6 +59,8 @@ def main():
                              '-T', script.name, 'dense.o'], changed))
     warm_flags = next(flags for name, flags, _ in cases if name == 'insert-now-after-data')
     cases.append(('warm-insert-now-after-data', ['--incremental', '--stats', *warm_flags], False))
+    if extra_cases is not None:
+        extra_cases(root, run, cases)
     assert_no_compilers()
     for name, flags, changed in cases:
         row = {'name': name, 'commands': [], 'instructions': [[], []],
@@ -75,7 +77,9 @@ def main():
             for arm in ([0, 1] if pair % 2 == 0 else [1, 0]):
                 output = root / ('warm-' + str(arm)) / 'out' if warm else root / 'out'
                 env['BALD_CACHE'] = str(root / ('cache-' + str(arm))) if warm else 'off'
-                command = [binaries[arm], '--no-fork', '--threads=1', *flags, '-o', output]
+                flavor = flags[:2] if flags[:1] == ['-flavor'] else []
+                options = flags[2:] if flavor else flags
+                command = [binaries[arm], *flavor, '--no-fork', '--threads=1', *options, '-o', output]
                 profile = root / f'{name}-{pair}-{arm}.callgrind'
                 run(['valgrind', '--tool=callgrind', '--collect-jumps=no',
                      '--callgrind-out-file=' + str(profile), *command], profile.name)
@@ -87,7 +91,7 @@ def main():
                 parsed = Elf(output)
                 native = subprocess.run([output], env=env, capture_output=True, timeout=10)
                 assert native.returncode == 42, native
-                if name != 'ordinary':
+                if name.startswith(('insert-', 'warm-insert-')):
                     for i in range(64):
                         section = parsed.sections[f'.extra{i}']
                         assert parsed.section_bytes(section) == (i + 17).to_bytes(8, 'little')
@@ -96,6 +100,8 @@ def main():
                                             and section[3] + section[5] <= p[3] + p[6]
                                             for p in parsed.segments)
                             assert protected == (arm == 1), (arm, i, protected)
+                if '--emit-relocs' in flags:
+                    assert sum(h[1] in [4, 9] and h[2] & 2 == 0 for h in parsed.headers) == 64
         assert all(len(set(hashes)) == 1 for hashes in row['output_sha256'])
         if not changed:
             assert row['output_sha256'][0] == row['output_sha256'][1]

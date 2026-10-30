@@ -45,10 +45,12 @@ class Cases(Audit):
                 for name in names:self.assertIn(name.encode(), result.stderr)
                 result, _ = self.link(flavor, [obj], ['-T', script, '--orphan-handling=error'], reference=reference)
                 self.assertNotEqual(result.returncode, 0)
-        script.write_text('SECTIONS { .text : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } /DISCARD/ : { *(.comment) *(.got*) *(.igot*) *(.iplt) *(.rel*) *(.symtab) *(.strtab) *(.shstrtab) } }')
+        # LLD requires the section-name table; describe it rather than discard it.
+        script.write_text('SECTIONS { .text : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } .shstrtab 0 : { *(.shstrtab) } /DISCARD/ : { *(.comment) *(.got*) *(.igot*) *(.iplt) *(.rel*) *(.symtab) *(.strtab) } }')
         for flavor in ['bald', 'ld.lld']:
-            result, _ = self.link(flavor, [obj], ['-T', script, '--orphan-handling=error'])
-            self.assertEqual(result.returncode, 0, result.stderr)
+            for reference in [True, False]:
+                result, _ = self.link(flavor, [obj], ['-T', script, '--orphan-handling=error'], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_f957_alu_and_test_drop_slots_and_keep_absolute_relocations(self):
         ops = ['addq', 'orq', 'adcq', 'sbbq', 'andq', 'subq', 'xorq', 'cmpq']

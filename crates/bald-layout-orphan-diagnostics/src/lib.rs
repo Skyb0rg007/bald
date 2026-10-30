@@ -1,7 +1,7 @@
 //! Orphan diagnostics include backend-created sections and late ELF tables.
 #![forbid(unsafe_code)]
 use bald_args_elf::OrphanHandling;
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_REL, SHT_RELA};
 use bald_error::implementation::message;
 use bald_layout_merge_types::OutputSection;
 use bald_script_sections::{Command, Sections};
@@ -59,6 +59,12 @@ pub fn report(
         .iter()
         .enumerate()
         .filter(|(i, o)| {
+            // LLD owns emitted static relocations through their target section.
+            // Keep allocated dynamic relocations and relocation-named PROGBITS
+            // in the ordinary orphan policy.
+            if opts.lld && o.flags & SHF_ALLOC == 0 && matches!(o.sh_type, SHT_REL | SHT_RELA) {
+                return false;
+            }
             fed.get(*i).copied().unwrap_or(false)
                 || o.size != 0 && (opts.lld || o.flags & SHF_ALLOC != 0)
         })
