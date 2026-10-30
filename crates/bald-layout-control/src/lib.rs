@@ -72,6 +72,10 @@ pub enum OrderToken {
 
 #[derive(Clone, Debug, Default)]
 pub struct LayoutControl {
+    /// Append the GNU built-in script's linker version to .comment.
+    pub linker_version: bool,
+    /// GNU NMAGIC retains default-script RELRO placement without a RELRO header.
+    pub nmagic_relro: bool,
     /// `--section-order=ORDER`: the whole allocated image, in order.
     pub section_order: Vec<OrderToken>,
     /// `--section-align=SECTION=ALIGN`, later entries overriding earlier.

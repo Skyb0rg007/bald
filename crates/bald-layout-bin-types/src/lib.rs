@@ -99,6 +99,25 @@ pub struct HostedInputs {
 }
 
 impl<'link> Bin<'link> {
+    /// Default-script LINKER_VERSION is nonallocated data, independent of script layout.
+    pub fn append_linker_version(&mut self) {
+        let section = self
+            .outsecs
+            .get_default_sec(b".comment", 0, bald_elf_types::SHT_PROGBITS);
+        let output = &mut self.outsecs.secs[section];
+        let pattern = concat!("bald ", env!("CARGO_PKG_VERSION"), "\0")
+            .as_bytes()
+            .to_vec();
+        let offset = output.size;
+        output.size += pattern.len() as u64;
+        self.script_fills.push(ScriptWrite {
+            out_sec: section,
+            offset,
+            len: pattern.len() as u64,
+            pattern,
+        });
+    }
+
     /// Duplicate a finished binning for another address assignment. Only the
     /// placement tables live in link storage; everything else is owned. The
     /// merge write plan is not copied: address assignment only carries it
