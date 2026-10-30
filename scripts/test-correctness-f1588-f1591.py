@@ -55,7 +55,7 @@ class Repairs(unittest.TestCase):
     def test_F1589(self):
         self.source('m.s', '.globl _start\n.text\n_start: ret\n.section myset,"a"\n.long 0\n.data\ny: .long 0\n.bss\nx: .zero 64\n.data\n.quad _end, _edata, __bss_start\n')
         self.run_cmd('as', 'm.s', '-o', 'm.o')
-        for addr in ('0x800000', '0x2000000'):
+        for addr in ('0x200000', '0x800000', '0x2000000'):
             for linker in ('ld', str(self.root / 'gnu/ld')):
                 self.run_cmd(linker, 'm.o', '-o', 'out', '--section-start=myset='+addr)
                 syms = {line.split()[2]: int(line.split()[0], 16) for line in self.run_cmd('nm', 'out').stdout.decode().splitlines() if len(line.split()) == 3}
@@ -85,15 +85,24 @@ class Repairs(unittest.TestCase):
         self.assertIn(' zero', self.run_cmd('nm', '-D', 'out').stdout.decode())
         self.assertNotEqual(self.cc('lld', '-fno-pic', '-no-pie', 'main.c', '-L.', '-ll', '-o', 'bad', ok=False).returncode, 0)
 
-    def test_F1591_aarch64(self):
+    def test_F1591_empty_bss(self):
         self.source('lib.c', 'int zero[0]; int *lib_zero(void){return zero;}')
-        self.run_cmd('clang', '--target=aarch64-linux-gnu', '-fPIC', '-c', 'lib.c', '-o', 'lib.o')
-        self.run_cmd(self.root / 'gnu/ld', '-m', 'aarch64linux', '-shared', 'lib.o', '-o', 'libl.so')
-        self.source('m.s', '.text\n.globl _start\n_start: adrp x0, zero\nadd x0, x0, :lo12:zero\nret\n')
-        self.run_cmd('clang', '--target=aarch64-linux-gnu', '-c', 'm.s', '-o', 'm.o')
-        self.run_cmd(self.root / 'gnu/ld', '-m', 'aarch64linux', 'm.o', 'libl.so', '-o', 'out')
-        self.assertIn(' zero', self.run_cmd('readelf', '--dyn-syms', '-W', 'out').stdout.decode())
-        self.assertNotIn('COPY', self.run_cmd('readelf', '-rW', 'out').stdout.decode())
+        for target, machine, instructions in [
+            ('aarch64-linux-gnu', 'aarch64linux', 'adrp x0, zero\nadd x0, x0, :lo12:zero\nret'),
+            ('x86_64-linux-gnu', 'elf_x86_64', 'mov $zero, %rax\nret'),
+        ]:
+            self.run_cmd('clang', '--target='+target, '-fPIC', '-c', 'lib.c', '-o', 'lib.o')
+            self.run_cmd(self.root / 'gnu/ld', '-m', machine, '-shared', 'lib.o', '-o', 'libl.so')
+            self.source('m.s', '.text\n.globl _start\n_start: '+instructions+'\n')
+            self.run_cmd('clang', '--target='+target, '-c', 'm.s', '-o', 'm.o')
+            self.run_cmd(self.root / 'gnu/ld', '-m', machine, 'm.o', 'libl.so', '-o', 'out')
+            symbols = self.run_cmd('readelf', '--dyn-syms', '-W', 'out').stdout.decode()
+            zero = next(line.split() for line in symbols.splitlines() if line.endswith(' zero'))
+            self.assertEqual(zero[2], '0')
+            self.assertNotEqual(zero[6], 'UND')
+            sections = self.run_cmd('readelf', '-SW', 'out').stdout.decode()
+            self.assertRegex(sections, r'\[\s*' + zero[6] + r'\]\s+\.bss\s')
+            self.assertNotIn('COPY', self.run_cmd('readelf', '-rW', 'out').stdout.decode())
 
 if __name__ == '__main__':
     unittest.main()

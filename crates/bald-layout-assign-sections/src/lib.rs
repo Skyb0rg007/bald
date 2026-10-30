@@ -354,7 +354,7 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
-    let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
+    let (emit_reloc_secs, mut named) = bald_layout_emit_relocs::plan_sections(
         (opts.emit_relocs, opts.lld),
         arch,
         files,
@@ -857,6 +857,22 @@ pub fn prepare<'link>(
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last, align)| (order[first], order[last], align))
         .collect();
+    // A zero-length copy still defines a symbol in its storage section.
+    if let Some(dynamic) = dyn_info.as_ref().filter(|d| !d.metadata.copies.is_empty()) {
+        for name in [b".bss".as_slice(), b".data.rel.ro".as_slice()] {
+            if let Some(&id) = by_name.get(name)
+                && outsecs[id].size == 0
+                && dynamic
+                    .metadata
+                    .copies
+                    .iter()
+                    .any(|copy| copy.readonly == (name == b".data.rel.ro"))
+            {
+                named.resize(outsecs.len(), false);
+                named[id.index()] = true;
+            }
+        }
+    }
     bald_layout_segments::drop_empty_sections(
         &outsecs,
         &mut order,
