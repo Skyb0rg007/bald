@@ -912,7 +912,7 @@ pub fn gc_finish<'link>(
         whole_marker_targets.extend_from_slice(repeated.retained());
     }
     if !lld {
-        bald_gc_state::sweep_metadata(&live, files, resolution, discarded);
+        bald_gc_state::sweep_metadata(&pre, &live, files, resolution, discarded);
     }
     sweep_pre(&pre, &live, files, discarded);
     if !lld && script.is_some_and(|s| s.insert().is_none() && !s.default_precedes) {
