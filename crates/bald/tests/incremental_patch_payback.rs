@@ -133,3 +133,51 @@ fn measured_slow_patches_route_cold_at_the_patch_ceiling_then_recover() {
     assert!(link(dir, false).contains("patch-link"));
     fresh_equal(dir);
 }
+
+#[test]
+fn three_consistently_slow_patches_can_route_cold_and_recover() {
+    let temp = fixture();
+    let dir = temp.path();
+    let mut h = history(dir);
+    // Make the execution baseline deliberately cheap. Patch costs themselves
+    // must still be observed from three actual successful invocations.
+    h.full = Cost { wall: 1, cpu: 1 };
+    h.refresh = Cost::default();
+    std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
+    for variant in ["body", "base", "body"] {
+        stage(dir, variant);
+        let log = link(dir, false);
+        assert!(log.contains("patch-link"), "{log}");
+    }
+    stage(dir, "base");
+    let log = link(dir, false);
+    assert!(log.contains("cache preparation deferred"), "{log}");
+    fresh_equal(dir);
+    let recovery = link(dir, false);
+    assert!(
+        !recovery.contains("cache preparation deferred"),
+        "{recovery}"
+    );
+    assert!(link(dir, false).contains("null-link"));
+    std::fs::copy(dir.join("body.o"), dir.join("input-0.o")).unwrap();
+    assert!(link(dir, false).contains("patch-link"));
+    fresh_equal(dir);
+}
+
+#[test]
+fn early_patch_evidence_does_not_displace_an_immediate_null_or_local_patch() {
+    let temp = fixture();
+    let dir = temp.path();
+    let mut h = history(dir);
+    h.full = Cost { wall: 1, cpu: 1 };
+    h.refresh = Cost::default();
+    std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
+    for variant in ["body", "base", "body"] {
+        stage(dir, variant);
+        assert!(link(dir, false).contains("patch-link"));
+    }
+    assert!(link(dir, false).contains("null-link"));
+    std::fs::copy(dir.join("base.o"), dir.join("input-0.o")).unwrap();
+    assert!(link(dir, false).contains("patch-link"));
+    fresh_equal(dir);
+}

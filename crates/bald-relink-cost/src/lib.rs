@@ -1,6 +1,7 @@
 //! Advisory execution and cache-preparation costs. Never authorizes reuse.
 const UNIT: u64 = 1 << 20;
 const WORDS: usize = 32;
+const MAGIC: u64 = 0x334c4f50444c4142;
 pub mod evidence;
 use evidence::Evidence;
 pub const ENCODED_LEN: usize = WORDS * 8;
@@ -51,6 +52,7 @@ pub struct History {
     pub full_samples: u64,
     pub cooldown: u64,
     pub skipped: bool,
+    pub patch_episode: bool,
     pub full: Cost,
     pub refresh: Cost,
     pub fast: Cost,
@@ -67,7 +69,11 @@ impl History {
         if self.samples < 3 || self.cooldown != 0 {
             return false;
         }
-        let early = self.full_samples < 8 && self.outcomes == 0;
+        let early = !self.patch_episode && self.full_samples < 8 && self.outcomes == 0;
+        let patches = self.outcomes.count_ones();
+        let early_patch = self.patch_episode
+            && patches < 8
+            && (self.outcomes.trailing_ones() >= 3 || (self.skipped && patches >= 3));
         let (full, refresh, prepared, odds) = if early {
             // Require three real preparations and no fast opportunity. Use
             // the entire recent cost envelope and a Beta(2,2) reuse prior:
@@ -96,12 +102,23 @@ impl History {
         };
         // An early speculative census must not start from a zero-cost guess.
         // Reserve a quarter of full execution until inspection is measured.
-        let probe = if early && self.probe == Cost::default() {
+        let probe = if (early || early_patch) && self.probe == Cost::default() {
             probe.max(full.scale(1, 4))
         } else {
             probe
         };
         let fast = self.fast.scale(work, UNIT);
+        let fast = if self.patch_episode {
+            // Every one of three consecutive measured patches must be slow.
+            // Missing samples and a cheap outlier keep this lower bound low.
+            let low = self.evidence.bounds(work).0;
+            Cost {
+                wall: low.wall.min(fast.wall),
+                cpu: low.cpu.min(fast.cpu),
+            }
+        } else {
+            fast
+        };
         // Before a cold observation, reserve 5% of full execution for model
         // error. Keep this allowance even after observing faster cold links.
         let cold = full.scale(105, 100).max(self.cold.scale(work, UNIT));
@@ -112,14 +129,16 @@ impl History {
             cpu: 50_000,
         });
         let skipped = cold.plus(recovery).plus(reuse).plus(probe).plus(margin);
-        let full_heavy = (early || self.full_samples >= 8)
+        // Once a patch succeeds, its cost takes precedence over stale full-
+        // preparation costs, including when the broad patch is cheap.
+        let full_heavy = !self.patch_episode
+            && (early || self.full_samples >= 8)
             && prepared.wall > skipped.wall
             && prepared.cpu > skipped.cpu;
         // A successful patch is an observation, not proof that patching pays.
-        // Eight measured fast outcomes and a real full-execution sample can
-        // also establish a loss. Never synthesize a cold cost from patch time.
-        let patch_heavy = self.samples >= 8
-            && self.outcomes.count_ones() >= 8
+        // A real full-execution sample is mandatory. The mature eight-sample
+        // fallback remains available when early cost evidence is inconclusive.
+        let patch_heavy = (early_patch || (self.samples >= 8 && self.outcomes.count_ones() >= 8))
             && self.full.wall != 0
             && self.full.cpu != 0
             && fast.wall > skipped.wall
@@ -137,10 +156,23 @@ impl History {
             }
         };
         if fast {
+            if !self.patch_episode || self.skipped {
+                self.evidence = Evidence::default();
+            }
+            self.patch_episode = true;
+            self.evidence.observe(
+                rate,
+                Cost::default(),
+                u64::from(self.outcomes.trailing_ones()),
+            );
             self.fast = average(self.fast, rate);
         } else if cold {
             self.cold = average(self.cold, rate);
         } else {
+            if self.patch_episode {
+                self.evidence = Evidence::default();
+            }
+            self.patch_episode = false;
             let refresh_rate = refresh.scale(UNIT, work);
             self.evidence.observe(rate, refresh_rate, self.full_samples);
             self.full = average(self.full, rate);
@@ -160,6 +192,7 @@ impl History {
         self.outcomes = 1;
         self.full_samples = 0;
         self.evidence = Evidence::default();
+        self.patch_episode = false;
         self.cooldown = 0;
     }
 
@@ -182,14 +215,14 @@ impl History {
 
     pub fn encode(&self) -> Vec<u8> {
         let words = [
-            0x324c4f50444c4142,
+            MAGIC,
             self.executable,
             self.arguments,
             self.outcomes,
             self.samples,
             self.full_samples,
             self.cooldown,
-            u64::from(self.skipped),
+            u64::from(self.skipped) | (u64::from(self.patch_episode) << 1),
             self.full.wall,
             self.full.cpu,
             self.refresh.wall,
@@ -216,14 +249,14 @@ impl History {
         }
         let word = |i: usize| u64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
         let evidence = Evidence::decode(|index| word(19 + index));
-        if word(0) != 0x324c4f50444c4142
+        if word(0) != MAGIC
             || word(1) != executable
             || word(2) != arguments
             || word(31) != checksum(&bytes[..31 * 8])
             || word(4) > 64
             || word(5) > word(4)
             || word(6) > 8
-            || word(7) > 1
+            || word(7) > 3
             || (word(4) < 64 && word(3) >> word(4) != 0)
         {
             return None;
@@ -235,7 +268,8 @@ impl History {
             samples: word(4),
             full_samples: word(5),
             cooldown: word(6),
-            skipped: word(7) != 0,
+            skipped: word(7) & 1 != 0,
+            patch_episode: word(7) & 2 != 0,
             full: Cost {
                 wall: word(8),
                 cpu: word(9),

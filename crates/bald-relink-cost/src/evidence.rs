@@ -1,4 +1,6 @@
-//! Recent per-work preparation samples used only for early cold advice.
+//! Recent per-work costs for early cold advice. Full preparations and patches
+//! use separate episodes. Cold observations preserve the episode that justified
+//! them; observing a full preparation or patch can start a new episode.
 use crate::{Cost, UNIT};
 
 #[derive(Clone, Debug, Default)]

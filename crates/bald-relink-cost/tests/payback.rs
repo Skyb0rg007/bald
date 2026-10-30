@@ -3,6 +3,13 @@ const WORK: u64 = 1 << 20;
 fn cost(ns: u64) -> Cost {
     Cost { wall: ns, cpu: ns }
 }
+fn seal(bytes: &mut [u8]) {
+    let at = bytes.len() - 8;
+    let check = bytes[..at].iter().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    });
+    bytes[at..].copy_from_slice(&check.to_le_bytes());
+}
 fn full_heavy() -> History {
     let mut history = History {
         executable: 7,
@@ -43,10 +50,11 @@ fn unknown_cheap_refresh_and_fast_heavy_workloads_prepare() {
 fn expensive_successful_patches_can_outweigh_a_measured_full_execution() {
     let mut h = History::default();
     h.observe(WORK, cost(10_000_000), cost(2_000_000), false, false);
-    for _ in 0..7 {
+    for _ in 0..2 {
         h.observe(WORK, cost(20_000_000), cost(0), true, false);
         assert!(!h.skip_pays(WORK, cost(100_000), 0));
     }
+    // Three expensive patches may establish a loss before eight samples.
     h.observe(WORK, cost(20_000_000), cost(0), true, false);
     assert!(h.skip_pays(WORK, cost(100_000), 0));
     let mut cheap_cpu = h.clone();
@@ -69,6 +77,122 @@ fn patches_never_supply_their_own_cold_baseline() {
         h.observe(WORK, cost(1_000_000), cost(0), true, false);
     }
     assert!(!h.skip_pays(WORK, cost(0), 0));
+}
+
+#[test]
+fn early_patch_advice_requires_three_real_consistent_samples_in_both_resources() {
+    let mut h = History::default();
+    h.observe(WORK, cost(10_000_000), cost(2_000_000), false, false);
+    for _ in 0..2 {
+        h.observe(WORK, cost(30_000_000), cost(0), true, false);
+        assert!(!h.skip_pays(WORK, cost(100_000), 0));
+    }
+    h.observe(
+        WORK,
+        Cost {
+            wall: 30_000_000,
+            cpu: 1_000_000,
+        },
+        cost(0),
+        true,
+        false,
+    );
+    assert!(!h.skip_pays(WORK, cost(100_000), 0));
+    for _ in 0..2 {
+        h.observe(WORK, cost(30_000_000), cost(0), true, false);
+        assert!(!h.skip_pays(WORK, cost(100_000), 0));
+    }
+    h.observe(WORK, cost(30_000_000), cost(0), true, false);
+    assert!(h.skip_pays(WORK, cost(100_000), 0));
+    assert!(!h.skip_pays(WORK, cost(25_000_000), 0));
+    assert!(!h.skip_pays(WORK, cost(100_000), 3 * WORK));
+}
+
+#[test]
+fn newly_cheap_patches_override_old_expensive_full_preparations() {
+    let mut h = History::default();
+    for _ in 0..32 {
+        h.observe(WORK, cost(10_000_000), cost(50_000_000), false, false);
+    }
+    assert!(h.skip_pays(WORK, cost(100_000), 0));
+    for _ in 0..3 {
+        h.observe(WORK, cost(1_000_000), cost(0), true, false);
+        assert!(!h.skip_pays(WORK, cost(100_000), 0));
+    }
+}
+
+#[test]
+fn early_cold_execution_preserves_its_cost_evidence_until_recovery() {
+    let mut full = History::default();
+    for _ in 0..3 {
+        full.observe(WORK, cost(10_000_000), cost(50_000_000), false, false);
+    }
+    assert!(full.skip_pays(WORK, cost(100_000), 0));
+    let mut patches = History::default();
+    patches.observe(WORK, cost(10_000_000), cost(2_000_000), false, false);
+    for _ in 0..3 {
+        patches.observe(WORK, cost(30_000_000), cost(0), true, false);
+    }
+    assert!(patches.skip_pays(WORK, cost(100_000), 0));
+    let mut aged = patches.clone();
+    for _ in 0..62 {
+        aged.observe(WORK, cost(10_000_000), cost(0), false, true);
+    }
+    assert!(!aged.skip_pays(WORK, cost(100_000), 0));
+    for mut h in [full, patches] {
+        for _ in 0..8 {
+            h.observe(WORK, cost(10_000_000), cost(0), false, true);
+            assert!(h.skip_pays(WORK, cost(100_000), 0));
+            h = History::decode(&h.encode(), h.executable, h.arguments).unwrap();
+        }
+        h.record_recovery();
+        assert!(!h.skip_pays(WORK, cost(100_000), 0));
+        assert!(!h.patch_episode);
+    }
+}
+
+#[test]
+fn early_patch_episodes_roundtrip_and_reset_on_full_cold_and_recovery() {
+    let mut h = History {
+        executable: 7,
+        arguments: 9,
+        ..History::default()
+    };
+    h.observe(WORK, cost(10_000_000), cost(2_000_000), false, false);
+    for _ in 0..3 {
+        h.observe(WORK, cost(30_000_000), cost(0), true, false);
+    }
+    assert!(
+        History::decode(&h.encode(), 7, 9)
+            .unwrap()
+            .skip_pays(WORK, cost(100_000), 0)
+    );
+    let mut legacy = h.encode();
+    legacy[..8].copy_from_slice(&0x324c4f50444c4142u64.to_le_bytes());
+    seal(&mut legacy);
+    assert!(History::decode(&legacy, 7, 9).is_none());
+    let mut invalid_flags = h.encode();
+    invalid_flags[7 * 8..8 * 8].copy_from_slice(&4u64.to_le_bytes());
+    seal(&mut invalid_flags);
+    assert!(History::decode(&invalid_flags, 7, 9).is_none());
+    let mut missing = h.clone();
+    missing.evidence = Default::default();
+    assert!(!missing.skip_pays(WORK, cost(100_000), 0));
+    for (fast, cold) in [(false, false), (false, true)] {
+        let mut next = h.clone();
+        next.observe(WORK, cost(10_000_000), cost(2_000_000), fast, cold);
+        for _ in 0..2 {
+            next.observe(WORK, cost(30_000_000), cost(0), true, false);
+            assert!(!next.skip_pays(WORK, cost(100_000), 0));
+        }
+        next.observe(WORK, cost(30_000_000), cost(0), true, false);
+        assert!(next.skip_pays(WORK, cost(100_000), 0));
+    }
+    h.record_recovery();
+    for _ in 0..2 {
+        h.observe(WORK, cost(30_000_000), cost(0), true, false);
+        assert!(!h.skip_pays(WORK, cost(100_000), 0));
+    }
 }
 #[test]
 fn a_slow_cold_sample_is_respected_before_and_after_preparation() {
@@ -227,10 +351,7 @@ fn early_evidence_roundtrips_and_old_or_empty_evidence_cannot_route_early() {
     // Even with a matching checksum, an empty sample window cannot justify
     // early cold execution. Advice remains scoped and safely defaults to full.
     bad[19 * 8..31 * 8].fill(0);
-    let check = bad[..31 * 8].iter().fold(0xcbf29ce484222325u64, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-    });
-    bad[31 * 8..].copy_from_slice(&check.to_le_bytes());
+    seal(&mut bad);
     assert!(
         !History::decode(&bad, 7, 9)
             .unwrap()
