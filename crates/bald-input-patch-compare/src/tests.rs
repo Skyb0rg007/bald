@@ -1,7 +1,7 @@
 use bald_elf_types::{Arch, R_RISCV_ALIGN, R_RISCV_CALL_PLT};
 use bald_input_fingerprint::{FileSpan, RelaRecords, SecFp, SectionCheck, relocation_windows};
 
-use super::{Comparison, compare_output, matches_output};
+use super::{Comparison, compare_output, equal_gap, matches_output};
 
 fn section(len: usize, records: &[(u64, u32, u64)]) -> SecFp {
     let bytes = records
@@ -234,4 +234,43 @@ fn many_changed_gaps_fall_back_to_a_complete_window_patch() {
             assert!(matches!(comparison, Comparison::Changed));
         }
     }
+}
+
+#[test]
+fn exact_gap_equality_checks_all_bytes_at_unaligned_offsets_and_size_boundaries() {
+    for len in (0..=65).chain([127, 128, 129, 255, 256, 257]) {
+        for left_at in 0..8 {
+            for right_at in 0..8 {
+                let mut left = vec![0xa5; len + 16];
+                let mut right = vec![0x5a; len + 16];
+                for at in 0..len {
+                    let byte = (at as u8).wrapping_mul(37).wrapping_add(11);
+                    left[left_at + at] = byte;
+                    right[right_at + at] = byte;
+                }
+                let a = &left[left_at..left_at + len];
+                assert!(equal_gap(a, &right[right_at..right_at + len]));
+                for at in 0..len {
+                    right[right_at + at] ^= 0x80;
+                    assert!(
+                        !equal_gap(a, &right[right_at..right_at + len]),
+                        "len={len}, byte={at}, offsets={left_at}/{right_at}"
+                    );
+                    right[right_at + at] ^= 0x80;
+                }
+            }
+        }
+    }
+    for left_len in 0..=17 {
+        for right_len in 0..=17 {
+            assert_eq!(
+                equal_gap(&vec![9; left_len], &vec![9; right_len]),
+                left_len == right_len
+            );
+        }
+    }
+    let mut paired = [0; 8];
+    paired[0] = 0x80;
+    paired[7] = 0x80;
+    assert!(!equal_gap(&[0; 8], &paired));
 }

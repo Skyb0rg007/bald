@@ -45,6 +45,19 @@ pub fn compare_output(
     }
 }
 
+/// Fixed-width array equality lets LLVM inline the common eight-byte gap
+/// without a library call. Array references keep unaligned reads safe.
+#[inline]
+fn equal_gap(left: &[u8], right: &[u8]) -> bool {
+    if let (Ok(left_array), Ok(right_array)) =
+        (<&[u8; 8]>::try_from(left), <&[u8; 8]>::try_from(right))
+    {
+        left_array == right_array
+    } else {
+        left == right
+    }
+}
+
 fn changed_gaps(
     windows: &[(usize, usize)],
     sec: &SecFp,
@@ -60,7 +73,7 @@ fn changed_gaps(
     let mut copies = Vec::new();
     let mut at = 0;
     for &(start, end) in windows.iter().chain([&(len, len)]) {
-        if start > at && input[at..start] != out[at..start] {
+        if start > at && !equal_gap(&input[at..start], &out[at..start]) {
             // Keep collection bounded when a body edit changes many gaps.
             // Falling back reuses the ordinary window plan, never a prefix.
             if copies.len() == 8 {
@@ -107,7 +120,7 @@ pub fn matches_output(
     };
     let mut at = 0;
     for &(start, end) in windows {
-        if start > at && input[at..start] != out[at..start] {
+        if start > at && !equal_gap(&input[at..start], &out[at..start]) {
             return false;
         }
         at = at.max(end);
