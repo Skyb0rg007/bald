@@ -1,5 +1,5 @@
 use super::{
-    CommonState, DiagnosticsState, ElfLayoutState, InputState, Magic, PathBuf, Result,
+    CommonState, DiagnosticsState, ElfLayoutState, InputState, PathBuf, Result,
     SectionOrder, bail, parse_compress_rule, parse_u64, read_symbol_list,
 };
 
@@ -208,14 +208,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // libraries from here on (-Bstatic): one unaligned segment is no
         // image for a loader to map.
         "-N" | "--omagic" => {
-            state.elf_layout.magic = Magic::OMagic;
+            bald_args_values::magic_mode(state.elf_layout, state.common.lld, true, true);
             state.input.link_static = true;
         }
         "-n" | "--nmagic" => {
-            state.elf_layout.magic = Magic::NMagic;
+            bald_args_values::magic_mode(state.elf_layout, state.common.lld, false, true);
             state.input.link_static = true;
         }
-        "--no-omagic" => state.elf_layout.magic = Magic::Normal,
+        "--no-omagic" => bald_args_values::magic_mode(state.elf_layout, state.common.lld, true, false),
         _ => return Ok(false),
     }
     Ok(true)

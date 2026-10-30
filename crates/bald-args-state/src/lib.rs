@@ -156,7 +156,6 @@ impl InputState<'_> {
         self.lld_in_group = start;
     }
 }
-
 impl InputState<'_> {
     pub fn named_file_position(&self, index: usize) -> bald_args_common::NamedFilePosition {
         bald_args_common::NamedFilePosition {
@@ -169,7 +168,6 @@ impl InputState<'_> {
         }
     }
 }
-
 impl<'arg> InputState<'arg> {
     #[inline]
     pub fn input(&self, kind: InputKind<'arg>, direct: bool) -> Input<'arg> {
@@ -275,6 +273,7 @@ pub struct ElfLayoutState {
     pub build_id_error: Option<anyhow::Error>,
     pub package_metadata: Option<String>,
     pub magic: Magic,
+    pub lld_nmagic: bool,
     pub unique: Option<String>,
     pub section_order: SectionOrder,
     pub compress_rules: Vec<(String, DebugCompress)>,
@@ -791,6 +790,7 @@ impl Default for ElfLayoutState {
             build_id_error: None,
             package_metadata: None,
             magic: Magic::default(),
+            lld_nmagic: false,
             unique: None,
             section_order: SectionOrder::Input,
             compress_rules: Vec::new(),

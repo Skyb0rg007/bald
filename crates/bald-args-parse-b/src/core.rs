@@ -119,23 +119,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--start-stop" => state.elf_link.z.flags.symbols.start_stop_all = true,
         "--fatal-warnings" => state.common.fatal_warnings = true,
         "--no-fatal-warnings" => state.common.fatal_warnings = false,
-        "--retain-symbols-file" => {
+        s if s == "--retain-symbols-file" || s.starts_with("--retain-symbols-file=") => {
+            let path = if s == "--retain-symbols-file" { next(arg)? }
+                else { &s["--retain-symbols-file=".len()..] };
             state.elf_link.retain_symbols = Some(read_symbol_list(
                 &mut state.common.aux_files,
                 state.common.chroot.as_deref(),
-                next(arg)?,
+                path,
                 &mut state.common.aux_hash,
                 !state.common.lld,
-            )?)
-        }
-        s if s.starts_with("--retain-symbols-file=") => {
-            state.elf_link.retain_symbols = Some(read_symbol_list(
-                &mut state.common.aux_files,
-                state.common.chroot.as_deref(),
-                &s["--retain-symbols-file=".len()..],
-                &mut state.common.aux_hash,
-                !state.common.lld,
-            )?)
+            )?);
+            bald_args_values::retain_mode(state.common, state.elf_link, true);
         }
         s if s.starts_with("--package-metadata=") => {
             let json = &s["--package-metadata=".len()..];

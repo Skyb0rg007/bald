@@ -2,10 +2,9 @@ mod driver;
 mod elf;
 mod reporting;
 use std::path::PathBuf;
-
 use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
-use bald_args_elf::{Bsymbolic, BuildId, Magic, SectionOrder, UndefAction};
+use bald_args_elf::{Bsymbolic, BuildId, SectionOrder, UndefAction};
 use bald_args_macho::MachoArgs;
 use bald_args_script::{load_dynamic_list, load_version_script, read_symbol_list};
 use bald_args_state::{
@@ -59,6 +58,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         driver::State {
             input: &mut *state.input,
             formats: state.formats,
+            elf_link: &mut *state.elf_link,
             common: &mut *state.common,
             elf_layout: &mut *state.elf_layout,
             macho: &mut *state.macho,

@@ -165,6 +165,15 @@ impl<'link> Bin<'link> {
         if self.hosted.iter().any(shifted) {
             return false;
         }
+        // Retained merge offsets include the original ordinary prefix. A
+        // mixed executable host must rebuild both parts after relaxation.
+        if self
+            .merge
+            .iter()
+            .any(|map| code.get(map.outsec.index()) == Some(&true))
+        {
+            return false;
+        }
         for (index, section) in core.outsecs.secs.iter().enumerate() {
             let Some(mine) = self.outsecs.secs.get_mut(index) else {
                 return false;

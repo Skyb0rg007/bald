@@ -716,6 +716,9 @@ pub fn write_eh_frame<'link>(
         return Ok(());
     };
     let osec = &layout.outsecs[eh_sec];
+    if osec.is_nobits() {
+        return Ok(());
+    }
     if layout.eh.base.saturating_add(layout.eh.size) > osec.size {
         return Err(message(format!(
             ".eh_frame plan requires {:#x} bytes at {:#x}, but its output section has {:#x}",
@@ -841,6 +844,9 @@ pub fn write_eh_frame<'link>(
         return Ok(());
     };
     let hdr = &layout.outsecs[hdr_sec];
+    if hdr.is_nobits() {
+        return Ok(());
+    }
     let width = if layout.eh.wide_hdr { 8 } else { 4 };
     bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
     if layout.eh.table == bald_eh_frame_policy::Table::Unique {

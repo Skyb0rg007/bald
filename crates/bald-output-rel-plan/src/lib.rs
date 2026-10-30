@@ -409,7 +409,8 @@ pub fn plan<'link>(
                             )
                         })?;
                     if p.out_sec == DROPPED {
-                        if options.lld {
+                        // GC removes the definition, including its debug references.
+                        if options.lld || options.gc_sections {
                             global_map.push(0);
                             continue;
                         }
