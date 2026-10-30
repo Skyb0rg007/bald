@@ -658,6 +658,7 @@ pub fn scan_pre(
         inputs: ScanInputs {
             files,
             common: ScanCommonInputs {
+                scripted: opts.prepare.script.is_some(),
                 eh: Some(&eh),
                 report_errors: opts.prepare.diagnostics.filter(|_| opts.noinhibit_exec),
                 resolution,

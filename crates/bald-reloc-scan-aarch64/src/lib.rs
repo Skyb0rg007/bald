@@ -270,7 +270,18 @@ impl RelocScan for Aarch64<'_> {
                     let site = (s.cx.obj, rtype, s.si());
                     check_narrow_field(rtype_name, site, s.flags(), self.lld, gnu)?;
                 }
-                out.absolute_field(s, self.pic, rtype_name)?;
+                let deferred = self.pic
+                    && rtype == R_AARCH64_ABS32
+                    && s.cx.common.scripted
+                    && s.gidx().is_some_and(|g| {
+                        matches!(
+                            s.cx.common.resolution.globals[g.index()].def,
+                            bald_resolve_types::Definition::LinkerDefined
+                        )
+                    });
+                if !deferred {
+                    out.absolute_field(s, self.pic, rtype_name)?;
+                }
             }
             // Low page bits need no fixup for a local target, but cannot
             // describe an arbitrary address selected by the runtime loader.

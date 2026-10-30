@@ -291,6 +291,7 @@ pub struct ScanCommonInputs<'a> {
     pub has_interposable: bool,
     /// ld.lld's dialect.
     pub lld: bool,
+    pub scripted: bool,
     pub no_copy_reloc: bool,
     /// `-z notext` keeps read-only absolute words dynamic ([`notext_words`]).
     pub notext_words: bool,

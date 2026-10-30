@@ -1,0 +1,75 @@
+//! PIC narrow script fields can only be validated after expression evaluation.
+use anyhow::Result;
+use bald_elf_types::{Arch, R_AARCH64_ABS32, R_RISCV_32, SHF_ALLOC};
+use bald_input_types::{FileRef, SymbolId};
+use bald_layout_assign_state::PreparedLayout;
+use bald_resolve_types::{Definition, Resolution};
+use bald_script_expr::eval::SymbolSection;
+use rustc_hash::FxHashMap;
+
+#[cold]
+pub fn validate(
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+    layout: &PreparedLayout<'_>,
+    owners: &FxHashMap<Vec<u8>, SymbolSection>,
+    (arch, lld): (Arch, bool),
+) -> Result<()> {
+    let rtype = if matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
+        R_AARCH64_ABS32
+    } else if matches!(arch, Arch::Riscv64 | Arch::Riscv64Be) {
+        R_RISCV_32
+    } else {
+        return Ok(());
+    };
+    for (fi, object) in files.iter().enumerate() {
+        for (si, header) in object.sections.iter().enumerate() {
+            if header.sh_flags & SHF_ALLOC == 0
+                || layout.sections.placements[fi][si]
+                    .out_sec
+                    .output_section()
+                    .is_none()
+            {
+                continue;
+            }
+            for rela in object.relas_for(si)? {
+                if rela.rtype() != rtype {
+                    continue;
+                }
+                let symbol = SymbolId::from_u32(rela.sym()).index();
+                let Some(global) = symbol
+                    .checked_sub(object.first_global)
+                    .and_then(|i| resolution.file_globals[fi].get(i))
+                    .copied()
+                else {
+                    continue;
+                };
+                let definition = &resolution.globals[global.index()];
+                if !matches!(definition.def, Definition::LinkerDefined) {
+                    continue;
+                }
+                let absolute = matches!(owners.get(definition.name), Some(SymbolSection::Absolute));
+                let preemptible = lld
+                    && layout
+                        .synthetic
+                        .dyn_info
+                        .as_ref()
+                        .is_some_and(|info| info.metadata.preemptible.contains(&global));
+                if !absolute || preemptible {
+                    return Err(bald_reloc_scan::pic_error(
+                        if rtype == R_AARCH64_ABS32 {
+                            |_| "R_AARCH64_ABS32".to_owned()
+                        } else {
+                            |_| "R_RISCV_32".to_owned()
+                        },
+                        object,
+                        rtype,
+                        symbol,
+                        "cannot be used in a position-independent output",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}

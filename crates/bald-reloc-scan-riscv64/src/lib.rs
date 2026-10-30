@@ -348,7 +348,18 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                     let site = (s.cx.obj, rtype, s.si());
                     check_narrow_field(rtype_name, site, s.flags(), s.cx.common.lld, gnu)?;
                 }
-                out.absolute_field(s, PIC, rtype_name)?;
+                let deferred = PIC
+                    && rtype == R_RISCV_32
+                    && s.cx.common.scripted
+                    && s.gidx().is_some_and(|g| {
+                        matches!(
+                            s.cx.common.resolution.globals[g.index()].def,
+                            Definition::LinkerDefined
+                        )
+                    });
+                if !deferred {
+                    out.absolute_field(s, PIC, rtype_name)?;
+                }
             }
             R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8
             | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6

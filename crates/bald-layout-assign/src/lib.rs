@@ -101,7 +101,6 @@ pub fn assign_addresses<'link>(
             }
         }
     }
-    // Target-first resolution lets aliases inherit values and owners in one pass.
     if !symbols.script_syms.is_empty() {
         for &(alias, target) in &resolution.linker_aliases {
             if let Some(value) = symbols.script_syms.get(target).copied() {
@@ -117,6 +116,15 @@ pub fn assign_addresses<'link>(
         if let Some(script) = options.sections.script {
             moved_from_removed_sections(&mut symbols, &layout.sections, script);
         }
+    }
+    if options.sections.script.is_some() && (options.sections.pie || options.sections.shared) {
+        bald_layout_assign_relocs::script_fields::validate(
+            files,
+            resolution,
+            &layout,
+            &symbols.script_sym_sections,
+            (options.sections.arch, options.sections.lld),
+        )?;
     }
     if let (Some(script), Some(choices)) = (
         options.sections.script,
@@ -196,15 +204,11 @@ pub fn assign_addresses<'link>(
             .is_some_and(|sections| sections.pac),
         lld: options.sections.lld,
     });
-    // Check once per link, outside the per-global loop. Moving the Vec neither
-    // allocates nor copies records; an empty table makes the normal lookup free.
     let bulk_copies = layout.synthetic.dyn_info.as_mut().and_then(|dynamic| {
         bald_performance_policy::symbols::PRODUCTION
             .bulk_copy_assignment(dynamic.metadata.copies.len())
             .then(|| std::mem::take(&mut dynamic.metadata.copies))
     });
-    // Independent global slots share read-only layout state and scatter across
-    // cores. Records from this pass replace collect_symtab's second walk.
     if !resolution.rejected_symbols.is_empty() {
         resolution.undefined_assigned = symbols
             .script_sym_sections
@@ -867,10 +871,6 @@ fn claim_veneers<'link>(
         *indices = storage.retain(kept).as_slice();
     }
 }
-// The ordinary resolver retains its linear lookup for small COPY tables. Large
-// tables are detached during that pass, then assigned here in O(copies) time.
-// Imported static-symbol records carry zero, so only the resolved values need
-// updating, before per-file values and relocations consume them.
 #[inline(never)]
 fn assign_bulk_copies(
     layout: &mut PreparedLayout<'_>,

@@ -1,4 +1,5 @@
 //! Retained-relocation table construction for final ELF layouts.
+pub mod script_fields;
 
 use anyhow::Result;
 use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel_for, gotpcrel_reach};
