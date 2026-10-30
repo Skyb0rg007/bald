@@ -993,7 +993,7 @@ fn group_routes(
     }
     let mut group_veneers: Vec<Veneer> = slots
         .into_iter()
-        .map(|(target, address)| Veneer::new(address, *pads.get(&target).unwrap_or(&target) & !3))
+        .map(|(target, address)| Veneer::new(address, *pads.get(&target).unwrap_or(&target)))
         .collect();
     group_veneers.sort_unstable_by_key(|veneer| veneer.target);
     Ok((redirects, group_veneers))

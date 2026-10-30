@@ -125,3 +125,19 @@ fn exact_slots_cover_emitted_code_for_toc_overflow_and_both_stub_isas() {
         }
     }
 }
+
+#[test]
+fn target_bits_do_not_change_thunk_kind() {
+    for target in [0x1001, 0x1002, 0xffff_ffff_ffff_fffa] {
+        for (notoc, other, expected_kind) in [(false, 0, 0), (true, 0, 1), (false, 32, 2)] {
+            let plan = plan_call(CallSite {
+                value: target,
+                ..site(notoc, other, None)
+            })
+            .unwrap();
+            let (address, kind) = thunk_parts(plan.thunk_key(notoc));
+            assert_eq!(address, target & !3);
+            assert_eq!(kind, expected_kind);
+        }
+    }
+}

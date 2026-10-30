@@ -143,6 +143,15 @@ class Repairs(Audit):
             if arch == 'aarch64':
                 self.assertNotIn(struct.pack('<I', 0xd503245f), text)  # not a BTI pad
 
+        # AArch64 normalization must not erase PPC64's tagged r2-save kind.
+        source = '.abiversion 2\n.section .text.callee,"ax",@progbits\n.globl callee\n.type callee,@function\ncallee:\n.localentry callee,1\nblr\n.section .text.caller,"ax",@progbits\n.globl _start\n_start: bl callee\nnop\nblr\n.section .got,"aw",@progbits\n.quad .TOC.\n'
+        script = self.root / 'far.ld'
+        script.write_text('PHDRS { callee PT_LOAD FLAGS(5); caller PT_LOAD FLAGS(5); got PT_LOAD FLAGS(6); } SECTIONS { .text.callee 0x10010000 : { *(.text.callee) } :callee .text.caller 0x20020000 : { *(.text.caller) } :caller .got 0x520020040 : { *(.got) } :got }')
+        for arch, endian in [('powerpc64le', '<'), ('powerpc64', '>')]:
+            obj = self.obj('far', source, arch + '-linux-gnu')
+            image = self.linked('ld.lld', [obj], ['-T', script])
+            self.assertIn(struct.pack(endian + 'I', 0xf8410018), image.section_bytes(image.sections['.text.caller']))
+
 
 if __name__ == '__main__':
     Repairs.binary = Path(sys.argv.pop(1)).resolve()

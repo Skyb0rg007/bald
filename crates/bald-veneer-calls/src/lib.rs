@@ -457,7 +457,8 @@ fn is_place(files: &[FileRef], layout: VeneerLayout<'_, '_>, file_idx: usize, sy
 }
 
 /// Where an aarch64 branch of file `file_idx` to its symbol `sym` lands,
-/// including the addend when routed through a PLT entry.
+/// including the addend when routed through a PLT entry. Low bits are reserved
+/// for veneer tags, so normalize the instruction address before tagging it.
 #[inline]
 pub fn aarch64_target(
     layout: VeneerLayout<'_, '_>,
@@ -475,7 +476,7 @@ pub fn aarch64_target(
             .is_some()
         && let Some(entry) = shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
-        return Some(entry.wrapping_add_signed(addend));
+        return Some(entry.wrapping_add_signed(addend) & !3);
     }
     let value = layout.values[file_idx]
         .get(sym)?
@@ -486,7 +487,7 @@ pub fn aarch64_target(
         && let Some(weak_plt) = layout.weak_plt
         && let Some(entry) = weak_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
-        return Some(entry.wrapping_add_signed(addend));
+        return Some(entry.wrapping_add_signed(addend) & !3);
     }
-    Some(value.wrapping_add_signed(addend))
+    Some(value.wrapping_add_signed(addend) & !3)
 }
