@@ -12,7 +12,7 @@ pub(super) fn collect(bytes: &[u8]) -> Vec<u32> {
         // original window starts in exactly one block, even at a run boundary.
         let span = &bytes[start..end + 3];
         let first = span[0];
-        if span.iter().all(|&byte| byte == first) {
+        if uniform(span, first) {
             values.push(u32::from_le_bytes([first; 4]));
         } else {
             values.extend(
@@ -25,6 +25,15 @@ pub(super) fn collect(bytes: &[u8]) -> Vec<u32> {
     values.sort_unstable();
     values.dedup();
     values
+}
+
+fn uniform(span: &[u8], byte: u8) -> bool {
+    let (words, tail) = span.as_chunks::<8>();
+    let expected = u64::from_ne_bytes([byte; 8]);
+    words
+        .iter()
+        .all(|word| u64::from_ne_bytes(*word) == expected)
+        && tail.iter().all(|&value| value == byte)
 }
 
 #[cfg(test)]
@@ -70,6 +79,21 @@ mod tests {
         bytes[123..131].copy_from_slice(b"abacaba!");
         bytes[32767..32771].copy_from_slice(&[0, 1, 2, 3]);
         assert_eq!(collect(&bytes), oracle(&bytes));
+    }
+
+    #[test]
+    fn one_changed_byte_at_every_word_and_tail_position_keeps_the_feature_set() {
+        for len in [4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 255, 256, 257, 258, 259] {
+            for changed in 0..len {
+                let mut bytes = vec![17; len];
+                bytes[changed] = 0xa5;
+                assert_eq!(
+                    collect(&bytes),
+                    oracle(&bytes),
+                    "len={len} changed={changed}"
+                );
+            }
+        }
     }
 
     #[test]
