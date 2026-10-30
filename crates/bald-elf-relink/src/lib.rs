@@ -295,6 +295,7 @@ pub fn complete(
             }
         }
     }
+    let null = matches!(&plan.verdict, FastVerdict::Null(_));
     let result = bald_fast_relink::complete_fast_relink_mode(
         cache,
         plan.verdict,
@@ -343,6 +344,9 @@ pub fn complete(
                     .context("the recorded map became unavailable")?,
                 transaction,
             )?;
+        }
+        if null {
+            bald_elf_replace_relink::verified::preserve_null(cache);
         }
         Ok(())
     }))

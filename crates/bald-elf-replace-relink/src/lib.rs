@@ -3,7 +3,7 @@
 
 mod capacity;
 mod complete;
-mod verified;
+pub mod verified;
 
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options};

@@ -7,6 +7,21 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 const LIMIT: u64 = 8 << 20;
+
+/// Carry matching member proofs across a successfully committed ordinary
+/// null link. The loaded identity still names the proven pre-commit output;
+/// a patch or full link must never rebind these proofs to its changed bytes.
+pub fn preserve_null(cache: CacheCommit<'_>) {
+    if let Some(loaded) = cache.read().loaded()
+        && let Some(path) = cache.cache_path()
+    {
+        let members = load(path, loaded);
+        if !members.is_empty() {
+            save(cache, loaded, &members);
+        }
+    }
+}
+
 fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".elf-verified")
 }
