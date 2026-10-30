@@ -465,7 +465,6 @@ pub fn parse_macho_platform(platform: &str) -> Result<u32> {
         },
     )
 }
-
 pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
     let text = path.to_string_lossy();
     let tail = text
@@ -482,7 +481,6 @@ pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
         Some(_) | None => PathBuf::from(tail),
     }
 }
-
 /// Parse a Mach-O dylib/version (`x[.y[.z]]`) into its packed form.
 ///
 /// The encoding is 16 bits of major and 8 each of minor and patch, so the
@@ -527,7 +525,6 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
     }
     Ok((major << 16) | (minor << 8) | patch)
 }
-
 /// Deployment versions require every explicitly spelled component to be present.
 pub fn parse_deployment_version(v: &str) -> Result<u32> {
     if v.split('.').any(str::is_empty) {
@@ -537,7 +534,6 @@ pub fn parse_deployment_version(v: &str) -> Result<u32> {
     }
     parse_dylib_version(v)
 }
-
 /// Validate an emulation and retain its complete ELF target identity.
 /// PE emulations use their frontend's machine selection instead.
 pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
@@ -560,7 +556,6 @@ pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
         },
     }
 }
-
 /// LLD's remapping rule, including escaped literal equals in the glob.
 pub fn parse_remap_rule(rule: &str) -> Result<(Vec<u8>, PathBuf)> {
     parse_remap_bytes(rule.as_bytes())
@@ -612,7 +607,6 @@ pub fn parse_unresolved(mode: &str) -> Result<Unresolved> {
         }
     })
 }
-
 pub fn parse_section_start(spec: &str, lld: bool) -> Result<(String, u64)> {
     let Some((name, addr)) = spec.split_once('=').filter(|(_, addr)| !addr.is_empty()) else {
         return Err(msg(format!(
@@ -621,7 +615,6 @@ pub fn parse_section_start(spec: &str, lld: bool) -> Result<(String, u64)> {
     };
     Ok((name.to_string(), parse_section_address(addr, lld)?))
 }
-
 /// Hexadecimal section/segment addresses. GNU also takes leading ASCII space, a
 /// sign (mod 2^64), `0X`, and "" as 0 (strtoul). No trailing padding.
 pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
@@ -650,7 +643,6 @@ pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
         value
     })
 }
-
 pub fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
     if let Some(hex) = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")) {
         u64::from_str_radix(hex, 16)
@@ -956,4 +948,52 @@ mod input_format_tests {
             assert!(!super::check_input_format(name).unwrap());
         }
     }
+}
+
+/// Apply GNU's positional strip mode without changing LLD's retain filter.
+pub fn retain_mode(
+    common: &mut bald_args_state::CommonState,
+    link: &mut bald_args_state::ElfLinkState,
+    retaining: bool,
+) {
+    if common.lld {
+        return;
+    }
+    if retaining {
+        common.strip_all = false;
+        common.strip_debug = false;
+    } else {
+        link.retain_symbols = None;
+    }
+}
+
+/// LLD keeps independent paging flags; GNU selects one positional mode.
+pub fn magic_mode(
+    layout: &mut bald_args_state::ElfLayoutState,
+    lld: bool,
+    omagic: bool,
+    enabled: bool,
+) {
+    use bald_args_elf::Magic;
+    let mut o = layout.magic == Magic::OMagic;
+    if omagic {
+        o = enabled;
+    } else {
+        layout.lld_nmagic = enabled;
+    }
+    layout.magic = if !lld {
+        if !enabled {
+            Magic::Normal
+        } else if omagic {
+            Magic::OMagic
+        } else {
+            Magic::NMagic
+        }
+    } else if o {
+        Magic::OMagic
+    } else if layout.lld_nmagic {
+        Magic::NMagic
+    } else {
+        Magic::Normal
+    };
 }

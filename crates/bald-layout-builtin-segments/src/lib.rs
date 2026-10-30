@@ -281,6 +281,15 @@ pub fn layout_reusing(
                     *vaddr = align_up(*vaddr, page);
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
+            } else if visit == 0
+                && headerless
+                && !control.ld_lld
+                && magic == Magic::Normal
+                && separate != SeparateCode::Off
+                && flags & PF_X != 0
+                && placed[seg_idx].is_none()
+            {
+                *vaddr = align_up(*vaddr, page);
             } else if visit > 0
                 && !(magic != Magic::Normal
                     || control.ld_lld && raw_lld
@@ -487,6 +496,31 @@ pub fn layout_reusing(
                     *off += address.saturating_sub(*vaddr);
                     *vaddr = (*vaddr).max(address);
                 }
+                if magic == Magic::NMagic
+                    && !control.ld_lld
+                    && !wrote_writable
+                    && outsecs[sec].flags & SHF_WRITE != 0
+                    && (relro_enabled || ld_relro || control.nmagic_relro)
+                {
+                    let start = vaddr
+                        .checked_add(if vaddr.is_multiple_of(page) { 0 } else { page })
+                        .ok_or_else(|| {
+                            bald_error::implementation::missing("NMAGIC data address overflows")
+                        })?;
+                    let address = relro_base(
+                        outsecs,
+                        &order[position..=seg.last],
+                        start,
+                        page,
+                        now,
+                        gnu_insert,
+                    );
+                    *off = off.checked_add(address - *vaddr).ok_or_else(|| {
+                        bald_error::implementation::missing("NMAGIC data offset overflows")
+                    })?;
+                    *vaddr = address;
+                    wrote_writable = true;
+                }
                 let section = &outsecs[sec];
                 let relro = relro_enabled
                     && !raw_lld
@@ -602,7 +636,7 @@ pub fn layout_reusing(
         )
     });
     if magic == Magic::Normal && script_addresses.is_none() {
-        check_pages(outsecs, order, segments, page)?;
+        user_placement::check_pages(outsecs, order, segments, page)?;
     }
     Ok(())
 }
@@ -755,44 +789,6 @@ fn lower(
         *start -= delta;
         *relro_end -= delta;
     }
-}
-
-/// Two LOAD segments on one page map over each other: the later mapping
-/// takes the page, and whatever the other put there is gone.
-fn check_pages(
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-    segments: &[Segment],
-    page: u64,
-) -> Result<()> {
-    // The headers' own LOAD maps the file page the code's maps there too.
-    let loads: Vec<&Segment> = segments
-        .iter()
-        .filter(|seg| seg.memsz > 0 && seg.first <= seg.last)
-        .collect();
-    for pair in loads.windows(2) {
-        let (low, high) = (pair[0], pair[1]);
-        let low_end = align_up(low.vaddr.saturating_add(low.memsz), page);
-        if high.vaddr & !(page - 1) < low_end
-            && low.offset.wrapping_sub(low.vaddr) != high.offset.wrapping_sub(high.vaddr)
-        {
-            let name = |seg: &Segment| {
-                String::from_utf8_lossy(&outsecs[order[seg.first].index()].name).into_owned()
-            };
-            return Err(bald_error::invalid_invocation(format!(
-                "the LOAD segment of {} [{:#x}, {:#x}) and the one of {} [{:#x}, {:#x}) share \
-                 a {page:#x}-byte page, which one would map over the other; place them \
-                 (-T, --section-start) at least a page apart",
-                name(low),
-                low.vaddr,
-                low.vaddr + low.memsz,
-                name(high),
-                high.vaddr,
-                high.vaddr + high.memsz,
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// The sections GNU ld's default script puts between `DATA_SEGMENT_ALIGN`

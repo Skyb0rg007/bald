@@ -3,6 +3,18 @@
 use bald_output_patch_validate::{ValidatedPatchOperation, ValidatedWindowPatch};
 use rayon::prelude::*;
 
+#[inline]
+fn copy_gap(output: &mut [u8], input: &[u8]) {
+    if let (Ok(output), Ok(input)) = (
+        <&mut [u8; 8]>::try_from(&mut *output),
+        <&[u8; 8]>::try_from(input),
+    ) {
+        *output = *input;
+    } else {
+        bald_output_bytes::copy_streaming(output, input);
+    }
+}
+
 /// Copy one section's gaps. `output` must cover exactly `patch.output()`.
 /// Panics when the output length differs from the validated contribution.
 #[inline]
@@ -13,12 +25,12 @@ pub fn copy_window(output: &mut [u8], patch: &ValidatedWindowPatch<'_>) {
     for window in patch.windows() {
         let end = window.as_range().start - base;
         if at < end {
-            bald_output_bytes::copy_streaming(&mut output[at..end], &patch.input()[at..end]);
+            copy_gap(&mut output[at..end], &patch.input()[at..end]);
         }
         at = window.end() - base;
     }
     if at < output.len() {
-        bald_output_bytes::copy_streaming(&mut output[at..], &patch.input()[at..]);
+        copy_gap(&mut output[at..], &patch.input()[at..]);
     }
 }
 

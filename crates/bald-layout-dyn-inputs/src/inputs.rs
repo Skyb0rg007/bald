@@ -265,9 +265,10 @@ pub fn collect(
         });
     }
 
-    if (scan_options.arch == bald_elf_types::Arch::X86_64
-        || scan_options.arch == bald_elf_types::Arch::X86 && scan_options.pie)
-        && !scan_options.prepare.shared
+    if matches!(
+        scan_options.arch,
+        bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
+    ) && !scan_options.prepare.shared
         && !scan_options.prepare.lld_exports
         && (!scan_options.pie || scan_options.prepare.dynamic_undefined_weak != Some(true))
     {

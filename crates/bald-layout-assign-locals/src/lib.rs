@@ -8,6 +8,7 @@ use rustc_hash::FxHashSet;
 
 use bald_args_common::Temporaries;
 use bald_elf_abi::Sym;
+use bald_elf_abi::labels::assembler_local;
 use bald_elf_types::{
     SHN_ABS, STT_FILE, STT_FUNC, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding,
 };
@@ -55,27 +56,13 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub folded: Option<&'a bald_folded_sections::FoldedSections>,
 }
 
-/// An assembler-temporary label, which ld leaves out of the symbol table,
-/// as BFD's `_bfd_elf_is_local_label_name` decides: `.L*`, `..*`, `_.L_*`,
-/// and fake symbols `L<digit>^A*`, such as the `L0^A` LoongArch's gas gives
-/// every label it makes for relaxation's sake (tens of thousands in a static
-/// glibc link).
-#[inline]
-fn assembler_local(name_tail: &[u8]) -> bool {
-    match name_tail {
-        [b'.', b'L' | b'.', ..] => true,
-        [b'_', b'.', b'L', b'_', ..] => true,
-        [b'L', digit, 1, ..] => digit.is_ascii_digit(),
-        _ => false,
-    }
-}
-
 /// Whether `.symtab` leaves out an assembler temporary placed so: GNU ld's
 /// default keeps those outside SHF_MERGE sections, except on RISC-V and
 /// LoongArch, whose relaxation labels its backends never keep.
 #[cold]
 fn drops_temporary(
     temporaries: Temporaries,
+    lld: bool,
     machine: u16,
     placed: Option<(SectionId, &Placement)>,
 ) -> bool {
@@ -83,7 +70,7 @@ fn drops_temporary(
         Temporaries::None => true,
         Temporaries::All => false,
         Temporaries::OutsideMerge => {
-            relaxing_machine(machine)
+            !lld && relaxing_machine(machine)
                 || placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC)
         }
     }
@@ -348,8 +335,13 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     }
     let name_tail = object.sym_name_tail(symbol);
     if name_tail.first().copied().unwrap_or(0) == 0
-        || assembler_local(name_tail)
-            && drops_temporary(context.temporaries, object.e_machine, placed)
+        || assembler_local(name_tail, context.prep.lld)
+            && drops_temporary(
+                context.temporaries,
+                context.prep.lld,
+                object.e_machine,
+                placed,
+            )
     {
         return None;
     }
@@ -659,8 +651,13 @@ fn build_object_symbols_inner<
                     .filter(|symbol| {
                         let name = object.sym_name_tail(symbol);
                         name.first().copied().unwrap_or(0) != 0
-                            && (!assembler_local(name)
-                                || !drops_temporary(context.temporaries, object.e_machine, None))
+                            && (!assembler_local(name, context.prep.lld)
+                                || !drops_temporary(
+                                    context.temporaries,
+                                    context.prep.lld,
+                                    object.e_machine,
+                                    None,
+                                ))
                     })
                     .count();
                 let capacity = local_count + remaining;
@@ -716,6 +713,40 @@ fn build_object_symbols_inner<
         // A surviving definition at address zero is not a discarded target.
         let discarded = global.value() == Some(0)
             && discarded_global(context, object, file_index, index, global.def);
+        use bald_input_types::symbol_flags::{DEFERRED, UNBOUND_IMPORT};
+        // Value assignment leaves every unbound/deferred import at zero.
+        let import_flags = if global.value.resolved_value() != 0 {
+            0
+        } else {
+            match global.def {
+                bald_resolve_types::Definition::WeakUndef => UNBOUND_IMPORT,
+                bald_resolve_types::Definition::DeferredUndef => UNBOUND_IMPORT | DEFERRED,
+                bald_resolve_types::Definition::Dynamic { .. } => {
+                    u8::from(
+                        context
+                            .layout
+                            .synthetic
+                            .dyn_info
+                            .as_ref()
+                            .is_none_or(|dynamic| {
+                                dynamic.metadata.shared
+                                    || (global.value.resolved_value() == 0
+                                        && !dynamic.metadata.canonical_plts.contains(&global_index)
+                                        && !dynamic
+                                            .metadata
+                                            .copies
+                                            .iter()
+                                            .any(|copy| copy.global == global_index))
+                            }),
+                    ) * UNBOUND_IMPORT
+                }
+                bald_resolve_types::Definition::Section(_)
+                | bald_resolve_types::Definition::Common { .. }
+                | bald_resolve_types::Definition::LinkerDefined
+                | bald_resolve_types::Definition::Absolute { .. }
+                | bald_resolve_types::Definition::DiscardedCommon { .. } => 0,
+            }
+        };
         symbol_flags[index].write(
             (u8::from(
                 symbol_type == STT_SECTION
@@ -723,12 +754,9 @@ fn build_object_symbols_inner<
             ) * MERGE)
                 | (u8::from(WIDE && global.value.resolved_value() >= SMALL_ADDRESS_LIMIT)
                     * WIDE_ADDRESS)
+                | import_flags
                 | (u8::from(discarded) * DISCARDED)
-                | (u8::from(symbol_type == STT_TLS) * TLS)
-                | (u8::from(matches!(
-                    global.def,
-                    bald_resolve_types::Definition::DeferredUndef
-                )) * bald_input_types::symbol_flags::DEFERRED),
+                | (u8::from(symbol_type == STT_TLS) * TLS),
         );
     }
     // SAFETY: each slot below local_count was initialized exactly

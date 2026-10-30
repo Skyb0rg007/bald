@@ -44,6 +44,7 @@ pub fn build_elf_args(
         build_id_error: _,
         package_metadata,
         magic,
+        lld_nmagic: _,
         unique,
         section_order,
         compress_rules,
@@ -159,7 +160,7 @@ pub fn build_elf_args(
     } = diagnostics;
     let ScriptState {
         default_script: _,
-        explicit_script: _,
+        explicit_script,
         script_sections,
         script_targets,
         target_output: _,
@@ -169,7 +170,7 @@ pub fn build_elf_args(
         startup_file,
         output_from_script: _,
         script_entry: _,
-        linker_version: _,
+        linker_version,
         force_group_allocation,
         literal_input_mode,
         script_position,
@@ -212,6 +213,8 @@ pub fn build_elf_args(
     } = optimization;
     control.keep_text_section_prefix = z.keep_text_section_prefix;
     control.separate_code = z.separate_code;
+    control.linker_version = linker_version && !explicit_script;
+    control.nmagic_relro = z.relro && magic == Magic::NMagic;
     // --section-order and -N/-n lack a safe page boundary for RELRO.
     let relro =
         z.relro && (control.section_order.is_empty() || z.relro_explicit) && magic == Magic::Normal;

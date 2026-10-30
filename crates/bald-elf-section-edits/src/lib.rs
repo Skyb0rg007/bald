@@ -6,6 +6,7 @@
 use anyhow::Result;
 use rayon::prelude::*;
 mod excluded;
+pub mod stabs;
 
 use bald_elf_abi::Shdr;
 use bald_elf_types::{

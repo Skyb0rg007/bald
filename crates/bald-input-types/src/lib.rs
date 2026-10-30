@@ -949,6 +949,8 @@ pub struct MemberUnit<'link> {
 
 /// Facts computed with symbol values, reused by relocation consumers.
 pub mod symbol_flags {
+    /// An undefined/imported global without a bound address in this output.
+    pub const UNBOUND_IMPORT: u8 = 64;
     /// Resolved address outside the small positive x86 image envelope. The
     /// GOT reach check scans this existing byte, avoiding another symbol walk.
     pub const WIDE_ADDRESS: u8 = 32;

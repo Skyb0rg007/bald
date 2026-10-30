@@ -32,6 +32,23 @@ class Labels(Audit):
     def test_partial_discard_rules(self):
         self.check_discard_rules(True)
 
+    def test_merge_temporaries_follow_personality(self):
+        source = self.root/'merge.s'
+        source.write_text('.globl _start\n.text\n_start: ret\n'
+                          '.section .rodata.str1.1,"aMS",@progbits,1\n'
+                          '.Lstr: .asciz "temporary"\n..str: .asciz "ordinary"\n')
+        obj = self.root/'merge.o'
+        self.checked(['as', '-L', source, '-o', obj])
+        for flavor in ('bald', 'ld.lld'):
+            for flags in ([], ['-X'], ['--discard-none']):
+                names = []
+                for reference in (True, False):
+                    result, image = self.link(flavor, [obj], flags, reference=reference)
+                    self.assertEqual(result.returncode, 0, result.stderr.decode())
+                    names.append({row.split()[-1] for row in self.checked(['nm', image]).decode().splitlines()})
+                self.assertEqual(names[0], names[1], (flavor, flags))
+                self.compare(flavor, [obj], flags)
+
     def test_riscv_keeps_nonmerge_labels_by_default(self):
         obj = self.obj('riscv', '.globl _start\n_start: nop\n.Luser: nop\nret\n',
                        target='riscv64-linux-gnu', flags=('-Wa,-L',))

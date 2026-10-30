@@ -947,6 +947,9 @@ pub fn apply_backend_inputs(
                 header_align(input.align, plan.subalign, lld)
             });
             host.flags |= input.flags;
+            if host.is_nobits() && input.sh_type != SHT_NOBITS && input.size != 0 {
+                host.sh_type = bald_elf_types::SHT_PROGBITS;
+            }
             if input.size != 0
                 && input.flags & bald_elf_types::SHF_MERGE == 0
                 && host.flags & bald_elf_types::SHF_MERGE != 0

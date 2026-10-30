@@ -2817,6 +2817,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-sections",
  "bald-section-class",
+ "memchr",
 ]
 
 [[package]]
@@ -13356,6 +13357,7 @@ dependencies = [
  "bald-rayon",
  "crossbeam-utils",
  "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -14055,6 +14057,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-gc-roots",
  "bald-script-name",
+ "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
 ]

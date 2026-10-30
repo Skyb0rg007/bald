@@ -29,9 +29,7 @@ fn retained(script: &Sections) -> Vec<bool> {
                     .iter()
                     .chain(&output.at)
                     .chain(&output.align)
-                    .any(|expr| {
-                        expr.any(&|e| matches!(e, Expr::Sym(_) | Expr::Addr(_) | Expr::LoadAddr(_)))
-                    })
+                    .any(|expr| expr.any(&|e| matches!(e, Expr::Sym(_))))
         })
         .collect()
 }
