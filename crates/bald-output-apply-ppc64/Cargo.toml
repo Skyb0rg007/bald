@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-merge = { path = "../bald-output-apply-merge" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
 bald-got-types = { path = "../bald-got-types" }

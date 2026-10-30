@@ -162,6 +162,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if script.insert_trailing().start == index {
                     self.dot = 0;
                 }
+                if let Some(dot) = self.rejected_resume
+                    && (matches!(command, Command::Output(_))
+                        || matches!(command, Command::Assign(a) if a.is_dot()))
+                {
+                    self.dot = dot;
+                    self.rejected_resume = None;
+                }
                 if let Some(dot) = self.ignored_dot
                     && matches!(command, Command::Assign(_) | Command::Assert(..))
                 {
@@ -175,13 +182,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         self.handle_command(index)?;
                     }
                     return Ok(());
-                }
-                if let Some(dot) = self.rejected_resume
-                    && (matches!(command, Command::Output(_))
-                        || matches!(command, Command::Assign(a) if a.is_dot()))
-                {
-                    self.dot = dot;
-                    self.rejected_resume = None;
                 }
                 if self.section_resume.is_some() {
                     match &script.commands()[index] {

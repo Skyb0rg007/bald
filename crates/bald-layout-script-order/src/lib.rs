@@ -2,7 +2,6 @@
 
 use bald_layout_insert_contract as insert;
 pub mod unwind;
-
 use bald_elf_abi::Phdr;
 use bald_elf_types::{
     Arch, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS,
@@ -419,6 +418,23 @@ pub fn insert_order(
                 .map_or_else(|| flags_from_name(anchor), |id| outsecs[*id].flags),
             SHT_PROGBITS,
         );
+        let (anchor, after) = if sc.lld
+            && insert::lld_synthetic(anchor)
+            && !order.iter().any(|id| outsecs[*id].name.as_ref() == anchor)
+        {
+            let (name, flags, kind) = insert::lld_synthetic_header(anchor, sc.z.now);
+            let rank = section_rank(name, flags, kind);
+            order
+                .iter()
+                .find_map(|id| {
+                    let output = &outsecs[*id];
+                    (output.script_index().is_none() && u32::from(output.rank) > rank)
+                        .then_some((output.name.as_ref(), false))
+                })
+                .unwrap_or((b"", true))
+        } else {
+            (anchor, after)
+        };
         let (anchor, after) = if !sc.lld
             && insert::default_anchor(arch, anchor)
             && !order.iter().any(|id| {

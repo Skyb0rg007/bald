@@ -300,7 +300,7 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
 }
 
 #[test]
-fn unmergeable_tables_stay_concatenated_with_a_warning() {
+fn unmergeable_tables_are_rejected_instead_of_emitting_wrong_pcs() {
     let mut t = TestDir::new();
     if !gsframe(&t) {
         eprintln!("skipping: the assembler does not emit SFrame");
@@ -312,12 +312,15 @@ fn unmergeable_tables_stay_concatenated_with_a_warning() {
         ".section .sframe,\"a\"\n.quad 0x1234, 0x5678, 0x9abc, 0xdef0\n",
         &[],
     );
-    let (exe, stderr) = link(&t, "junk", &[&main, &junk], &[]);
-    assert!(
-        stderr.contains(".sframe sections left unmerged"),
-        "{stderr}"
-    );
-    assert!(!has_sframe_segment(&exe));
+    let out = with_bald("cc", &t)
+        .args(["-o"])
+        .arg(t.path("junk"))
+        .args([&main, &junk])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("cannot merge .sframe"), "{stderr}");
 }
 
 /// `other`: CFI in `.sframe` alone, so an edit to it moves no other table.

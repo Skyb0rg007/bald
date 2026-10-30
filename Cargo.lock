@@ -9161,6 +9161,7 @@ dependencies = [
  "bald-error",
  "bald-got-types",
  "bald-input-types",
+ "bald-output-apply-merge",
  "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-output-apply-util",

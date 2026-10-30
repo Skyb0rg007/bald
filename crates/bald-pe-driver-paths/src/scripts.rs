@@ -73,7 +73,7 @@ impl<'a> Expansion<'_, 'a> {
         };
         let library = name.to_str().is_some_and(|name| name.starts_with("-l"));
         let dirs = (!library)
-            .then_some(Path::new(""))
+            .then_some(Path::new("."))
             .into_iter()
             .chain(self.dirs.iter().map(PathBuf::as_path))
             .chain((!library).then_some(parent));

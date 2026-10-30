@@ -282,7 +282,8 @@ their own sections below.
   inputs' total size and with each FDE's relocation moved, as GNU ld does
   (ld.lld concatenates them, as do linker-script links); a final link
   merges a `-r` output's tables.
-  Inputs that do not parse stay concatenated with a warning. An edit that
+  A final link rejects inputs that cannot be merged safely. Discarded FDEs
+  carrying NONE start relocations are omitted. An edit that
   changes an object's table relinks in full rather than patching.
 - SHF_LINK_ORDER sections are ordered after the sections they point at (the
   `-fpatchable-function-entry` contract); the output keeps the flag and

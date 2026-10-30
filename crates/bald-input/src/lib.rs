@@ -727,7 +727,6 @@ fn expand_input_script<'link>(
         }
         let at = if grouped { rank } else { *cursor };
         let storage = context.input.storage();
-        // Script -l searches inherit the script's -Bstatic policy.
         let (resolved, dso_name) =
             if let Some(lib) = entry.path.to_str().and_then(|path| path.strip_prefix("-l")) {
                 let mapped = if context.input.lld() {
@@ -750,7 +749,7 @@ fn expand_input_script<'link>(
                 (path, identity)
             } else {
                 let direct = context.input.script_input_path(path.as_path(), &entry.path);
-                // Search script-relative, cwd, then -L according to personality.
+                let mut searched = false;
                 let resolved = if direct.is_absolute() {
                     probe(context.input, direct).unwrap_or_else(|path| path)
                 } else {
@@ -765,7 +764,6 @@ fn expand_input_script<'link>(
                         input_parent
                     };
                     let local = if parent.as_os_str() == "." {
-                        // Cloning "." then appending reallocates for every entry.
                         let mut local = PathBuf::with_capacity(entry.path.as_os_str().len() + 2);
                         local.push(parent);
                         local.push(&entry.path);
@@ -776,6 +774,7 @@ fn expand_input_script<'link>(
                     probe(context.input, local)
                         .or_else(|_| probe(context.input, direct.clone()))
                         .unwrap_or_else(|_| {
+                            searched = true;
                             context
                                 .libraries
                                 .all_dirs(context.input)
@@ -789,7 +788,11 @@ fn expand_input_script<'link>(
                         .input
                         .check_not_output(&entry.path.to_string_lossy(), &resolved)?;
                 }
-                (retain_file_path(storage, resolved), None)
+                if searched && context.input.lld() {
+                    searched_library(storage, "", resolved)
+                } else {
+                    (retain_file_path(storage, resolved), None)
+                }
             };
         let nested = ExpansionContext {
             memory: memory.as_ref(),
@@ -950,12 +953,7 @@ fn expand_path<'link>(
             path,
             data,
             matches!(kind, Kind::ThinArchive),
-            (
-                whole_archive,
-                as_needed,
-                copy_needed,
-                context.static_mode || link_static,
-            ),
+            (whole_archive, as_needed, copy_needed, context.static_mode),
             (rank, grouped),
             (file_path.as_path(), context.remap_position),
         ),

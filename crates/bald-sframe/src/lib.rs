@@ -246,6 +246,9 @@ fn parse(
                     .get(relas.partition_point(|rela| (rela.r_offset as usize) < at))
                     .filter(|rela| rela.r_offset as usize == at)
                     .ok_or("an FDE without a start relocation")?;
+                if rela.rtype() == 0 {
+                    return Ok(None);
+                }
                 if rela.rtype() != relocation {
                     return Err(format!("FDE start relocation type {}", rela.rtype()));
                 }

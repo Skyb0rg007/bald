@@ -400,3 +400,39 @@ fn global_section_value(
     }
     map.map_addr(layout.outsecs, offset)
 }
+
+/// Resolve PPC64's merge references, including fragment-level GC tombstones.
+#[inline]
+pub fn merge_value(
+    job: &Job,
+    obj: &ObjectFile<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    symbol: usize,
+    addend: i64,
+) -> Result<u64> {
+    let file = job.section.file().index();
+    let shndx = obj.sym_shndx(symbol) as usize;
+    let placement = &layout.placements[file][shndx];
+    let map = &layout.merge[placement.merge_map().index()];
+    let base = layout.outsecs[map.outsec].addr;
+    let offset = obj.symbols[symbol].st_value.wrapping_add_signed(addend);
+    match map.map_offset(offset) {
+        Ok(mapped) => Ok(base.wrapping_add(mapped)),
+        Err(error) => {
+            let section = job.section.section().index();
+            if obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC == 0
+                && layout.outsecs[map.outsec].flags & bald_elf_types::SHF_ALLOC != 0
+                && map.is_discarded(offset)
+                && let Some(value) = bald_output_apply_routing::discarded::tombstone(
+                    obj,
+                    section,
+                    layout.dead_reloc,
+                    layout.lld,
+                )
+            {
+                return Ok(value);
+            }
+            Err(anyhow::anyhow!("{}: {error}", obj.name))
+        }
+    }
+}

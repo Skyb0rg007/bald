@@ -11,10 +11,9 @@ use rayon::prelude::*;
 
 /// The merged `.sframe`, or `None` when there is none to merge: no inputs,
 /// a target without SFrame (`relocation` is `None`, as for `-r` and
-/// scripted links), or inputs that cannot be merged, which stay
-/// concatenated with a warning.
+/// scripted links), or an error for inputs that cannot be merged safely.
 pub fn merge(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    _diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     placements: &mut [&mut [Placement]],
     outsecs: &mut OutSecs,
@@ -37,8 +36,7 @@ pub fn merge(
     let plan = match bald_sframe::plan(files, placements, &inputs, relocation)? {
         Ok(plan) => plan,
         Err(reason) => {
-            diagnostics.warn(format_args!("{reason}: .sframe sections left unmerged"));
-            return Ok(None);
+            anyhow::bail!("cannot merge .sframe: {reason}");
         }
     };
     for input in &inputs {

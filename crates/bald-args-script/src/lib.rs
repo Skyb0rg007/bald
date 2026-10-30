@@ -919,8 +919,11 @@ pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
         }
         let starts = &state.elf_layout.section_start;
         let control = &state.elf_layout.control;
-        sections.z =
-            bald_script_relro_types::ZRelro::new(state.elf_link.z.relro, state.elf_link.z.now);
+        sections.z = bald_script_relro_types::ZRelro::new(
+            state.elf_link.z.relro
+                && !(state.common.lld && state.elf_layout.magic != bald_args_elf::Magic::Normal),
+            state.elf_link.z.now,
+        );
         set_address_overrides(sections, starts, state.common.image_base, control);
     }
 }

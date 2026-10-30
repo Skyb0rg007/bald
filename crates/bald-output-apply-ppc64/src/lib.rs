@@ -36,7 +36,7 @@ use bald_elf_ppc64::{
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::Arch;
-use bald_input_types::{InputSymbolId, ObjectFile, SectionId, SymbolId};
+use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_output_apply_routing::{discarded, tls::dtp_base};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_ppc64_calls::Calls;
@@ -182,17 +182,14 @@ impl Section<'_, '_> {
                     rela.r_addend,
                 )? as i64);
             }
-            let shndx = SectionId::from_u32(self.obj.sym_shndx(sym));
-            let placement = &self.layout.placements[file][shndx.index()];
-            let map = &self.layout.merge[placement.merge_map().index()];
-            let base = self.layout.outsecs[map.outsec].addr;
-            let offset = self.obj.symbols[sym]
-                .st_value
-                .wrapping_add(rela.r_addend as u64);
-            let mapped = map
-                .map_offset(offset)
-                .map_err(|e| anyhow::anyhow!("{}: {e}", self.obj.name))?;
-            return Ok((base + mapped) as i64);
+            return bald_output_apply_merge::merge_value(
+                self.job,
+                self.obj,
+                self.layout,
+                sym,
+                rela.r_addend,
+            )
+            .map(|value| value as i64);
         }
         let Some(value) = self.layout.values[file][sym].get(self.layout.symbol_flags[file][sym])
         else {

@@ -206,8 +206,26 @@ pub fn effective_anchor<'a>(
     (anchor, after)
 }
 
+/// Synthetic sections LLD creates before resolving INSERT, even if later empty.
+pub fn lld_synthetic(anchor: &[u8]) -> bool {
+    matches!(
+        anchor,
+        b".got"
+            | b".got.plt"
+            | b".plt"
+            | b".iplt"
+            | b".rela.dyn"
+            | b".rela.plt"
+            | b".rel.dyn"
+            | b".rel.plt"
+            | b".comment"
+            | b".symtab"
+            | b".bss"
+    )
+}
+
 pub fn permits_absent(sc: &Sections, arch: Arch, anchor: &[u8]) -> bool {
-    (!sc.lld && default_anchor(arch, anchor))
+    ((!sc.lld && default_anchor(arch, anchor)) || (sc.lld && lld_synthetic(anchor)))
         || sc.commands().iter().enumerate().any(|(ci, command)| {
             !sc.dropped(ci)
                 && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
@@ -409,4 +427,30 @@ pub fn inserted_position(
         }
     }
     None
+}
+
+/// Header used to locate an absent LLD synthetic in the ordinary section order.
+pub fn lld_synthetic_header(name: &[u8], now: bool) -> (&[u8], u64, u32) {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
+    let flags = match name {
+        b".comment" | b".symtab" => 0,
+        b".plt" | b".iplt" => SHF_ALLOC | SHF_EXECINSTR,
+        b".got" | b".got.plt" | b".bss" => SHF_ALLOC | SHF_WRITE,
+        _ => SHF_ALLOC,
+    };
+    // LLD appends its PLT after input code and its lazy GOT after data.
+    let order_name: &[u8] = match name {
+        b".plt" => b".iplt",
+        b".got.plt" if !now => b".data.tail",
+        _ => name,
+    };
+    (
+        order_name,
+        flags,
+        if name == b".bss" {
+            SHT_NOBITS
+        } else {
+            SHT_PROGBITS
+        },
+    )
 }

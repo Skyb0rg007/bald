@@ -16,7 +16,7 @@ mod relro;
 
 use anyhow::Result;
 use bald_address_domains::{FileOffset, Lma};
-use bald_elf_types::{PF_R, PF_W, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Paging, Segment, SegmentRules};
 use bald_layout_script_output::congruent;
@@ -488,6 +488,11 @@ pub fn layout(
             } else {
                 o.offset = FileOffset::new(offset);
             }
+        }
+    }
+    if policy.rules.paging == Paging::OMagic && policy.rules.lld.is_some() {
+        for segment in &mut segments {
+            segment.flags = PF_R | PF_W | PF_X;
         }
     }
     Ok(Laid {
