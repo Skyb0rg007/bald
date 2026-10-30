@@ -38,6 +38,38 @@ fn unknown_cheap_refresh_and_fast_heavy_workloads_prepare() {
     }
     assert!(!h.skip_pays(WORK, cost(0), 0));
 }
+
+#[test]
+fn expensive_successful_patches_can_outweigh_a_measured_full_execution() {
+    let mut h = History::default();
+    h.observe(WORK, cost(10_000_000), cost(2_000_000), false, false);
+    for _ in 0..7 {
+        h.observe(WORK, cost(20_000_000), cost(0), true, false);
+        assert!(!h.skip_pays(WORK, cost(100_000), 0));
+    }
+    h.observe(WORK, cost(20_000_000), cost(0), true, false);
+    assert!(h.skip_pays(WORK, cost(100_000), 0));
+    let mut cheap_cpu = h.clone();
+    cheap_cpu.fast.cpu = 1_000_000;
+    assert!(!cheap_cpu.skip_pays(WORK, cost(100_000), 0));
+    h.observe(WORK, cost(30_000_000), cost(0), false, true);
+    assert!(!h.skip_pays(WORK, cost(100_000), 0));
+}
+
+#[test]
+fn patches_never_supply_their_own_cold_baseline() {
+    let mut h = History::default();
+    for _ in 0..16 {
+        h.observe(WORK, cost(20_000_000), cost(0), true, false);
+    }
+    assert!(!h.skip_pays(WORK, cost(0), 0));
+    let mut h = History::default();
+    h.observe(WORK, cost(10_000_000), cost(2_000_000), false, false);
+    for _ in 0..16 {
+        h.observe(WORK, cost(1_000_000), cost(0), true, false);
+    }
+    assert!(!h.skip_pays(WORK, cost(0), 0));
+}
 #[test]
 fn a_slow_cold_sample_is_respected_before_and_after_preparation() {
     let mut h = full_heavy();

@@ -12,8 +12,11 @@ routing. This is not a general promise that incremental linking always wins.
 64-outcome window estimates the probability of a future fast relink, with a
 Laplace prior so an unseen fast link remains possible. Full execution, fast
 execution and teardown refresh are measured in wall and process CPU time and
-normalized by input bytes plus 4 KiB per file. The policy requires at least
-eight full observations. It charges the estimated lost fast-link saving,
+normalized by input bytes plus 4 KiB per file. The first eligible full link
+records execution separately from cache preparation. The policy requires eight
+full observations, or eight measured successful patches and a measured full
+execution when those patches themselves cost more than cold computation.
+It charges the estimated lost fast-link saving,
 including a recovery full link, unchanged input work, inspection cost, a 5%
 execution uncertainty allowance, and 25% of refresh cost plus 50 microseconds.
 Both wall and CPU must predict a saving. Foreground recording savings are not
@@ -21,7 +24,7 @@ credited, making the initial model conservative. Cold-only advisory recording
 costs are included in observed cold execution.
 
 Only a potentially profitable prediction triggers another input inspection.
-This bounded pass reads file metadata and 20-byte ELF headers. More than 128
+This bounded pass reads file metadata and 20-byte ELF headers. At least 128
 objects must have changed size or recorded metadata. A same-size candidate
 with a known preceding content hash and at most 64 KiB is sampled once; an
 unchanged sample abstains so timestamp churn retains its null opportunity.
@@ -49,7 +52,10 @@ missing cache. It resets full-heavy confidence instead of learning that another
 full link was intrinsically necessary. After an actual fast episode ends in a
 full rebuild, old full-heavy history is reset too. This allows sustained broad
 edits to stay cold while adapting quickly when small edits return.
-Repeated fast links do no policy-file I/O, census or timing syscalls.
+Null and localized patch links retain the recent-fast hint and skip subsequent
+policy-file I/O, census and timing syscalls. Patches changing at least 128 objects
+and all but one cached input leave that hint clear, so their real wall and CPU
+costs continue to train the model. A successful patch is not assumed profitable.
 
 The advisory file `<cache>.relink-policy` is a fixed 160-byte, checksummed,
 versioned record scoped to the linker binary and strict argument identity.

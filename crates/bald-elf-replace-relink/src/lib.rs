@@ -113,7 +113,14 @@ pub fn prepare(
         ));
     }
     let mut required = rustc_hash::FxHashSet::default();
-    capacity::image_supported(context.cache_read()).map_err(Some)?;
+    if matches!(
+        miss,
+        FastRelinkMiss::InspectionBytePolicy { .. }
+            | FastRelinkMiss::InspectionFilePolicy { .. }
+            | FastRelinkMiss::ResizeCountPolicy { .. }
+    ) {
+        capacity::image_supported(context.cache_read()).map_err(Some)?;
+    }
     required.insert(args.common.entry_name().to_vec());
     for name in args.common.init.iter().chain(elf.linking.fini.iter()) {
         required.insert(name.as_bytes().to_vec());
@@ -190,6 +197,11 @@ pub fn run(
     capacity::check(image, state.as_ref(), &attempt.changes, attempt.gc)?;
     let (inputs, verified) =
         bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes)?;
+    // A changed archive may contain no live edits. Preserve that null proof
+    // even on an image without the tables a real re-placement requires.
+    if !inputs.is_empty() {
+        capacity::supports(image)?;
+    }
     timer.phase("replace-inputs");
     if inputs.is_empty() {
         // The changed inputs hold the objects the image has: it stays.

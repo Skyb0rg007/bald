@@ -101,7 +101,7 @@ fn unsupported_output_declines_before_foreign_input_proof() {
 }
 
 #[test]
-fn localized_resize_without_unwind_declines_before_foreign_input_proof() {
+fn localized_resize_without_unwind_declines_before_binding_scan() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     compile_asm(
@@ -125,7 +125,7 @@ fn localized_resize_without_unwind_declines_before_foreign_input_proof() {
     std::fs::copy(dir.join("resize.o"), dir.join("input.o")).unwrap();
     let log = link(dir, false, &["entry.o", "input.o"]);
     assert!(log.contains("no unwind tables for re-placement"), "{log}");
-    assert!(!log.contains("replace-prove:"), "{log}");
+    assert!(!log.contains("replace-inputs:"), "{log}");
     link(dir, true, &["entry.o", "input.o"]);
     assert_eq!(
         std::fs::read(dir.join("out")).unwrap(),

@@ -68,9 +68,7 @@ impl<'link> Strategy<'link> {
         };
         // Preserve expensive transforms and unknown input classes. Small links
         // do not pay for an extra history read or metadata sweep.
-        let Some(loaded) = cache.read().loaded() else {
-            return strategy;
-        };
+        let loaded = cache.read().loaded();
         if format != InputFormat::Elf
             || !args.elf.linking.incremental
             || args.common.relocatable
@@ -85,9 +83,10 @@ impl<'link> Strategy<'link> {
             || !args.elf.linking.plugin_opts.is_empty()
             || args.elf.linking.fat_lto_objects
             || !args.elf.optimization.remap_inputs.is_empty()
-            || loaded.out_size < 1 << 20
-            || loaded.index.len() < 129
-            || loaded.index.len() > 65536
+            || loaded.is_some_and(|loaded| {
+                loaded.out_size < 1 << 20 || !(129..=65536).contains(&loaded.index.len())
+            })
+            || (loaded.is_none() && args.common.inputs.len() < 129)
         {
             return strategy;
         }
@@ -97,6 +96,13 @@ impl<'link> Strategy<'link> {
         let mut name = path.as_os_str().to_os_string();
         name.push(".relink-policy");
         strategy.path = Some(PathBuf::from(name));
+        let Some(loaded) = loaded else {
+            // Capture the first full execution separately from preparation.
+            // Confirm actual count and output size before recording advice.
+            strategy.started = Some(Snapshot::now());
+            strategy.history = Some(fresh_history(cache));
+            return strategy;
+        };
         strategy.previous_fast = loaded.recent_relink;
         // Repeated fast links pay no history I/O, census, or timing syscalls.
         if strategy.previous_fast {
@@ -190,6 +196,10 @@ impl<'link> Strategy<'link> {
     /// train the model. After a long fast episode, discard old full-heavy odds.
     pub fn linked(&mut self, cache: CacheCommit<'_>) {
         self.fast = bald_input_cache_state::fast_relink_committed(cache.read());
+        if self.fast && bald_input_cache_state::recent_fast_relink(cache.read()) {
+            self.history = None;
+            return;
+        }
         if self.path.is_none() || (self.previous_fast && self.fast) {
             return;
         }
@@ -211,6 +221,12 @@ impl<'link> Strategy<'link> {
         dependencies: Vec<PathBuf>,
         foreground: bool,
     ) -> Result<(), bald_cache_metadata_types::CacheInvariantError> {
+        if self.work == 0 && self.history.is_some() {
+            self.work = initial_work(cache).unwrap_or(0);
+            if self.work == 0 {
+                self.history = None;
+            }
+        }
         let measure = self.history.is_some();
         let refresh = measure.then(Snapshot::now);
         let direct_inputs = if bald_input_cache_state::needs_direct_inputs(cache) {
@@ -316,6 +332,21 @@ fn cached_work(cache: CacheCommit<'_>) -> Option<u64> {
     Some(work(bytes, count))
 }
 
+fn initial_work(cache: CacheCommit<'_>) -> Option<u64> {
+    if std::fs::metadata(cache.output_path()?).ok()?.len() < 1 << 20 {
+        return None;
+    }
+    cache.read().with_recorded_inputs(|notes| {
+        if !(129..=65536).contains(&notes.len()) {
+            return None;
+        }
+        let bytes = notes
+            .iter()
+            .try_fold(0u64, |sum, note| sum.checked_add(note.size))?;
+        Some(work(bytes, notes.len()))
+    })
+}
+
 /// Bounded metadata, headers and at most one 64 KiB same-size content sample.
 /// All but a tiny fixed entry object must have changed; unchanged expensive
 /// work, archives, scripts, DSOs and newly introduced bitcode abstain.
@@ -413,7 +444,7 @@ fn broad_edit<'a>(
     // when the workload's scale changed enough to invalidate learned rates.
     let old = cached_work(cache)?;
     let current_work = work(total, notes.counts.notes);
-    if changed <= 128 || current_work < old / 2 || current_work > old.saturating_mul(2) {
+    if changed < 128 || current_work < old / 2 || current_work > old.saturating_mul(2) {
         return None;
     }
     Some((unchanged, current_work, current, opened))

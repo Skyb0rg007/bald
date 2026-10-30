@@ -8,7 +8,7 @@ use bald_elf_types::{SHF_EXECINSTR, SHF_TLS, SHF_WRITE, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_state::CacheRead;
 
-/// No edit can use re-placement without these output tables. Check
+/// A broad edit cannot use re-placement without these output tables. Check
 /// before mapping and hashing all changed inputs in the foreign proof.
 pub(super) fn image_supported(cache: CacheRead<'_>) -> Result<(), String> {
     let file = cache
@@ -18,7 +18,11 @@ pub(super) fn image_supported(cache: CacheRead<'_>) -> Result<(), String> {
     // SAFETY: a read-only view of the output checked by the in-place proof.
     // This inspection only declines; accepted attempts still run every proof.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
-    let image = Image::parse(&map)?;
+    supports(&map)
+}
+
+pub(super) fn supports(data: &[u8]) -> Result<(), String> {
+    let image = Image::parse(data)?;
     if image.symtab.is_none() {
         return Err("the image has no symbol table".into());
     }

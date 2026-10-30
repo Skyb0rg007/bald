@@ -327,6 +327,7 @@ struct CacheStatus {
     /// arguments cannot show (see `veto_rename`).
     rename_allowed: AtomicBool,
     fast_relink_committed: AtomicBool,
+    recent_fast_relink: AtomicBool,
     stale: AtomicBool,
     /// The output's identity, recorded before the build system was released.
     settled_output: std::sync::OnceLock<CacheOutputIdentity>,
@@ -403,6 +404,7 @@ impl<'link> CacheSession<'link> {
                 null_allowed: AtomicBool::new(true),
                 rename_allowed: AtomicBool::new(true),
                 fast_relink_committed: AtomicBool::new(false),
+                recent_fast_relink: AtomicBool::new(false),
                 stale: AtomicBool::new(false),
                 settled_output: std::sync::OnceLock::new(),
                 digests: OutputDigests::default(),
@@ -610,6 +612,12 @@ pub fn fast_relink_committed(cache: CacheRead<'_>) -> bool {
         .is_some_and(|session| session.status.fast_relink_committed.load(Ordering::Relaxed))
 }
 
+pub fn recent_fast_relink(cache: CacheRead<'_>) -> bool {
+    cache
+        .0
+        .is_some_and(|s| s.status.recent_fast_relink.load(Ordering::Relaxed))
+}
+
 pub fn mark_cache_stale(cache: CacheRecorder<'_>) {
     if let Some(session) = cache.0 {
         session.status.stale.store(true, Ordering::Relaxed);
@@ -711,7 +719,6 @@ pub fn record_symtab_slots(
         session.with_record_mut(record, |record| record.sym_slots = slots);
     }
 }
-
 /// True when the write phase should spend effort recording patch-support
 /// state that only the --incremental patcher consumes.
 pub fn incremental_enabled(cache: CacheRead<'_>) -> bool {
@@ -719,7 +726,6 @@ pub fn incremental_enabled(cache: CacheRead<'_>) -> bool {
         .0
         .is_some_and(|session| session.configuration.incremental)
 }
-
 /// Attach cached gc-precompute data to a pending input record.
 /// Returns false for inputs that are intentionally not cacheable.
 pub fn set_record_gcpre<'link>(
@@ -734,7 +740,6 @@ pub fn set_record_gcpre<'link>(
         .with_record_mut(record, |record| record.gcpre = Some(parts))
         .is_some()
 }
-
 /// Attach one pass's merge scans while taking each pending-record lock once.
 /// Returns whether at least one cacheable record missed.
 pub fn append_record_merge_scans<'link>(
@@ -764,7 +769,6 @@ pub fn append_record_merge_scans<'link>(
     }
     any_miss
 }
-
 /// Add a parsed input to the set written by the teardown child.
 pub fn push_record<'link>(
     cache: CacheRecorder<'link>,
@@ -780,7 +784,6 @@ pub fn push_record<'link>(
     pending.entries.push(record);
     Some(id)
 }
-
 /// Check failures published by parallel recording workers after they join.
 /// This keeps error plumbing out of per-file hot loops while still refusing
 /// to report a successful link whose cache phase violated its contract.
@@ -790,7 +793,6 @@ pub fn validate_recording(cache: CacheCommit<'_>) -> Result<(), CacheInvariantEr
         None => Ok(()),
     }
 }
-
 pub struct PendingCacheData<'link> {
     pub generation: [u8; 16],
     pub code_root: [u8; 16],
@@ -801,12 +803,10 @@ pub struct PendingCacheData<'link> {
     pub direct_inputs: Vec<&'link str>,
     pub output: OutputMetadataSnapshot,
 }
-
 pub struct FinalizedCache<'link> {
     cache: CacheCommit<'link>,
     pending: PendingCacheData<'link>,
 }
-
 impl<'link> FinalizedCache<'link> {
     pub fn with_dependency_order(mut self, paths: Vec<PathBuf>) -> Self {
         self.pending.dependency_order = paths;
@@ -816,7 +816,6 @@ impl<'link> FinalizedCache<'link> {
         (self.cache, self.pending)
     }
 }
-
 pub fn finish_recording<'link>(
     cache: CacheCommit<'link>,
     direct_inputs: Vec<&'link str>,
@@ -877,7 +876,6 @@ pub fn finish_recording<'link>(
         },
     })
 }
-
 /// Resolve the cache before input expansion. Missing or mismatched caches read
 /// as absent; an unprovable namespace disables caching.
 pub fn open_for_output<'link>(
@@ -909,7 +907,6 @@ pub fn open_for_output<'link>(
         incremental,
     ))
 }
-
 /// Update a routing hint that never affects link correctness. Failure merely
 /// leaves the previous hint in place, so this operation is deliberately
 /// best-effort.
@@ -917,6 +914,10 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
     let Some(session) = cache.0 else {
         return;
     };
+    session
+        .status
+        .recent_fast_relink
+        .store(value, Ordering::Relaxed);
     let Some(file) = session
         .loaded()
         .and_then(|loaded| open_loaded_cache(session.cache_path(), loaded.file))
@@ -926,6 +927,5 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
     let patch = CacheHeader::recent_relink_patch(value);
     let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
 }
-
 #[cfg(test)]
 mod tests;

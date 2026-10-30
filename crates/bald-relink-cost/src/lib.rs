@@ -60,7 +60,7 @@ impl History {
     /// recovery link that rearms the cache. A Laplace prior avoids treating
     /// an unseen fast link as impossible. Require savings in wall AND CPU.
     pub fn skip_pays(&self, work: u64, probe: Cost, unchanged_work: u64) -> bool {
-        if self.samples < 8 || self.full_samples < 8 || self.cooldown != 0 {
+        if self.samples < 8 || self.cooldown != 0 {
             return false;
         }
         let full = self.full.scale(work, UNIT);
@@ -80,7 +80,17 @@ impl History {
         });
         let prepared = full.plus(refresh);
         let skipped = cold.plus(recovery).plus(reuse).plus(probe).plus(margin);
-        prepared.wall > skipped.wall && prepared.cpu > skipped.cpu
+        let full_heavy =
+            self.full_samples >= 8 && prepared.wall > skipped.wall && prepared.cpu > skipped.cpu;
+        // A successful patch is an observation, not proof that patching pays.
+        // Eight measured fast outcomes and a real full-execution sample can
+        // also establish a loss. Never synthesize a cold cost from patch time.
+        let patch_heavy = self.outcomes.count_ones() >= 8
+            && self.full.wall != 0
+            && self.full.cpu != 0
+            && fast.wall > skipped.wall
+            && fast.cpu > skipped.cpu;
+        full_heavy || patch_heavy
     }
 
     pub fn observe(&mut self, work: u64, execution: Cost, refresh: Cost, fast: bool, cold: bool) {

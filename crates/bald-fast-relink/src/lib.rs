@@ -76,7 +76,15 @@ pub fn complete_fast_relink_mode(
                     }
                     replay(&plan.cache.warnings);
                     commit::commit_patch(cache, &plan);
-                    bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
+                    // Broad patches can cost more than a full link. Leave
+                    // them in measured payback learning; localized and null
+                    // links retain the hint that skips policy I/O.
+                    let measured = cache.read().loaded().is_some_and(|loaded| {
+                        loaded.incremental
+                            && plan.output.files.len() >= 128
+                            && plan.output.files.len().saturating_add(1) >= loaded.index.len()
+                    });
+                    bald_input_cache_state::set_recent_fast_relink_best_effort(cache, !measured);
                     timer.phase("patch-link");
                     Some(Ok(()))
                 }
