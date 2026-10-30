@@ -1,5 +1,6 @@
 //! Retained-relocation table construction for final ELF layouts.
 pub mod script_fields;
+mod tls_calls;
 
 use anyhow::Result;
 use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel_for, gotpcrel_reach};
@@ -289,6 +290,26 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 resolution.file_globals[fi],
                                 &mut relative_fields,
                             )?
+                    {
+                        buckets[slot].push(Rela {
+                            r_offset: sec_addr + p.offset + r_offset,
+                            r_info: 0,
+                            r_addend: 0,
+                        });
+                        continue;
+                    }
+                    // An executable's traditional TLS rewrite consumes its call.
+                    if obj.e_machine == bald_elf_types::EM_AARCH64
+                        && !shared
+                        && matches!(
+                            rtype,
+                            bald_elf_types::R_AARCH64_CALL26 | bald_elf_types::R_AARCH64_JUMP26
+                        )
+                        && tls_calls::consumed(
+                            obj,
+                            relas.get(relocation_index.wrapping_sub(1)),
+                            rela,
+                        )
                     {
                         buckets[slot].push(Rela {
                             r_offset: sec_addr + p.offset + r_offset,

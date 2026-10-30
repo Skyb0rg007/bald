@@ -409,6 +409,7 @@ impl OutSecs {
                     | SHF_GROUP),
             sh_type,
         ));
+        self.secs.last_mut().unwrap().inputs.set_unique();
         OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
     }
 
