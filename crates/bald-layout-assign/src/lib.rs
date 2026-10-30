@@ -1,10 +1,6 @@
 mod registers;
-
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
-use rayon::prelude::*;
-use rustc_hash::FxHashSet;
-
 use bald_elf_abi::Sym;
 use bald_elf_types::STB_LOCAL;
 use bald_input_storage::LinkStorage;
@@ -30,7 +26,8 @@ use bald_layout_dyn::DynShape;
 use bald_layout_placement::Deletions;
 use bald_layout_types::{CopyRelocation, Layout, SymChunk};
 use bald_resolve_types::{Definition, Resolution};
-
+use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 #[derive(Clone, Copy)]
 pub struct AssignOptions<'a> {
     pub noinhibit_exec: bool,
@@ -47,7 +44,6 @@ pub struct AssignOptions<'a> {
     pub retain_symbols: Option<&'a [Vec<u8>]>,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
 }
-
 pub struct AssignInputs<'a, 'link> {
     pub cache: bald_input_cache_state::CacheRead<'link>,
     pub storage: &'link LinkStorage,
@@ -58,7 +54,6 @@ pub struct AssignInputs<'a, 'link> {
     pub folds: &'a [SectionFold],
     pub incremental_recording: bool,
 }
-
 pub fn assign_addresses<'link>(
     inputs: AssignInputs<'_, 'link>,
     resolution: &mut Resolution<'link>,
@@ -476,7 +471,6 @@ pub fn assign_addresses<'link>(
             resolution.script_sections = Some(Box::new(indices));
         }
     }
-
     // Empty default descriptions still move with the image in .dynsym.
     if layout.synthetic.dyn_info.is_some() && prep.empty_bound_owners.iter().any(Option::is_some) {
         for name in [
@@ -504,7 +498,6 @@ pub fn assign_addresses<'link>(
             }
         }
     }
-
     // Synthetic owners follow authoritative assignment/common/early-LLD provenance.
     if options.no_cross_refs {
         let mut owners = resolution.cross_ref_sections.take().unwrap_or_default();
@@ -598,11 +591,9 @@ pub fn assign_addresses<'link>(
             || owners.tls_common.is_some();
         resolution.cross_ref_sections = present.then_some(owners);
     }
-
     if let Some(copies) = bulk_copies {
         assign_bulk_copies(&mut layout, resolution, copies);
     }
-
     alias_records(&mut global_records, &resolution.defsym_aliases);
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
     let retain_set: Option<FxHashSet<&[u8]>> = options
@@ -636,9 +627,6 @@ pub fn assign_addresses<'link>(
         retain: retain_set.as_ref(),
         folded,
     };
-    // Compact globals concurrently with the per-file value/local-symbol
-    // pass. Both are stable indexed scatters, preserving the established
-    // file-then-resolution output order byte for byte.
     let local = |mut symbol: Sym, is_local: bool| {
         if is_local {
             symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
@@ -708,7 +696,23 @@ pub fn assign_addresses<'link>(
             options.emit_relocs,
         );
     }
-    // Only --emit-relocs numbers globals by resolution index.
+    // End the last FILE scope before demoted globals.
+    if local_globals != 0 {
+        let boundary = vec![(
+            Sym {
+                st_info: bald_elf_types::STT_FILE,
+                st_shndx: bald_elf_types::SHN_ABS,
+                st_name: 0,
+                st_other: 0,
+                st_value: 0,
+                st_size: 0,
+            },
+            &b""[..],
+        )];
+        // SAFETY: metadata teardown never reads the retained symbol names.
+        local_chunks.push(unsafe { storage.retain_borrowed(boundary) }.as_slice());
+        local_idxs.push(&[]);
+    }
     let present = |symbol: &Sym, name: &[u8]| 1 + u8::from(is_local_record(symbol, name));
     let global_present: Vec<u8> = match &global_records {
         _ if emit_reloc_secs.is_empty() || !prep.emit_symtab => Vec::new(),
@@ -774,7 +778,6 @@ pub fn assign_addresses<'link>(
         gp_addr: prep.gp_addr,
     })
 }
-
 /// `-z unique-symbol`, as GNU ld numbers locals: each name but a source
 /// file's gets `.N`, N counting that name's locals across the link in hex.
 fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'link>]) {
@@ -815,7 +818,6 @@ fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'lin
         *chunk = unsafe { storage.retain_borrowed(renamed) }.as_slice();
     }
 }
-
 /// ARMv8-M entry functions: the global `foo` in `.symtab` names its Secure
 /// Gateway veneer, the generated object's local `foo`, as in GNU ld; the
 /// local goes unless `--emit-relocs` numbers it. Relocations keep the
@@ -865,7 +867,6 @@ fn claim_veneers<'link>(
         *indices = storage.retain(kept).as_slice();
     }
 }
-
 // The ordinary resolver retains its linear lookup for small COPY tables. Large
 // tables are detached during that pass, then assigned here in O(copies) time.
 // Imported static-symbol records carry zero, so only the resolved values need
@@ -890,7 +891,6 @@ fn assign_bulk_copies(
     }
     dynamic.metadata.copies = copies;
 }
-
 /// Symbols of a description dropped for holding only assignments name a
 /// section that was never made: give them the neighbour ld gives them, not
 /// the absolute section their value would otherwise fall back to.

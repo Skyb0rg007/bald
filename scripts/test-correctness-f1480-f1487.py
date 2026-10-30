@@ -74,6 +74,25 @@ class Repairs(Audit):
             self.assertEqual(image.section_bytes(image.sections['.text']), bytes.fromhex('1ed01de0'))
 
 
+    def test_f1485_demoted_globals_end_file_scope(self):
+        a = self.obj('a', '.file "a.c"\n.text\n.globl _start,helper\n.hidden helper\n.type helper,@function\n_start: ret\nhelper: ret\n')
+        b = self.obj('b', '.file "crtstuff.c"\n.text\n.byte 0\n')
+        for flavor in ['bald', 'ld.lld']:
+            for extra in [[], ['--emit-relocs']]:
+                image = self.linked(flavor, [a,b], extra)
+                table = image.sections['.symtab']
+                strings = image.section_bytes(image.headers[table[6]])
+                filename = None
+                found = False
+                for at in range(table[4], table[4] + table[5], table[9]):
+                    name, info, _, _, _, _ = struct.unpack_from('<IBBHQQ', image.data, at)
+                    name = image.string(strings, name)
+                    if info & 15 == 4:
+                        filename = name
+                    if name == 'helper':
+                        self.assertNotEqual(filename, 'crtstuff.c')
+                        found = True
+                self.assertTrue(found)
 
 
 
