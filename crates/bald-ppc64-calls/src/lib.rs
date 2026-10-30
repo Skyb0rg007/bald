@@ -291,16 +291,14 @@ impl<'a, 'link> Calls<'a, 'link> {
             symbol.sym_type() == STT_GNU_IFUNC
         };
         if flags & GF_INTERPOSABLE == 0 && !ifunc {
-            let other = if symbol.sym_type() == STT_SECTION {
-                0
-            } else if global
-                && self.global(file, obj, sym).is_some_and(|g| {
-                    matches!(
-                        self.resolution.globals[g.index()].def,
-                        Definition::WeakUndef
-                    )
-                })
-            {
+            let other = if symbol.sym_type() == STT_SECTION
+                || global
+                    && self.global(file, obj, sym).is_some_and(|g| {
+                        matches!(
+                            self.resolution.globals[g.index()].def,
+                            Definition::WeakUndef
+                        )
+                    }) {
                 0
             } else if global {
                 flags
