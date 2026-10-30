@@ -27,6 +27,16 @@ pub fn fast_relink<'arg>(
     cache: CacheRead<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> FastVerdict {
+    fast_relink_with_routes(cache, current_direct_inputs, true)
+}
+
+/// Decline during inspection when the backend cannot consume deferred routes.
+/// A refusal drops every partial plan before any output/cache commit.
+pub fn fast_relink_with_routes<'arg>(
+    cache: CacheRead<'_>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+    allow_deferred_routes: bool,
+) -> FastVerdict {
     // Sections placed verbatim are checked against the output itself rather
     // than a stored hash. An unreadable output only makes them all count
     // as changed. The view is only taken once some input changed.
@@ -54,9 +64,14 @@ pub fn fast_relink<'arg>(
         current_direct_inputs,
         reads,
         &|check, data, hash, mtime| {
-            let loaded = cache.loaded()?;
+            let loaded = cache.loaded().ok_or(FastRelinkMiss::CacheUnavailable)?;
             let output = map_output().as_deref().unwrap_or_default();
-            inspect::build_patch_file(loaded, output, check, data, hash, mtime)
+            let file = inspect::build_patch_file(loaded, output, check, data, hash, mtime)
+                .ok_or(FastRelinkMiss::PatchProofFailed)?;
+            if !allow_deferred_routes && !file.route_changes.is_empty() {
+                return Err(FastRelinkMiss::LandingPadState);
+            }
+            Ok(file)
         },
     );
     let (cache_plan, patch_files) = match proved {
@@ -142,8 +157,8 @@ fn foreign_input(
     data: InputBytes,
     hash: u64,
     mtime: Option<bald_input_name::NoteTime>,
-) -> Option<ChangedInput> {
-    Some(ChangedInput {
+) -> Result<ChangedInput, FastRelinkMiss> {
+    Ok(ChangedInput {
         path: check.path.to_owned(),
         cache_path: check.cache_path.to_owned(),
         read_time: data.read_time(),

@@ -1,7 +1,7 @@
 //! Read-only warm-relink cache probes shared by linker backends.
 
 use bald_args_common::{Input, InputKind};
-use bald_fast_relink_cache::{fast_relink, foreign_relink};
+use bald_fast_relink_cache::{fast_relink, fast_relink_with_routes, foreign_relink};
 use bald_fast_relink_plan::{FastVerdict, ForeignVerdict};
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_layout_bin_names::is_crt_list_file;
@@ -22,6 +22,19 @@ pub fn direct_input_paths<'view, 'arg: 'view>(
 
 pub fn cached_fast_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> FastVerdict {
     fast_relink(cache, &|| direct_input_paths(inputs).collect())
+}
+
+/// Stop changed-input inspection on routes the current backend cannot consume.
+pub fn cached_fast_relink_with_routes(
+    cache: CacheRead<'_>,
+    inputs: &[Input<'_>],
+    allow_deferred_routes: bool,
+) -> FastVerdict {
+    fast_relink_with_routes(
+        cache,
+        &|| direct_input_paths(inputs).collect(),
+        allow_deferred_routes,
+    )
 }
 
 /// [`cached_fast_relink`] for a backend that patches its own output.
