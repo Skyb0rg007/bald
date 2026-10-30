@@ -211,6 +211,7 @@ where
                 dso_positions: opts.dynamic.dso_input_indices,
             },
             unresolved: bald_layout_dyn_select::UnresolvedPolicy {
+                undef_action: opts.dynamic.undef_action,
                 shared: opts.image.shared,
                 no_undefined: opts.dynamic.no_undefined,
                 unresolved: opts.dynamic.unresolved,

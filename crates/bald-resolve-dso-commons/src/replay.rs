@@ -149,6 +149,7 @@ pub fn bind(
                     dso_positions,
                 },
                 unresolved: UnresolvedPolicy {
+                    undef_action: bald_args_elf::UndefAction::Fail,
                     shared: true,
                     no_undefined: false,
                     unresolved: bald_args_elf::Unresolved::IgnoreAll,

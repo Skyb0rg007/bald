@@ -108,6 +108,7 @@ pub struct UnresolvedPolicy {
     pub shared: bool,
     pub no_undefined: bool,
     pub unresolved: bald_args_elf::Unresolved,
+    pub undef_action: bald_args_elf::UndefAction,
     pub allow_shlib_undefined: bool,
 }
 #[derive(Clone, Copy)]

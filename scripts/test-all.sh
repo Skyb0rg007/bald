@@ -191,6 +191,10 @@ for format in elf macho pe wasm; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-native-identities.py "target/release/bald-$format" || exit 1
 done
 
+for binary in target/release/bald target/release/bald-elf; do
+    python3 scripts/test-correctness-f1567-f1571.py --bald "$binary" || exit 1
+done
+
 # F398–F451: test both the dispatcher and the shipping format-specific drivers.
 for binary in target/release/bald target/release/bald-elf; do
     python3 scripts/test-correctness-audit-arguments.py "$binary" || exit 1

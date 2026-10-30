@@ -13,7 +13,6 @@ use bald_layout_script_types::MemoryRegionUsage;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
-
 /// Everything the script decided.
 pub struct Plan {
     pub segments: Vec<Segment>,
@@ -428,8 +427,9 @@ pub fn insert_order(
                 .iter()
                 .find_map(|id| {
                     let output = &outsecs[*id];
-                    (output.script_index().is_none() && u32::from(output.rank) > rank)
-                        .then_some((output.name.as_ref(), false))
+                    (output.script_index().is_none()
+                        && insert::synthetic_precedes(anchor, rank, output.flags, output.rank))
+                    .then_some((output.name.as_ref(), false))
                 })
                 .unwrap_or((b"", true))
         } else {

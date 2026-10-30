@@ -621,8 +621,7 @@ pub fn apply_script_order(
                 .is_some_and(|s| relocation_slots.contains_key(&s.rank))
         });
         let mut kept_inputs = false;
-        // ld names dynamic relocations after their section (`.rela.data`): the
-        // body's first pattern is where they match. Other contents follow it.
+        // Dynamic relocation inputs follow the dynobj's matching sections.
         let mut own = own_orphan.map(|&(name, _)| name);
         for c in &os.body {
             match c {
@@ -646,9 +645,6 @@ pub fn apply_script_order(
                 SecCommand::Fill(f) if !lld || os.fill.is_none() => items.push(fill_item(&f.bytes)),
                 SecCommand::Fill(_) => {}
                 SecCommand::Input(spec) => {
-                    if relocation_slots.contains_key(&spec.rank) {
-                        items.push(ScriptItem::RelocationSlot { spec: spec.rank });
-                    }
                     if let Some(name) = own.take_if(|name| {
                         name.starts_with(b".rel")
                             && (!claims_relocations
@@ -672,6 +668,11 @@ pub fn apply_script_order(
                             .sh_type
                                 == SHT_NOBITS,
                         });
+                    }
+                    if relocation_slots.contains_key(&spec.rank) {
+                        let at = run.iter().take_while(|c| source_key(c).0 == 0).count();
+                        let slot = ScriptItem::RelocationSlot { spec: spec.rank };
+                        items.insert(begin + at, slot);
                     }
                     // The linker's own sections this pattern claims sit where
                     // ld's internal input — the first input file — sits: after

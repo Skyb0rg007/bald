@@ -220,6 +220,10 @@ pub fn lld_synthetic(anchor: &[u8]) -> bool {
             | b".rel.plt"
             | b".comment"
             | b".symtab"
+            | b".strtab"
+            | b".shstrtab"
+            | b".eh_frame"
+            | b".relro_padding"
             | b".bss"
     )
 }
@@ -461,14 +465,16 @@ pub fn inserted_position(
 pub fn lld_synthetic_header(name: &[u8], now: bool) -> (&[u8], u64, u32) {
     use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
     let flags = match name {
-        b".comment" | b".symtab" => 0,
+        b".comment" | b".symtab" | b".strtab" | b".shstrtab" => 0,
         b".plt" | b".iplt" => SHF_ALLOC | SHF_EXECINSTR,
-        b".got" | b".got.plt" | b".bss" => SHF_ALLOC | SHF_WRITE,
+        b".got" | b".got.plt" | b".bss" | b".relro_padding" => SHF_ALLOC | SHF_WRITE,
         _ => SHF_ALLOC,
     };
     // LLD appends its PLT after input code and its lazy GOT after data.
     let order_name: &[u8] = match name {
         b".plt" => b".iplt",
+        b".relro_padding" if now => b".got.plt",
+        b".relro_padding" => b".got",
         b".got.plt" if !now => b".data.tail",
         _ => name,
     };
@@ -481,4 +487,13 @@ pub fn lld_synthetic_header(name: &[u8], now: bool) -> (&[u8], u64, u32) {
             SHT_PROGBITS
         },
     )
+}
+
+/// LLD's empty unwind table ends the read-only run before executable code.
+pub fn synthetic_precedes(anchor: &[u8], rank: u32, flags: u64, output_rank: u16) -> bool {
+    if anchor == b".eh_frame" {
+        flags & (bald_elf_types::SHF_EXECINSTR | bald_elf_types::SHF_WRITE) != 0
+    } else {
+        u32::from(output_rank) > rank
+    }
 }
