@@ -44,9 +44,15 @@ fn lld_retains_only_the_empty_overlay_lead_header_while_gnu_and_ordinary_empty_s
             };
             let id = OutputSectionId::from_u32(0);
             let mut order = vec![id];
-            drop_empty_sections(&[output], &mut order, Some(&script), &[false], lld, || {
-                (vec![false], vec![false])
-            });
+            drop_empty_sections(
+                &[output],
+                &mut order,
+                Some(&script),
+                &[false],
+                lld,
+                |_| false,
+                || (vec![false], vec![false]),
+            );
             assert_eq!(
                 order,
                 if lld && overlay_lead {
