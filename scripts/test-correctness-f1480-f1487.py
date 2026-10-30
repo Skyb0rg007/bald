@@ -24,6 +24,21 @@ class Repairs(Audit):
                                      struct.pack('<II', value & 0xffffffff, (value + 4) & 0xffffffff))
 
 
+    def test_f1480_removing_gnu_list_entries(self):
+        for table in ['.ctors', '.ctors.12345', '.dtors', '.dtors.12345']:
+            for removal in ['gone', 'shrunk']:
+                main = self.obj('main', '.text\n.globl main\nmain: ret\n', 'x86_64-w64-windows-gnu')
+                fixed = self.obj('fixed', f'.text\n.globl cb\ncb: ret\n.section {table},"dw"\n.quad cb\n', 'x86_64-w64-windows-gnu')
+                source = f'.text\n.globl ca\nca: ret\n.section {table},"dw"\n.quad ca,ca\n'
+                edit = self.obj('edit', source, 'x86_64-w64-windows-gnu')
+                flags = ['-m', 'i386pep', '--entry', 'main', '--subsystem', 'console']
+                first, _ = self.link('bald', [main,edit,fixed], flags, warm=True)
+                self.assertEqual(first.returncode, 0, first.stderr.decode())
+                source = '.text\n.globl ca\nca: nop\nret\n'
+                if removal == 'shrunk':
+                    source += f'.section {table},"dw"\n.quad ca\n'
+                self.obj('edit', source, 'x86_64-w64-windows-gnu')
+                self.compare('bald', [main,edit,fixed], flags)
 
 
 

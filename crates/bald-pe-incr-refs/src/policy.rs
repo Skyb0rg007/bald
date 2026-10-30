@@ -72,6 +72,18 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
             }
         }
     }
+    // NULL ends a GNU list. Its contribution geometry cannot change in a
+    // patch: clearing a removed entry would hide every following callback.
+    for (si, header) in object.sections.iter().enumerate() {
+        let name = object.section_name_at(si);
+        if matches!(name, b".ctors" | b".dtors")
+            || name.starts_with(b".ctors.")
+            || name.starts_with(b".dtors.")
+        {
+            write_blob(&mut bytes, name);
+            bytes.extend_from_slice(&header.size_of_raw_data.to_le_bytes());
+        }
+    }
     // A re-placing patch retires exception records by code ownership. Raw
     // or externally owned begin RVAs lack that proof; any edit of their input
     // must rebuild. Normal compiler tables keep their existing body-edit route.
