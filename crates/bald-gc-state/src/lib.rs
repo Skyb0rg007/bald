@@ -1,4 +1,5 @@
 pub mod global_merge;
+pub mod script_frames;
 use bald_gc_pre::GcPre;
 use bald_resolve_types::Definition;
 pub mod report;

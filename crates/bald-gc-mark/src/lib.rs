@@ -17,7 +17,6 @@ use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-
 /// Exported default/protected definitions are shared-library roots, even without
 /// input references. Hidden/internal and version-localized names use reachability.
 pub fn exported_section_roots(
@@ -65,13 +64,11 @@ pub struct GcEarly<'link> {
     fdes: ArmedFdes,
     lld: bool,
 }
-
 /// A resolved global edge target. Zero means unresolved; non-zero words pack
 /// an [`InputSectionId`] plus one so the hot table stays one `u64` per entry.
 #[repr(transparent)]
 #[derive(Clone, Copy, bytemuck::Zeroable)]
 struct GcTarget(u64);
-
 impl GcTarget {
     #[inline]
     fn resolved(section: InputSectionId) -> Self {
@@ -932,6 +929,9 @@ pub fn gc_finish<'link>(
         bald_gc_state::sweep_metadata(&live, files, resolution, discarded);
     }
     sweep_pre(&pre, &live, files, discarded);
+    if !lld && script.is_some_and(|s| s.insert().is_none() && !s.default_precedes) {
+        bald_gc_state::script_frames::sweep(&live, files, discarded);
+    }
     bald_gc_state::sweep_link_order(files, discarded);
     let mut roots = if lld
         && pre
