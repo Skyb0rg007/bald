@@ -35,17 +35,20 @@ class Insert(Audit):
                 self.assertEqual(self.tool([image]).returncode,42)
 
     def test_f1018_explicit_at_preserves_virtual_cursor(self):
-        obj=self.fixture()
-        text='SECTIONS { .custom : AT(0x900000) { *(.custom) } } INSERT AFTER .data;'
-        for flavor in ['bald','ld.lld']:
-            expected=None
-            for reference in [True,False]:
-                image,parsed,custom,lma=self.link_script(obj,text,flavor,reference)
-                self.assertEqual(lma,0x900000)
-                gap=custom[3]-(parsed['sections']['.data'][0][3]+parsed['sections']['.data'][0][5])
-                if reference:expected=gap
-                else:self.assertEqual(gap,expected,(flavor,custom,parsed['sections']['.data'][0]))
-                self.assertEqual(self.tool([image]).returncode,42)
+        for bss_align in (3, 12):
+            obj=self.fixture(align=bss_align)
+            for load in (0x900000, 0x910000):
+                text=f'SECTIONS {{ .custom : AT({load:#x}) {{ *(.custom) }} }} INSERT AFTER .data;'
+                for flavor in ['bald','ld.lld']:
+                    expected=None
+                    for reference in [True,False]:
+                        with self.subTest(bss_align=bss_align, load=load, flavor=flavor, reference=reference):
+                            image,parsed,custom,lma=self.link_script(obj,text,flavor,reference)
+                            self.assertEqual(lma,load)
+                            gap=custom[3]-(parsed['sections']['.data'][0][3]+parsed['sections']['.data'][0][5])
+                            if reference:expected=gap
+                            else:self.assertEqual(gap,expected,(flavor,custom,parsed['sections']['.data'][0]))
+                            self.assertEqual(self.tool([image]).returncode,42)
 
     def test_f1018_named_vma_and_load_regions_are_enforced(self):
         obj=self.fixture(align=12)

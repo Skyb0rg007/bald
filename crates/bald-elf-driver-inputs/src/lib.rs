@@ -532,7 +532,10 @@ impl DependentLibraries {
                 input_context,
                 &extra,
                 library_directories,
-                static_output(args),
+                // LLVM dependent-library requests follow the final search
+                // state carried by `extra`, including in the GNU extension.
+                // GNU's leading static-output policy applies to CLI inputs.
+                false,
                 raw,
             )
             .context("resolving a library an object asked for through .deplibs")?;
