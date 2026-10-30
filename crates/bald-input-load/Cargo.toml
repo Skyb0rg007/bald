@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-snapshots = { path = "../bald-input-snapshots" }
 bald-args-values = { path = "../bald-args-values" }
 bald-error = { path = "../bald-error" }
 bald-cache-path-policy = { path = "../bald-cache-path-policy" }

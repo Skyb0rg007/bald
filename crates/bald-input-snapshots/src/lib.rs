@@ -6,6 +6,7 @@ use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+pub mod mapping;
 mod pool;
 pub mod store;
 
@@ -35,6 +36,16 @@ pub struct Read<'a> {
     pub hash: u64,
     pub data: &'a [u8],
     pub metadata: std::fs::Metadata,
+}
+impl Read<'_> {
+    /// Preserve distinct source identities when a persistent pool shares bytes.
+    pub fn retain<'a>(self, storage: &'a bald_input_storage::LinkStorage) -> Read<'a> {
+        Read {
+            data: storage.with_arena(|arena| arena.aligned_copy(self.data)),
+            hash: self.hash,
+            metadata: self.metadata,
+        }
+    }
 }
 impl<'a> Snapshots<'a> {
     /// `notes` is the authenticated manifest of the currently loaded main cache.

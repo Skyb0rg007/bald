@@ -8,6 +8,8 @@ license-file.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+bald-cache-path-policy = { path = "../bald-cache-path-policy" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-name = { path = "../bald-input-name" }
 bald-relink-cost = { path = "../bald-relink-cost" }

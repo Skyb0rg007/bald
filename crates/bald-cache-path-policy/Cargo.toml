@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-snapshots = { path = "../bald-input-snapshots" }
+bald-input-storage = { path = "../bald-input-storage" }
+memmap2.workspace = true
+bald-input-io = { path = "../bald-input-io" }
 memchr.workspace = true
 libc.workspace = true
 bald-input-name = { path = "../bald-input-name" }

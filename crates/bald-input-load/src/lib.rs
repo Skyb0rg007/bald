@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_cache_path_policy::opened::Inputs as OpenedInputs;
 use bald_elf_types::Arch;
 use bald_error::implementation::io_context_message as io_msg;
 use bald_input_cache_state as cache;
@@ -7,6 +8,8 @@ use bald_input_io::chunks::{READ_CHUNK, read_in_chunks};
 use bald_input_io::locks::LockIgnoringPoison;
 use bald_input_io::read_full;
 use bald_input_name::{NoteTime, changed_recently, note_time};
+#[cfg(target_os = "linux")]
+use bald_input_snapshots::mapping;
 use bald_input_storage::LinkStorage;
 #[cfg(target_os = "linux")]
 use bald_memory_advice::pages::input_discard_chunks;
@@ -19,19 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub type Remap<'a> = Box<dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync + 'a>;
-#[cfg(target_os = "linux")]
-type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
-#[cfg(target_os = "linux")]
-type SharedMapping<'a> = std::sync::Arc<Mutex<Option<&'a [u8]>>>;
-#[cfg(target_os = "linux")]
-const LOAD_SHARDS: usize = 64;
-#[cfg(target_os = "linux")]
-fn load_shard(key: &impl std::hash::Hash) -> usize {
-    use std::hash::{BuildHasher, BuildHasherDefault};
-    BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(key) as usize % LOAD_SHARDS
-}
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
+    opened: OpenedInputs<'a>,
     lld: bool,
     cache_paths: Option<Box<bald_cache_path_policy::CachePaths>>,
     script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
@@ -56,11 +49,11 @@ pub struct InputContext<'a> {
     cleanup_pool: Mutex<Option<&'a rayon::ThreadPool>>,
     // Shard mapped-input tables to avoid a mutex queue among loading workers.
     #[cfg(target_os = "linux")]
-    mapped_inputs: [Mutex<Vec<&'a Mmap>>; LOAD_SHARDS],
+    mapped_inputs: [Mutex<Vec<&'a Mmap>>; mapping::SHARDS],
     #[cfg(target_os = "linux")]
     has_mapped_inputs: AtomicBool,
     #[cfg(target_os = "linux")]
-    shared_mappings: [Mutex<FxHashMap<MappingKey, SharedMapping<'a>>>; LOAD_SHARDS],
+    shared_mappings: [Mutex<FxHashMap<mapping::Key, mapping::Shared<'a>>>; mapping::SHARDS],
     read_medium_windows_inputs: AtomicBool,
     /// Known-length inputs up to this size are read instead of mapped.
     read_cutoff: usize,
@@ -79,6 +72,7 @@ impl<'a> InputContext<'a> {
         remap: Option<Remap<'a>>,
     ) -> Self {
         Self {
+            opened: Default::default(),
             lld: false,
             cache_paths: None,
             script_pages: None,
@@ -109,6 +103,10 @@ impl<'a> InputContext<'a> {
             racy_hash_limit: AtomicUsize::new(usize::MAX),
             deferred: Mutex::new(Vec::new()),
         }
+    }
+    pub fn with_opened(mut self, opened: OpenedInputs<'a>) -> Self {
+        self.opened = opened;
+        self
     }
     pub fn with_cache_paths(mut self, paths: Option<bald_cache_path_policy::CachePaths>) -> Self {
         self.cache_paths = paths.map(Box::new);
@@ -527,9 +525,19 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
     }
     if let Some(name) = path.to_str()
         && let Some(hit) = context
-            .cache_read()
-            .input_snapshots()
-            .and_then(|p| p.read(name, &context.resolve(path)))
+            .opened
+            .read_cold(
+                &context.resolve(path),
+                context.cache_paths.as_deref(),
+                context.cache_recorder().is_enabled(),
+            )
+            .or_else(|| {
+                context
+                    .cache_read()
+                    .input_snapshots()
+                    .and_then(|p| p.read(name, &context.resolve(path)))
+                    .map(|hit| hit.retain(context.storage()))
+            })
     {
         if let Some(paths) = &context.cache_paths {
             paths.check_opened(&context.resolve(path), None, Some(&hit.metadata))?;
@@ -549,10 +557,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
             eprintln!("bald: attempt to open {} succeeded", path.display());
         }
         let time = note_time(&hit.metadata);
-        // Preserve distinct source identities when equal raw values share storage.
-        let data = context
-            .storage()
-            .with_arena(|arena| arena.aligned_copy(hit.data));
+        let data = hit.data;
         cache::note_input_with_size(
             context.cache_recorder(),
             name,
@@ -676,7 +681,10 @@ pub fn mmap_input_at<'link>(
     path: &Path,
     position: usize,
 ) -> Result<&'link [u8]> {
-    if context.cache_recorder().is_enabled() || context.cache_paths.is_some() {
+    if context.cache_recorder().is_enabled()
+        || context.cache_paths.is_some()
+        || !context.opened.is_empty()
+    {
         return mmap_input_meta_mode(context, path, false, false, position).map(|(data, _)| data);
     }
     let path = &*remapped(context, path, position);
@@ -826,17 +834,8 @@ fn mmap_opened_hinted<'link>(
     if let Some(meta) = metadata.filter(|meta| meta.is_file() && meta.len() >= 64 << 10) {
         // Share immutable bytes by opened generation while preserving occurrences.
         // Only openings of the same file wait; independent files stay concurrent.
-        use std::os::unix::fs::MetadataExt;
-        let key = (
-            meta.dev(),
-            meta.ino(),
-            meta.len(),
-            meta.mtime(),
-            meta.mtime_nsec(),
-            meta.ctime(),
-            meta.ctime_nsec(),
-        );
-        let slot = context.shared_mappings[load_shard(&key)]
+        let key = mapping::key(meta);
+        let slot = context.shared_mappings[mapping::index(&key)]
             .lock_ignoring_poison()
             .entry(key)
             .or_default()
@@ -879,7 +878,7 @@ fn map_large<'link>(
     let mmap = context.storage().retain(mmap);
     #[cfg(target_os = "linux")]
     if mmap.len() >= 64 << 10 {
-        context.mapped_inputs[load_shard(&(mmap.as_ptr() as usize))]
+        context.mapped_inputs[mapping::index(&(mmap.as_ptr() as usize))]
             .lock_ignoring_poison()
             .push(mmap);
     }

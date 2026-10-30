@@ -4,8 +4,9 @@ use bald_env::CacheMode;
 use std::path::{Component, Path, PathBuf};
 pub mod conflict;
 mod namespace;
+pub mod opened;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CachePaths {
     base: PathBuf,
     base_name_start: usize,
@@ -65,16 +66,25 @@ impl CachePaths {
     /// No-follow changes no ordinary open. A final-name symlink is resolved
     /// only on that uncommon path, so aliases of derived cache files are safe.
     pub fn open_input(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
-        self.open_protected(path)
+        self.open_protected(path, false)
             .with_context(|| format!("cannot open {}", path.display()))
     }
-    fn open_protected(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
+    /// Routing inspects ordinary files only; never wait for a FIFO producer.
+    pub fn inspect_input(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
+        self.check(path)?;
+        self.open_protected(path, true)
+    }
+    fn open_protected(
+        &self,
+        path: &Path,
+        nonblocking: bool,
+    ) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt as _;
             match std::fs::OpenOptions::new()
                 .read(true)
-                .custom_flags(libc::O_NOFOLLOW)
+                .custom_flags(libc::O_NOFOLLOW | if nonblocking { libc::O_NONBLOCK } else { 0 })
                 .open(path)
             {
                 Ok(file) => return Ok((file, None)),
@@ -96,7 +106,16 @@ impl CachePaths {
         }
         let target = std::fs::canonicalize(path)?;
         self.check(&target)?;
-        Ok((std::fs::File::open(path)?, None))
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.custom_flags(if nonblocking { libc::O_NONBLOCK } else { 0 });
+        }
+        #[cfg(not(unix))]
+        let _ = nonblocking;
+        Ok((options.open(path)?, None))
     }
     /// Declared side files are few and may intentionally swallow later I/O errors.
     pub fn check_declared(&self, path: &Path) -> Result<()> {

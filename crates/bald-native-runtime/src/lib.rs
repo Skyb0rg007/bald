@@ -584,8 +584,13 @@ fn run(
         };
         let cache_session = cache_session.map(|s| s.with_chroot(parsed.common.chroot.as_deref()));
         let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
-        let mut strategy =
-            bald_relink_strategy::Strategy::begin(cache_handles.commit(), &parsed, input_format);
+        let mut strategy = bald_relink_strategy::Strategy::begin(
+            cache_handles.commit(),
+            &parsed,
+            input_format,
+            cache_paths.as_ref(),
+            link_storage,
+        );
         let cache_handles = strategy.handles(cache_handles);
         if bald_driver_reports::reports_reading_inputs(&parsed) {
             bald_input_cache_state::veto_null(cache_handles.recorder());
@@ -597,6 +602,7 @@ fn run(
             parsed.elf.linking.verbose,
             input_remap,
         )
+        .with_opened(strategy.take_opened())
         .with_script_memory(
             bald_script_types::memory::Memory::capture(
                 parsed.elf.script.script_sections.as_deref(),

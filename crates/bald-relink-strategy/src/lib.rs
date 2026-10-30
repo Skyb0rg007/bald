@@ -1,6 +1,7 @@
 //! Whole-invocation routing. Advice only selects cold computation; it can
 //! never substitute for the relink cache's input/output correctness proofs.
 use bald_args_types::Args;
+use bald_cache_path_policy::{CachePaths, opened::Inputs as OpenedInputs};
 use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_cache_state::{CacheCommit, CacheHandles};
 use bald_input_format::InputFormat;
@@ -41,9 +42,16 @@ pub struct Strategy<'link> {
     fast: bool,
     previous_fast: bool,
     cold_inputs: Option<Vec<inputs::Record>>,
+    opened: OpenedInputs<'link>,
 }
 impl<'link> Strategy<'link> {
-    pub fn begin(cache: CacheCommit<'link>, args: &Args<'_>, format: InputFormat) -> Self {
+    pub fn begin(
+        cache: CacheCommit<'link>,
+        args: &Args<'_>,
+        format: InputFormat,
+        paths: Option<&CachePaths>,
+        storage: &'link bald_input_storage::LinkStorage,
+    ) -> Self {
         let mut strategy = Self {
             cache,
             path: None,
@@ -56,6 +64,7 @@ impl<'link> Strategy<'link> {
             fast: false,
             previous_fast: false,
             cold_inputs: None,
+            opened: Default::default(),
         };
         // Preserve expensive transforms and unknown input classes. Small links
         // do not pay for an extra history read or metadata sweep.
@@ -126,19 +135,20 @@ impl<'link> Strategy<'link> {
             let census = if history.skipped && previous.is_none() {
                 None
             } else {
-                broad_edit(cache, previous.as_deref())
+                broad_edit(cache, previous.as_deref(), paths, storage)
             };
             let probe_cost = probe.elapsed();
             history.record_probe(work, probe_cost);
-            if let Some((_, current_work, _)) = &census {
+            if let Some((_, current_work, _, _)) = &census {
                 strategy.work = *current_work;
             }
-            if let Some((unchanged_work, current_work, current)) = census
+            if let Some((unchanged_work, current_work, current, opened)) = census
                 && history.skip_pays(current_work, probe_cost, unchanged_work)
                 && bald_input_cache_store::disown_output(cache).is_ok()
             {
                 strategy.cold = true;
                 strategy.cold_inputs = Some(current);
+                strategy.opened = opened;
                 if args.common.stats {
                     eprintln!(
                         "bald: relink strategy: cold execution; cache preparation deferred (measured payback policy)"
@@ -171,6 +181,9 @@ impl<'link> Strategy<'link> {
         } else {
             original
         }
+    }
+    pub fn take_opened(&mut self) -> OpenedInputs<'link> {
+        std::mem::take(&mut self.opened)
     }
 
     /// Capture execution before publication and teardown. Failed links never
@@ -306,10 +319,12 @@ fn cached_work(cache: CacheCommit<'_>) -> Option<u64> {
 /// Bounded metadata, headers and at most one 64 KiB same-size content sample.
 /// All but a tiny fixed entry object must have changed; unchanged expensive
 /// work, archives, scripts, DSOs and newly introduced bitcode abstain.
-fn broad_edit(
+fn broad_edit<'a>(
     cache: CacheCommit<'_>,
     previous: Option<&[inputs::Record]>,
-) -> Option<(u64, u64, Vec<inputs::Record>)> {
+    paths: Option<&CachePaths>,
+    storage: &'a bald_input_storage::LinkStorage,
+) -> Option<(u64, u64, Vec<inputs::Record>, OpenedInputs<'a>)> {
     let loaded = cache.read().loaded()?;
     let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
     if notes.counts.notes != loaded.index.len() || notes.counts.misses != 0 {
@@ -318,7 +333,8 @@ fn broad_edit(
     let mut changed = 0;
     let mut unchanged = 0u64;
     let mut total = 0u64;
-    let mut sample = None;
+    let mut sampled = false;
+    let mut opened = OpenedInputs::new(paths);
     let mut current = Vec::with_capacity(notes.counts.notes);
     for index in 0..notes.counts.notes {
         let note = notes.cursor.next_note()?;
@@ -326,13 +342,12 @@ fn broad_edit(
         if entry.patch.is_empty() || !entry.mergescan.is_empty() {
             return None;
         }
-        let meta = std::fs::metadata(note.path).ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        total = total.checked_add(meta.len())?;
+        let path = std::path::Path::new(note.path);
+        let (file, meta) = opened.inspect(path).ok()?;
+        let size = meta.len();
+        total = total.checked_add(size)?;
         let time = bald_input_name::note_time(&meta);
-        let record = inputs::Record::new(note.path, meta.len(), time);
+        let record = inputs::Record::new(note.path, size, time);
         let before = previous.and_then(|records| records.get(index));
         if before.is_some_and(|before| !before.matches_path(record)) {
             return None;
@@ -349,29 +364,46 @@ fn broad_edit(
             },
             |record| record.time,
         );
-        if meta.len() != before.map_or(note.size, |record| record.size)
+        if size != before.map_or(note.size, |record| record.size)
             || time.mtime_ns != old_time.mtime_ns
             || (old_time.stamp != 0 && time.stamp != old_time.stamp)
         {
-            let mut header = [0; 20];
-            std::fs::File::open(note.path)
-                .ok()?
-                .read_exact(&mut header)
-                .ok()?;
+            let header = opened.header(path, &file, meta, storage).ok()?;
             if header[..7] != *b"\x7fELF\x02\x01\x01" || header[16..20] != [1, 0, 62, 0] {
                 return None;
             }
             changed += 1;
             let expected = before.map_or(note.content_hash, |record| record.sample_hash);
-            if meta.len() == before.map_or(note.size, |record| record.size)
-                && meta.len() <= 65536
+            if size == before.map_or(note.size, |record| record.size)
+                && size <= 65536
                 && expected != 0
+                && !sampled
             {
-                sample.get_or_insert((index, note.path, meta.len(), expected));
+                // Abort timestamp-only churn before opening the rest. This
+                // sample is advice only; it never authorizes cached bytes.
+                let hash = if let Some(read) = opened.read_cold(path, paths, false) {
+                    bald_input_fingerprint::probe_hash(read.data)
+                } else {
+                    let mut bytes = Vec::with_capacity(size as usize + 1);
+                    std::fs::File::open(path)
+                        .ok()?
+                        .take(size + 1)
+                        .read_to_end(&mut bytes)
+                        .ok()?;
+                    if bytes.len() as u64 != size {
+                        return None;
+                    }
+                    bald_input_fingerprint::probe_hash(&bytes)
+                };
+                if hash == expected {
+                    return None;
+                }
+                current[index].sample_hash = hash;
+                sampled = true;
             }
         } else {
             // Unchanged inputs can make a localized patch or null link valuable.
-            unchanged = unchanged.checked_add(work(meta.len(), 1))?;
+            unchanged = unchanged.checked_add(work(size, 1))?;
             if unchanged > 65536 {
                 return None;
             }
@@ -384,24 +416,5 @@ fn broad_edit(
     if changed <= 128 || current_work < old / 2 || current_work > old.saturating_mul(2) {
         return None;
     }
-    // Timestamp-only churn should still get its null proof. One unchanged
-    // sample abstains conservatively, without hashing the whole workload.
-    // After a cold choice compare against that invocation, not the old cache.
-    if let Some((index, path, size, expected)) = sample {
-        let mut bytes = Vec::with_capacity(size as usize + 1);
-        std::fs::File::open(path)
-            .ok()?
-            .take(size + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() as u64 != size {
-            return None;
-        }
-        let hash = bald_input_fingerprint::probe_hash(&bytes);
-        if hash == expected {
-            return None;
-        }
-        current[index].sample_hash = hash;
-    }
-    Some((unchanged, current_work, current))
+    Some((unchanged, current_work, current, opened))
 }

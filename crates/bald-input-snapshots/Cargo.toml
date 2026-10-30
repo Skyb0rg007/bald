@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
 bald-input-note = { path = "../bald-input-note" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }

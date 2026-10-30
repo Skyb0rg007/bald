@@ -1984,7 +1984,8 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
     }
     for format in ["gnu", "bsd"] {
         let mut t = TestDir::new();
-        t.compile("start.s", ".global _start\n.text\n_start: call f; mov %eax,%ebx; call g; add %ebx,%eax; mov %eax,%edi; mov $60,%eax; syscall\n", &[]);
+        // Re-placement requires an image with unwind tables.
+        t.compile("start.s", ".global _start\n.text\n_start: .cfi_startproc\ncall f; mov %eax,%ebx; call g; add %ebx,%eax; mov %eax,%edi; mov $60,%eax; syscall\n.cfi_endproc\n", &[]);
         t.compile(
             "g.s",
             ".global g\n.section .text.g,\"ax\"\ng: mov $2,%eax; ret\n.size g,.-g\n",
@@ -2033,6 +2034,7 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
                     "--no-fork",
                     "--stats",
                     "--incremental",
+                    "--eh-frame-hdr",
                     "--build-id=sha1",
                     "-o",
                 ])
