@@ -2497,6 +2497,7 @@ dependencies = [
  "bald-elf-replace-inputs",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
+ "bald-elf-replace-plan",
  "bald-elf-replace-state",
  "bald-elf-types",
  "bald-fast-relink-plan",

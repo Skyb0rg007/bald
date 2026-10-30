@@ -271,6 +271,7 @@ pub fn run(
     let named = changed.len();
     let (changed, mut unused) =
         complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
+    bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
     unused.retain(|name| !attempt.required.contains(name));
     timer.phase("replace-scan");
     if attempt.stats {

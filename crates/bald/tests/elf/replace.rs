@@ -737,6 +737,15 @@ fn an_unchanged_objects_dropped_data_is_added() {
     );
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // A dead new function's reference must not make the missing BSS live.
+    t.obj(
+        "lib.c",
+        &format!("int bump(int);\nint tally(int);\nint dead(int x) {{ return tally(x); }}\nint value(int x) {{ return bump(x); }}\n{greet}"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert!(!log.contains("early writable-data refusal"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
     t.obj(
         "lib.c",
         &format!("int bump(int);\nint tally(int);\nint value(int x) {{ return bump(x) + tally(x); }}\n{greet}"),
@@ -747,6 +756,7 @@ fn an_unchanged_objects_dropped_data_is_added() {
         log.contains("zero-filled") || log.contains("writable data would be added"),
         "{log}"
     );
+    assert!(log.contains("early writable-data refusal"), "{log}");
     assert_runs_like_fresh(&t, &inputs, &log, "full");
 }
 
