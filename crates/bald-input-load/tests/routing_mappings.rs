@@ -60,3 +60,35 @@ fn a_preopened_named_output_is_still_rejected() {
         .unwrap();
     assert!(error.to_string().contains("output file"), "{error:#}");
 }
+
+#[test]
+fn input_only_routing_mapping_retains_raw_generation_without_private_provenance() {
+    use bald_input_name::note_time;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.o");
+    fs::write(&path, [3; 64]).unwrap();
+    let storage = LinkStorage::new();
+    let mut inputs = Inputs::new(None);
+    let (file, metadata) = inputs.inspect(&path).unwrap();
+    let time = note_time(&metadata);
+    inputs.header(&path, &file, metadata, &storage).unwrap();
+    let session = open_for_output(
+        &storage,
+        &CacheMode::Path(dir.path().join("cache")),
+        &dir.path().join("out"),
+        1,
+        1,
+        0,
+        true,
+    )
+    .unwrap();
+    let handles = CacheHandles::new(Some(&session)).inputs_only();
+    let context =
+        InputContext::new(&storage, handles.recorder(), false, false, None).with_opened(inputs);
+    assert_eq!(mmap_input(&context, &path).unwrap(), [3; 64]);
+    let notes = context.cache_read().recorded_inputs();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].time, time);
+    assert!(!notes[0].stable);
+    assert!(notes[0].content_hash.verified_raw().is_none());
+}

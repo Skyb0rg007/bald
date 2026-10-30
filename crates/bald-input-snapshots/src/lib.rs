@@ -37,7 +37,18 @@ pub struct Read<'a> {
     pub data: &'a [u8],
     pub metadata: std::fs::Metadata,
 }
-impl Read<'_> {
+impl<'source> Read<'source> {
+    /// Routing mappings carry no authenticated raw hash or private copy.
+    pub fn source(&self) -> bald_input_note::Bytes<'source> {
+        if self.hash == 0 {
+            bald_input_note::Bytes::Unproven(self.data)
+        } else {
+            bald_input_note::Bytes::Verified(self.data, self.hash)
+        }
+    }
+    pub fn racy(&self) -> bool {
+        self.hash == 0 && bald_input_name::changed_recently(&self.metadata)
+    }
     /// Preserve distinct source identities when a persistent pool shares bytes.
     pub fn retain<'a>(self, storage: &'a bald_input_storage::LinkStorage) -> Read<'a> {
         Read {

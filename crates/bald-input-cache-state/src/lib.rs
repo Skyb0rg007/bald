@@ -53,6 +53,14 @@ impl<'link> CacheHandles<'link> {
         }
     }
 
+    /// Keep the complete input ledger while disabling derived-table work.
+    pub fn inputs_only(self) -> Self {
+        if let Some(session) = self.recorder.0 {
+            session.status.inputs_only.store(true, Ordering::Relaxed);
+        }
+        self
+    }
+
     #[inline]
     pub fn recorder(self) -> CacheRecorder<'link> {
         self.recorder
@@ -74,16 +82,20 @@ impl<'link> CacheRead<'link> {
     }
     #[inline]
     pub fn is_enabled(self) -> bool {
-        self.0.is_some()
+        self.0
+            .is_some_and(|s| !s.status.inputs_only.load(Ordering::Relaxed))
     }
 
     #[inline]
     pub fn loaded(self) -> Option<&'link Loaded<'link>> {
-        self.0.and_then(CacheSession::loaded)
+        self.0
+            .filter(|_| self.is_enabled())
+            .and_then(CacheSession::loaded)
     }
 
     pub fn input_snapshots_enabled(self) -> bool {
         cfg!(target_os = "linux")
+            && self.is_enabled()
             && self
                 .0
                 .is_some_and(|s| s.status.copy_hash_enabled.load(Ordering::Relaxed))
@@ -131,14 +143,16 @@ impl<'link> CacheRead<'link> {
 
 impl<'link> CacheRecorder<'link> {
     pub fn enable_copy_hash(self) {
-        if let Some(s) = self.0 {
+        if let Some(s) = self.0.filter(|_| self.is_enabled()) {
             s.status.copy_hash_enabled.store(true, Ordering::Relaxed);
         }
     }
     pub fn copy_hashes(
         self,
     ) -> Option<&'link std::sync::OnceLock<bald_input_copy_hash::Plans<'link>>> {
-        self.0.map(|s| &s.recording.copy_hashes)
+        self.0
+            .filter(|_| self.is_enabled())
+            .map(|s| &s.recording.copy_hashes)
     }
     /// Identity for this full recording, shared with its format-specific proofs.
     pub fn next_generation(self) -> [u8; 16] {
@@ -193,6 +207,10 @@ impl<'link> CacheRecorder<'link> {
 
     #[inline]
     pub fn is_enabled(self) -> bool {
+        self.read().is_enabled()
+    }
+    /// Input-only recording still needs opened-file identities and notes.
+    pub fn captures_inputs(self) -> bool {
         self.0.is_some()
     }
 }
@@ -320,6 +338,7 @@ pub fn recorded_build_id(cache: CacheRead<'_>) -> Option<BuildIdRecord> {
 
 /// Flags that really can change from multiple link workers.
 struct CacheStatus {
+    inputs_only: AtomicBool,
     copy_hash_enabled: AtomicBool,
     replan_allowed: AtomicBool,
     null_allowed: AtomicBool,
@@ -399,6 +418,7 @@ impl<'link> CacheSession<'link> {
                 finished: AtomicBool::new(false),
             },
             status: CacheStatus {
+                inputs_only: AtomicBool::new(false),
                 copy_hash_enabled: AtomicBool::new(false),
                 replan_allowed: AtomicBool::new(true),
                 null_allowed: AtomicBool::new(true),
@@ -412,7 +432,10 @@ impl<'link> CacheSession<'link> {
         }
     }
 
-    fn cache_path(&self) -> &Path {
+    pub fn arguments(&self) -> ArgumentIdentity {
+        self.configuration.arguments
+    }
+    pub fn cache_path(&self) -> &Path {
         &self.configuration.cache_path
     }
 
@@ -424,7 +447,7 @@ impl<'link> CacheSession<'link> {
         self.configuration.name_hash_keys
     }
 
-    fn loaded(&self) -> Option<&Loaded<'link>> {
+    pub fn loaded(&self) -> Option<&Loaded<'link>> {
         self.configuration.loaded.as_ref()
     }
 
@@ -724,7 +747,7 @@ pub fn record_symtab_slots(
 pub fn incremental_enabled(cache: CacheRead<'_>) -> bool {
     cache
         .0
-        .is_some_and(|session| session.configuration.incremental)
+        .is_some_and(|session| session.configuration.incremental && cache.is_enabled())
 }
 /// Attach cached gc-precompute data to a pending input record.
 /// Returns false for inputs that are intentionally not cacheable.
@@ -774,6 +797,9 @@ pub fn push_record<'link>(
     cache: CacheRecorder<'link>,
     record: Record<'link>,
 ) -> Option<CacheRecordId> {
+    if !cache.is_enabled() {
+        return None;
+    }
     let session = cache.0?;
     let mut pending = session.pending_records()?;
     let Some(id) = CacheRecordId::from_index(pending.entries.len()) else {

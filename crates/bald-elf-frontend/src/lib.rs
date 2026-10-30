@@ -63,7 +63,7 @@ impl NativeBackend for Backend {
         let cache = input_context.cache_recorder();
         if result.is_ok()
             && !args.elf.linking.ld_lld
-            && cache.is_enabled()
+            && cache.captures_inputs()
             && !bald_input_cache_state::fast_relink_committed(cache.read())
             && let Some(dependency) = bald_script_file_match::observed_locale_dependency()
         {

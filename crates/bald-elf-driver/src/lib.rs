@@ -71,7 +71,7 @@ pub fn link<'arg: 'link, 'link>(
     // Executables started through ld.so or an emulator are mmap'ed without
     // execve's ETXTBSY protection, just like shared libraries.
     output_transaction.reuse_in_place_only_when_unused();
-    if input_context.cache_recorder().is_enabled() {
+    if input_context.cache_recorder().captures_inputs() {
         diagnostics.retain_warnings();
     }
     let result = link_inner(

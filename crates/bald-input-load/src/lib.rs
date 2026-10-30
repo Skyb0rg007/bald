@@ -554,17 +554,18 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
             eprintln!("bald: attempt to open {} succeeded", path.display());
         }
         let time = note_time(&hit.metadata);
+        let racy = hit.racy();
         let data = hit.data;
         cache::note_input_with_size(
             context.cache_recorder(),
             name,
-            bald_input_note::Bytes::Verified(data, hit.hash),
+            hit.source(),
             data.len() as u64,
             time,
-            false,
+            racy,
             None,
         );
-        return Ok((data, InputTime { time, racy: false }));
+        return Ok((data, InputTime { time, racy }));
     }
     let (file, guarded_meta) = match &context.cache_paths {
         Some(paths) => paths.open_input(&context.resolve(path))?,
@@ -575,7 +576,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         ),
     };
     let meta = guarded_meta.or_else(|| {
-        (context.cache_recorder().is_enabled() || prefer_known_len)
+        (context.cache_recorder().captures_inputs() || prefer_known_len)
             .then(|| file.metadata().ok())
             .flatten()
     });
@@ -590,7 +591,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         ));
     }
     let (time, racy) = match meta.as_ref() {
-        Some(metadata) if context.cache_recorder().is_enabled() => {
+        Some(metadata) if context.cache_recorder().captures_inputs() => {
             (note_time(metadata), changed_recently(metadata))
         }
         _ => (
@@ -679,7 +680,7 @@ pub fn mmap_input_at<'link>(
     position: usize,
 ) -> Result<&'link [u8]> {
     if context.output.is_some()
-        || context.cache_recorder().is_enabled()
+        || context.cache_recorder().captures_inputs()
         || context.cache_paths.is_some()
         || !context.opened.is_empty()
     {
