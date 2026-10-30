@@ -11,6 +11,7 @@ from correctness_elf_support import Elf
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--bald', type=Path, required=True)
+parser.add_argument('--cache', action='store_true', help='repeat links with a shared per-test cache')
 args, rest = parser.parse_known_args()
 BALD = args.bald.resolve()
 
@@ -22,7 +23,7 @@ class SixthDozen(unittest.TestCase):
         (self.root / 'ld.lld').symlink_to(BALD)
     def run_cmd(self, *argv, ok=True):
         p = subprocess.run(list(map(str, argv)), cwd=self.root, capture_output=True,
-                           env={**os.environ, 'BALD_CACHE':'0'})
+                           env={**os.environ, 'BALD_CACHE':str(self.root/'cache') if args.cache else '0'})
         if ok:
             self.assertEqual(p.returncode, 0, p.stderr.decode(errors='replace'))
         return p
@@ -34,7 +35,9 @@ class SixthDozen(unittest.TestCase):
             self.run_cmd('as', name+'.s', '-o', name+'.o')
         return name+'.o'
     def link(self, *argv, ok=True):
-        return self.run_cmd(self.root/'ld.lld', *argv, '-o', 'out', ok=ok)
+        for _ in range(2 if args.cache and ok else 1):
+            result=self.run_cmd(self.root/'ld.lld', *argv, '-o', 'out', ok=ok)
+        return result
     def elf(self):
         return Elf(self.root/'out')
     def test_f1672(self):
