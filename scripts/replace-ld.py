@@ -2,8 +2,8 @@
 """Timing linker for re-placing-patch sessions (bench-replace-sessions.py).
 
 Installed as `ld` in a gcc -B directory. Each link runs twice: the real link
-(cached, with HIST_EXTRA appended, e.g. --incremental) and a cold one
-(BALD_CACHE=0, plain) to a scratch path. For outputs matching HIST_MATCH it
+(cached) and a cold one (BALD_CACHE=0) to a scratch path, with HIST_EXTRA
+appended to both. For outputs matching HIST_MATCH it
 logs a JSON row to HIST_LOG and, with HIST_SMOKE, runs both outputs and
 compares what they print.
 
@@ -11,7 +11,7 @@ Environment:
   HIST_BALD     the bald binary
   HIST_LOG      JSONL log path
   HIST_COMMIT   a label for the row (the harness's step)
-  HIST_EXTRA    arguments for the cached link only
+  HIST_EXTRA    arguments for both links
   HIST_MATCH    regex on the output's basename selecting logged links
   HIST_SMOKE    JSON list of {"argv": [...], "env": {...}}; "OUT" in argv is
                 the output under test, "TMP" a scratch file whose bytes are
@@ -21,7 +21,12 @@ Environment:
   HIST_CAPTURE  dir: copy each logged link's inputs and argv under
                 dir/<HIST_COMMIT>, for replay with rp.py
 """
-import hashlib, json, os, re, subprocess, sys, tempfile, time
+import hashlib, json, os, re, subprocess, sys, tempfile
+from pathlib import Path
+
+# gcc invokes this script through an ld symlink in the workload directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_exec import run as timed_run
 
 BALD = os.environ["HIST_BALD"]
 LOG = os.environ.get("HIST_LOG")
@@ -30,27 +35,12 @@ out = args[args.index("-o") + 1] if "-o" in args else "a.out"
 logged = bool(LOG) and re.search(os.environ.get("HIST_MATCH", "."), os.path.basename(out))
 
 
-def busy(path):
-    me = str(os.getpid())
-    for pid in os.listdir("/proc"):
-        if not pid.isdigit() or pid == me:
-            continue
-        try:
-            cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
-        except OSError:
-            continue
-        if cmd and cmd[0].endswith(b"bald") and path.encode() in cmd:
-            return True
-    return False
-
-
-def link(argv, env, path):
-    t = time.perf_counter()
-    p = subprocess.run([BALD, *argv, "--stats"], env=env, stderr=subprocess.PIPE, text=True)
-    wall = (time.perf_counter() - t) * 1e3
-    while busy(path):  # a forked link's lingering child
-        time.sleep(0.005)
-    return p, wall
+def link(argv, env):
+    command = [BALD, *argv, "--stats"]
+    wall, code, drained, log = timed_run(command, cwd=os.getcwd(), environment=env)
+    if not drained:
+        raise RuntimeError("linker descendants did not drain")
+    return subprocess.CompletedProcess(command, code, stderr=log), wall
 
 
 def route(log):
@@ -131,9 +121,9 @@ res = {}
 arms = ["cached", "cold"] if int(os.environ.get("HIST_ORDER", "0")) % 2 == 0 else ["cold", "cached"]
 for arm in arms:
     if arm == "cached":
-        res[arm] = link(args + extra, env, out)
+        res[arm] = link(args + extra, env)
     else:
-        res[arm] = link(cold_args, cold_env, cold_out)
+        res[arm] = link(cold_args + extra, cold_env)
 p, wall = res["cached"]
 if p.returncode:
     sys.stderr.write(p.stderr)
@@ -143,6 +133,7 @@ if logged:
     row = dict(
         commit=os.environ.get("HIST_COMMIT"), output=os.path.basename(out),
         route=route(p.stderr), cached_ms=wall, cold_ms=cold_wall, cold_ok=cold.returncode == 0,
+        extra=extra, order=arms,
         phases=phases(p.stderr), cold_phases=phases(cold.stderr),
         decline=[l.split("declined: ", 1)[1] for l in p.stderr.splitlines()
                  if re.match(r"bald: (incremental re-place|fast relink) declined: ", l)],

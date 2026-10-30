@@ -57,7 +57,7 @@ def c_sites(path):
     return sites
 
 
-def rust_edit(kind, n, k, indent):
+def rust_edit(kind, n, k, indent, rng):
     m = MARK.format(n)
     pad = indent + "    "
     if kind == "trace":
@@ -66,7 +66,7 @@ def rust_edit(kind, n, k, indent):
         return [f"{pad}#[inline(never)] fn bald_edit_{n}(x: u64) -> u64 {{ x.wrapping_mul({k}) ^ {n} }} {m}",
                 f'{pad}if std::env::var_os("BALD_EDIT_TRACE").is_some() {{ eprintln!("edit {n}: {{}}", bald_edit_{n}(std::hint::black_box({k}))); }} {m}'], []
     if kind == "generic":
-        bits = random.choice([8, 16, 32, 64])
+        bits = rng.choice([8, 16, 32, 64])
         return [f'{pad}if std::env::var_os("BALD_EDIT_TRACE").is_some() {{ eprintln!("edit {n}: {{:?}}", (std::hint::black_box({k}u{bits}), [{k}i16; 3], Some("{n}"))); }} {m}'], []
     raise ValueError(kind)
 
@@ -126,7 +126,8 @@ class Session:
             at = self.rng.choice(sites)
             indent = re.match(r"\s*", lines[at]).group(0)
             shape = "trace" if kind == "inside-generic" else kind
-            body, top = (rust_edit if self.lang == "rust" else c_edit)(shape, n, k, indent)
+            body, top = (rust_edit(shape, n, k, indent, self.rng) if self.lang == "rust"
+                         else c_edit(shape, n, k, indent))
             lines[at + 1:at + 1] = body
             if self.lang == "c":
                 if C_INCLUDES.split("\n")[1] not in lines:
@@ -422,7 +423,7 @@ def main():
     p.add_argument("--tree")
     p.add_argument("--target-dir")
     p.add_argument("--cc")
-    p.add_argument("--extra", default="--incremental", help="arguments for the cached link")
+    p.add_argument("--extra", default="--incremental", help="arguments for both links")
     a = p.parse_args()
     a.work = os.path.abspath(a.work)
     os.makedirs(a.work, exist_ok=True)
@@ -464,7 +465,10 @@ def main():
 
 
 def summarize(log):
-    rows = [json.loads(l) for l in open(log)]
+    with open(log) as source:
+        rows = [json.loads(l) for l in source]
+    if any(not r["cold_ok"] or r.get("smoke_same") is False or r.get("smoke_crashed") for r in rows):
+        raise RuntimeError("session contains failed cold links or invalid outputs; see " + log)
     print(f"{'step':16} {'route':8} {'relink':>8} {'cold':>8} {'ratio':>6} {'tried':>7} {'size MB':>8} same  why")
     for r in rows:
         tried = r["phases"].get("replace-declined")
