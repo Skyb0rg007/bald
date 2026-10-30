@@ -7,10 +7,9 @@
 //! BL and BLX can be rewritten into each other, B and B.W cannot. A Thumb
 //! `b.w` to a PLT entry never needs one, because every entry opens with a
 //! Thumb stub.
-
 use crate::{
-    R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24,
-    R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL,
+    R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11,
+    R_ARM_THM_JUMP19, R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL,
 };
 /// Branch reach used to plan thunks: the Thumb range, less mold's margin,
 /// for both instruction sets.
@@ -54,7 +53,6 @@ impl ThunkStyle {
             _ => Self::Interworking,
         }
     }
-
     pub fn slot(self) -> u64 {
         if matches!(self, Self::ThumbV6mPure { .. }) {
             32
@@ -64,14 +62,12 @@ impl ThunkStyle {
             16
         }
     }
-
     pub fn without_literals(self, pure: bool) -> Self {
         if pure && let Self::ThumbV6m { pic } = self {
             return Self::ThumbV6mPure { pic };
         }
         self
     }
-
     pub fn thumb_only(self) -> bool {
         matches!(
             self,
@@ -79,7 +75,6 @@ impl ThunkStyle {
         )
     }
 }
-
 /// Whether Thumb BL has the J1/J2 displacement bits (ARMv6T2 or v7+, including v6-M).
 pub const fn has_j1j2(cpu_arch: u64) -> bool {
     cpu_arch == 8 || cpu_arch >= 10
@@ -105,7 +100,12 @@ impl BranchContext {
 pub fn is_thumb_reloc(rtype: u32) -> bool {
     matches!(
         rtype,
-        R_ARM_THM_CALL | R_ARM_THM_JUMP19 | R_ARM_THM_JUMP24 | R_ARM_THM_TLS_CALL
+        R_ARM_THM_CALL
+            | R_ARM_THM_JUMP8
+            | R_ARM_THM_JUMP11
+            | R_ARM_THM_JUMP19
+            | R_ARM_THM_JUMP24
+            | R_ARM_THM_TLS_CALL
     )
 }
 

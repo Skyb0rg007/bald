@@ -67,6 +67,11 @@ class Repairs(Audit):
             for off in [8, 16]:
                 self.assertEqual(struct.unpack_from('<I', code, off)[0] & 0xff000000, 0x58000000)
 
+    def test_f1483_narrow_thumb_place_targets(self):
+        obj = self.obj('thumb', '.syntax unified\n.arch armv7-a\n.thumb\n.globl _start\n.thumb_func\n_start: .reloc ., R_ARM_THM_JUMP8, target\n.short 0xd0fe\n.reloc ., R_ARM_THM_JUMP11, target\n.short 0xe7fe\n.globl target\n', 'armv7-linux-gnueabihf')
+        for flavor in ['bald', 'ld.lld']:
+            image = self.linked(flavor, [obj], ['-Ttext=0x10000', '--defsym', 'target=0x10040'])
+            self.assertEqual(image.section_bytes(image.sections['.text']), bytes.fromhex('1ed01de0'))
 
 
 
