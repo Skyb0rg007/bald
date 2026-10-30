@@ -8,6 +8,13 @@ pub struct HostedInputs(u8);
 
 impl HostedInputs {
     pub const NONE: Self = Self(0);
+    /// A distinct orphan output created for a unique input.
+    pub fn set_unique(&mut self) {
+        self.0 |= 64;
+    }
+    pub const fn unique(self) -> bool {
+        self.0 & 64 != 0
+    }
     /// Ordinary input sections.
     pub const ORDINARY: Self = Self(1);
     /// Script-merged fragments, whose placements name fragment maps instead

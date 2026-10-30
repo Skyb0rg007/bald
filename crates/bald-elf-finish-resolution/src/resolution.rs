@@ -313,7 +313,8 @@ pub fn run<'link>(
                     resolve.symbols.ld_lld,
                 )
                 .with_shared(resolve.shared)
-                .with_relocatable(resolve.relocatable),
+                .with_relocatable(resolve.relocatable)
+                .with_merge_sections(bin_options.mode.merge_sections()),
                 pre_layout.icf
                     && files.iter().any(|file| {
                         file.sections.iter().any(|s| {

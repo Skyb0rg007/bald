@@ -154,7 +154,7 @@ pub fn allocate(
     }
     for (index, (copy, &slot)) in copies.iter_mut().zip(&slot_of_copy).enumerate() {
         copy.address = addresses[slot];
-        copy.duplicate = slots[slot].largest != Largest::Copy(index);
+        copy.duplicate = slots[slot].size == 0 || slots[slot].largest != Largest::Copy(index);
     }
     Ok(())
 }

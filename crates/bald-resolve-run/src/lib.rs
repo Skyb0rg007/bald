@@ -499,6 +499,7 @@ pub fn resolve_finish<'link>(
             &mut globals,
             &mut file_globals,
             bald_resolve_symver::SymverInputs {
+                dsos,
                 duplicate_warnings: noinhibit_exec.then_some(diagnostics),
                 files,
                 shards: &mut shards,
