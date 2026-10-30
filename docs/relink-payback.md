@@ -24,8 +24,11 @@ prior instead charges `1 / (n + 2)`. These are expected-cost allowances, not
 statistical confidence guarantees about future edit sequences. Until inspection
 has been measured, early predictions reserve 25% of full execution for it.
 Noisy or small margins therefore tend to retain the eight-observation path. Successful
-patches still require eight measured fast outcomes and a measured full
-execution when those patches themselves cost more than cold computation.
+patches require a measured full execution and either three consistently slow
+recent patches or the mature eight-fast-outcome fallback. The minimum recent
+patch cost must exceed cold execution plus all allowances in both wall and CPU;
+a cheap outlier or missing evidence prevents early advice. Full preparations
+and patches keep separate recent-cost episodes, preserved through cold links.
 It charges the estimated lost fast-link saving,
 including a recovery full link, unchanged input work, inspection cost, a 5%
 execution uncertainty allowance, and 25% of refresh cost plus 50 microseconds.
