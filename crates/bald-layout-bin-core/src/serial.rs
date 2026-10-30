@@ -285,13 +285,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     Some(command) => {
                         outsecs.get_script_sec(name, shdr.sh_flags, shdr.sh_type, command)
                     }
-                    None if script.is_none()
-                        && !opts.mode.lld()
-                        && bald_layout_section_init::default_statement(name)
-                        && outsecs.by_name.contains_key(name) =>
-                    {
-                        outsecs.by_name[name]
-                    }
                     None => match &orphan_classes {
                         Some(classes) => classes.section(
                             &mut outsecs,
@@ -300,9 +293,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
                             shdr.sh_type,
                             opts.mode.lld(),
                         ),
-                        None => {
-                            outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, opts.mode.lld())
+                        None if !opts.mode.lld() => {
+                            outsecs.get_default_sec(name, shdr.sh_flags, shdr.sh_type)
                         }
+                        None => outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, true),
                     },
                 }
             };
