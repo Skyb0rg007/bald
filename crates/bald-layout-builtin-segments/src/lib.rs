@@ -7,6 +7,9 @@ use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
+use bald_layout_insert_contract::{
+    DATA_ORDER, DATA_START_ORDER, GOT_ORDER, default_order, inserted_position,
+};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
@@ -852,7 +855,7 @@ pub fn insert_data_position(
     order.iter().position(|&id| {
         let section = &outsecs[id];
         section.flags & bald_elf_types::SHF_ALLOC != 0
-            && insert_rank(script, section, outsecs) >= data_rank()
+            && insert_position(script, section, outsecs).0 >= data_rank()
     })
 }
 pub fn insert_data_prefix(
@@ -870,37 +873,31 @@ pub fn insert_data_prefix(
 
 /// A virtual default statement gives INSERT its permission and data-alignment
 /// context even when the target statement has no emitted output section.
-pub fn insert_rank(
+/// Retain the ultimate anchor side for the RELRO boundary; defaults are AFTER.
+pub fn insert_position(
     script: &bald_script_sections::Sections,
     section: &OutputSection,
     outsecs: &[OutputSection],
-) -> u16 {
+) -> (u16, bool) {
     section
         .script_index()
         .and_then(|ci| {
-            bald_layout_insert_contract::inserted_order(script, ci, |name| {
+            inserted_position(script, ci, |name| {
                 outsecs
                     .iter()
                     .find(|output| output.script_index().is_none() && output.name.as_ref() == name)
-                    .map(|output| {
-                        bald_layout_insert_contract::default_order(
-                            &output.name,
-                            output.flags,
-                            output.sh_type,
-                        )
-                    })
+                    .map(|output| default_order(&output.name, output.flags, output.sh_type))
             })
         })
         .unwrap_or_else(|| {
-            bald_layout_insert_contract::default_order(
-                &section.name,
-                section.flags,
-                section.sh_type,
+            (
+                default_order(&section.name, section.flags, section.sh_type),
+                true,
             )
         })
 }
 fn data_rank() -> u16 {
-    bald_layout_insert_contract::default_order(b".eh_frame.rw", 0, 0)
+    DATA_START_ORDER
 }
 fn insert_relro(
     script: &bald_script_sections::Sections,
@@ -908,15 +905,12 @@ fn insert_relro(
     now: bool,
     outsecs: &[OutputSection],
 ) -> bool {
-    let rank = insert_rank(script, section, outsecs);
+    let (rank, after) = insert_position(script, section, outsecs);
+    // GNU splices BEFORE .data ahead of DATA_SEGMENT_RELRO_END under -z now.
+    let limit = if now { DATA_ORDER } else { GOT_ORDER };
     (now || !section.inputs.lazy_binding_slots())
         && rank >= data_rank()
-        && rank
-            <= bald_layout_insert_contract::default_order(
-                if now { b".got.plt" } else { b".got" },
-                0,
-                0,
-            )
+        && (rank < limit || rank == limit && (!now || !after))
 }
 fn insert_data_base(
     outsecs: &[OutputSection],
@@ -942,9 +936,9 @@ fn insert_data_base(
 pub fn insert_perm(rank: u16) -> u32 {
     if rank >= data_rank() {
         PF_R | PF_W
-    } else if rank >= bald_layout_insert_contract::default_order(b".rodata", 0, 0) {
+    } else if rank >= default_order(b".rodata", 0, 0) {
         PF_R
-    } else if rank >= bald_layout_insert_contract::default_order(b".init", 0, 0) {
+    } else if rank >= default_order(b".init", 0, 0) {
         PF_R | PF_X
     } else {
         PF_R
