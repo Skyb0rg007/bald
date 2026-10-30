@@ -14106,6 +14106,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-dso-commons",
  "bald-resolve-types",
+ "bald-version-script",
  "rustc-hash",
 ]
 

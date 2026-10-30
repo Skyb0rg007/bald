@@ -76,7 +76,7 @@ pub fn settle(resolution: &mut Resolution<'_>, flags: &[u8]) {
     }
 }
 
-/// GNU chooses as-needed libraries before GC. Settle their discarded weak
+/// GNU chooses as-needed libraries before GC. Settle discarded weak or waived
 /// definitions before parallel readers classify relocations, exactly as if
 /// those libraries had never supplied the name.
 pub fn settle_dropped<'link>(
@@ -86,7 +86,16 @@ pub fn settle_dropped<'link>(
     mut options: bald_layout_dyn_select::SelectionOptions<'_>,
     dynamic_weak: Option<bool>,
 ) -> anyhow::Result<()> {
-    if (!options.lld && dynamic_weak.is_some()) || !dsos.iter().any(|dso| dso.as_needed) {
+    if !dsos.iter().any(|dso| dso.as_needed) {
+        return Ok(());
+    }
+    let waive_regular = options.unresolved.undef_action != bald_args_elf::UndefAction::Fail
+        || matches!(
+            options.unresolved.unresolved,
+            bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
+        );
+    let settle_weak = options.lld || dynamic_weak.is_none();
+    if !settle_weak && !waive_regular {
         return Ok(());
     }
     let candidates: Vec<GlobalId> = resolution
@@ -100,23 +109,40 @@ pub fn settle_dropped<'link>(
         .filter(|id| {
             matches!(
                 resolution.globals[id.index()].def,
-                Definition::Dynamic { weak: true, .. }
+                Definition::Dynamic { weak, .. } if if weak { settle_weak } else { waive_regular }
             )
         })
         .collect();
     if candidates.is_empty() {
         return Ok(());
     }
-    // This pass decides binding only. Live-section diagnostics run afterward.
-    options.unresolved.no_undefined = false;
-    options.unresolved.unresolved = bald_args_elf::Unresolved::IgnoreAll;
-    options.unresolved.allow_shlib_undefined = true;
+    // Report warned references before demotion hides their discarded provider.
+    if options.unresolved.undef_action == bald_args_elf::UndefAction::Fail {
+        options.unresolved.no_undefined = false;
+        options.unresolved.unresolved = bald_args_elf::Unresolved::IgnoreAll;
+        options.unresolved.allow_shlib_undefined = true;
+    }
+    let flags = if waive_regular {
+        bald_layout_dyn_select::ImportFlags::Sparse(
+            candidates
+                .iter()
+                .map(|&id| {
+                    (
+                        id,
+                        bald_layout_dyn_select::RefFlags(bald_layout_dyn_select::RefFlags::DIRECT),
+                    )
+                })
+                .collect(),
+        )
+    } else {
+        bald_layout_dyn_select::ImportFlags::default()
+    };
     let selected = bald_layout_dyn_select::select_dynamic_inputs(
         files,
         dsos,
         resolution,
         options,
-        &bald_layout_dyn_select::ImportFlags::default(),
+        &flags,
         &candidates,
         &resolution.strong_dynamic_references,
     )?;
@@ -127,7 +153,8 @@ pub fn settle_dropped<'link>(
             .is_some_and(|metadata| metadata.source.dso().is_none())
         {
             let global = &mut resolution.globals[id.index()];
-            if global.name.contains(&b'@') {
+            let weak = matches!(global.def, Definition::Dynamic { weak: true, .. });
+            if (!weak || options.lld || options.unresolved.shared) && global.name.contains(&b'@') {
                 continue; // A missing version still requires an undefined-version diagnostic.
             }
             global.def = if options.unresolved.shared {
@@ -135,7 +162,7 @@ pub fn settle_dropped<'link>(
                     source: bald_resolve_types::DynamicSource::UNRESOLVED,
                     sym_type: global.unresolved_type(),
                     size: 0,
-                    weak: true,
+                    weak,
                 }
             } else {
                 Definition::WeakUndef
