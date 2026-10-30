@@ -84,12 +84,11 @@ pub struct PatchSec {
     pub src_off: usize,
     pub mode: PatchMode,
     /// Absolute cache-file offset of this section's stored sechash, and
-    /// the new value to store on commit; `None` for a section compared with
-    /// the output, which stores no hash.
+    /// the new value to store on commit; `None` when absent or unchanged.
     pub sechash_field_off: Option<usize>,
     pub new_sechash: u64,
     /// Stored-winhash refresh (resized sections move their windows); `None`
-    /// for a section without relocations, whose window hash stays zero.
+    /// when absent or unchanged.
     pub winhash_field_off: Option<usize>,
     pub new_winhash: u64,
 }
@@ -474,9 +473,11 @@ pub fn build_patch_file(
         let hash_fields = pb.hash_field_offsets(section)?;
         let sechash_field_off = hash_fields
             .section
+            .filter(|_| sec.sechash != pb.sechash[i])
             .map(|offset| patch_blob_file_off + offset);
         let winhash_field_off = hash_fields
             .relocation_window
+            .filter(|_| sec.winhash != pb.winhash[i])
             .map(|offset| patch_blob_file_off + offset);
         let Some(&(out_off, job_size)) = pb.jobs.get(&section) else {
             // Not in the output (gc'd or stripped): the drift is
@@ -822,10 +823,12 @@ pub fn build_patch_file(
             mode: PatchMode::FieldWrites { writes },
             sechash_field_off: hash_fields
                 .section
+                .filter(|_| fp.secs[i].sechash != pb.sechash[i])
                 .map(|offset| patch_blob_file_off + offset),
             new_sechash: fp.secs[i].sechash,
             winhash_field_off: hash_fields
                 .relocation_window
+                .filter(|_| fp.secs[i].winhash != pb.winhash[i])
                 .map(|offset| patch_blob_file_off + offset),
             new_winhash: fp.secs[i].winhash,
         });
@@ -925,10 +928,12 @@ pub fn build_patch_file(
                 },
                 sechash_field_off: hash_fields
                     .section
+                    .filter(|_| sec.sechash != pb.sechash[i])
                     .map(|offset| patch_blob_file_off + offset),
                 new_sechash: sec.sechash,
                 winhash_field_off: hash_fields
                     .relocation_window
+                    .filter(|_| sec.winhash != pb.winhash[i])
                     .map(|offset| patch_blob_file_off + offset),
                 new_winhash: sec.winhash,
             });
@@ -937,10 +942,12 @@ pub fn build_patch_file(
         secs.push(PatchSec::refresh_only(
             hash_fields
                 .section
+                .filter(|_| sec.sechash != pb.sechash[i])
                 .map(|offset| patch_blob_file_off + offset),
             sec.sechash,
             hash_fields
                 .relocation_window
+                .filter(|_| sec.winhash != pb.winhash[i])
                 .map(|offset| patch_blob_file_off + offset),
             sec.winhash,
         ));

@@ -258,11 +258,16 @@ fn object(
             writes.push((*snapshot_file_off, new_rela.clone()));
         }
     }
-    file.new_patch_check = rewritten_blob_check(
-        entry.patch,
-        offset,
-        writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())),
-    )?;
+    file.new_patch_check = if writes.is_empty() {
+        // patch_intact above already verified every unchanged proof byte.
+        entry.patch_check
+    } else {
+        rewritten_blob_check(
+            entry.patch,
+            offset,
+            writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())),
+        )?
+    };
     Some(file)
 }
 
