@@ -21,7 +21,7 @@ mod tests;
 pub fn preflight<'s>(
     state: Option<&State>,
     changes: &ForeignChanges,
-    shelf: &'s Shelf<'_, '_>,
+    shelf: &'s Shelf<'_, '_, '_>,
     keys: &NameHashKeys,
     tables: &OnceCell<Tables<'s>>,
 ) -> Result<(), String> {

@@ -180,6 +180,7 @@ fn link_inner<'arg: 'link, 'link>(
     // a patch that fails midway falls through to the full link, which
     // rewrites the output from scratch.
     if let Some(result) = complete_fast_relink(
+        input_context,
         cache_commit,
         cached_elf_relink(input_context, args),
         &args.common.output,
@@ -546,6 +547,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         };
         let verdict = post_pool.install(|| cached_elf_relink(input_context, args));
         if let Some(result) = complete_fast_relink(
+            input_context,
             cache_commit,
             verdict,
             &args.common.output,
@@ -572,6 +574,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
         let verdict = bootstrap_pool.install(|| cached_elf_relink(input_context, args));
         if let Some(result) = complete_fast_relink(
+            input_context,
             cache_commit,
             verdict,
             &args.common.output,

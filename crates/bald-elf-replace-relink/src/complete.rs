@@ -166,7 +166,7 @@ pub fn complete<'a>(
     image: &Image<'_>,
     state: Option<&State>,
     mut changed: Vec<Changed<'a>>,
-    shelf: &'a Shelf<'_, '_>,
+    shelf: &'a Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'a>>,
 ) -> Result<(Vec<Changed<'a>>, FxHashSet<Vec<u8>>), String> {
     // The unchanged objects' symbols, read once, when first needed.
@@ -273,7 +273,7 @@ pub fn complete<'a>(
 fn transitions<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
-    shelf: &'s Shelf<'_, '_>,
+    shelf: &'s Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'s>>,
 ) -> Result<(), String> {
     let mut new = FxHashSet::default();

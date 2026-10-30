@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-fast-relink-inspect = { path = "../bald-fast-relink-inspect" }
 bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }
 bald-chroot = { path = "../bald-chroot" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }

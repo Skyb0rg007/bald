@@ -1,4 +1,5 @@
 use anyhow::Result;
+pub mod shared;
 use bald_cache_path_policy::opened::Inputs as OpenedInputs;
 use bald_elf_types::Arch;
 use bald_error::implementation::io_context_message as io_msg;
@@ -821,35 +822,7 @@ fn mmap_opened_hinted<'link>(
         }
         Err(error) => return Err(io_msg(error, format!("cannot read {}", path.display()))),
     }
-    #[cfg(target_os = "linux")]
-    let discovered = if _metadata.is_none() {
-        file.metadata().ok()
-    } else {
-        None
-    };
-    #[cfg(target_os = "linux")]
-    let metadata = _metadata.or(discovered.as_ref());
-    #[cfg(target_os = "linux")]
-    let known_len = known_len.or_else(|| metadata.and_then(|m| usize::try_from(m.len()).ok()));
-    #[cfg(target_os = "linux")]
-    if let Some(meta) = metadata.filter(|meta| meta.is_file() && meta.len() >= 64 << 10) {
-        // Share immutable bytes by opened generation while preserving occurrences.
-        // Only openings of the same file wait; independent files stay concurrent.
-        let key = mapping::key(meta);
-        let slot = context.shared_mappings[mapping::index(&key)]
-            .lock_ignoring_poison()
-            .entry(key)
-            .or_default()
-            .clone();
-        let mut mapped = slot.lock_ignoring_poison();
-        if let Some(bytes) = *mapped {
-            return Ok((bytes, None, false));
-        }
-        let bytes = map_large(context, path, file, known_len)?;
-        *mapped = Some(bytes);
-        return Ok((bytes, None, false));
-    }
-    map_large(context, path, file, known_len).map(|bytes| (bytes, None, false))
+    shared::map(context, path, file, known_len, _metadata).map(|bytes| (bytes, None, false))
 }
 
 fn map_large<'link>(

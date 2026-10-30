@@ -2568,10 +2568,10 @@ dependencies = [
  "bald-fast-relink-plan",
  "bald-input-cache-format",
  "bald-input-cache-notes",
+ "bald-input-load",
  "bald-input-name",
  "bald-input-types",
  "bald-rayon",
- "memmap2",
  "rustc-hash",
 ]
 
@@ -2929,6 +2929,7 @@ version = "1.0.0"
 dependencies = [
  "bald-chroot",
  "bald-elf-archive-patch",
+ "bald-fast-relink-inspect",
  "bald-fast-relink-plan",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -2962,6 +2963,23 @@ dependencies = [
  "bald-input-storage",
  "bald-performance-policy",
  "memmap2",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-fast-relink-inspect"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-archive-patch",
+ "bald-fast-relink-plan",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-patch",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-input-patch-bytes",
+ "bald-performance-policy",
+ "bald-rayon",
  "tempfile",
 ]
 
@@ -5980,6 +5998,7 @@ dependencies = [
  "bald-output-section-bits",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-merge-live",
  "bald-script-sections",
  "hashbrown 0.15.5",
  "memchr",
@@ -14869,6 +14888,19 @@ dependencies = [
  "bald-script-expr",
  "bald-script-operators",
  "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-merge-live"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-gc-edges",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 

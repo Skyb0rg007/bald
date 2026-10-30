@@ -4,7 +4,7 @@
 //! returns an owned transaction plan. `bald-fast-relink-commit` owns every
 //! mutation, while general parse-result caching remains in `bald-input-cache`.
 
-mod inspect;
+use bald_fast_relink_inspect as inspect;
 mod manifest;
 mod stat_sweep;
 
@@ -44,6 +44,7 @@ pub fn fast_relink<'arg>(
     let reads = inspect::Reads {
         limit: FAST_RELINK_POLICY.max_rehash_bytes(),
         map: false,
+        map_medium: false,
         requires_patch_entry: true,
         fixed_macho_inputs: None,
         max_files: FAST_RELINK_POLICY.patch_count_limit(),
@@ -129,6 +130,7 @@ fn foreign_reads(
     inspect::Reads {
         limit: FAST_RELINK_POLICY.max_foreign_rehash_bytes(),
         map: true,
+        map_medium: false,
         requires_patch_entry: false,
         fixed_macho_inputs,
         max_files: FAST_RELINK_POLICY.max_foreign_patch_files(),
