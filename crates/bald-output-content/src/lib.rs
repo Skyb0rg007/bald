@@ -65,9 +65,12 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
     ) -> Self {
         let mut relocation = RelocationLayout::from_layout(layout, files);
         relocation.unapplied = UnappliedPlaces::of(layout)
-            .filter(|_| {
+            .filter(|places| {
                 !apply_dynamic_relocs
-                    || relocation.lld && layout.target.arch == bald_elf_types::Arch::X86_64
+                    || relocation.lld
+                        && layout.target.arch == bald_elf_types::Arch::X86_64
+                        && (!places.glob_dat.is_empty()
+                            || places.abs64_sites.iter().any(|sites| !sites.is_empty()))
             })
             .map(|mut places| {
                 places.apply_relative = apply_dynamic_relocs;
