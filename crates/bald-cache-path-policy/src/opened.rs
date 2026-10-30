@@ -90,6 +90,7 @@ impl<'a> Inputs<'a> {
         self.files.insert(
             path.to_owned(),
             Read {
+                stable: false,
                 hash: 0,
                 data: storage.retain(map),
                 metadata: now,
@@ -111,6 +112,7 @@ impl<'a> Inputs<'a> {
         }
         let read = self.files.get(path)?;
         Some(Read {
+            stable: false,
             hash: 0,
             data: read.data,
             metadata: read.metadata.clone(),

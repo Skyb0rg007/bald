@@ -62,7 +62,7 @@ fn a_preopened_named_output_is_still_rejected() {
 }
 
 #[test]
-fn input_only_routing_mapping_retains_raw_generation_without_private_provenance() {
+fn input_only_routing_mapping_freezes_racy_generations_before_consumption() {
     use bald_input_name::note_time;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("input.o");
@@ -89,6 +89,9 @@ fn input_only_routing_mapping_retains_raw_generation_without_private_provenance(
     let notes = context.cache_read().recorded_inputs();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].time, time);
-    assert!(!notes[0].stable);
+    assert!(
+        notes[0].stable || !notes[0].racy,
+        "racy borrowed bytes cannot certify a null output"
+    );
     assert!(notes[0].content_hash.verified_raw().is_none());
 }

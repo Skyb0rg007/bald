@@ -17,6 +17,7 @@ const _: () = assert!(OUTPUT_DIGEST_LEN == bald_output_digest::DIGEST_LEN);
 /// What one link learns of its output's digest, kept in its cache session.
 #[derive(Default)]
 pub struct OutputDigests {
+    required: AtomicBool,
     /// The size and digest of the output as this link wrote or patched it,
     /// taken from its bytes in memory rather than read back.
     written: OnceLock<(u64, [u8; OUTPUT_DIGEST_LEN])>,
@@ -27,6 +28,14 @@ pub struct OutputDigests {
 }
 
 impl OutputDigests {
+    /// Request an explicit output-content seal even on fine timestamp hosts.
+    pub fn require(&self) {
+        self.required.store(true, Ordering::Relaxed);
+    }
+    pub fn required(&self) -> bool {
+        self.required.load(Ordering::Relaxed)
+    }
+
     /// Note the digest of the `size`-byte output this link just wrote.
     pub fn record_written(&self, size: u64, digest: [u8; OUTPUT_DIGEST_LEN]) {
         let _ = self.written.set((size, digest));
@@ -36,7 +45,7 @@ impl OutputDigests {
     /// whole file) for `path`, where the cache will need it (see
     /// `needed_at`). Hashes memory just written, not the file.
     pub fn note_written(&self, path: &Path, parts: &[&[u8]]) {
-        if needed_at(path) {
+        if self.required() || needed_at(path) {
             let size = parts.iter().map(|part| part.len() as u64).sum();
             self.record_written(size, bald_output_digest::digest_parts(parts));
         }
@@ -131,11 +140,11 @@ pub fn seal(
     build_id_at: Option<u64>,
     digests: Option<&OutputDigests>,
 ) -> CacheOutputIdentity {
-    if !identity.coarse() {
+    if !identity.coarse() && !digests.is_some_and(OutputDigests::required) {
         return identity;
     }
     let size = identity.identity().size;
-    let written = digests.filter(|_| build_id_at.is_none());
+    let written = digests.filter(|d| build_id_at.is_none() || d.required());
     if let Some(digest) = written.and_then(|digests| digests.written(size)) {
         return identity.with_digest(Some(digest));
     }
@@ -176,7 +185,7 @@ pub fn take(
     build_id_at: Option<u64>,
     digests: Option<&OutputDigests>,
 ) -> Option<OutputDigest> {
-    let written = digests.filter(|_| build_id_at.is_none());
+    let written = digests.filter(|d| build_id_at.is_none() || d.required());
     if let Some(&(_, bytes)) = written.and_then(|digests| digests.written.get()) {
         return Some(OutputDigest::new(None, bytes));
     }
@@ -241,6 +250,20 @@ fn holds(path: &Path, size: u64, digest: OutputDigest, keep: Option<&OutputDiges
         let _ = digests.verified.set((size, partials));
     }
     true
+}
+
+/// Manifest-only records carry an explicit content seal; validate it even
+/// when metadata appears precise. Derived-table caches keep their usual gate.
+pub fn matches_cached(
+    loaded: &bald_input_cache_format::Loaded<'_>,
+    path: &Path,
+    keep: Option<&OutputDigests>,
+) -> bool {
+    if let Some(digest) = loaded.out_digest.filter(|_| loaded.index.is_empty()) {
+        holds(path, loaded.out_size, digest, keep)
+    } else {
+        matches(loaded.output(), path, keep)
+    }
 }
 
 /// The digest chunks of `file`, which must be `size` bytes, with `zeroed`

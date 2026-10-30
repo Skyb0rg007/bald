@@ -318,3 +318,20 @@ fn build_id_image(at: usize, modulus: usize) -> (Vec<u8>, [u8; OUTPUT_DIGEST_LEN
     bytes[at..at + OUTPUT_DIGEST_LEN].copy_from_slice(&id);
     (bytes, id)
 }
+
+#[test]
+fn explicit_content_seals_use_written_bytes_even_on_fine_timestamp_hosts() {
+    let path = scratch("required-fine", b"original output");
+    let digests = OutputDigests::default();
+    digests.require();
+    digests.note_written(&path, &[b"original output"]);
+    let record = seal(identity_at(&path, FINE), &path, None, Some(&digests));
+    assert!(record.digest().is_some());
+    // The content seal was taken from the produced bytes, not a later rewrite.
+    rewrite_last_byte(&path);
+    assert_eq!(
+        record.digest(),
+        seal(identity_at(&path, FINE), &path, None, Some(&digests)).digest()
+    );
+    std::fs::remove_file(path).unwrap();
+}

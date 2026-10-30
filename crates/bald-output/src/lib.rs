@@ -545,7 +545,8 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
             };
             let digest = digest_finish(&partials, out.len());
             out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest[..descriptor_len]);
-            if let Some(digests) = digests.filter(|_| descriptor_len != DIGEST_LEN) {
+            if let Some(digests) = digests.filter(|d| descriptor_len != DIGEST_LEN || d.required())
+            {
                 let id = descriptor..descriptor + descriptor_len;
                 let written = digest_rewritten(&mut partials, out, id);
                 digests.record_written(out.len() as u64, written);
@@ -916,7 +917,7 @@ fn write_inner(
         // Rehash any post-link rewrite from this state to cover final bytes.
         retain: retained_build_id.filter(|_| tail_follows || !final_bytes),
         digests: cache::output_digests(cache.read())
-            .filter(|_| final_bytes && !tail_follows && needed(&file)),
+            .filter(|d| final_bytes && !tail_follows && (d.required() || needed(&file))),
     });
 
     // No msync: coherent page-cache bytes are written back by the kernel;

@@ -146,3 +146,33 @@ fn input_only_capability_keeps_dependencies_and_vetoes_but_no_derived_records() 
     assert_eq!(pending.notes[0].time, time);
     assert_eq!(pending.misses.len(), 2);
 }
+
+#[test]
+fn environment_probes_keep_the_reserved_protocol_through_the_recorder() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = LinkStorage::new();
+    let session = open_for_output(
+        &storage,
+        &CacheMode::Path(dir.path().join("cache")),
+        &dir.path().join("out"),
+        1,
+        1,
+        0,
+        false,
+    )
+    .unwrap();
+    let handles = CacheHandles::new(Some(&session));
+    let probe = bald_input_cache_notes::environment::snapshot(&["PATH"]);
+    note_miss(handles.recorder(), Path::new(&probe));
+    let (_, data) = finish_recording(handles.commit(), Vec::new())
+        .unwrap()
+        .into_parts();
+    assert_eq!(data.misses, [probe]);
+    assert!(bald_input_cache_notes::environment::is_probe(
+        &data.misses[0]
+    ));
+    assert_eq!(
+        bald_input_cache_notes::environment::matches_probe(&data.misses[0]),
+        Some(true)
+    );
+}

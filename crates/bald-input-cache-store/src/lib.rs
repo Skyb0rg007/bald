@@ -66,7 +66,16 @@ fn sealed(
 ) -> CacheOutputIdentity {
     let digests = output_digests(cache.read());
     match digests.and_then(|digests| digests.released()) {
-        Some(released) => confirm(identity, out, released),
+        Some(released) => {
+            let confirmed = confirm(identity, out, released);
+            if digests.is_some_and(bald_input_cache_io::output_digest::OutputDigests::required)
+                && confirmed.identity().size == identity.identity().size
+            {
+                confirmed.with_digest(released)
+            } else {
+                confirmed
+            }
+        }
         None => seal(identity, out, build_id_at(cache), digests),
     }
 }
@@ -105,7 +114,7 @@ pub fn settle_output_best_effort(cache: CacheCommit<'_>) {
 /// The output identity to record: the one settled before release, or else
 /// the output's identity after settling it now, which later callers reuse
 /// rather than settle (and so move) the output again.
-fn output_identity(cache: CacheCommit<'_>, out: &Path) -> Option<CacheOutputIdentity> {
+pub fn output_identity(cache: CacheCommit<'_>, out: &Path) -> Option<CacheOutputIdentity> {
     settled_output(cache.read()).or_else(|| {
         settle_output_best_effort(cache);
         let identity = stat_path(out)

@@ -57,6 +57,7 @@ impl<'link> CacheHandles<'link> {
     pub fn inputs_only(self) -> Self {
         if let Some(session) = self.recorder.0 {
             session.status.inputs_only.store(true, Ordering::Relaxed);
+            session.status.digests.require();
         }
         self
     }
@@ -539,11 +540,19 @@ pub fn note_input_with_size<'link>(
 
 pub fn note_miss(cache: CacheRecorder<'_>, path: &Path) {
     if let Some(session) = cache.0 {
-        session
-            .recording
-            .misses
-            .lock_ignoring_poison()
-            .push(bald_input_file_name::of_path(path).into_owned());
+        session.recording.misses.lock_ignoring_poison().push(
+            if path.as_os_str().as_encoded_bytes().first() == Some(&0)
+                && path
+                    .to_str()
+                    .is_some_and(bald_input_cache_notes::environment::is_probe)
+            {
+                // Environment probes occupy a reserved NUL protocol, not an
+                // OS filename. Preserve it for encode/validation flags.
+                path.to_str().unwrap().to_owned()
+            } else {
+                bald_input_file_name::of_path(path).into_owned()
+            },
+        );
     }
 }
 

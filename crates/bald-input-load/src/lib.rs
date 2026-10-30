@@ -553,6 +553,8 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         if context.verbose {
             eprintln!("bald: attempt to open {} succeeded", path.display());
         }
+        let capture = context.cache_recorder().captures_inputs();
+        let hit = hit.capture(context.storage(), capture);
         let time = note_time(&hit.metadata);
         let racy = hit.racy();
         let data = hit.data;

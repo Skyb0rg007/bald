@@ -34,24 +34,41 @@ pub struct Snapshots<'a> {
 }
 pub struct Read<'a> {
     pub hash: u64,
+    pub stable: bool,
     pub data: &'a [u8],
     pub metadata: std::fs::Metadata,
 }
 impl<'source> Read<'source> {
-    /// Routing mappings carry no authenticated raw hash or private copy.
+    /// Only private bytes can carry immutable-generation provenance.
     pub fn source(&self) -> bald_input_note::Bytes<'source> {
-        if self.hash == 0 {
+        if !self.stable {
             bald_input_note::Bytes::Unproven(self.data)
+        } else if self.hash == 0 {
+            bald_input_note::Bytes::Stable(self.data)
         } else {
             bald_input_note::Bytes::Verified(self.data, self.hash)
         }
     }
     pub fn racy(&self) -> bool {
-        self.hash == 0 && bald_input_name::changed_recently(&self.metadata)
+        self.hash == 0 && (self.stable || bald_input_name::changed_recently(&self.metadata))
+    }
+    /// Freeze a racy routing view before the parser consumes it. A private
+    /// generation can then be hashed after linking without trusting mmap writes.
+    pub fn capture(
+        self,
+        storage: &'source bald_input_storage::LinkStorage,
+        required: bool,
+    ) -> Self {
+        if required && !self.stable && self.racy() {
+            self.retain(storage)
+        } else {
+            self
+        }
     }
     /// Preserve distinct source identities when a persistent pool shares bytes.
     pub fn retain<'a>(self, storage: &'a bald_input_storage::LinkStorage) -> Read<'a> {
         Read {
+            stable: true,
             data: storage.with_arena(|arena| arena.aligned_copy(self.data)),
             hash: self.hash,
             metadata: self.metadata,
@@ -115,6 +132,7 @@ impl<'a> Snapshots<'a> {
         }
         self.hits.fetch_add(1, Ordering::Relaxed);
         Some(Read {
+            stable: false,
             data,
             metadata,
             hash: note.content_hash,
