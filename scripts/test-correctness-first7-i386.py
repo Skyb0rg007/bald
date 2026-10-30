@@ -29,6 +29,20 @@ class I386(Audit):
             self.compare('bald', [obj, library], flags)
             self.compare('bald', [obj, library], flags)
 
+    def test_got_only_nopie_weak_still_uses_loader(self):
+        library = self.library()
+        obj = self.obj('got', '.globl _start\n.text\n_start: call 1f\n'
+                       '1: pop %ebx\naddl $_GLOBAL_OFFSET_TABLE_+[.-1b],%ebx\n'
+                       'movl wk@GOT(%ebx),%eax\nret\n.weak wk\n', target='i386-linux-gnu')
+        flags = ['-m', 'elf_i386', '-no-pie', '-dynamic-linker', '/lib/ld-linux.so.2']
+        for reference in (True, False):
+            result, image = self.link('bald', [obj, library], flags, reference=reference)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            records = self.checked(['readelf', '-rW', '--dyn-syms', image]).decode()
+            self.assertIn('R_386_GLOB_DAT', records)
+            self.assertIn(' wk', records)
+        self.compare('bald', [obj, library], flags)
+
     def test_copy_size32_is_static_under_z_text(self):
         library = self.library()
         obj = self.obj('size', '.globl _start\n.text\n_start: movl $arr@SIZE,%eax\nmovl arr,%ecx\nret\n.data\n.long arr@SIZE\n', target='i386-linux-gnu', flags=('-fno-integrated-as',))

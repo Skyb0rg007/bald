@@ -18,6 +18,11 @@ fn loader(t: &TestDir) -> PathBuf {
           if (!h) return 100;\n\
           uintptr_t (*get)(void) = dlsym(h, \"get\");\n\
           uintptr_t alias = (uintptr_t)dlsym(h, \"alias\");\n\
+          if (argc > 2 && argv[2][0] == 'i') {\n\
+            uintptr_t pointer = get ? get() : 0;\n\
+            return !pointer || alias || dlsym(h, \"value\") ||\n\
+                *(int *)pointer != 7;\n\
+          }\n\
           uintptr_t expected = argc > 2 ? strtoull(argv[2], 0, 0) :\n\
               (uintptr_t)dlsym(h, \"value\");\n\
           return !get || alias != (argc > 3 ? 0 : expected) || get() != expected;\n}\n",
@@ -310,8 +315,13 @@ fn inactive_provides_do_not_change_alias_relocation_metadata() {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in [bald_executable(), lld.clone()] {
             let library = link(&t, &linker, &["--gc-sections"]);
+            let mut command = Command::new(&loader);
+            command.arg(&library);
+            if linker != lld && script.contains("PROVIDE_HIDDEN") {
+                command.arg("input-hidden");
+            }
             output_ok(
-                Command::new(&loader).arg(&library),
+                &mut command,
                 "load alias through ignored PROVIDE of an input definition",
             );
             assert!(readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"));
