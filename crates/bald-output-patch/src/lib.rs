@@ -573,6 +573,18 @@ pub fn patch_output_mode(
     // Validation failure falls back to a full link without touching the old
     // output. Stage it only once this path is committed to mutation.
     bald_output_io::stage_for_patch(path, &file, output_transaction, mode)?;
+    #[cfg(target_os = "linux")]
+    bald_output_patch_write::populate_writes(
+        &map,
+        operations.iter().filter_map(|op| match op {
+            ValidatedPatchOperation::Window(patch) => Some(patch.output().as_range()),
+            ValidatedPatchOperation::CodeRewrites(_)
+            | ValidatedPatchOperation::Gaps(_)
+            | ValidatedPatchOperation::FieldWrite(_)
+            | ValidatedPatchOperation::Resize(_) => None,
+        }),
+        bald_input_patch_bytes::MAP_ABOVE_BYTES,
+    );
     let refill = |map: &mut [u8], from: usize, to: usize| {
         if to <= from {
             return;
@@ -595,17 +607,6 @@ pub fn patch_output_mode(
                 // Validated windows are sorted and disjoint. Leaving them
                 // in place also preserves preceding original-byte repairs.
                 let output = patch.output().as_range();
-                // As in the full writer, batch writable PTE faults for a
-                // large copy. Bounds/proofs and transaction staging precede
-                // this optional advice; older kernels use ordinary faults.
-                #[cfg(target_os = "linux")]
-                if output.len() >= bald_input_patch_bytes::MAP_ABOVE_BYTES {
-                    let _ = map.advise_range(
-                        memmap2::Advice::PopulateWrite,
-                        output.start,
-                        output.len(),
-                    );
-                }
                 let mut at = output.start;
                 for window in patch.windows() {
                     let end = window.as_range().start;

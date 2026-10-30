@@ -5,6 +5,41 @@ use std::fs::File;
 use std::io;
 use std::ops::Range;
 
+/// Batch writable faults for adjacent patch contributions. Advice preserves
+/// existing bytes, including relocation fields that the patch leaves in place.
+/// Call only after validating the plan and staging the output for mutation.
+#[cfg(target_os = "linux")]
+pub fn populate_writes(
+    map: &memmap2::MmapMut,
+    ranges: impl Iterator<Item = Range<usize>> + Clone,
+    minimum: usize,
+) {
+    let ranges = ranges.filter(|r| r.start < r.end && r.end <= map.len());
+    if ranges
+        .clone()
+        .fold(0usize, |sum, r| sum.saturating_add(r.len()))
+        < minimum
+    {
+        return;
+    }
+    let mut ranges: Vec<_> = ranges.collect();
+    ranges.sort_unstable_by_key(|r| r.start);
+    let mut next = 0;
+    while next < ranges.len() {
+        let start = ranges[next].start;
+        let mut end = ranges[next].end;
+        next += 1;
+        while next < ranges.len() && ranges[next].start <= end {
+            end = end.max(ranges[next].end);
+            next += 1;
+        }
+        if end - start >= minimum {
+            // Older kernels or unsupported mappings retain ordinary faults.
+            let _ = map.advise_range(memmap2::Advice::PopulateWrite, start, end - start);
+        }
+    }
+}
+
 /// Apply a patch's writes through a writable map, resizing the file to
 /// `len`. Right after a full link, the system cache holds a GiB or more of
 /// its dirty pages, and Windows throttles ordinary writes until they flush

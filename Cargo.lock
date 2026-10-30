@@ -10107,6 +10107,7 @@ dependencies = [
  "bald-output-digest",
  "bald-output-io",
  "bald-output-patch-validate",
+ "bald-output-patch-write",
  "bald-range-index",
  "bald-rayon",
  "bald-sha256",
