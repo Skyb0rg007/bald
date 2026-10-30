@@ -83,6 +83,15 @@ class FourthSeven(unittest.TestCase):
             # Microsoft personality continues to reject GNU-only forms.
             self.assertNotEqual(self.link([a, b], ['-m', 'i386pep' if prefix.startswith('x86') else 'i386pe', *flags], 'ld.lld', ok=False).returncode, 0)
 
+    def test_f1537_i386_rel32_keeps_bfd_wrapping(self):
+        prefix = 'i686-w64-mingw32-'
+        obj = self.obj('far', '.text\n.globl _start\n_start: call ext32\nret\n', prefix + 'as')
+        flags = ['--image-base=0x10000', '-e', '_start', '--defsym=ext32=0xf0000000']
+        self.run_cmd([prefix + 'ld', *flags, obj, '-o', 'ref.exe'])
+        self.link([obj], flags, prefix + 'ld')
+        self.assertEqual(self.pe_section(self.root / 'out', b'.text')[:6],
+                         self.pe_section(self.root / 'ref.exe', b'.text')[:6])
+
     def test_f1538_forced_regular_dso_demand(self):
         lib = self.obj('lib', '.data\n.globl a,b\na: .quad 1\nb: .quad 2\n')
         self.run_cmd(['ld', '-shared', lib, '-soname', 'libx.so', '-o', self.root / 'libx.so'])

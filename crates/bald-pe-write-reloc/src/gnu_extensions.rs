@@ -16,6 +16,11 @@ pub fn apply(
     {
         return Ok(false);
     }
+    // i386 already uses 0x14 for its ordinary REL32, including BFD's
+    // 32-bit address wrap and sign-flip overflow rule. Keep that writer.
+    if input.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && input.rtype == 0x14 {
+        return Ok(false);
+    }
     let width = 1usize << ((input.rtype - 0x0f) % 3);
     let bits = width * 8;
     let field = file
