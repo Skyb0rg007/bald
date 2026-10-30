@@ -9,6 +9,10 @@ use bald_elf_types::{
     SHT_RELA, SHT_SYMTAB, STB_LOCAL,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::OnceLock;
+
+#[cfg(test)]
+mod tests;
 
 pub struct Image<'a> {
     pub elf: Elf<'a>,
@@ -19,6 +23,8 @@ pub struct Image<'a> {
     pub ibt: bool,
     pub dynamic: Option<Dynamic>,
     pub tls: Option<Tls>,
+    /// Decoded once per immutable output image, only when a query needs it.
+    symbols: OnceLock<Option<Vec<Symbol>>>,
 }
 
 /// The thread-local template: where it starts, where its initialized part
@@ -125,7 +131,14 @@ impl<'a> Image<'a> {
             dynsym,
             pie,
             dynamic,
+            symbols: OnceLock::new(),
         })
+    }
+
+    fn symbols(&self) -> Option<&[Symbol]> {
+        self.symbols
+            .get_or_init(|| self.elf.symbols(self.symtab?))
+            .as_deref()
     }
 
     /// The global definitions of `names`: each name's `.symtab` entry that
@@ -134,10 +147,13 @@ impl<'a> Image<'a> {
     /// maps to `None`: the table does not say which one references bind to.
     pub fn globals(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, Option<Symbol>> {
         let mut found = FxHashMap::default();
+        if names.is_empty() {
+            return found;
+        }
         let Some(table) = self.symtab else {
             return found;
         };
-        let Some(symbols) = self.elf.symbols(table) else {
+        let Some(symbols) = self.symbols() else {
             return found;
         };
         let Some(strings) = self
@@ -148,7 +164,7 @@ impl<'a> Image<'a> {
         else {
             return found;
         };
-        for symbol in symbols {
+        for &symbol in symbols {
             if (symbol.binding() == STB_LOCAL && symbol.visibility() == STV_DEFAULT)
                 || symbol.shndx == u32::from(SHN_UNDEF)
             {
@@ -181,10 +197,13 @@ impl<'a> Image<'a> {
     /// The address of each of `names` that names one thread-local symbol of
     /// `.symtab`, local or global.
     pub fn thread_locals(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, u64> {
+        if names.is_empty() {
+            return FxHashMap::default();
+        }
         let (Some(table), Some(tls)) = (self.symtab, self.tls) else {
             return FxHashMap::default();
         };
-        let symbols = self.elf.symbols(table).unwrap_or_default();
+        let symbols = self.symbols().unwrap_or_default();
         let strings = (self.elf.sections.get(table))
             .and_then(|s| self.elf.bytes(usize::try_from(s.link).ok()?))
             .unwrap_or_default();
@@ -220,6 +239,9 @@ impl<'a> Image<'a> {
     /// The imports among `names`, with their GOT slots.
     pub fn imports(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, Import> {
         let mut found: FxHashMap<Vec<u8>, Import> = FxHashMap::default();
+        if names.is_empty() {
+            return found;
+        }
         let Some(table) = self.dynsym else {
             return found;
         };
@@ -381,6 +403,9 @@ impl<'a> Image<'a> {
 
     /// The names among `names` that `.dynsym` defines: the image exports them.
     pub fn exports(&self, names: &FxHashSet<&[u8]>) -> FxHashSet<Vec<u8>> {
+        if names.is_empty() {
+            return FxHashSet::default();
+        }
         let Some(table) = self.dynsym else {
             return FxHashSet::default();
         };
