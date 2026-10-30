@@ -1291,11 +1291,18 @@ fn damaged_and_stale_first_null_ledgers_reprove_members() {
     if !elf_x86_64_host() {
         return;
     }
-    for stale_generation in [false, true] {
+    for damage in ["checksum", "generation", "oversized"] {
         let (t, inputs) = first_null_proof_fixture();
-        if stale_generation {
+        if damage == "generation" {
             std::fs::remove_file(t.path("cache")).unwrap();
             assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        } else if damage == "oversized" {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(t.path("cache.elf-verified"))
+                .unwrap()
+                .set_len((8 << 20) + 1)
+                .unwrap();
         } else {
             let ledger = t.path("cache.elf-verified");
             let mut bytes = std::fs::read(&ledger).unwrap();
