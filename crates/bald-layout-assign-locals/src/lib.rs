@@ -714,33 +714,38 @@ fn build_object_symbols_inner<
         let discarded = global.value() == Some(0)
             && discarded_global(context, object, file_index, index, global.def);
         use bald_input_types::symbol_flags::{DEFERRED, UNBOUND_IMPORT};
-        let import_flags = match global.def {
-            bald_resolve_types::Definition::WeakUndef => UNBOUND_IMPORT,
-            bald_resolve_types::Definition::DeferredUndef => UNBOUND_IMPORT | DEFERRED,
-            bald_resolve_types::Definition::Dynamic { .. } => {
-                u8::from(
-                    context
-                        .layout
-                        .synthetic
-                        .dyn_info
-                        .as_ref()
-                        .is_none_or(|dynamic| {
-                            dynamic.metadata.shared
-                                || (global.value.resolved_value() == 0
-                                    && !dynamic.metadata.canonical_plts.contains(&global_index)
-                                    && !dynamic
-                                        .metadata
-                                        .copies
-                                        .iter()
-                                        .any(|copy| copy.global == global_index))
-                        }),
-                ) * UNBOUND_IMPORT
+        // Value assignment leaves every unbound/deferred import at zero.
+        let import_flags = if global.value.resolved_value() != 0 {
+            0
+        } else {
+            match global.def {
+                bald_resolve_types::Definition::WeakUndef => UNBOUND_IMPORT,
+                bald_resolve_types::Definition::DeferredUndef => UNBOUND_IMPORT | DEFERRED,
+                bald_resolve_types::Definition::Dynamic { .. } => {
+                    u8::from(
+                        context
+                            .layout
+                            .synthetic
+                            .dyn_info
+                            .as_ref()
+                            .is_none_or(|dynamic| {
+                                dynamic.metadata.shared
+                                    || (global.value.resolved_value() == 0
+                                        && !dynamic.metadata.canonical_plts.contains(&global_index)
+                                        && !dynamic
+                                            .metadata
+                                            .copies
+                                            .iter()
+                                            .any(|copy| copy.global == global_index))
+                            }),
+                    ) * UNBOUND_IMPORT
+                }
+                bald_resolve_types::Definition::Section(_)
+                | bald_resolve_types::Definition::Common { .. }
+                | bald_resolve_types::Definition::LinkerDefined
+                | bald_resolve_types::Definition::Absolute { .. }
+                | bald_resolve_types::Definition::DiscardedCommon { .. } => 0,
             }
-            bald_resolve_types::Definition::Section(_)
-            | bald_resolve_types::Definition::Common { .. }
-            | bald_resolve_types::Definition::LinkerDefined
-            | bald_resolve_types::Definition::Absolute { .. }
-            | bald_resolve_types::Definition::DiscardedCommon { .. } => 0,
         };
         symbol_flags[index].write(
             (u8::from(
