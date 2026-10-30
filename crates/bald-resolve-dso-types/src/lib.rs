@@ -8,6 +8,7 @@ use bald_resolve_types::{
 use rustc_hash::{FxHashMap, FxHashSet};
 mod history;
 mod lookups;
+mod versions;
 
 #[derive(Clone, Copy)]
 enum Event {
@@ -90,6 +91,7 @@ pub fn finish(
     libraries: (&[SharedObject<'_>], &[SharedObject<'_>]),
     positions: (&[usize], &[usize], Option<&[u32]>),
     (lld, shared): (bool, bool),
+    version_script: Option<&bald_version_script::VersionScript>,
 ) -> anyhow::Result<()> {
     if resolution.has_common {
         bald_resolve_dso_commons::bind(
@@ -107,7 +109,11 @@ pub fn finish(
     if lld {
         return Ok(());
     }
-    apply(resolution, files, discarded, libraries, positions, shared)
+    apply(resolution, files, discarded, libraries, positions, shared)?;
+    if !shared && let Some(script) = version_script {
+        versions::filter(resolution, files, libraries, positions, script);
+    }
+    Ok(())
 }
 
 /// Materialize the already shared export-lookup cache once. Only genuine
@@ -239,6 +245,7 @@ fn apply(
                     dso_positions,
                 },
                 unresolved: bald_layout_dyn_select::UnresolvedPolicy {
+                    undef_action: bald_args_elf::UndefAction::Fail,
                     shared: true,
                     no_undefined: false,
                     unresolved: bald_args_elf::Unresolved::IgnoreAll,

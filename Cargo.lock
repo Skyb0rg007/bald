@@ -844,6 +844,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-arm-symbol-state"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-atomic-write"
 version = "1.0.0"
 dependencies = [
@@ -9081,6 +9090,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-arm-symbol-state",
  "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-error-policy",
@@ -14096,6 +14106,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-dso-commons",
  "bald-resolve-types",
+ "bald-version-script",
  "rustc-hash",
 ]
 
@@ -15590,6 +15601,7 @@ name = "bald-veneer-calls"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-arm-symbol-state",
  "bald-elf-arm",
  "bald-elf-ppc32",
  "bald-elf-ppc64",

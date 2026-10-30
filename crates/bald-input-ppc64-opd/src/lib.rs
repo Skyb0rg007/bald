@@ -290,7 +290,7 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
 
 impl Object {
     /// Old ELFv1 callers name the descriptor's code entry with a leading dot.
-    /// Weak aliases let an explicit code-entry definition take precedence.
+    /// Preserve the descriptor binding and leave explicit code entries alone.
     fn dot_entries(
         &mut self,
         out: &mut [u8],
@@ -303,10 +303,11 @@ impl Object {
         }
         let strings = self.headers[symtab].sh_link as usize;
         let base = self.headers[strings].sh_offset as usize;
-        let existing: std::collections::HashSet<Vec<u8>> = self
+        let existing: std::collections::HashSet<&[u8]> = self
             .syms
             .iter()
-            .map(|s| c_str(out, base + s.st_name as usize).to_vec())
+            .filter(|s| s.st_shndx != SHN_UNDEF)
+            .map(|s| c_str(out, base + s.st_name as usize))
             .collect();
         let headers = &self.headers;
         let entries: std::collections::HashMap<_, _> = self
@@ -330,7 +331,7 @@ impl Object {
             }
             let mut dot = vec![b'.'];
             dot.extend_from_slice(name);
-            if existing.contains(&dot) {
+            if existing.contains(dot.as_slice()) {
                 continue;
             }
             let entry = entries
@@ -348,7 +349,7 @@ impl Object {
             let mut alias = *code;
             alias.st_name = (self.headers[strings].sh_size as usize + suffix.len()) as u32;
             alias.st_value = code.st_value.wrapping_add(entry.r_addend as u64);
-            alias.st_info = (bald_elf_types::STB_WEAK << 4) | bald_elf_types::STT_FUNC;
+            alias.st_info = (symbol.st_info & 0xf0) | bald_elf_types::STT_FUNC;
             alias.st_size = 0;
             alias.st_other = symbol.st_other;
             aliases.push(alias);

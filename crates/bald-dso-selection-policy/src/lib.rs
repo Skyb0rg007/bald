@@ -1,4 +1,5 @@
 //! Loader-scope policy for exceptional command-line requests and weak bindings.
+pub mod forced;
 pub mod order;
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_elf_types::STT_NOTYPE;

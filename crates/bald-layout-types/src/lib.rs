@@ -1,8 +1,6 @@
 //! Layout data model shared by the binning, dynamic-shape, address, and
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
-use bald_layout_script_types::EhFrames;
-
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_elf_types::Arch;
 use bald_input_types::{
@@ -11,10 +9,10 @@ use bald_input_types::{
 use bald_layout_merge_types::{
     FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
 };
+use bald_layout_placement::{Deletions, Placement, Segment};
+use bald_layout_script_types::EhFrames;
 use bald_layout_script_types::{MemoryRegionUsage, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-use bald_layout_placement::{Deletions, Placement, Segment};
 
 use bald_got_types::{GotOffset, GotTable, GotTarget};
 use std::collections::hash_map::Entry;
@@ -891,6 +889,7 @@ pub struct ImageLayout {
     pub noinhibit_exec: bool,
     /// PT_GNU_STACK's p_memsz (`-z stack-size=N`); None: `-z nognustack`.
     pub gnu_stack: Option<u64>,
+    pub s390_pgste: bool,
     /// `-z dead-reloc-in-nonalloc=GLOB=VALUE` rules, in order.
     pub dead_reloc: Vec<(String, u64)>,
     /// p_align for LOAD segments; 1 under `-N`/`-n`.
