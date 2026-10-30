@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import struct
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,9 @@ class PpcThunks(unittest.TestCase):
         return {strings[h[0]:].split(b'\0',1)[0].decode():(h[3],data[h[4]:h[4]+h[5]],order) for h in headers if h[1]!=8}
 
     def run_power9(self,path):
-        qemu='qemu-ppc64le-static' if path.read_bytes()[5]==1 else 'qemu-ppc64-static'
+        name='qemu-ppc64le' if path.read_bytes()[5]==1 else 'qemu-ppc64'
+        qemu=shutil.which(name+'-static') or shutil.which(name)
+        self.assertIsNotNone(qemu, f'{name} is required; install qemu-user or qemu-user-static')
         p=subprocess.run([qemu,'-cpu','power9',str(path)],capture_output=True,timeout=10)
         self.assertEqual(p.returncode,7,p.stderr)
 
@@ -113,7 +116,7 @@ v: .long 7
                 self.assertRegex(self.tool(['llvm-objdump','-d','--mcpu=pwr10',out]),r'paddi\s+12, 0, .*1')
 
     def test_F879_GNU_auto_tracks_input_Power10_relocations(self):
-        obj=self.notoc_object('powerpc64le', '.text\nunused: pla 3,v\nblr\n')
+        obj=self.notoc_object('powerpc64le', '.text\nunused: pla 3,v@pcrel\nblr\n')
         out=self.d/'gnu-auto-p10';self.tool([self.d/'ld',obj,'-o',out])
         dump=self.tool(['llvm-objdump','-d','--mcpu=pwr10',out])
         self.assertGreaterEqual(dump.count('paddi'),2)
