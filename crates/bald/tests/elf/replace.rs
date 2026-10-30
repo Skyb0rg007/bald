@@ -705,6 +705,46 @@ fn a_binary_crates_codegen_units_come_and_go() {
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
 
+/// One newly reached unchanged provider calls another; closure must grow
+/// through both before the changed code can be placed.
+#[test]
+fn newly_reached_providers_form_a_transitive_closure() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let first = t.obj(
+        "first.c",
+        "int second(int); int first(int x) { return second(x) + 3; }\n",
+        FLAGS,
+    );
+    let second = t.obj("second.c", "int second(int x) { return x * 7; }\n", FLAGS);
+    let greet = "const char *greet(void) { return \"hi\"; }\n";
+    t.obj(
+        "lib.c",
+        &format!("int value(int x) {{ return x; }}\n{greet}"),
+        FLAGS,
+    );
+    let inputs = [main, t.path("lib.o"), first, second];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj(
+        "lib.c",
+        &format!("int first(int); int value(int x) {{ return first(x); }}\n{greet}"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // Both providers are now in the image: this edit needs no provider walk.
+    t.obj(
+        "lib.c",
+        &format!("int second(int); int value(int x) {{ return second(x) + 1; }}\n{greet}"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
 /// An edit first calls a function of an unchanged object the full link
 /// dropped, whose initialized data the image lacks too: it is added. Its
 /// zero-filled data may be in the image without a record of where, so a
