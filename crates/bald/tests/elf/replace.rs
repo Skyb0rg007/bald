@@ -553,7 +553,14 @@ fn rebuilt_archives_keep_identically_named_units_separate() {
             let directory = t.path(&format!("archive{index}"));
             std::fs::create_dir_all(&directory).unwrap();
             // Both archives deliberately use the same codegen-unit name.
-            let member = directory.join(format!("crate-hash.unit.{session}.rcgu.o"));
+            // Move one definition out of that unit and then back. Removal
+            // must retain the other archive's identically named unit.
+            let unit = if index == 0 && edit == 1 {
+                "moved"
+            } else {
+                "unit"
+            };
+            let member = directory.join(format!("crate-hash.{unit}.{session}.rcgu.o"));
             std::fs::copy(t.path(source), &member).unwrap();
             let _ = std::fs::remove_file(&archives[index]);
             output_ok(

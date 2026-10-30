@@ -54,7 +54,7 @@ class Noops(unittest.TestCase):
         options = ['-m', 'elf_i386' if bits == 32 else 'elf_x86_64',
                    '-T', 'layout.ld', 'entry.o', '-o']
         refpath = self.work / 'reference'
-        refpath.unlink(missing_ok=True)
+        refpath.write_bytes(b'reference prior output')
         result = self.run_tool([reference, *options, refpath])
         type(self).references += 1
         valid = result.returncode == 0
@@ -70,7 +70,10 @@ class Noops(unittest.TestCase):
             self.assertEqual(candidate.returncode == 0, valid,
                              (text, result.stderr, candidate.stderr))
             if not valid:
-                self.assertEqual(out.read_bytes() if out.exists() else None, old)
+                # GNU can remove the output after an error; earlier parse
+                # failures can leave it intact. LLD preserves prior bytes.
+                if personality != 'gnu' or out.exists():
+                    self.assertEqual(out.read_bytes() if out.exists() else None, old)
             if valid:
                 self.assertEqual(decode(out), expected, (personality, text))
                 current = out.read_bytes()

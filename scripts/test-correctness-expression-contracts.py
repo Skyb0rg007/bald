@@ -98,7 +98,7 @@ def main():
                 script.write_text(body)
                 extra = [f'--defsym=chosen={expr}'] if defsym else []
                 common = ['-T', script, root / 'entry.o', *extra]
-                refout.unlink(missing_ok=True)
+                refout.write_bytes(b'reference prior output')
                 ref = run([reference, *common, '-o', refout])
                 accepted = not (family == 'assert' and (expr == 'ASSERT(0,"bad")' or dialect == 'gnu' and expr == 'ASSERT(anchor,"ok")')
                                 or family == 'grammar' and (expr in ['org(R)', 'len(R)']
@@ -115,8 +115,12 @@ def main():
                 cold = run([*candidate, *common, '-o', fresh])
                 assert (ref.returncode == 0) == (linked.returncode == 0) == (cold.returncode == 0), (family, expr, dialect, ref.stderr, linked.stderr)
                 if ref.returncode:
-                    assert not refout.exists() and not fresh.exists()
-                    assert (retained.read_bytes() if retained.exists() else None) == before, (family, expr, dialect, 'failure overwrote prior output')
+                    assert not fresh.exists()
+                    if dialect == 'gnu' and not refout.exists():
+                        assert not retained.exists(), (family, expr, dialect, 'failed cleanup differs')
+                    else:
+                        assert refout.read_bytes() == b'reference prior output'
+                        assert (retained.read_bytes() if retained.exists() else None) == before, (family, expr, dialect, 'failure overwrote prior output')
                     observation = {'accepted': False}
                 else:
                     observation = observe(retained)
