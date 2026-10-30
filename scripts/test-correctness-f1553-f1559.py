@@ -38,6 +38,11 @@ with tempfile.TemporaryDirectory(prefix='bald-f1553-') as temp:
     link(lld, '-pie', 'piecopy.o', 'libd.so')
     assert section('image','.debug_info') == section('image','.meta')
     assert struct.unpack('<Q',section('image','.meta'))[0] != 0
+    assembly('zero', '.globl _start\n_start: mov dvar(%rip),%eax; ret\n.section .debug_ranges,""\n.quad dvar\n.section .meta,""\n.quad dvar\n')
+    Path('zero.ld').write_text('SECTIONS { . = 0x10000; .text : { *(.text) } .dynamic : { *(.dynamic) } .bss 0 : { *(.bss) } }')
+    link(lld, 'zero.o', 'libd.so', '-T', 'zero.ld')
+    assert section('image','.meta') == bytes(8)
+    assert section('image','.debug_ranges') == bytes(8)
     assembly('plain', '.globl _start\n_start: call dfun@PLT\n ret\n.section .debug_info,""\n.quad dfun\n')
     link(lld, 'plain.o', 'libd.so')
     assert section('image','.debug_info') == bytes(8)

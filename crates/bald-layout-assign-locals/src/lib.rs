@@ -713,6 +713,35 @@ fn build_object_symbols_inner<
         // A surviving definition at address zero is not a discarded target.
         let discarded = global.value() == Some(0)
             && discarded_global(context, object, file_index, index, global.def);
+        use bald_input_types::symbol_flags::{DEFERRED, UNBOUND_IMPORT};
+        let import_flags = match global.def {
+            bald_resolve_types::Definition::WeakUndef => UNBOUND_IMPORT,
+            bald_resolve_types::Definition::DeferredUndef => UNBOUND_IMPORT | DEFERRED,
+            bald_resolve_types::Definition::Dynamic { .. } => {
+                u8::from(
+                    context
+                        .layout
+                        .synthetic
+                        .dyn_info
+                        .as_ref()
+                        .is_none_or(|dynamic| {
+                            dynamic.metadata.shared
+                                || (global.value.resolved_value() == 0
+                                    && !dynamic.metadata.canonical_plts.contains(&global_index)
+                                    && !dynamic
+                                        .metadata
+                                        .copies
+                                        .iter()
+                                        .any(|copy| copy.global == global_index))
+                        }),
+                ) * UNBOUND_IMPORT
+            }
+            bald_resolve_types::Definition::Section(_)
+            | bald_resolve_types::Definition::Common { .. }
+            | bald_resolve_types::Definition::LinkerDefined
+            | bald_resolve_types::Definition::Absolute { .. }
+            | bald_resolve_types::Definition::DiscardedCommon { .. } => 0,
+        };
         symbol_flags[index].write(
             (u8::from(
                 symbol_type == STT_SECTION
@@ -720,12 +749,9 @@ fn build_object_symbols_inner<
             ) * MERGE)
                 | (u8::from(WIDE && global.value.resolved_value() >= SMALL_ADDRESS_LIMIT)
                     * WIDE_ADDRESS)
+                | import_flags
                 | (u8::from(discarded) * DISCARDED)
-                | (u8::from(symbol_type == STT_TLS) * TLS)
-                | (u8::from(matches!(
-                    global.def,
-                    bald_resolve_types::Definition::DeferredUndef
-                )) * bald_input_types::symbol_flags::DEFERRED),
+                | (u8::from(symbol_type == STT_TLS) * TLS),
         );
     }
     // SAFETY: each slot below local_count was initialized exactly
