@@ -10,9 +10,9 @@ use bald_macho_dylib::MachoDylib;
 use bald_macho_ids::OutputSectionId;
 use bald_macho_input::MachoObject;
 use bald_macho_types::{
-    CPU_SUBTYPE_ARM64E, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL,
-    SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VERSION_MIN_CMD_SIZE, VM_PROT_READ, VM_PROT_WRITE,
-    version_min_command,
+    CPU_SUBTYPE_ARM64E, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES,
+    S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VERSION_MIN_CMD_SIZE,
+    VM_PROT_READ, VM_PROT_WRITE, version_min_command,
 };
 use std::path::Path;
 
@@ -121,6 +121,9 @@ fn layout_regions(
     let routed = !opts.header.section_renames.is_empty() || !opts.header.segment_renames.is_empty();
     let mut tlv_align = 0;
     for sec in out_secs.iter_mut() {
+        if sec.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES {
+            sec.align_pow2 = sec.align_pow2.max(3);
+        }
         if matches!(
             sec.flags & SECTION_TYPE,
             S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
