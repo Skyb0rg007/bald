@@ -20,7 +20,7 @@ use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
 use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch};
 use bald_input_patch_bytes::InputBytes;
 use bald_input_patch_compare::{Comparison, compare_output};
-use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, merged_windows};
+use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, windows_from_union};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
 /// How one drifted section is patched.
@@ -499,7 +499,7 @@ pub fn build_patch_file(
             if let Some(deletions) = pb.deletions.get(&section) {
                 // Relaxation decides from relocations and addresses alone,
                 // both unchanged, so it deletes the same ranges again.
-                let windows = merged_windows(windows);
+                let windows = windows_from_union(windows);
                 let removed: u64 = deletions.iter().map(|&(_, count)| u64::from(count)).sum();
                 if job_size != (sec.body.len as u64).checked_sub(removed)? {
                     return None;
@@ -539,7 +539,7 @@ pub fn build_patch_file(
                 mode: match comparison {
                     Comparison::Gaps(copies) => PatchMode::Gaps { copies, zero_to: 0 },
                     Comparison::Unchanged | Comparison::Changed => PatchMode::Window {
-                        windows: merged_windows(windows),
+                        windows: windows_from_union(windows),
                         zero_to: 0,
                     },
                 },

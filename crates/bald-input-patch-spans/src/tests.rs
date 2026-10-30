@@ -26,3 +26,19 @@ fn deletions_outside_a_window_refuse_the_patch() {
     assert!(gap_copies(&windows, &[(14, 2)], 32).is_none());
     assert!(gap_copies(&windows, &[(10, 4)], 32).is_none());
 }
+
+#[test]
+fn proved_unions_keep_every_boundary_and_reuse_their_buffer() {
+    for count in [0, 1, 2, 8, 9, 513, 4096] {
+        let pairs: Vec<_> = (0..count).map(|i| (i * 17, i * 17 + 8)).collect();
+        let original = pairs.as_ptr() as usize;
+        let windows = windows_from_union(pairs);
+        assert_eq!(windows.len(), count);
+        if count > 0 {
+            assert_eq!(windows.as_ptr() as usize, original);
+        }
+        for (i, window) in windows.iter().enumerate() {
+            assert_eq!((window.start, window.end), (i * 17, i * 17 + 8));
+        }
+    }
+}

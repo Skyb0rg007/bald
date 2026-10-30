@@ -62,12 +62,20 @@ pub fn gap_copies(
     Some(copies)
 }
 
+/// Convert an already merged union without walking it again to merge it.
+/// Fingerprinting proves the sorted, disjoint interval boundaries; retaining
+/// those boundaries also retains exactly the bytes covered by its window hash.
+#[inline]
+pub fn windows_from_union(sorted: Vec<(usize, usize)>) -> Vec<PatchWindow> {
+    // Equal-sized records let Vec's in-place collector reuse the input buffer.
+    sorted.into_iter().map(PatchWindow::from_pair).collect()
+}
+
 /// Merge sorted restore windows. Relocations closer than a window apart
 /// share one: every window restores the old output's bytes, so restoring
 /// their union is the same patch.
 pub fn merged_windows(sorted: Vec<(usize, usize)>) -> Vec<PatchWindow> {
-    // Equal-sized records let Vec's in-place collector reuse the input buffer.
-    let mut windows: Vec<PatchWindow> = sorted.into_iter().map(PatchWindow::from_pair).collect();
+    let mut windows = windows_from_union(sorted);
     windows.dedup_by(|current, previous| {
         if current.start <= previous.end {
             previous.end = previous.end.max(current.end);
