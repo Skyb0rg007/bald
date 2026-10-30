@@ -41,7 +41,7 @@ pub fn finish_link_expanded<'link>(
         mut files,
         excluded_lto_symbols,
         mut file_indices,
-        dsos,
+        mut dsos,
         mut dso_indices,
         load_order,
         needed,
@@ -51,6 +51,17 @@ pub fn finish_link_expanded<'link>(
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
+    if !args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty() {
+        let rename =
+            bald_resolve_types::build_wrap_rename(input_context.storage(), &args.elf.dynamic.wrap);
+        for dso in &mut dsos {
+            for reference in &mut dso.refs {
+                if let Some(&name) = rename.get(reference.name) {
+                    reference.name = name;
+                }
+            }
+        }
+    }
     if args.elf.linking.ld_lld {
         bald_layout_common_storage::large::lld_symbols(input_context.storage(), &mut files);
     }

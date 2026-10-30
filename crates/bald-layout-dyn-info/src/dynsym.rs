@@ -2,14 +2,12 @@ use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_args_elf::HashStyle;
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
 use bald_layout_types::{CopyRelocation, DynStringOffset, DynamicSymbolHash, DynsymMap, GlobalSet};
 use bald_parallel_write::{UninitVec, prefetch_read};
 use bald_resolve_types::Resolution;
-
 pub(super) struct BuiltSymbols {
     pub dynsyms: Vec<GlobalId>,
     pub hashes: Vec<DynamicSymbolHash>,
@@ -19,14 +17,13 @@ pub(super) struct BuiltSymbols {
     pub canonical_dynsyms: u32,
     pub cached_hashes: bool,
 }
-
 #[derive(Clone, Copy)]
 pub(super) struct DynsymPolicy {
+    pub lld: bool,
     pub shared: bool,
     pub export_dynamic: bool,
     pub hash_style: HashStyle,
 }
-
 pub(super) struct DynsymInputs<'a> {
     pub copies: &'a [CopyRelocation],
     pub exports: &'a [GlobalId],
@@ -35,7 +32,6 @@ pub(super) struct DynsymInputs<'a> {
     pub participating_naked: &'a [GlobalId],
     pub explicit_versions: &'a FxHashMap<GlobalId, (Vec<u8>, bool)>,
 }
-
 pub(super) fn build(
     dynstr: Vec<u8>,
     resolution: &Resolution,
@@ -67,13 +63,56 @@ pub(super) fn build(
     u32::try_from(final_symbol_count)
         .map_err(|e| int_context(e, "dynamic-symbol count exceeds u32"))?;
     let canonical_dynsyms = canonical_imports.len() as u32;
-    let order: Vec<GlobalId> = undefined_imports
+    let mut order: Vec<GlobalId> = undefined_imports
         .iter()
         .copied()
         .chain(canonical_imports)
         .chain(inputs.copies.iter().map(|copy| copy.global))
         .chain(inputs.exports.iter().copied())
         .collect();
+    // Only equal-name entries can change runtime interposition. Recover their
+    // input symbol order without sorting or scanning the common export-only path.
+    let mut reordered = false;
+    if policy.lld && !inputs.copies.is_empty() {
+        let copy_names: FxHashSet<&[u8]> = inputs
+            .copies
+            .iter()
+            .map(|copy| split_symver(resolution.globals[copy.global.index()].name).0)
+            .collect();
+        let mut positions: FxHashMap<&[u8], Vec<usize>> = FxHashMap::default();
+        for (position, &id) in order.iter().enumerate().skip(undefined_imports.len()) {
+            let name = split_symver(resolution.globals[id.index()].name).0;
+            if copy_names.contains(name) {
+                positions.entry(name).or_default().push(position);
+            }
+        }
+        positions.retain(|_, positions| positions.len() > 1);
+        if !positions.is_empty() {
+            let mut ranks: FxHashMap<GlobalId, usize> = positions
+                .values()
+                .flatten()
+                .map(|&position| (order[position], usize::MAX))
+                .collect();
+            for (rank, &id) in resolution
+                .file_globals
+                .iter()
+                .flat_map(|ids| ids.iter())
+                .enumerate()
+            {
+                if let Some(first) = ranks.get_mut(&id) {
+                    *first = (*first).min(rank);
+                }
+            }
+            for positions in positions.values() {
+                let mut ids: Vec<_> = positions.iter().map(|&p| order[p]).collect();
+                ids.sort_by_key(|id| ranks[id]);
+                for (&position, id) in positions.iter().zip(ids) {
+                    order[position] = id;
+                }
+            }
+            reordered = true;
+        }
+    }
     // Large export tables cache hashes and build their multi-MiB dynstr in
     // parallel. Ordinary tables retain the simpler serial path.
     let cached_hashes = bald_performance_policy::symbols::PRODUCTION
@@ -93,7 +132,7 @@ pub(super) fn build(
             resolution,
             policy,
             inputs.explicit_versions,
-            inputs.exports.len(),
+            if reordered { 0 } else { inputs.exports.len() },
             inputs.participating_naked,
             order,
         )?;
@@ -110,7 +149,6 @@ pub(super) fn build(
     );
     Ok(symbols)
 }
-
 fn build_large(
     symbols: &mut BuiltSymbols,
     resolution: &Resolution,
@@ -216,7 +254,6 @@ fn build_large(
     symbols.name_offsets = offsets;
     Ok(())
 }
-
 fn build_small(
     symbols: &mut BuiltSymbols,
     resolution: &Resolution,
@@ -248,7 +285,6 @@ fn build_small(
     }
     Ok(())
 }
-
 fn insert_participating(
     symbols: &mut BuiltSymbols,
     resolution: &Resolution,

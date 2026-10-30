@@ -14583,6 +14583,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-diagnostics",
  "bald-byte-search",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",

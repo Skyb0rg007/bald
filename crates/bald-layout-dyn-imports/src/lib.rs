@@ -479,7 +479,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
         pointers || matches!(arch, Arch::X86_64 | Arch::X86) || symbolic_writable_words(arch);
     let copied = candidate.flags.direct() || (candidate.flags.abs_ref() && !symbolic_words);
     if candidate.symbol_type == STT_OBJECT && copied {
-        if candidate.size == 0 {
+        if candidate.size == 0 && policy.lld {
             bail!(
                 "cannot copy-relocate zero-sized object {} from a shared library",
                 String::from_utf8_lossy(candidate.name)

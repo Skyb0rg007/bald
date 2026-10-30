@@ -228,7 +228,8 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                     // or need the moving-image binding check. Skip the cache.
                     true
                 } else if (PIC || IMPORTS) && alloc {
-                    let symbol = u64::from(rela.sym());
+                    let symbol =
+                        (u64::from(rela.sym()) << 1) | u64::from(gnu_local_direct(cx, rtype));
                     if symbol != self.direct_symbol.get() {
                         let import = check_direct_binding::<PIC>(cx, rela)?;
                         self.direct_symbol.set(symbol);
@@ -527,6 +528,7 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela) -> Result
         if PIC
             && flags & (GF_INTERPOSABLE | GF_RELAXABLE) == GF_INTERPOSABLE
             && (cx.shared || flags & GF_UNDEFINED_WEAK != 0)
+            && !(gnu_local_direct(cx, rela.rtype()) && flags & GF_DYNAMIC == 0)
         {
             return Err(pic_error(
                 rtype_name,
@@ -551,4 +553,15 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela) -> Result
         return Err(absolute_pc_error(rtype_name, cx.obj, rela.rtype(), si));
     }
     Ok(imported)
+}
+
+/// GNU treats these references to definitions in this library as local.
+#[inline(always)]
+fn gnu_local_direct(cx: &FileCx<'_>, rtype: u32) -> bool {
+    cx.shared
+        && !cx.common.lld
+        && matches!(
+            rtype,
+            R_RISCV_PCREL_HI20 | R_RISCV_BRANCH | R_RISCV_RVC_BRANCH
+        )
 }

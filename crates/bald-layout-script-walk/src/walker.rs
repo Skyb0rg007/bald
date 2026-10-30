@@ -14,16 +14,12 @@ use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_regions::{
     RegionChecks, contains_address, declared_in, insert_dot, insert_entry, needs_region, replay,
 };
-use bald_layout_script_state::{
-    Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions,
-};
-use bald_layout_script_types::{ReplayOut, ScriptSecPlan, region_slot};
-use bald_script_env::SectionRef;
+use bald_layout_script_state::{Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions};
+use bald_layout_script_types::{ReplayOut, ScriptSecPlan, region_slot}; use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_assignment;
 use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
-use bald_script_symbol_types::offsets::DotSections;
-use bald_script_symbol_types::snapshots::{LoadTracking, Overlay, Region};
+use bald_script_symbol_types::{offsets::DotSections, snapshots::{LoadTracking, Overlay, Region}};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 pub struct Walker<'pass, 'script, 'out, 'link> {
@@ -200,7 +196,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.handle_command(index)
             }
             Event::Section(index, command) => {
-                self.ignored_dot = None;
+                let ignored = self.ignored_dot.take();
                 if let Some(dot) = self.rejected_resume.take() {
                     self.dot = dot;
                 }
@@ -218,10 +214,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.place_section(index, command)?;
                 }
                 let resumes = self.inputs.resumes_counter(index, self.outsecs);
+                if self.inputs.resume_empty_output(&self.outsecs[index], self.plan(index)) {
+                    self.ignored_dot = ignored;
+                    self.section_resume = ignored.or(self.section_resume);
+                }
                 if self.inputs.lld && (resumes || is_tbss(&self.outsecs[index])) {
                     self.dot = before;
                 } else if resumes {
-                    self.section_resume = Some(before);
+                    self.section_resume = Some(self.ignored_dot.unwrap_or(before));
                 }
                 if self.inputs.lld {
                     self.dot_sections.lld_current = Some(index);

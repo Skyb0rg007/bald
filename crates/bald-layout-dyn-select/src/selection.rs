@@ -143,7 +143,7 @@ fn collect_initial_demands<'link>(
                 schedule
                     .events
                     .push((position, RegularEvent::Demand(global.name, diagnostic)));
-            } else {
+            } else if bald_dso_selection_policy::regular_demand(global, files) {
                 state.unresolved.entry(global.name).or_default().regular = true;
             }
         }
@@ -189,7 +189,7 @@ fn collect_initial_demands<'link>(
                 order.file_positions.get(file).copied().unwrap_or(0),
                 RegularEvent::Demand(global.name, false),
             ));
-        } else {
+        } else if bald_dso_selection_policy::regular_demand(global, files) {
             state.unresolved.entry(global.name).or_default().regular = true;
         }
     }
@@ -269,7 +269,9 @@ fn collect_history_events<'link>(
     }
     mark_referenced_dso_definitions(dsos, resolution, &after_reference, &mut relevant_globals);
     for &(global_index, file) in &after_reference {
-        if !relevant_globals.contains(&global_index) {
+        if resolution.globals[global_index.index()].visibility() != 0
+            || !relevant_globals.contains(&global_index)
+        {
             continue;
         }
         historical_globals.insert(global_index);
@@ -299,7 +301,7 @@ fn collect_history_events<'link>(
         .map(|(at, global, local)| {
             (
                 at,
-                if local {
+                if local || resolution.globals[global.index()].visibility() != 0 {
                     RegularEvent::Definition(resolution.globals[global.index()].name)
                 } else {
                     RegularEvent::CommonDefinition(resolution.globals[global.index()].name)
@@ -610,10 +612,6 @@ fn record_strong_references<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    // GNU ld keeps an --as-needed library that defines what a kept one
-    // strongly references, whatever the referrer's own dependencies (those
-    // it cannot find or load later may define the name too) unless a kept
-    // library names it in DT_NEEDED: `available_dsos`.
     for reference in &dsos[dso_index].refs {
         if reference.kind != DsoRefKind::Strong {
             continue;
