@@ -182,6 +182,8 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
             &args.common.inputs,
             FastRelinkMiss::OrderingInputsChanged,
         )
+    } else if args.elf.diagnostics.debug_names {
+        cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::PatchProofFailed)
     } else {
         cached_fast_relink_with_routes(
             cache,
