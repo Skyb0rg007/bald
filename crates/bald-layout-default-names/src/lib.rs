@@ -157,8 +157,28 @@ pub enum LinkMode {
     Lld,
     LldRelocatable,
     LldShared,
+    LldNoMerge,
+    LldSharedNoMerge,
 }
 impl LinkMode {
+    pub fn with_merge_sections(self, enabled: bool) -> Self {
+        match self {
+            Self::Lld if !enabled => Self::LldNoMerge,
+            Self::LldShared if !enabled => Self::LldSharedNoMerge,
+            Self::Gnu
+            | Self::GnuRelocatable
+            | Self::GnuShared
+            | Self::Lld
+            | Self::LldRelocatable
+            | Self::LldShared
+            | Self::LldNoMerge
+            | Self::LldSharedNoMerge => self,
+        }
+    }
+    pub fn merge_sections(self) -> bool {
+        !matches!(self, Self::LldNoMerge | Self::LldSharedNoMerge)
+    }
+
     pub fn new(relocatable: bool, lld: bool) -> Self {
         match (relocatable, lld) {
             (false, false) => Self::Gnu,
@@ -173,16 +193,28 @@ impl LinkMode {
             Self::Lld | Self::LldShared if shared => Self::LldShared,
             Self::Gnu | Self::GnuShared => Self::Gnu,
             Self::Lld | Self::LldShared => Self::Lld,
+            Self::LldNoMerge | Self::LldSharedNoMerge if shared => Self::LldSharedNoMerge,
+            Self::LldNoMerge | Self::LldSharedNoMerge => Self::LldNoMerge,
             Self::GnuRelocatable | Self::LldRelocatable => self,
         }
     }
     pub fn shared(self) -> bool {
-        matches!(self, Self::GnuShared | Self::LldShared)
+        matches!(
+            self,
+            Self::GnuShared | Self::LldShared | Self::LldSharedNoMerge
+        )
     }
     pub fn relocatable(self) -> bool {
         matches!(self, Self::GnuRelocatable | Self::LldRelocatable)
     }
     pub fn lld(self) -> bool {
-        matches!(self, Self::Lld | Self::LldRelocatable | Self::LldShared)
+        matches!(
+            self,
+            Self::Lld
+                | Self::LldRelocatable
+                | Self::LldShared
+                | Self::LldNoMerge
+                | Self::LldSharedNoMerge
+        )
     }
 }

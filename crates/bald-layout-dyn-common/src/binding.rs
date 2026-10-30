@@ -88,8 +88,7 @@ impl<'a> BindingPolicy<'a> {
                 ))
     }
 
-    /// Include GNU UNIQUE symbols: the loader keeps one copy per process.
-    /// GNU never binds these locally; lld treats them like other symbols.
+    /// Include GNU UNIQUE symbols: the loader keeps one copy per process. GNU never binds these locally; lld treats them like other symbols.
     pub fn may_preempt_any(&self, files: &[FileRef]) -> bool {
         self.may_preempt() || (self.shared && !self.lld && files.iter().any(|f| f.name_flags.gnu()))
     }
@@ -150,8 +149,7 @@ impl<'a> BindingPolicy<'a> {
                     .dynamic_list
                     .is_some_and(|list| list.matches(global.name, is_data));
         }
-        // GNU leaves exported TLS and IFUNC lookup to the loader, including
-        // with a dynamic list; DT_SYMBOLIC supplies full symbolic binding.
+        // GNU leaves exported TLS and IFUNC lookup to the loader, including with a dynamic list; DT_SYMBOLIC supplies full symbolic binding.
         if !self.lld && sym_type.is_some_and(|kind| matches!(kind, STT_TLS | STT_GNU_IFUNC)) {
             let local_tls = sym_type == Some(STT_TLS)
                 && files.first().is_some_and(|file| {
@@ -166,8 +164,7 @@ impl<'a> BindingPolicy<'a> {
             if !local_tls {
                 return true;
             }
-            // These GNU backends exempt only explicitly listed TLS, and
-            // --dynamic-list-data covers OBJECT rather than TLS here.
+            // These GNU backends exempt only explicitly listed TLS, and --dynamic-list-data covers OBJECT rather than TLS here.
             return self
                 .dynamic_list
                 .is_some_and(|list| list.matches(global.name, false))

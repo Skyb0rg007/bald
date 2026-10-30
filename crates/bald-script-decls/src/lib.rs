@@ -312,8 +312,18 @@ impl AddressOverrides {
 /// The allocated output sections GNU ld's default ELF scripts name, across
 /// its targets.
 pub fn default_script_section(name: &[u8]) -> bool {
-    name.starts_with(b".note")
-        || name.starts_with(b".rela.")
+    matches!(
+        name,
+        b".note.gnu.build-id"
+            | b".note.build-id"
+            | b".note.ABI-tag"
+            | b".note.gnu.property"
+            | b".note.gnu-property"
+            | b".note.package"
+            | b".note.dlopen"
+            | b".note.netbsd.ident"
+            | b".note.openbsd.ident"
+    ) || name.starts_with(b".rela.")
         || name.starts_with(b".rel.")
         || name.starts_with(b".gnu.version")
         || matches!(

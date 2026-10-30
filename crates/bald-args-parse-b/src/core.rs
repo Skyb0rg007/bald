@@ -35,11 +35,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-O" => {
             state.macho.optimize =
-                opt_level(next("-O")?, state.common.lld || state.common.llvm_grammar)?
+                opt_level(next("-O")?, state.common.lld || state.common.llvm_grammar)?;
+            state.optimization.merge_sections = state.macho.optimize != 0;
         }
         s if s.starts_with("-O") && s.len() > 2 => {
             state.macho.optimize =
                 opt_level(&s[2..], state.common.lld || state.common.llvm_grammar)?;
+            state.optimization.merge_sections = state.macho.optimize != 0;
         }
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => {

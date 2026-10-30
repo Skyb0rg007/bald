@@ -2,15 +2,12 @@ use bald_dso_selection_policy::order::InputOrder;
 mod metadata;
 pub mod selection;
 use anyhow::Result;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_resolve_types::Resolution;
-
+use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Default, Clone, Copy)]
 #[repr(transparent)]
 pub struct RefFlags(pub u8);
-
 impl RefFlags {
     pub const DIRECT: u8 = 1;
     pub const GOT: u8 = 2;
@@ -20,39 +17,30 @@ impl RefFlags {
     pub const SIZE: u8 = 32;
     pub const TEXT_WORD: u8 = 64;
     pub const NOTEXT_DIRECT: u8 = 128;
-
     pub fn set(&mut self, bit: u8) {
         self.0 |= bit;
     }
-
     pub fn direct(self) -> bool {
         self.0 & Self::DIRECT != 0
     }
-
     pub fn got(self) -> bool {
         self.0 & Self::GOT != 0
     }
-
     pub fn tls(self) -> bool {
         self.0 & Self::TLS != 0
     }
-
     pub fn plt_call(self) -> bool {
         self.0 & Self::PLT_CALL != 0
     }
-
     pub fn abs_ref(self) -> bool {
         self.0 & Self::ABS_REF != 0
     }
-
     pub fn size(self) -> bool {
         self.0 & Self::SIZE != 0
     }
-
     pub fn size_only(self) -> bool {
         self.0 == Self::SIZE
     }
-
     /// A table of flags built with atomic bit updates.
     pub fn from_atomic(flags: Vec<std::sync::atomic::AtomicU8>) -> Vec<Self> {
         let mut flags = std::mem::ManuallyDrop::new(flags);
@@ -82,10 +70,8 @@ impl ImportFlags {
         }
     }
 }
-
 impl std::ops::Index<&GlobalId> for ImportFlags {
     type Output = RefFlags;
-
     fn index(&self, global: &GlobalId) -> &RefFlags {
         match self {
             Self::Sparse(flags) => &flags[global],
@@ -97,16 +83,13 @@ impl std::ops::Index<&GlobalId> for ImportFlags {
         }
     }
 }
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct EffectiveDynamic {
     pub source: bald_resolve_types::DynamicSource,
     pub sym_type: u8,
     pub size: u64,
 }
-
 const _: [(); 16] = [(); std::mem::size_of::<EffectiveDynamic>()];
-
 pub struct DynamicSelection {
     pub archive_order: Option<Vec<DsoId>>,
     pub used_dsos: FxHashSet<DsoId>,
@@ -115,13 +98,11 @@ pub struct DynamicSelection {
     pub participating_naked: Vec<GlobalId>,
     pub effective_dynamic: FxHashMap<GlobalId, EffectiveDynamic>,
 }
-
 pub struct NeededSelection {
     pub used_dsos: FxHashSet<DsoId>,
     pub dso_identities: Vec<DsoId>,
     pub archive_order: Option<Vec<DsoId>>,
 }
-
 #[derive(Clone, Copy)]
 pub struct UnresolvedPolicy {
     pub shared: bool,
@@ -129,7 +110,6 @@ pub struct UnresolvedPolicy {
     pub unresolved: bald_args_elf::Unresolved,
     pub allow_shlib_undefined: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct SelectionOptions<'a> {
     pub undefined_glob: &'a [String],
@@ -139,7 +119,6 @@ pub struct SelectionOptions<'a> {
     pub unresolved: UnresolvedPolicy,
     pub lld: bool,
 }
-
 pub fn select_dynamic_inputs<'link>(
     files: &[FileRef<'link>],
     dsos: &[bald_dynamic::SharedObject<'link>],

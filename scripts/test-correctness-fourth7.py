@@ -83,6 +83,15 @@ class FourthSeven(unittest.TestCase):
             # Microsoft personality continues to reject GNU-only forms.
             self.assertNotEqual(self.link([a, b], ['-m', 'i386pep' if prefix.startswith('x86') else 'i386pe', *flags], 'ld.lld', ok=False).returncode, 0)
 
+    def test_f1537_i386_rel32_keeps_bfd_wrapping(self):
+        prefix = 'i686-w64-mingw32-'
+        obj = self.obj('far', '.text\n.globl _start\n_start: call ext32\nret\n', prefix + 'as')
+        flags = ['--image-base=0x10000', '-e', '_start', '--defsym=ext32=0xf0000000']
+        self.run_cmd([prefix + 'ld', *flags, obj, '-o', 'ref.exe'])
+        self.link([obj], flags, prefix + 'ld')
+        self.assertEqual(self.pe_section(self.root / 'out', b'.text')[:6],
+                         self.pe_section(self.root / 'ref.exe', b'.text')[:6])
+
     def test_f1538_forced_regular_dso_demand(self):
         lib = self.obj('lib', '.data\n.globl a,b\na: .quad 1\nb: .quad 2\n')
         self.run_cmd(['ld', '-shared', lib, '-soname', 'libx.so', '-o', self.root / 'libx.so'])
@@ -96,6 +105,7 @@ class FourthSeven(unittest.TestCase):
         root = self.obj('root', '.globl _start\n_start: ret\n')
         self.link([root, '--as-needed', self.root / 'libx.so', '-u', 'b'])
         self.assertNotIn('a', Elf(self.root / 'out').symbols(True))
+        self.assertNotIn(b'libx.so', self.run_cmd(['readelf', '-d', self.root / 'out']).stdout)
 
     def test_f1539_expression_reads_follow_all_inputs(self):
         main = self.obj('main', '.globl _start\n_start: mov $s1,%rax\nmov (%rax),%rdi\nmov $60,%eax\nsyscall\n')
@@ -109,6 +119,8 @@ class FourthSeven(unittest.TestCase):
                 self.link([main, archive, later], flags, 'ld.lld')
                 p = self.run_cmd([self.root / 'out'], ok=False)
                 self.assertEqual(p.returncode, 90, p.stderr)
+            self.link([main, archive, later, '--defsym=s1=s0'], flavor='ld')
+            self.assertEqual(self.run_cmd([self.root / 'out'], ok=False).returncode, 90)
             # Still extract a lazy definition when no later object supplies it.
             self.link([main, archive], ['--defsym=s1=s0'], 'ld.lld')
             self.assertEqual(self.run_cmd([self.root / 'out'], ok=False).returncode, 40)
@@ -125,14 +137,24 @@ class FourthSeven(unittest.TestCase):
             self.run_cmd(['ar', 'rcs', 'libw.a', obj])
             for inp in [obj, self.root / 'libw.a']:
                 for gc in [[], ['--gc-sections']]:
-                    p = self.link([root, inp], gc)
-                    self.assertEqual(p.stderr.count(b'file warns'), 1, p.stderr)
-                    self.assertNotIn('.gnu.warning', Elf(self.root / 'out').sections)
+                    for cache in [False, True, True]:
+                        p = self.link([root, inp], gc, cache=cache)
+                        self.assertEqual(p.stderr.count(b'file warns'), 1, (alloc, inp.name, gc, cache, p.stderr))
+                        self.assertNotIn('.gnu.warning', Elf(self.root / 'out').sections)
                     p = self.link([root, inp], [*gc, '--fatal-warnings'], ok=False)
                     self.assertNotEqual(p.returncode, 0)
             # Unextracted members do not warn.
             quiet = self.obj('quiet', '.globl _start\n_start: ret\n')
             self.assertNotIn(b'file warns', self.link([quiet, self.root / 'libw.a']).stderr)
+
+    def test_f1540_warning_payload_edits(self):
+        root = self.obj('root', '.globl _start\n_start: ret\n')
+        for message in ['old message', 'new message']:
+            warning = self.obj('warning', '.section .gnu.warning,"a"\n.asciz "' + message + '"\n')
+            for _ in range(2):
+                p = self.link([root, warning], cache=True)
+                self.assertEqual(p.stderr.count(message.encode()), 1, p.stderr)
+                self.assertNotIn('.gnu.warning', Elf(self.root / 'out').sections)
 
     def test_f1541_cref_demangles(self):
         obj = self.obj('cpp', '.globl _start,_Z2f1i\n_start: call _Z2f1i\n_Z2f1i: ret\n')
@@ -143,15 +165,19 @@ class FourthSeven(unittest.TestCase):
                 self.assertIn(expected, p.stdout)
 
     def test_f1542_first_orphan_does_not_rebase_text(self):
-        obj = self.obj('note', '.globl _start\n.text\n_start: ret\n.data\n.long 1\n.section .note.foo,"a",@note\n.long 4,4,1\n.asciz "abc"\n.long 7\n')
+        obj = self.obj('note', '.globl _start\n.text\n_start: mov x(%rip),%edi\nmov $60,%eax\nsyscall\n.data\nx: .long 42\n.section .note.foo,"a",@note\n.long 4,4,1\n.asciz "abc"\n.long 7\n')
         for flags in [[], ['-N'], ['-n'], ['-z', 'noseparate-code']]:
             self.link([obj], flags)
             baseline = Elf(self.root / 'out').symbols()['_start'][0]
             for address in ['0x500000', '0x300000']:
                 self.link([obj], [*flags, '--section-start=.note.foo=' + address])
                 image = Elf(self.root / 'out')
-                self.assertEqual(image.symbols()['_start'][0], baseline, (flags, address))
+                self.run_cmd(['ld', *flags, '--section-start=.note.foo=' + address, obj, '-o', 'reference'])
+                expected = Elf(self.root / 'reference').symbols()['_start'][0]
+                self.assertEqual(image.symbols()['_start'][0], expected, (flags, address))
                 self.assertEqual(image.sections['.note.foo'][3], int(address, 16))
+                if flags in [[], ['-z', 'noseparate-code']]:
+                    self.assertEqual(self.run_cmd([self.root / 'out'], ok=False).returncode, 42)
 
     def test_f1543_incremental_slot_relaxation(self):
         # 22 earlier calls delete 88 bytes; the source's padded slot stays fixed.
@@ -161,8 +187,19 @@ class FourthSeven(unittest.TestCase):
             for flags in [[], ['--incremental'], ['--incremental', '--no-relax']]:
                 self.link([src, target], flags, flavor)
                 first = (self.root / 'out').read_bytes()
-                self.link([src, target], flags, flavor)
-                self.assertEqual(first, (self.root / 'out').read_bytes())
+                if '--incremental' in flags and '--no-relax' not in flags:
+                    image = Elf(self.root / 'out')
+                    place = image.symbols()['_start'][0] + 22 * 4
+                    insn = int.from_bytes(image.bytes_at(place, 4), 'little')
+                    self.assertEqual(insn & 0x7f, 0x6f)
+                    imm = ((insn >> 31) << 20 | ((insn >> 12) & 255) << 12 |
+                           ((insn >> 20) & 1) << 11 | ((insn >> 21) & 1023) << 1)
+                    if imm & (1 << 20):
+                        imm -= 1 << 21
+                    self.assertEqual(place + imm, image.symbols()['target'][0])
+                for _ in range(2):
+                    self.link([src, target], flags, flavor, cache=True)
+                    self.assertEqual(first, (self.root / 'out').read_bytes())
 
 if __name__ == '__main__':
     unittest.main(argv=[__file__, *rest])

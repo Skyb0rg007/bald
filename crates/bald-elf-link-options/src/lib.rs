@@ -639,6 +639,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         no_ld_generated_unwind_info: args.elf.layout.no_ld_generated_unwind_info,
         zero_to_bss: args.elf.layout.content.zero_to_bss,
         relocatable_merge_sections: args.elf.layout.content.relocatable_merge_sections,
+        merge_sections: !args.elf.linking.ld_lld
+            || args.elf.optimization.merge_sections
+            || args.elf.output_kind.is_relocatable(),
         discard_sections: &args.elf.layout.content.discard_sections,
     };
     let dynamic = DynamicOptions {

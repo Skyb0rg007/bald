@@ -167,6 +167,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 continue;
             }
             if !relocatable
+                && naming.merge_sections
                 && (script_place, naming.replacing_script) == (None, false)
                 && shdr.sh_flags & SHF_MERGE != 0
                 && is_mergeable(

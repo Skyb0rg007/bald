@@ -3,6 +3,7 @@
 use bald_error::implementation::{
     integer_context as int_context, integer_context_message as int_context_message,
 };
+pub mod gnu_extensions;
 pub mod imports;
 use anyhow::{Context, Result, bail};
 use bald_coff_types::{

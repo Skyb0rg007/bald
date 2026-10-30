@@ -54,6 +54,7 @@ pub fn bin_core<'link>(
             opts.script,
             opts.mode.relocatable(),
             opts.keep_text_section_prefix,
+            opts.mode.merge_sections(),
         )?;
     }
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
@@ -106,7 +107,6 @@ pub fn bin_core<'link>(
                 core.prescanned = Some(ps.dedup);
                 Ok(core)
             }
-            // Classification supplies merge inputs, so scan/dedup run beside packing (Godot release: 2 ms off resolve's longer arm).
             (prescanned @ (None | Some(MergePreparation::Pipeline { .. })), Some(pre)) => {
                 let pipeline = match prescanned {
                     Some(MergePreparation::Pipeline {
@@ -161,7 +161,6 @@ pub fn bin_core<'link>(
         } else {
             serial::bin::<false>(storage, files, discarded, opts, deletions)?
         };
-        // ICF also observes exact merge placements on small links. Carry that prescan into serial layout instead of deduplicating twice.
         if let Some(MergePreparation::Deduplicated(ps, _)) = prescanned {
             anyhow::ensure!(
                 core.merge_inputs == ps.merge_inputs,

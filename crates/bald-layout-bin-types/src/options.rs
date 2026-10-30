@@ -24,5 +24,6 @@ impl BinOptions<'_> {
         )
         .with_shared(self.mode.shared())
         .with_relocatable(self.mode.relocatable())
+        .with_merge_sections(self.mode.merge_sections())
     }
 }

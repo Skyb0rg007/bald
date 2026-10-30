@@ -49,7 +49,7 @@ pub fn select_needed<'link>(
         )?;
     }
     collect_initial_demands(
-        resolution,
+        (files, resolution),
         options.order,
         import_flags,
         import_order,
@@ -102,7 +102,7 @@ pub fn select_needed<'link>(
     })
 }
 fn collect_initial_demands<'link>(
-    resolution: &Resolution<'link>,
+    (files, resolution): (&[FileRef<'link>], &Resolution<'link>),
     order: InputOrder<'_>,
     import_flags: &crate::ImportFlags,
     import_order: &[GlobalId],
@@ -148,6 +148,7 @@ fn collect_initial_demands<'link>(
             }
         }
     }
+    let mut forced_files = None;
     for &global_index in naked_dynamic_imports {
         let global = &resolution.globals[global_index.index()];
         let Definition::Dynamic { source, .. } = global.def else {
@@ -157,11 +158,35 @@ fn collect_initial_demands<'link>(
             continue;
         }
         if order.positional {
-            let Some(StrongReference::File(file)) = global.strong_reference() else {
-                continue;
+            let file = match global.strong_reference() {
+                Some(StrongReference::File(file)) => file.index(),
+                Some(StrongReference::Forced) => {
+                    // CLI roots preserve forced-reference semantics for GC. Recover their independent regular-file demand only on this cold positional DSO-selection path (F1308).
+                    let map = forced_files.get_or_insert_with(|| {
+                        let mut map = rustc_hash::FxHashMap::default();
+                        for (index, o) in files.iter().enumerate() {
+                            for s in &o.symbols[o.first_global..] {
+                                if s.is_undef() && s.binding() != bald_elf_types::STB_WEAK {
+                                    let name = o.sym_name(s);
+                                    if resolution.lookup(name).is_some_and(|g| {
+                                        g.strong_reference() == Some(StrongReference::Forced)
+                                    }) {
+                                        map.entry(name).or_insert(index);
+                                    }
+                                }
+                            }
+                        }
+                        map
+                    });
+                    let Some(&file) = map.get(global.name) else {
+                        continue;
+                    };
+                    file
+                }
+                None => continue,
             };
             schedule.events.push((
-                order.file_positions.get(file.index()).copied().unwrap_or(0),
+                order.file_positions.get(file).copied().unwrap_or(0),
                 RegularEvent::Demand(global.name, false),
             ));
         } else {
@@ -207,9 +232,7 @@ fn collect_history_events<'link>(
                 }
             }
         }
-        // Chrome's DSOs hold hundreds of thousands of cold names: filter and
-        // look them up in parallel. Both sets only answer membership, so the
-        // order they fill in does not matter.
+        // Chrome's DSOs hold hundreds of thousands of cold names: filter and look them up in parallel. Both sets only answer membership, so the order they fill in does not matter.
         let consider = |name: &[u8]| {
             if !filter.may_contain(name) {
                 return None;
@@ -387,12 +410,17 @@ fn walk_occurrences<'link>(
         dsos,
         (order.file_positions, order.dso_positions),
         order.positional,
+        |rank| {
+            lld || !resolution.has_common
+                || bald_dso_group_rescan::required(files, dsos, resolution, order, rank)
+        },
         |event| {
             let index = match event {
+                Event::Begin => return (state.used_dsos.len(), state.dso_undefined_generation),
                 Event::Advance(before) => {
                     apply_regular_before(before, dsos, state, schedule);
                     apply_definitions_before(before, dsos, resolution, state, schedule);
-                    return state.used_dsos.len();
+                    return (state.used_dsos.len(), state.dso_undefined_generation);
                 }
                 Event::Library(index) => index,
             };
@@ -412,7 +440,7 @@ fn walk_occurrences<'link>(
                 .as_ref()
                 .is_some_and(|seen| seen.contains(&identities[index]))
             {
-                return state.used_dsos.len();
+                return (state.used_dsos.len(), state.dso_undefined_generation);
             }
             let answers = |d: &Demand, symbol| {
                 d.regular
@@ -436,7 +464,7 @@ fn walk_occurrences<'link>(
                 if already_available {
                     activate_indirect_dependencies(index, dsos, identities, state);
                 }
-                return state.used_dsos.len();
+                return (state.used_dsos.len(), state.dso_undefined_generation);
             }
             let retained = if lld {
                 identities[index].index()
@@ -454,7 +482,7 @@ fn walk_occurrences<'link>(
                     schedule,
                 );
             }
-            state.used_dsos.len()
+            (state.used_dsos.len(), state.dso_undefined_generation)
         },
     );
 }
@@ -600,7 +628,7 @@ fn record_strong_references<'link>(
         );
         let available_dso = defined_by(dsos, &state.used_dsos, reference.name);
         if !regular && !available_dso {
-            state.unresolved.entry(reference.name).or_default().dso = true;
+            state.dso_demand(reference.name);
         }
     }
 }

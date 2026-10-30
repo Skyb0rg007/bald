@@ -126,7 +126,6 @@ impl<T: Copy> LabelIndex<T> {
             Self::Sparse(entries) => entries.get(&offset).copied(),
         }
     }
-
     fn remove(&mut self, offset: u64) {
         match self {
             Self::Dense(entries) if offset.is_multiple_of(2) => {
@@ -139,7 +138,6 @@ impl<T: Copy> LabelIndex<T> {
         }
     }
 }
-
 impl PcRelPairs {
     fn new(relas: &Relocations<'_>, symbols: (&[Sym], &[u32]), shndx: usize) -> Self {
         let mut lows = 0usize;
@@ -185,7 +183,6 @@ impl PcRelPairs {
         }
         index
     }
-
     fn lows_at(&self, offset: u64) -> impl Iterator<Item = u32> + '_ {
         self.lows
             .get(offset)
@@ -193,7 +190,6 @@ impl PcRelPairs {
             .chain(self.extras.get(&offset).into_iter().flatten().copied())
     }
 }
-
 // One or two pairs do not repay heap allocations for a hash index.
 // Both paths share the same high-kind and low-label rules; larger sections
 // retain the indexed lookup to avoid quadratic scans.
@@ -224,12 +220,10 @@ fn collect_pcrel_rebases(
     }
     rebase.len() > start
 }
-
 /// `gp` and `tp` as register numbers: the two bases a relaxed low part can
 /// end up reading from.
 const GP_REG: u8 = 3;
 const TP_REG: u8 = 4;
-
 /// Is a thread-local within the 2 KB an access off `tp` can reach? Unlike
 /// the gp window this needs no margin: a variable's offset inside the TLS
 /// block does not move when text shrinks.
@@ -241,7 +235,6 @@ struct GpWindow {
     /// in address order.
     secs: Vec<(u64, u64, i64)>,
 }
-
 impl GpWindow {
     /// Where a gp-relative access may point, and how much of the ±2 KB reach
     /// to leave unspent there.
@@ -326,7 +319,6 @@ impl GpWindow {
             secs,
         }
     }
-
     /// Is `values[sym] + addend` within reach of `gp` — the whole symbol,
     /// not just its first byte, and with its section's margin held back?
     fn reaches(
@@ -354,7 +346,6 @@ impl GpWindow {
         v.saturating_sub(margin) >= -2048 && v.saturating_add(size + margin) <= 2047
     }
 }
-
 /// The unrelaxed layout the plan is measured on.
 #[derive(Clone, Copy)]
 pub struct RelaxLayout<'a, 'link> {
@@ -366,6 +357,7 @@ pub struct RelaxLayout<'a, 'link> {
     symbol_flags: &'a [&'link [u8]],
     /// Off: plan only the mandatory `R_RISCV_ALIGN` deletions.
     relax: bool,
+    incremental: bool,
     gp_addr: Option<u64>,
     /// GNU ld also points PC-relative accesses at gp; ld.lld only absolute.
     pcrel_gp: bool,
@@ -429,6 +421,7 @@ pub fn plan_layout<'link>(
         values: &layout.symbols.values,
         symbol_flags: &layout.symbols.symbol_flags,
         relax,
+        incremental: layout.image.incremental,
         gp_addr: layout.synthetic.gp_addr.filter(|_| relax),
         pcrel_gp: !layout.target.lld,
         tp_addr: layout.synthetic.tp_addr,
@@ -564,6 +557,11 @@ impl Agreement {
                 entry.1 |= r.rtype() == R_RISCV_HI20;
             }
             let ok = match r.rtype() {
+                // TLS local-exec: a `lui`, an `add tp`, and one or more
+                // accesses. When the variable sits within 2 KB of the
+                // thread pointer — which is where nearly every one of them
+                // is — the high/add instructions are dead weight and every
+                // access can name `tp` directly.
                 R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
                 | R_RISCV_TPREL_LO12_S => {
                     relaxable(relas, i)
@@ -719,11 +717,19 @@ impl Section<'_, '_, '_> {
                     }) else {
                         continue;
                     };
+                    // Growth slots keep later input bases fixed while this
+                    // call moves back by the deletions already planned here.
+                    let margin = if layout.incremental
+                        && !(base..base + obj.sections[self.shndx].sh_size).contains(&target)
+                    {
+                        margin.saturating_add(deleted)
+                    } else {
+                        margin
+                    };
                     // Both ends where the unrelaxed layout has them: the
                     // target has not moved back by the bytes deleted before
                     // it either, and the drift bound is from there.
                     let d = (target as i64).wrapping_sub((base + off) as i64);
-                    // `jal` reaches ±1 MB and needs an even target.
                     let compressed_tail = obj.e_flags & 1 != 0
                         && d & 1 == 0
                         && reaches(d, margin, -2048, 2048)
@@ -741,11 +747,6 @@ impl Section<'_, '_, '_> {
                         deleted += 4;
                     }
                 }
-                // TLS local-exec: a `lui`, an `add tp`, and one or more
-                // accesses. When the variable sits within 2 KB of the
-                // thread pointer — which is where nearly every one of them
-                // is — the high/add instructions are dead weight and every
-                // access can name `tp` directly.
                 R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD if tls_ok(rela.sym()) => {
                     dels.push((off as u32, 4));
                     deleted += 4;

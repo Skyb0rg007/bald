@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-gc-edges = { path = "../bald-gc-edges" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-join = { path = "../bald-join" }
 bald-output-section-bits = { path = "../bald-output-section-bits" }
 bald-merge-eligibility = { path = "../bald-merge-eligibility" }

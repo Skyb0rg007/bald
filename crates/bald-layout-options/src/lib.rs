@@ -111,6 +111,7 @@ pub struct SectionOptions<'a> {
     /// `--zero-to-bss`, `--relocatable-merge-sections`, `--discard-section`.
     pub zero_to_bss: bool,
     pub relocatable_merge_sections: bool,
+    pub merge_sections: bool,
     pub discard_sections: &'a [String],
 }
 

@@ -114,6 +114,27 @@ fn order_sections(
                 script.is_some(),
                 opts.arch.e_machine(),
             );
+            if opts.lld
+                && !opts.headerless
+                && order.iter().any(|&id| {
+                    outsecs[id].flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE | SHF_EXECINSTR
+                })
+            {
+                order.sort_by_key(|&id| {
+                    let section = &outsecs[id];
+                    if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
+                        == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
+                    {
+                        27
+                    } else {
+                        bald_layout_script_order::rank::section_rank(
+                            &section.name,
+                            section.flags,
+                            section.sh_type,
+                        )
+                    }
+                });
+            }
             if opts.lld && opts.headerless {
                 order.sort_by_key(|&id| {
                     let flags = outsecs[id].flags;

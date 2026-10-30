@@ -1,8 +1,7 @@
 use bald_args_common::CommonArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
 use std::path::{Path, PathBuf};
-/// `--reverse-sections` / `--shuffle-sections[=SEED]`: disturb input-section
-/// order to expose programs that depend on an order the linker never promised.
+/// `--reverse-sections` / `--shuffle-sections[=SEED]`: disturb input-section order to expose programs that depend on an order the linker never promised.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum SectionOrder {
     /// Preserve input order for reproducibility.
@@ -643,6 +642,7 @@ pub struct ScriptArgs {
 /// Optional transformations and target-specific optimizations.
 #[derive(Clone)]
 pub struct OptimizationArgs {
+    pub merge_sections: bool,
     /// `--use-android-relr-tags`: spell the RELR tags the way Android's
     /// loader learned them, before the generic ABI adopted the feature.
     pub android_relr_tags: bool,

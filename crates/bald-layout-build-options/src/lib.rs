@@ -26,7 +26,8 @@ where
             opts.image.relocatable,
             opts.dynamic.lld_exports,
         )
-        .with_shared(opts.image.shared),
+        .with_shared(opts.image.shared)
+        .with_merge_sections(opts.sections.merge_sections),
         notes: bald_layout_bin_names::NotePolicy::new(
             if opts.image.relocatable {
                 if opts.dynamic.lld_exports {

@@ -227,7 +227,8 @@ fn scan_sections<'link>(
                 }
                 scan.has_lto = true;
             }
-            scan.may_have_gnu_warning |= nm.starts_with(b".gnu.warning.");
+            scan.may_have_gnu_warning |=
+                nm.starts_with(b".gnu.warning\0") || nm.starts_with(b".gnu.warning.");
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
             scan.has_rewrites = true;

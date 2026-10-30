@@ -24,6 +24,7 @@ pub struct RelocationOptions<'a> {
     /// GNU ld's personality (not lld-link's or ld.lld's MinGW driver's),
     /// which refuses a field out of reach instead of truncating it.
     pub gnu: bool,
+    pub fixed: bool,
     pub image_base: u64,
     pub data_crcs: Option<&'a bald_pe_write_prepare::data_crcs::DataCrcs>,
     pub interiors: Option<&'a InteriorTargets>,

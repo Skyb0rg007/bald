@@ -9,8 +9,7 @@ use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSecti
 use bald_input_storage::LinkStorage;
 use bald_input_types::{ObjectFile, SectionId, incremental_slot_of};
 use bald_layout_types::LinkWarning;
-/// Suffix of decompressed `.zdebug_*` data. Callers retain the reconstructed
-/// `.debug_*` name in the link arena; this hot-loop predicate allocates nothing.
+/// Suffix of decompressed `.zdebug_*` data. Callers retain the reconstructed `.debug_*` name in the link arena; this hot-loop predicate allocates nothing.
 #[inline(always)]
 pub fn decompressed_debug_suffix<'link>(
     obj: &ObjectFile<'link>,
@@ -41,17 +40,12 @@ pub fn is_riscv_attributes_section(name: &[u8], machine: u16) -> bool {
 pub fn is_eh_frame_section(name: &[u8]) -> bool {
     name == b".eh_frame" || (name.starts_with(b".eh_frame") && name.get(9) == Some(&b'.'))
 }
-/// --incremental: the padded slot a section of `size` bytes occupies, so a
-/// size-drifting edit can be patched in place (the rule and why it is
-/// quantized are `incremental_slot_of`'s).
+/// --incremental: the padded slot a section of `size` bytes occupies, so a size-drifting edit can be patched in place (the rule and why it is quantized are `incremental_slot_of`'s).
 pub fn incremental_slot(size: u64) -> u64 {
     incremental_slot_of(size)
 }
-/// Which sections get incremental slack: executable PROGBITS whose OUTPUT
-/// name is .text (i.e. .text and .text.*). The name rule is load-bearing:
-/// it excludes .init/.fini (concatenated code fragments that FALL THROUGH
-/// across objects — padding them breaks every program), .plt-like inputs,
-/// and everything iterated between __start/__stop or init_array bounds
+/// Which sections get incremental slack: executable PROGBITS whose OUTPUT name is .text (i.e. .text and .text.*). The name rule is load-bearing:
+/// it excludes .init/.fini (concatenated code fragments that FALL THROUGH across objects — padding them breaks every program), .plt-like inputs, and everything iterated between __start/__stop or init_array bounds
 /// (padding those injects null entries the runtime would walk or call).
 pub fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) -> bool {
     sh_type == SHT_PROGBITS && sh_flags & SHF_EXECINSTR != 0 && out_name.starts_with(b".text")
@@ -230,6 +224,7 @@ pub fn orphan_output_name<'link>(
 /// INSERT one) the built-in names apply.
 #[derive(Clone, Copy)]
 pub struct OrphanNaming {
+    pub merge_sections: bool,
     pub keep_text_prefix: bool,
     pub replacing_script: bool,
     pub lld: bool,
@@ -237,6 +232,10 @@ pub struct OrphanNaming {
     pub relocatable: bool,
 }
 impl OrphanNaming {
+    pub fn with_merge_sections(mut self, enabled: bool) -> Self {
+        self.merge_sections = enabled;
+        self
+    }
     pub fn with_relocatable(mut self, relocatable: bool) -> Self {
         self.relocatable = relocatable;
         self
@@ -265,6 +264,7 @@ impl OrphanNaming {
             lld,
             shared: false,
             relocatable: false,
+            merge_sections: true,
             replacing_script: script.is_some_and(|sc| sc.insert().is_none()),
         }
     }
@@ -301,7 +301,6 @@ pub fn scripted_orphan_name<'link>(
         _ => name,
     }
 }
-
 /// Map an input section name to its output section name (mold-style binning).
 #[inline(always)]
 pub fn output_name(name: &[u8]) -> &[u8] {
@@ -313,14 +312,12 @@ pub fn output_name(name: &[u8]) -> &[u8] {
 #[repr(transparent)]
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub struct InitPriority(u32);
-
 impl InitPriority {
     #[inline]
     const fn numbered(value: u32) -> Self {
         Self(value)
     }
 }
-
 /// The init/fini priority encoded in an input section name: `.init_array.101`
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered.
@@ -471,6 +468,9 @@ pub fn section_disposition_in<'link>(
     warnings: WarningSections,
 ) -> SectionDisposition<'link> {
     debug_assert!(!name_irrelevant_type(shdr.sh_type) || name == b".stabstr");
+    if warnings == WarningSections::Gnu && name == b".gnu.warning" {
+        return SectionDisposition::Dropped;
+    }
     if warnings == WarningSections::Gnu
         && name.get(1) == Some(&b'g')
         && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())

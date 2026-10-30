@@ -373,8 +373,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             bald_layout_script_flags::apply(&mut outsecs.secs[bss], description, false, opts.lld);
         }
         common_sec = Some(bss);
-        // In a script-planned section the commons are a block the replay reserves: their offsets are relative to it, and rebased once the
-        // section's body has been laid out at a real address. `--sort-common` groups allocation by alignment to reduce padding.
         let mut commons: Vec<(GlobalId, u64, u64)> = resolution
             .globals
             .iter()
@@ -412,8 +410,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 size += csize;
             }
             outsecs.secs[bss].align = outsecs.secs[bss].align.max(plan.subalign.unwrap_or(align));
-            // Script ordering reserved the first matching COMMON command's
-            // position before allocation knew the block's size and alignment.
             if let Some(item) = plan
                 .items
                 .iter_mut()
@@ -691,7 +687,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut script_plans,
         &mut placements,
         merge.len(),
-        opts.script.filter(|_| !relocatable),
+        script_merge::Policy {
+            script: opts
+                .script
+                .filter(|_| !relocatable && core_options.mode.merge_sections()),
+            gc: opts
+                .gc_sections
+                .then_some((resolution, merge_roots.unwrap_or(&[]))),
+        },
     )?;
     let own = hosted::own_contents(&outsecs, &script_plans);
     let rebase_commons = opts.script.is_none_or(|sc| sc.insert().is_some())
