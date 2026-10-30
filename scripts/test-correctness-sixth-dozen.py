@@ -62,6 +62,12 @@ class SixthDozen(unittest.TestCase):
         self.link('-shared','--apply-dynamic-relocs','a.o')
         e=self.elf()
         self.assertEqual(e.section_bytes(e.sections['.data']),struct.pack('<QQQQ',1,0,8,0))
+        self.link('-shared','--no-apply-dynamic-relocs','a.o')
+        e=self.elf()
+        self.assertEqual(e.section_bytes(e.sections['.data']),struct.pack('<QQQQ',1,0,0,0))
+        self.link('-shared','-Bsymbolic','--apply-dynamic-relocs','a.o')
+        e=self.elf(); s=e.symbols()
+        self.assertEqual(e.section_bytes(e.sections['.data']),struct.pack('<QQQQ',1,s['gv'][0],s['gv'][0]+8,s['f'][0]))
     def test_f1676(self):
         self.obj('.globl foo\nfoo: ret\n')
         for spelling,value in [('0b101',5),('0B101',5),('0o17',15),('0x17',23),('017',15)]:
@@ -92,6 +98,9 @@ class SixthDozen(unittest.TestCase):
         self.obj('.globl _start\n_start: ret\n')
         self.link('-r','-u','nosuch','a.o')
         self.assertNotIn('nosuch',self.elf().symbols())
+        self.obj('.quad nosuch\n', 'ref')
+        self.link('-r','-u','nosuch','a.o','ref.o')
+        self.assertIn('nosuch',self.elf().symbols())
     def test_f1682(self):
         self.obj('.syntax unified\n.thumb\n.globl _start\n.type _start,%function\n.thumb_func\n_start:\n cmp r0,#0\n beq.w wk\n b.w wk\n bx lr\n.weak wk\n',triple='thumbv7a-linux-gnueabihf')
         self.link('a.o')
