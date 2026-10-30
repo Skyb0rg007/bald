@@ -10148,6 +10148,7 @@ dependencies = [
  "bald-output-digest",
  "bald-output-io",
  "bald-output-patch-validate",
+ "bald-output-patch-windows",
  "bald-output-patch-write",
  "bald-range-index",
  "bald-rayon",
@@ -10178,9 +10179,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-patch-windows"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-patch",
+ "bald-input-patch-spans",
+ "bald-output-bytes",
+ "bald-output-patch-validate",
+ "bald-rayon",
+ "bald-test-support-base",
+]
+
+[[package]]
 name = "bald-output-patch-write"
 version = "1.0.0"
 dependencies = [
+ "bald-rayon",
  "libc",
  "memmap2",
  "tempfile",

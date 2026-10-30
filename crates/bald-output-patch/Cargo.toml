@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-patch-windows = { path = "../bald-output-patch-windows" }
 bald-layout-mbind = { path = "../bald-layout-mbind" }
 bald-output-bytes = { path = "../bald-output-bytes" }
 bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }

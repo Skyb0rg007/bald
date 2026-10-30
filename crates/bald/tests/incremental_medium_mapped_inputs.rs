@@ -5,7 +5,7 @@ use std::process::Command;
 
 #[test]
 fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() {
-    for incremental in [false, true] {
+    for (incremental, threads) in [(false, 1), (true, 1), (false, 4), (true, 4)] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         compile_asm(
@@ -47,9 +47,9 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
             }
             checked(
                 command
+                    .arg(format!("--threads={threads}"))
                     .args([
                         "--no-fork",
-                        "--threads=1",
                         "--build-id=none",
                         "--stats",
                         "-e",

@@ -34,9 +34,36 @@ pub fn populate_writes(
             next += 1;
         }
         if end - start >= minimum {
-            // Older kernels or unsupported mappings retain ordinary faults.
-            let _ = map.advise_range(memmap2::Advice::PopulateWrite, start, end - start);
+            populate_run(map, start..end);
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn populate_run(map: &memmap2::MmapMut, range: Range<usize>) {
+    use rayon::prelude::*;
+    if range.len() >= 4 << 20
+        && rayon::current_thread_index().is_some()
+        && rayon::current_num_threads() > 1
+    {
+        // Advice retains all existing bytes. Split only the proved run and
+        // join before the writer borrows the mapping mutably. Mmap aligns
+        // advice to the host's page size; boundary pages may be visited twice.
+        let chunk = range
+            .len()
+            .div_ceil(rayon::current_num_threads())
+            .max(1 << 20)
+            .next_multiple_of(64 << 10);
+        (0..range.len().div_ceil(chunk))
+            .into_par_iter()
+            .for_each(|i| {
+                let start = range.start + i * chunk;
+                let len = chunk.min(range.end - start);
+                let _ = map.advise_range(memmap2::Advice::PopulateWrite, start, len);
+            });
+    } else {
+        // Older kernels or unsupported mappings retain ordinary faults.
+        let _ = map.advise_range(memmap2::Advice::PopulateWrite, range.start, range.len());
     }
 }
 

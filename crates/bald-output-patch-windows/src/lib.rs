@@ -1,0 +1,79 @@
+//! Execute proved window copies, retaining every applied relocation byte.
+#![forbid(unsafe_code)]
+use bald_output_patch_validate::{ValidatedPatchOperation, ValidatedWindowPatch};
+use rayon::prelude::*;
+
+/// Copy one section's gaps. `output` must cover exactly `patch.output()`.
+/// Panics when the output length differs from the validated contribution.
+#[inline]
+pub fn copy_window(output: &mut [u8], patch: &ValidatedWindowPatch<'_>) {
+    assert_eq!(output.len(), patch.output().len());
+    let base = patch.output().as_range().start;
+    let mut at = 0;
+    for window in patch.windows() {
+        let end = window.as_range().start - base;
+        if at < end {
+            bald_output_bytes::copy_streaming(&mut output[at..end], &patch.input()[at..end]);
+        }
+        at = window.end() - base;
+    }
+    if at < output.len() {
+        bald_output_bytes::copy_streaming(&mut output[at..], &patch.input()[at..]);
+    }
+}
+
+/// Finish a large window-only program in the current pool, or abstain without
+/// writing. Call only after full validation and output transaction staging.
+/// Mixed operations and slack fills retain their established execution order.
+pub fn parallel_windows(output: &mut [u8], operations: &[ValidatedPatchOperation<'_>]) -> bool {
+    if operations.len() < 32
+        || rayon::current_thread_index().is_none()
+        || rayon::current_num_threads() < 2
+    {
+        return false;
+    }
+    let mut patches = Vec::with_capacity(operations.len());
+    let mut copied = 0usize;
+    for operation in operations {
+        let patch = match operation {
+            ValidatedPatchOperation::Window(patch) => patch,
+            ValidatedPatchOperation::CodeRewrites(_)
+            | ValidatedPatchOperation::Gaps(_)
+            | ValidatedPatchOperation::FieldWrite(_)
+            | ValidatedPatchOperation::Resize(_) => return false,
+        };
+        if patch.slot().end() != patch.output().end() || patch.output().end() > output.len() {
+            return false;
+        }
+        let protected = patch.windows().iter().map(|w| w.len()).sum::<usize>();
+        copied = copied.saturating_add(patch.output().len().saturating_sub(protected));
+        if !patch.output().is_empty() {
+            patches.push(patch);
+        }
+    }
+    if patches.len() < 32 || copied < 4 << 20 {
+        return false;
+    }
+    patches.sort_unstable_by_key(|p| p.output().as_range().start);
+    if patches
+        .windows(2)
+        .any(|p| p[0].output().end() > p[1].output().as_range().start)
+    {
+        return false;
+    }
+    let mut pieces = Vec::with_capacity(patches.len());
+    let mut remaining = output;
+    let mut previous = 0;
+    for patch in patches {
+        let range = patch.output().as_range();
+        let (_, tail) = remaining.split_at_mut(range.start - previous);
+        let (piece, tail) = tail.split_at_mut(range.len());
+        pieces.push((piece, patch));
+        remaining = tail;
+        previous = range.end;
+    }
+    pieces
+        .into_par_iter()
+        .for_each(|(out, patch)| copy_window(out, patch));
+    true
+}
