@@ -81,6 +81,100 @@ fn assert_runs_like_fresh(t: &TestDir, inputs: &[std::path::PathBuf], log: &str,
 }
 
 #[test]
+fn replaced_local_symbols_do_not_become_global_definitions() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    // Keep property notes consistent with the hand-written assembly inputs.
+    let flags = [FLAGS, &["-fcf-protection=none"]].concat();
+    let main = t.obj("main.c", MAIN, &flags);
+    let hidden = |name: &str, nops: usize| {
+        format!(
+            ".text\n.local dupe\n.hidden dupe\n.type dupe,@function\n\
+         dupe: .rept {nops}\n nop\n.endr\n leal 1(%rdi),%eax; ret\n.size dupe,.-dupe\n\
+         .globl {name}\n.type {name},@function\n{name}: .rept 8\n nop\n.endr\n jmp dupe\n\
+         .size {name},.-{name}\n.section .note.GNU-stack,\"\",@progbits\n"
+        )
+    };
+    let first = t.obj("first.s", &hidden("first", 0), &[]);
+    let second = t.obj("second.s", &hidden("second", 0), &[]);
+    let lib = |extra: &str, body: &str| {
+        format!(
+            "int first(int), second(int);\n{extra}\nint value(int x) {{ {body} }}\n\
+         const char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib("", "return first(x) + second(x);"), &flags);
+    let inputs = [main, t.path("lib.o"), first, second];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    // Replacements must normalize genuine locals just as full links do.
+    for name in ["first", "second"] {
+        t.obj(&format!("{name}.s"), &hidden(name, 512), &[]);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
+    // Existing duplicate hidden locals do not matter until the edit asks for them.
+    t.obj(
+        "lib.c",
+        &lib(
+            "",
+            "return first(x) + second(x) + first(x + 1) + second(x + 2);",
+        ),
+        &flags,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    t.obj(
+        "lib.c",
+        &lib(
+            "int dupe(int x) { return x * 3; }",
+            "return dupe(x) + first(x) + second(x);",
+        ),
+        &flags,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
+#[test]
+fn repeated_hidden_global_replacements_keep_one_current_definition() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint value(int), hidden_value(int);\nconst char *greet(void);\n\
+         int main(int argc, char **argv) { printf(\"%s %d %d\\n\", greet(), value(argc), hidden_value(argc)); return 0; }\n",
+        FLAGS,
+    );
+    let lib = |nops: usize| {
+        format!(
+            "__attribute__((visibility(\"hidden\"),noinline)) int hidden_value(int x) {{\n\
+         __asm__ volatile(\".rept {nops}; nop; .endr\"); return x * 3 + 1; }}\n\
+         int value(int x) {{ return hidden_value(x); }}\n\
+         const char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib(0), FLAGS);
+    let inputs = [main, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for nops in [512, 1024, 1536] {
+        t.obj("lib.c", &lib(nops), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        let table =
+            bald_test_support_base::elf_tools::readelf_stdout(&["--syms", "-W"], &t.path("out"));
+        let names: Vec<_> = table
+            .lines()
+            .filter(|line| line.ends_with(" hidden_value") && line.contains("HIDDEN"))
+            .collect();
+        assert_eq!(names.len(), 1, "{table}");
+    }
+}
+
+#[test]
 fn edits_that_change_shape_are_re_placed() {
     if !elf_x86_64_host() {
         return;

@@ -76,7 +76,10 @@ pub fn rewrite(
                 in_old(symbol.value) && {
                     let name = string(&strtab, symbol.name).unwrap_or_default();
                     if symbol.binding() == STB_LOCAL {
+                        // Full links localize hidden globals. Retire their old
+                        // entries too, rather than append a second definition.
                         locals.contains(name)
+                            || (symbol.visibility() != STV_DEFAULT && globals.contains(name))
                     } else {
                         globals.contains(name)
                     }
@@ -181,6 +184,9 @@ pub fn rewrite(
                 entry.info = (STB_LOCAL << 4) | symbol.kind();
                 locals.push(entry);
             } else if local {
+                // Match full-link local symbols: hidden output locals otherwise
+                // look like localized globals to the next replacement proof.
+                entry.other = STV_DEFAULT;
                 locals.push(entry);
             } else {
                 globals.push(entry);
