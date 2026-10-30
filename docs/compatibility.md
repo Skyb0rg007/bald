@@ -584,8 +584,9 @@ their own sections below.
   as an unversioned, zero-valued `OBJECT GLOBAL ABS` symbol; `local: *`
   does not hide these version-name symbols. LLD 23 omits them. `--default-symver` versions every export the version
   script leaves unversioned with the soname (the script still hides what it
-  hides). As in GNU ld, a version script reaches a `.symver` name
-  only through the node it names: that node's `global:` patterns keep it and
+  hides). In GNU executables, every version-script node participates in
+  base-name filtering of `.symver` definitions. In GNU shared libraries,
+  the script reaches a `.symver` name only through the node it names: that node's `global:` patterns keep it and
   its `local:` patterns hide it, while `local: *` elsewhere does not (lld also
   never hides a `@@` default). `--no-undefined-version` counts `name@VER` and
   `name@@VER` definitions toward node VER's `name`. The plain `foo` that

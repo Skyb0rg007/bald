@@ -317,8 +317,8 @@ pub fn scan_prepare(
                 if !exported_vis(g) {
                     return None;
                 }
-                // A `.symver` name (foo@VER / foo@@VER) exports under its
-                // base name, which only VER's own node may hide.
+                // GNU executables filter `.symver` names against every node;
+                // shared outputs use only the named version node.
                 let symver = split_symver(g.name).1;
                 let version = if lld_exports
                     && matches!(g.def, Definition::LinkerDefined)
@@ -341,11 +341,7 @@ pub fn scan_prepare(
                     // GNU -E preserves explicit versions even if their node
                     // would otherwise localize them.
                     bald_version_script::ExportVersion::Base
-                } else if !lld_exports
-                    && symver.is_some()
-                    && !shared
-                    && vs.nodes.first().is_some_and(|node| node.name().is_none())
-                {
+                } else if !lld_exports && symver.is_some() && !shared {
                     vs.classify(split_symver(g.name).0)?
                 } else {
                     vs.classify_global(&resolution.globals, gidx, g.name, false)?
