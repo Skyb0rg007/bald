@@ -145,7 +145,11 @@ pub fn write_symbols<'link>(
         .map(|copy| {
             (
                 copy.global,
-                (copy.address, section_of_value(copy.address).unwrap_or(0)),
+                (
+                    copy.address,
+                    section_of_value(copy.address).unwrap_or(0),
+                    copy.weak,
+                ),
             )
         })
         .collect();
@@ -219,13 +223,20 @@ pub fn write_symbols<'link>(
                 let copy = copy_addresses.get(&gidx);
                 let plt = dynamic.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
-                    Some(&(address, shndx)) => (shndx, address, size),
+                    Some(&(address, shndx, _)) => (shndx, address, size),
                     // A canonical PLT address is published only for imports
                     // whose address is taken in a dynamic executable.
                     None if plt && !layout.shared && dynamic.canonical_plts.contains(&gidx) => {
                         (SHN_UNDEF, g.value.resolved_value(), 0)
                     }
                     None => (SHN_UNDEF, 0, 0),
+                };
+                let weak = if !layout.lld
+                    && let Some(&(_, _, weak)) = copy
+                {
+                    weak
+                } else {
+                    weak
                 };
                 let bind = if weak { STB_WEAK } else { STB_GLOBAL };
                 ((bind << 4) | sym_type, shndx, size, value)
@@ -616,14 +627,14 @@ fn par_copy(destination: &mut [u8], source: &[u8]) {
 fn alias_symbol(
     alias: &CopyAlias,
     dynamic: &DynamicSymbols<'_>,
-    copies: &FxHashMap<GlobalId, (u64, u16)>,
+    copies: &FxHashMap<GlobalId, (u64, u16, bool)>,
 ) -> Result<Sym> {
     validate_name_offset(alias.name, dynamic.dynstr.len())?;
     let copy = dynamic
         .copies
         .get(alias.copy.index())
         .internal_context("internal error: dynamic-symbol alias references missing copy")?;
-    let (copy_value, shndx) = copies[&copy.global];
+    let (copy_value, shndx, _) = copies[&copy.global];
     Ok(Sym {
         st_name: alias.name.get(),
         st_info: (if alias.weak { STB_WEAK } else { STB_GLOBAL } << 4) | alias.sym_type,

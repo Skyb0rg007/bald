@@ -93,6 +93,7 @@ pub fn allocate(
         let (source_value, alignment) = symbol.map_or((0, 1), |symbol| {
             (symbol.value, source.copy_alignment(symbol))
         });
+        copy.weak = symbol.is_some_and(|s| s.weak);
         copy.readonly = symbol.is_some_and(|s| s.readonly);
         let solitary = displaced.contains(&global_index).then_some(index);
         let alignment = if solitary.is_some() && !common_alignments.is_empty() {

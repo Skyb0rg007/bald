@@ -130,6 +130,7 @@ fn main() {
             global: GlobalId::from_usize_unchecked(i),
             duplicate: false,
             readonly: false,
+            weak: false,
             address: 0,
         })
         .collect();

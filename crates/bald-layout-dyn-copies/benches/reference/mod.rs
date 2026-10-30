@@ -51,6 +51,7 @@ pub fn allocate(
         let (source_value, alignment) = source.defs.get(global.name).map_or((0, 1), |symbol| {
             (symbol.value, source.copy_alignment(symbol))
         });
+        copy.weak = source.defs.get(global.name).is_some_and(|s| s.weak);
         copy.readonly = source.defs.get(global.name).is_some_and(|s| s.readonly);
         let solitary = displaced.contains(&global_index).then_some(index);
         let slot = *by_source

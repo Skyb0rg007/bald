@@ -321,6 +321,7 @@ pub fn classify(
                     global: global_index,
                     duplicate: false,
                     readonly: false,
+                    weak: false,
                     address: 0,
                 });
             }

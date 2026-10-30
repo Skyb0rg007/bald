@@ -110,9 +110,9 @@ pub struct CopyRelocation {
     /// `__environ`): this name shares its slot and writes no COPY record.
     pub duplicate: bool,
     pub readonly: bool,
+    pub weak: bool,
     pub address: u64,
 }
-
 const _: [(); 16] = [(); std::mem::size_of::<CopyRelocation>()];
 
 #[derive(Clone, Default)]
