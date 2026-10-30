@@ -40,7 +40,7 @@ pub(crate) fn apply<const INSPECT: bool>(
     match kind {
         Kind::Absolute64 => {
             let value = if layout.applied_symbolic_word(obj, resolution, job, sym_idx) {
-                a
+                input.rela.r_addend
             } else {
                 s.wrapping_add(a)
             };

@@ -73,6 +73,10 @@ class SixthDozen(unittest.TestCase):
         self.link('-shared','-Bsymbolic','--apply-dynamic-relocs','a.o')
         e=self.elf(); s=e.symbols()
         self.assertEqual(e.section_bytes(e.sections['.data']),struct.pack('<QQQQ',1,s['gv'][0],s['gv'][0]+8,s['f'][0]))
+        self.obj('.section .rodata.cst8,\"aM\",@progbits,8\n.globl mg\nmg: .quad 1,2\n.data\n.quad mg+8\n','merged')
+        self.link('-shared','--apply-dynamic-relocs','a.o','merged.o')
+        e=self.elf()
+        self.assertEqual(e.section_bytes(e.sections['.data'])[-8:],struct.pack('<Q',8))
     def test_f1676(self):
         self.obj('.globl foo\nfoo: ret\n')
         for spelling,value in [('0b101',5),('0B101',5),('0o17',15),('0x17',23),('017',15)]:
