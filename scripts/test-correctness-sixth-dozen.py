@@ -77,6 +77,10 @@ class SixthDozen(unittest.TestCase):
         self.link('-shared','--apply-dynamic-relocs','a.o','merged.o')
         e=self.elf()
         self.assertEqual(e.section_bytes(e.sections['.data'])[-8:],struct.pack('<Q',8))
+        self.obj('.data\n.quad gv-8\n','negative')
+        self.link('-shared','--apply-dynamic-relocs','a.o','negative.o')
+        e=self.elf()
+        self.assertEqual(e.section_bytes(e.sections['.data'])[-8:],struct.pack('<q',-8))
     def test_f1676(self):
         self.obj('.globl foo\nfoo: ret\n')
         for spelling,value in [('0b101',5),('0B101',5),('0o17',15),('0x17',23),('017',15)]:
@@ -118,7 +122,8 @@ class SixthDozen(unittest.TestCase):
     def test_f1683(self):
         for branch in ['bne wk','bl wk\naddi 3,3,1','b wk']:
             self.obj('.abiversion 2\n.text\n.globl _start\n.type _start,@function\n_start:\n0: addis 2,12,.TOC.-0b@ha\naddi 2,2,.TOC.-0b@l\n.localentry _start,.-0b\ncmpdi 3,0\n'+branch+'\nblr\n.weak wk\n',triple='powerpc64le-linux-gnu')
-            self.link('a.o')
+            for flags in [[], ['-static'], ['-pie']]:
+                self.link(*flags,'a.o')
 
 if __name__=='__main__':
     unittest.main(argv=[__file__,*rest])
