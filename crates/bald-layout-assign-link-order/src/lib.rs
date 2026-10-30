@@ -25,7 +25,7 @@ pub fn prepare<'link>(
     if mixed {
         bin.link_order_targets.retain(|t| t.section != t.target);
     }
-    if mixed && (options.script.is_some() || !options.section_start.is_empty()) {
+    if mixed {
         let inputs: Vec<_> = files
             .iter()
             .enumerate()
