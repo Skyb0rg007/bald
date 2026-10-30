@@ -33,23 +33,30 @@ class Repairs(Audit):
     def test_f1471_elf_boundary_symbol_survives_replacements(self):
         import os
         import subprocess
+        (self.root/'ld').symlink_to(self.binary)
         sources = {
             'm': '#include <stdio.h>\nint fa(int);int same(void);int main(){printf("%d %d\\n",fa(3),same());}',
-            'b': '__asm__(".data\\n.globl marker\\nmarker:\\n.text");int fb(int x){return x;}',
+            'b': '__asm__(".text\\n.globl marker\\nmarker:");',
             'c': 'extern char marker[];char *volatile mref=marker;',
         }
+        cc = ['gcc','-O1','-fPIE','-ffunction-sections','-falign-functions=1']
         for name, source in sources.items():
             path = self.root / (name + '.c'); path.write_text(source)
-            self.checked(['clang','-O1','-fPIE','-c',path,'-o',name+'.o'])
+            self.checked([*cc,'-c',path,'-o',name+'.o'])
         for version in range(3):
-            source = ('int arr[4]={1,' + ('2' if version == 0 else '5') + ',3};int fa(int x){volatile int k=x;for(int i=0;i<x;i++)k+=arr[i]' + (';' if version == 0 else '*2;for(int i=0;i<x;i++)k^=i;') + 'return k;}')
-            source += 'extern char marker[];extern char *volatile mref;int same(void){return marker==mref;}' if version == 2 else 'int same(void){return 0;}'
+            source = 'int fa(int x){volatile int k=x;for(int i=0;i<x;i++)k+=i;'
+            if version: source += '__asm__ volatile(".rept 128\\n nop\\n.endr");'
+            source += 'return k;}'
+            source += 'extern char marker[];extern char *volatile mref;int same(void){return marker==mref;}' if version == 2 else 'int same(void){__asm__ volatile(".rept 32\\n nop\\n.endr");return 0;}'
             path = self.root / 'a.c'; path.write_text(source)
-            self.checked(['clang','-O1','-fPIE','-c',path,'-o','a.o'])
-            cmd = ['clang','--ld-path='+str(self.root/'ld.lld'),'-pie','-Wl,--incremental,--stats,--no-fork','m.o','b.o','a.o','c.o','-o','out']
+            self.checked([*cc,'-c',path,'-o','a.o'])
+            cmd = ['gcc','-B'+str(self.root),'-pie','-Wl,--incremental,--stats,--no-fork','m.o','b.o','a.o','c.o','-o','out']
             result = subprocess.run(cmd,cwd=self.root,capture_output=True,env=dict(os.environ,BALD_CACHE=str(self.root/'cache')),timeout=90)
             self.assertEqual(result.returncode,0,result.stderr.decode())
-            self.assertIn('marker', Elf(self.root/'out').symbols())
+            if version: self.assertIn(b'replace-link:', result.stderr)
+            symbols = Elf(self.root/'out').symbols()
+            self.assertIn('marker', symbols)
+            if version == 0: self.assertEqual(symbols['marker'][0], symbols['fa'][0])
             if version == 2:
                 self.assertEqual(self.checked([self.root/'out']).split()[-1], b'1')
 
@@ -59,6 +66,7 @@ class Repairs(Audit):
             obj = self.obj('edit', '.section .rdata$set_a_m,"dr"\n.p2align 2\n.long 77\n.data\n.globl arr\narr: .long ' + str(value) + '\n', target='x86_64-windows-msvc')
             result, path = self.link('lld-link', [main, obj], ['/entry:entry','/subsystem:console','/nodefaultlib','/debug:symtab'], warm=True)
             self.assertEqual(result.returncode,0,result.stderr.decode())
+            if value != 1: self.assertIn(b'patch-link:', result.stderr)
             self.assertIn(b'__start_set_a', self.checked(['llvm-nm', path]))
 
     def test_f1472_pe_wrapped_ir_blocks_ipo(self):
