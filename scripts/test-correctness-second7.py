@@ -6,10 +6,12 @@ import sys
 import unittest
 from correctness_completion_support import Audit, elf, elf_symbols
 Audit.binary = Path(sys.argv.pop(1)).resolve()
+HOST_REFERENCES = '--host-references' in sys.argv
+if HOST_REFERENCES: sys.argv.remove('--host-references')
 
 class SecondSeven(Audit):
     def linked(self, objects, flags=(), flavor='bald'):
-        result, out = self.link(flavor, objects, flags)
+        result, out = self.link(flavor, objects, flags, reference=HOST_REFERENCES)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         return out
 
@@ -62,9 +64,23 @@ class SecondSeven(Audit):
         obj=self.obj('notes',padding+'.section .rodata.a,"a",@note\n.globl n\nn: .zero 20\n.section .rodata.b,"a",@progbits\n.globl p\np: .long 42\n.text\n.globl _start\n_start: ret\n')
         out=self.linked([obj]);p=elf(out);syms=elf_symbols(p)
         self.assertEqual(p['sections']['.rodata'][0][1],7)
+        self.assertGreater(p['sections']['.rodata'][0][3],p['sections']['.text'][0][3])
         self.assertIn('p',syms)
         self.assertIn('n',syms)
         self.assertEqual(syms['p'][0]-syms['n'][0],20)
+
+    def test_f1527_parallel_mixed_types_and_notes(self):
+        padding=''.join(f'.section .pad{i},"",@progbits\n' for i in range(8192))
+        custom=''.join(f'.section .custom{i},"a",@progbits\n.byte 0\n' for i in range(40))
+        obj=self.obj('parallel',padding+custom+'.section .data.a,"aw",@nobits\n.globl z\nz: .zero 16\n.section .data.b,"aw",@progbits\n.globl d\nd: .quad 42\n.section .rodata.a,"a",@note\n.globl n\nn: .zero 20\n.section .rodata.b,"a",@progbits\n.globl p\np: .long 42\n.text\n.globl _start\n_start: ret\n')
+        out=self.linked([obj]);parsed=elf(out)
+        self.assertEqual(parsed['sections']['.data'][0][1],1)
+        syms=elf_symbols(parsed)
+        for name in ['d','z','p','n']: self.assertIn(name,syms)
+        self.assertEqual(syms['d'][0]-syms['z'][0],16)
+        self.assertEqual(syms['p'][0]-syms['n'][0],20)
+        self.assertEqual(parsed['sections']['.rodata'][0][1],7)
+        self.assertGreater(parsed['sections']['.rodata'][0][3],parsed['sections']['.text'][0][3])
 
     def test_f1525_riscv_imported_difference(self):
         lib=self.obj('lib', '.text\n.globl libfn\n.type libfn,@function\nlibfn: ret\n.data\n.globl libvar\n.type libvar,@object\n.size libvar,8\nlibvar: .quad 77\n',target='riscv64-linux-gnu')
@@ -98,18 +114,26 @@ class SecondSeven(Audit):
     def test_f1523_common_with_got_and_absolute_references(self):
         for ref in ['mov counter@GOTPCREL(%rip),%rax; mov (%rax),%edi',
                     'mov ptr(%rip),%rax; mov (%rax),%edi']:
-            obj,so,common=self.weak_common('.text\n.globl _start\n_start: '+ref+'; mov $60,%eax; syscall\n.data\nptr: .quad counter\n')
+            obj,so,common=self.weak_common('.text\n.globl _start\n_start: '+ref+'; mov %edi,%ebx; call lib_get; add %ebx,%eax; mov %eax,%edi; mov $60,%eax; syscall\n.data\nptr: .quad counter\n')
             for mode in ['bald','ld.lld']:
                 out=self.linked([obj,so,common],['--dynamic-linker','/lib64/ld-linux-x86-64.so.2'],mode)
                 self.assertEqual(self.tool([out]).returncode,0)
                 self.assertNotIn('R_X86_64_COPY',self.checked(['readelf','-Wr',out]).decode())
                 self.assertNotEqual(elf_symbols(elf(out))['counter'][1],0)
 
+    def test_f1523_collected_direct_reference_does_not_force_import(self):
+        obj,so,common=self.weak_common('.text\n.globl _start\n_start: mov counter@GOTPCREL(%rip),%rax; mov (%rax),%ebx; call lib_get; add %ebx,%eax; mov %eax,%edi; mov $60,%eax; syscall\n.section .text.dead,"ax",@progbits\nmov counter(%rip),%eax;ret\n')
+        out=self.linked([obj,so,common],['--gc-sections','--dynamic-linker','/lib64/ld-linux-x86-64.so.2'])
+        self.assertEqual(self.tool([out]).returncode,0)
+        self.assertNotEqual(elf_symbols(elf(out))['counter'][1],0)
+        self.assertNotIn('R_X86_64_COPY',self.checked(['readelf','-Wr',out]).decode())
+
     def test_f1523_direct_reference_retains_copy(self):
         obj,so,common=self.weak_common('.text\n.globl _start\n_start: mov counter(%rip),%edi; mov $60,%eax; syscall\n')
-        out=self.linked([obj,so,common],['--dynamic-linker','/lib64/ld-linux-x86-64.so.2'])
-        self.assertEqual(self.tool([out]).returncode,5)
-        self.assertIn('R_X86_64_COPY',self.checked(['readelf','-Wr',out]).decode())
+        for extra in [[],['--gc-sections']]:
+            out=self.linked([obj,so,common],[*extra,'--dynamic-linker','/lib64/ld-linux-x86-64.so.2'])
+            self.assertEqual(self.tool([out]).returncode,5)
+            self.assertIn('R_X86_64_COPY',self.checked(['readelf','-Wr',out]).decode())
 
     def test_f1529_needed_dso_precedes_later_common_archive(self):
         lib=self.cobj('needed','extern int s1; void *keep=&s1; int use3(void){return 3;}',['-fPIC'])
@@ -150,4 +174,10 @@ class SecondSeven(Audit):
             self.assertEqual(elf(out)['sections']['.text.hot'][1][:size],bytes(size))
             self.compare('bald',[obj],flags)
 
-if __name__=='__main__': unittest.main()
+if __name__=='__main__':
+    if HOST_REFERENCES:
+        names=[n for n in unittest.defaultTestLoader.getTestCaseNames(SecondSeven)
+               if not any(part in n for part in ['f1524','f1525','retained'])]
+        result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(SecondSeven(n) for n in names))
+        sys.exit(not result.wasSuccessful())
+    unittest.main()

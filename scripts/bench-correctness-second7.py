@@ -17,6 +17,13 @@ def controls(root,run,cases):
     (root/'claim.ld').write_text('SECTIONS { . = 0x10000; .text : { *(.text*) } .data : { *(.data*) } }')
     cases['second7-script-no-unique']=['-T','claim.ld','types.o']
 
+    for hashed in [False,True]:
+        path=root/('parallel-hashed.s' if hashed else 'parallel.s')
+        prefix=''.join(f'.section .custom{i},"a",@progbits\n.byte 0\n' for i in range(40)) if hashed else ''
+        path.write_text('.text\n.globl _start\n_start: ret\n'+prefix+''.join(f'.section .data.p{i},"aw",@progbits\n.quad {i}\n' for i in range(8192)))
+        run(['clang','-c',path,'-o',path.with_suffix('.o')])
+        cases['second7-default-parallel'+('-hashed' if hashed else '')]=[path.with_suffix('.o').name]
+
     for name, source in [
         ('weak-lib','.data\n.weak counter\n.type counter,@object\n.size counter,8\ncounter: .quad 5\n'),
         ('common','.comm counter,8,8\n'),
@@ -25,6 +32,11 @@ def controls(root,run,cases):
         run(['clang','-c',path,'-o',name+'.o'])
     run(['ld','-shared','weak-lib.o','-o','libweak.so'])
     cases['second7-common-direct-copy']=['direct.o','libweak.so','common.o']
+    cases['second7-common-direct-copy-gc']=['--gc-sections','direct.o','libweak.so','common.o']
+    filler=root/'common-filler.s'
+    filler.write_text(''.join(f'.section .data.p{i},"aw",@progbits\n.quad {i}\n' for i in range(8192)))
+    run(['clang','-c',filler,'-o','common-filler.o'])
+    cases['second7-common-sparse-references']=['direct.o','libweak.so','common.o','common-filler.o']
 
     for name,source in [
         ('needed-lib','.text\n.globl use3\n.type use3,@function\nuse3: ret\n.data\n.quad s1\n'),
