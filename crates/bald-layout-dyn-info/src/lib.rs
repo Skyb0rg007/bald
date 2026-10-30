@@ -2,18 +2,14 @@ use bald_error::implementation::{integer_context, missing};
 mod aliases;
 mod dynsym;
 mod registers;
-
 use bald_layout_dyn_strings::{base, strings, versions};
-
 use anyhow::Result;
 use rustc_hash::FxHashMap;
-
 use bald_input_types::{DsoId, DynamicSymbolId, FileRef, GlobalId};
 use bald_layout_dyn_select::DynamicSelection;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynamicMetadata, GlobalSet};
 use bald_resolve_types::Resolution;
-
 /// The dynamic-symbol builder's complete option surface.
 ///
 /// Keeping this separate from layout's much larger option set makes the
@@ -47,7 +43,6 @@ pub struct DynInfoOptions<'a> {
     /// Keeps a warning for a null or patch relink to repeat.
     pub replay_warning: Option<&'a bald_layout_dyn_common::needed::ReplayWarning<'a>>,
 }
-
 pub struct DynInfoRequest<'a> {
     pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub files: &'a [FileRef<'a>],
@@ -66,7 +61,6 @@ pub struct DynInfoRequest<'a> {
     pub relr_provider: Option<DsoId>,
     pub mark_plt: bool,
 }
-
 pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     let DynInfoRequest {
         mut direct_sites,
@@ -162,6 +156,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         dynstr,
         resolution,
         dynsym::DynsymPolicy {
+            lld: options.lld,
             shared: options.shared,
             export_dynamic: options.export_dynamic,
             hash_style: options.hash_style,
@@ -283,7 +278,6 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         outsecs,
         &effective_dynamic,
     )?;
-
     let sparc_registers = if options.arch == bald_elf_types::Arch::Sparc64 {
         registers::build(
             files,
