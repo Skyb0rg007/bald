@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)
     ld = d / 'ld'
     lld = d / 'ld.lld'
+    generic = d / 'bald'
+    generic.symlink_to(binary)
     ld.symlink_to(binary)
     lld.symlink_to(binary)
     def obj(name, source):
@@ -43,6 +45,10 @@ with tempfile.TemporaryDirectory() as tmp:
         run(ld, o, flag, '-o', out)
         syms = {line.split()[-1]: line.split()[0] for line in run('nm', out).splitlines()}
         assert syms['__bss_start'] == syms['_edata'], syms
+    bss_only = obj('bss_only', '.globl _start\n_start: ret\n.bss\n.zero 16\n')
+    run(ld, bss_only, '-Tbss=0x700000', '-o', out)
+    syms = {line.split()[-1]: line.split()[0] for line in run('nm', out).splitlines()}
+    assert syms['__bss_start'] == syms['_edata'] == '0000000000402000', syms
     for flags in [[], ['-shared']]:
         run(lld, o, '-u', 'unused_root', *flags, '-o', out)
         assert 'unused_root' not in run('readelf', '-sW', out)
@@ -99,9 +105,9 @@ with tempfile.TemporaryDirectory() as tmp:
     flags = ['--no-fork', '--stats', '/incremental', '/nodefaultlib', '/safeseh:no',
              '/entry:entry', '/subsystem:console', '/export:addr', '/out:' + str(pe)]
     obj1 = changed(0)
-    run(binary, *flags, entry, obj1, cache=str(d / 'pe-cache'))
+    run(generic, *flags, entry, obj1, cache=str(d / 'pe-cache'))
     changed(4096)
-    p = subprocess.run(list(map(str, [binary, *flags, entry, obj1])), capture_output=True, text=True,
+    p = subprocess.run(list(map(str, [generic, *flags, entry, obj1])), capture_output=True, text=True,
                        env={**os.environ, 'BALD_CACHE': str(d / 'pe-cache'), 'RAYON_NUM_THREADS': '1'})
     assert p.returncode == 0 and 'pe-replace:' in p.stderr, p.stderr
     data = pe.read_bytes()
