@@ -230,3 +230,21 @@ fn gnu_aliases_are_plain_and_precede_kill_at() {
         }));
     }
 }
+
+#[test]
+fn killed_alias_preserves_explicit_export_metadata() {
+    for name in ["sf@8", "@ff@8"] {
+        let mut original = request(name.into(), Some(7));
+        original.noname = true;
+        original.private = true;
+        original.data = true;
+        original.constant = true;
+        let mut requests: FxHashMap<_, _> = [(original.name.clone(), original)].into_iter().collect();
+        super::stdcall_names(&mut requests, bald_pe_write_types::StdcallExports { kill_at: true, add_alias: true, ..Default::default() });
+        let export = requests.values().next().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(export.ordinal, Some(7));
+        assert!(export.noname && export.private && export.data && export.constant);
+        assert_eq!(export.target, name);
+    }
+}

@@ -642,6 +642,9 @@ fn stdcall_names(
                         ..stdcall
                     },
                 )?;
+                if stdcall.kill_at && export_rename(&request.name, stdcall) == Some(name) {
+                    return None;
+                }
                 let mut alias = request.clone();
                 alias.name = BString::from(name);
                 alias.ordinal = None;
