@@ -32,7 +32,7 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
                     (&section, None),
                     &Overlay::default(),
                     &[],
-                    (None, None),
+                    (None, None, false),
                     (None, Some((0x8000, 0x1001))),
                     (false, flavor),
                     (0, 1)
@@ -45,7 +45,7 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
                     (&section, None),
                     &Overlay::default(),
                     &[],
-                    (None, None),
+                    (None, None, false),
                     (Some(0x9001), Some((0x8000, 0x1001))),
                     (false, flavor),
                     (0, 1)

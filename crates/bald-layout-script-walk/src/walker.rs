@@ -13,7 +13,7 @@ use bald_layout_script_empty::EmptySections;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_regions::{
-    RegionChecks, contains_address, declared_in, insert_dot, insert_entry, needs_region, replay,
+    RegionChecks, declared_in, insert_dot, insert_entry, needs_region, replay,
 };
 use bald_layout_script_state::{
     Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions,
@@ -23,10 +23,8 @@ use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_assignment;
 use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
-use bald_script_symbol_types::{
-    offsets::DotSections,
-    snapshots::{LoadTracking, Overlay, Region},
-};
+use bald_script_symbol_types::offsets::DotSections;
+use bald_script_symbol_types::snapshots::{LoadTracking, Overlay, Region};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 pub struct Walker<'pass, 'script, 'out, 'link> {
@@ -743,13 +741,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .and_then(|index| script.commands().get(index))
             .and_then(Command::output);
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
-        if !is_tbss(&self.outsecs[section]) && address.checked_add(size).is_none() {
-            return Err(invalid(format!(
-                "linker script: cannot move location counter backwards: section `{}' at \
-                 {address:#x} of size {size:#x} runs past the end of the address space",
-                String::from_utf8_lossy(&self.outsecs[section].name)
-            )));
-        }
+        bald_layout_script_regions::validate_extent(&self.outsecs[section])?;
         let allocated = self.outsecs[section].flags & SHF_ALLOC != 0;
         let overlay_group = output.and_then(|output| output.overlay);
         let in_overlay = overlay_group.is_some() && overlay_group == self.overlay.group;
@@ -773,8 +765,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (declared, vma_region),
             (allocated, in_overlay),
         )?;
-        let last = self.loads.last[region_slot(vma_region)]
-            .filter(|_| !inputs.lld || self.loads.previous == Some((vma_region, lma_region)));
+        let last = bald_layout_script_regions::load_history(
+            &self.loads,
+            &self.overlay,
+            (vma_region, lma_region),
+            (inputs.lld, in_overlay),
+        );
         pass::warn_inherited_backwards(
             script,
             (&self.outsecs[section], output),
@@ -785,7 +781,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (&self.outsecs[section], output),
             &self.overlay,
             &self.regions,
-            (vma_region, lma_region),
+            (
+                vma_region,
+                lma_region,
+                self.loads.previous.is_some_and(|(_, load)| load.is_some()),
+            ),
             (at_value, last),
             (inputs.relocatable, inputs.lld),
             (padding, declared_align),
@@ -832,17 +832,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if inputs.empty_backend_orphan(outsec) {
             return Ok(());
         }
-        if let Some(index) = lma_region
-            && size != 0
-            && (inputs.lld || contains_address(&self.regions[index], lma))
-            && (!outsec.is_nobits() || inputs.lld || output.is_some_and(|o| o.align_with_input))
-        {
-            let shared = inputs.lld && lma_region == vma_region;
-            let advances = !shared && (inputs.lld || !is_tbss(outsec));
-            self.regions[index].cursor = lma.saturating_add(if advances { size } else { 0 });
-            self.region_checks
-                .check(&self.regions[index], index, &outsec.name);
-        }
+        bald_layout_script_regions::advance_load_region(
+            &mut self.regions,
+            &mut self.region_checks,
+            outsec,
+            output,
+            (vma_region, lma_region),
+            (inputs.lld, allocated),
+            (padding, lma),
+        );
         self.current_region = vma_region;
         self.region_checks.assigned(
             &mut self.regions,

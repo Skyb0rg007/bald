@@ -590,3 +590,92 @@ fn text_prefix(
 pub fn contains_address(region: &Region, address: u64) -> bool {
     (region.origin..region.origin.saturating_add(region.length)).contains(&address)
 }
+
+/// Select LLD's explicit overlay delta across a change of MEMORY region.
+pub fn load_history(
+    loads: &bald_script_symbol_types::snapshots::LoadTracking,
+    overlay: &bald_script_symbol_types::snapshots::Overlay,
+    (vma, lma): (Option<usize>, Option<usize>),
+    (lld, in_overlay): (bool, bool),
+) -> Option<(u64, u64)> {
+    let delta = lld
+        && overlay.group.is_some()
+        && !overlay.interrupted
+        && overlay.explicit_lma
+        && !in_overlay
+        && lma.is_none();
+    let region = if delta {
+        loads.previous.and_then(|(vma, _)| vma)
+    } else {
+        vma
+    };
+    loads.last[bald_layout_script_types::region_slot(region)]
+        .filter(|_| delta || !lld || loads.previous == Some((vma, lma)))
+}
+/// LLD spends the load region independently of an inherited LMA offset.
+pub fn load_cursor(
+    section: &bald_layout_merge_types::OutputSection,
+    output: Option<&bald_script_sections::OutputSection>,
+    region: &bald_script_symbol_types::snapshots::Region,
+    (shared, lld): (bool, bool),
+    (padding, lma): (u64, u64),
+    advances: bool,
+) -> u64 {
+    let start = if lld && !shared {
+        let padding = if output.is_some_and(|o| o.addr.is_some()) {
+            0
+        } else {
+            padding
+        };
+        bald_arithmetic::align_up_pow2(region.cursor.saturating_add(padding), section.align.max(1))
+    } else {
+        lma
+    };
+    start.saturating_add(if advances { section.size } else { 0 })
+}
+
+/// Spend an eligible load region, independently of the section's physical address.
+pub fn advance_load_region(
+    regions: &mut [Region],
+    checks: &mut RegionChecks,
+    outsec: &bald_layout_merge_types::OutputSection,
+    output: Option<&bald_script_sections::OutputSection>,
+    (vma_region, lma_region): (Option<usize>, Option<usize>),
+    (lld, allocated): (bool, bool),
+    (padding, lma): (u64, u64),
+) {
+    let size = outsec.size;
+    if let Some(index) = lma_region
+        && size != 0
+        && (allocated || lld || output.is_some_and(|o| o.align_with_input))
+        && (lld || contains_address(&regions[index], lma))
+        && (!outsec.is_nobits() || lld || output.is_some_and(|o| o.align_with_input))
+    {
+        let shared = lld && lma_region == vma_region;
+        let advances = !shared
+            && (lld || !(outsec.flags & bald_elf_types::SHF_TLS != 0 && outsec.is_nobits()));
+        regions[index].cursor = load_cursor(
+            outsec,
+            output,
+            &regions[index],
+            (vma_region == lma_region, lld),
+            (padding, lma),
+            advances,
+        );
+        checks.check(&regions[index], index, &outsec.name);
+    }
+}
+
+/// Diagnose an allocated address extent before spending MEMORY cursors.
+pub fn validate_extent(section: &bald_layout_merge_types::OutputSection) -> anyhow::Result<()> {
+    let (address, size) = (section.addr, section.size);
+    if !(section.flags & bald_elf_types::SHF_TLS != 0 && section.is_nobits())
+        && address.checked_add(size).is_none()
+    {
+        return Err(bald_error::invalid_invocation(format!(
+            "linker script: cannot move location counter backwards: section `{}' at {address:#x} of size {size:#x} runs past the end of the address space",
+            String::from_utf8_lossy(&section.name)
+        )));
+    }
+    Ok(())
+}

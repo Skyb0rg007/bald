@@ -35,7 +35,6 @@ pub fn relro_bounds(
         _ => None,
     })
 }
-
 /// OVERLAY group effects for a member that has no output section.
 ///
 /// LLD always keeps the lead's header and ends the group with
@@ -73,7 +72,6 @@ pub fn absent_overlay_member(
     }
     overlay.end
 }
-
 /// An absent output diagnoses its header. An assignment-owned empty output
 /// retains its AT query value; an OVERLAY also establishes following LMAs.
 pub fn absent_header(
@@ -132,7 +130,6 @@ pub fn absent_header(
     };
     Ok((address, alignment, at))
 }
-
 /// GNU retains zero-sized input descriptions in the per-region LMA history.
 pub fn note_load(
     loads: &mut bald_script_symbol_types::snapshots::LoadTracking,
@@ -145,13 +142,12 @@ pub fn note_load(
     }
     loads.previous = Some((effective, load));
 }
-
 /// The LMA rule is independent of address-walk mutation and byte replay.
 pub fn load_address(
     (section, output): (&OutputSection, Option<&bald_script_sections::OutputSection>),
     overlay: &Overlay,
     regions: &[bald_script_symbol_types::snapshots::Region],
-    (vma_region, lma_region): (Option<usize>, Option<usize>),
+    (vma_region, lma_region, previous_load): (Option<usize>, Option<usize>, bool),
     (at_value, last): (Option<u64>, Option<(u64, u64)>),
     (partial, lld): (bool, bool),
     (padding, declared_align): (u64, u64),
@@ -175,6 +171,7 @@ pub fn load_address(
             && (overlay.interrupted
                 || !overlay.explicit_lma
                     && vma_region.is_some()
+                    && previous_load
                     && at.is_none()
                     && output.is_none_or(|o| o.lma_region.is_none()))
     {
@@ -183,14 +180,6 @@ pub fn load_address(
         overlay.continuation_lma(address, partial && !lld)
     } else if let Some(value) = at_value {
         value
-    } else if lld
-        && overlay.group.is_some()
-        && !overlay.interrupted
-        && overlay.explicit_lma
-        && allocated
-        && output.is_none_or(|o| o.lma_region.is_none())
-    {
-        align_up(overlay.lma, align)
     } else if let Some(index) = lma_region {
         let cursor = regions[index].cursor;
         if lld && Some(index) == vma_region {
@@ -233,7 +222,6 @@ pub fn load_address(
         address
     }
 }
-
 /// GNU propagates AT> only through an explicitly declared VMA region.
 pub fn load_region(
     output: Option<&bald_script_sections::OutputSection>,
@@ -261,7 +249,6 @@ pub fn load_region(
     };
     Ok((effective, load))
 }
-
 /// GNU checks memberships only for descriptions that survive; LLD ignores
 /// every membership if the script declares no PHDRS command.
 pub fn validate_phdr_names(
@@ -287,7 +274,6 @@ pub fn validate_phdr_names(
     }
     Ok(())
 }
-
 /// End of TLS storage, whose NOBITS contribution does not advance image dot.
 pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
     section
@@ -295,7 +281,6 @@ pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
         .checked_add(section.size)
         .ok_or_else(|| missing("TLS bss extent overflows"))
 }
-
 /// INSERT convergence and emission share one effective RELRO region.
 pub fn insert_relro_region(
     segments: &[bald_layout_placement::Segment],
@@ -315,7 +300,6 @@ pub fn insert_relro_region(
     })?;
     (end > start && (lld || load.flags & bald_elf_types::PF_X == 0)).then_some((start, end - start))
 }
-
 /// Stripped backend orphans still establish GNU's previous LMA position.
 /// Raw-output cursor handling remains separate from ELF load history.
 pub fn finish_empty_load(
@@ -349,7 +333,6 @@ pub fn finish_empty_load(
     }
     backend
 }
-
 /// Ordinary and generated input descriptions retain GNU load history, even
 /// when empty: a named empty relocation table can reset a following LMA.
 pub fn note_input_load(
@@ -374,7 +357,6 @@ pub fn note_input_load(
         note_load(loads, regions, addresses, !crate::is_tbss(section));
     }
 }
-
 /// GNU reports a backwards inherited placement even when it can reset its LMA.
 pub fn warn_inherited_backwards(
     script: &bald_script_sections::Sections,
@@ -401,7 +383,6 @@ pub fn warn_inherited_backwards(
             .push_once_parts("dot moved backwards before `", &section.name, "'");
     }
 }
-
 /// LLD walks raw script addresses before serializing ET_REL addresses as zero.
 /// MEMORY and AT placement are ignored, but output sizes still advance dot.
 pub fn partial_lma(
