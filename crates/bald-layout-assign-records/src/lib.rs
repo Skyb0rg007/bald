@@ -269,6 +269,7 @@ pub fn canonical_ifunc_records(
                 continue;
             }
             record.st_info = (record.st_info & 0xf0) | STT_FUNC;
+            record.st_size = 0;
             record.st_value = value;
             if let Some(section) = context.section_of_value(record.st_value) {
                 (record.st_shndx, record.st_name) = symbol_section(section);

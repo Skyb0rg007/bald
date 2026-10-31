@@ -14,6 +14,7 @@ pub fn option<'a>(
             return Err(literal("-r and --dll may not be used together"));
         }
         state.common.shared = true;
+        state.pe.gnu_dll = true;
         state.pe.gnu_dll_only = !state.common.lld;
         if !state.common.lld {
             state.elf_layout.pie = false;

@@ -83,31 +83,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward_from_dsos,
         excluded_libraries,
     } = roots;
-    let active_wrap;
-    let wrap = if ld_lld && !wrap.is_empty() {
-        active_wrap = wrap
-            .iter()
-            .filter(|name| {
-                files.iter().any(|file| {
-                    match file.extraction_view() {
-                        ExtractionView::Object(obj) => obj.symbols[obj.first_global..].iter().any(|sym| obj.sym_name(sym) == name.as_bytes()),
-                        ExtractionView::Summary { syms, .. } => syms.iter().any(|sym| { use bald_input_types::LazySym; let (LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) | LazySym::StrongUndef(n) | LazySym::WeakUndef(n)) = sym; *n == name.as_bytes() }),
-                        ExtractionView::Dso(dso) => dso.defs.contains_key(name.as_bytes()) || dso.refs.iter().any(|r| r.name == name.as_bytes()),
-                    }
-                })
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        active_wrap.as_slice()
-    } else {
-        wrap
-    };
-    let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
-    if ld_lld {
-        for name in wrap {
-            wrap_rename.remove(name.as_bytes());
-        }
-    }
+    let wrap_rename =
+        bald_resolve_types::build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -322,6 +299,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     });
     let load_order = bald_resolve_load_order::needed(files, !ld_lld, lazy.order());
     let link = Link {
+        wrap: if ld_lld { wrap } else { &[] },
         load_order,
         storage,
         files,
@@ -470,6 +448,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 }
 struct Link<'a, 'link, 'table, T, R> {
     load_order: bool,
+    wrap: &'a [String],
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [bald_script_name::Name],
@@ -500,6 +479,7 @@ where
 {
     let &Link {
         load_order,
+        wrap,
         storage,
         files,
         undefined,
@@ -678,6 +658,19 @@ where
                 }
             }
             continue;
+        }
+        if !chosen.needs_restart() && !released && !wrap.is_empty() {
+            let roots = bald_resolve_extract_types::wrap::late_roots(files, &worklist.live, wrap);
+            seed_command_line(
+                storage,
+                name_hash_keys,
+                (&roots, &[]),
+                want_why,
+                &mut worklist,
+            );
+            if !worklist.queue.is_empty() {
+                continue;
+            }
         }
         if chosen.needs_restart() || !released {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);

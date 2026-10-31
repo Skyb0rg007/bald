@@ -14,6 +14,7 @@ use bald_resolve_types::Resolution;
 use crate::base::dynamic_metadata;
 
 pub(super) struct Aliases<'link> {
+    pub weak_copies: bool,
     pub records: Vec<CopyAlias>,
     pub versions: Vec<Option<(DsoId, &'link [u8])>>,
 }
@@ -45,32 +46,26 @@ pub(super) fn build_copy_aliases<'link>(
 ) -> Result<Aliases<'link>> {
     if copies.is_empty() {
         return Ok(Aliases {
+            weak_copies: false,
             records: Vec::new(),
             versions: Vec::new(),
         });
     }
-    // Index only addresses which need copies. Scanning a DSO's full definition
-    // map separately for every COPY relocation is quadratic on data-heavy
-    // imports. Retain its iteration order within each address bucket so alias
-    // emission remains byte-identical to the per-copy scan.
+    let mut weak_copies = false;
     type AliasRecord<'link> = (
         &'link [u8],
         &'link bald_dynamic::DsoSym<'link>,
         Option<Option<GlobalId>>,
     );
-    // Keep copied spellings in the same bucket and borrow immutable descriptors:
-    // discovery needs neither a second address index nor copies of DsoSym.
     #[derive(Default)]
     struct AddressAliases<'link> {
         copied_names: Vec<(&'link [u8], Option<&'link [u8]>)>,
         records: Vec<AliasRecord<'link>>,
         led: bool,
+        strong: bool,
     }
     let mut by_dso: FxHashMap<DsoId, FxHashMap<u64, AddressAliases<'link>>> = FxHashMap::default();
     let mut sources = Vec::new();
-    // Copies of one library address (`environ`, `__environ`) share a slot:
-    // the first one's aliases are the address's other names, and the later
-    // ones add none, so every name is exported once.
     for (copy_index, copy) in copies.iter().enumerate() {
         let global = &resolution.globals[copy.global.index()];
         let Some(metadata) = dynamic_metadata(copy.global, resolution, effective) else {
@@ -83,19 +78,30 @@ pub(super) fn build_copy_aliases<'link>(
         let Some(original) = source.definition(global.name) else {
             continue;
         };
-        if original.protected && !policy.allow_protected {
+        if original.protected
+            && !policy.allow_protected
+            && (policy.lld
+                || policy
+                    .retained_dsos
+                    .iter()
+                    .rev()
+                    .filter_map(|d| dsos[d.index()].defs.get(global.name))
+                    .find(|s| s.version.is_some())
+                    .is_none_or(|s| s.protected))
+        {
             anyhow::bail!(
                 "copy relocation against non-copyable protected symbol `{}' in {}",
                 String::from_utf8_lossy(global.name),
                 source.name
             );
         }
+        weak_copies |= original.weak;
         let address = by_dso
             .entry(dso)
             .or_default()
             .entry(original.value)
             .or_default();
-        // A displaced COMMON's name is still copied, so no group exports it.
+        address.strong |= !original.weak;
         address
             .copied_names
             .push((split_symver(global.name).0, original.version));
@@ -104,17 +110,12 @@ pub(super) fn build_copy_aliases<'link>(
             sources.push((copy_index, dso, global.name, original.value));
         }
     }
-    // The export scan already looked up these names in this same map order.
-    // Reuse its positive AND negative answers, including when GC supplied them.
-    // Links with an explicit export policy did not make that scan and fall back
-    // to individual lookups. No new name table or ordinary-input walk is needed.
     let mut offset = 0;
     for (index, source) in dsos.iter().enumerate() {
         let dso = DsoId::from_usize_unchecked(index);
         if let Some(addresses) = by_dso.get_mut(&dso) {
             for (ordinal, (&name, &symbol)) in source.defs.iter().enumerate() {
                 if symbol.sym_type == STT_OBJECT
-                // A protected name still denotes the DSO's own storage.
                 && !symbol.protected
                 && let Some(aliases) = addresses.get_mut(&symbol.value)
                 && !is_version_lookup_key(name, symbol.version)
@@ -141,10 +142,15 @@ pub(super) fn build_copy_aliases<'link>(
     let mut pending = Vec::new();
     for (copy_index, dso, copy_name, address) in sources {
         let (copy_base, explicit_version) = split_symver(copy_name);
-        for &(name, symbol, cached) in &by_dso[&dso][&address].records {
+        let group = &by_dso[&dso][&address];
+        let has_strong = group.strong || group.records.iter().any(|(_, s, _)| !s.weak);
+        for &(name, symbol, cached) in &group.records {
             let explicit_base = name == copy_base
                 && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
-            if name != copy_name
+            if (policy.lld
+                || symbol.weak && has_strong
+                || !symbol.weak && dsos[dso.index()].defs[copy_name].weak)
+                && name != copy_name
                 && !explicit_base
                 && alias_binds_to_copy(
                     name,
@@ -186,7 +192,6 @@ pub(super) fn build_copy_aliases<'link>(
         records.push(CopyAlias {
             name: offset,
             copy: CopyRelocationId::from_usize_unchecked(copy_index),
-            // Numbered once `.dynsym`'s order is final.
             index: DynamicSymbolId::from_u32(0),
             sym_type,
             weak,
@@ -195,7 +200,11 @@ pub(super) fn build_copy_aliases<'link>(
         });
         versions.push(version);
     }
-    Ok(Aliases { records, versions })
+    Ok(Aliases {
+        records,
+        versions,
+        weak_copies,
+    })
 }
 
 /// A DSO's same-address name is an alias of this copy only if that definition
@@ -214,7 +223,6 @@ fn alias_binds_to_copy(
         return crate::base::dynamic_metadata(global, resolution, effective)
             .is_some_and(|metadata| metadata.source.dso() == Some(source));
     }
-    // Unreferenced aliases have no global record. Check only the preceding
     // retained providers; discarded --as-needed inputs cannot shadow them.
     !retained
         .iter()

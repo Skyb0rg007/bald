@@ -435,6 +435,18 @@ fn apply_relocations_loop<
                             None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => {
                                 continue;
                             }
+                            None if bald_output_apply_util::discarded_pc(
+                                layout.arch,
+                                layout.lld,
+                                rtype,
+                                dst,
+                                off,
+                                tombstone,
+                            )? =>
+                            {
+                                continue;
+                            }
+                            None if layout.lld && !tls::absolute(layout.arch, rtype) => {}
                             None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                         }
                     }

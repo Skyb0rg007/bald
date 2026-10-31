@@ -75,11 +75,22 @@ fn order_sections(
         section_start,
         ..
     } = *opts;
-    let text_start = script.is_none() && section_start.iter().any(|(name, _)| name == ".text");
+    let text_start = script.is_none()
+        && section_start
+            .iter()
+            .any(|(name, _)| name == ".text" || !opts.lld && name == ".lrodata");
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type))
             as u16;
+        // Non-PowerPC TOC names are writable GNU orphans, outside RELRO.
+        if !opts.lld
+            && osec.rank == 34
+            && ((osec.name.as_ref() == b".toc" && !opts.arch.is_ppc64())
+                || (osec.name.as_ref() == b".got2" && opts.arch != Arch::Ppc32))
+        {
+            osec.rank = 37;
+        }
         if !opts.lld
             && script.is_none()
             && !osec.inputs.unique()
@@ -771,11 +782,7 @@ pub fn prepare<'link>(
         script.script_phdrs.as_mut(),
     )?;
     let base = headers_addr.unwrap_or(base);
-    if !opts.lld
-        && opts.script.is_none()
-        && requested_image_base & (page - 1) != 0
-        && requested_image_base != base
-    {
+    if !opts.lld && opts.script.is_none() && requested_image_base != base {
         script_syms.insert(b"__executable_start".to_vec(), requested_image_base);
     }
     let unmapped_phdr = phdr_counted
