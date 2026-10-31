@@ -339,6 +339,7 @@ pub fn combine_orphan_relocations(
     script: &bald_script_sections::Sections,
     outsecs: &mut OutSecs,
     info: &DynInfo,
+    plans: &mut [ScriptSecPlan],
 ) {
     if info.metadata.no_combreloc
         || script
@@ -372,6 +373,32 @@ pub fn combine_orphan_relocations(
     } else {
         b".rel.dyn"
     };
+    if let Some(plan) = plans
+        .iter_mut()
+        .find(|p| outsecs.secs[p.out_sec].name.as_ref() == name)
+    {
+        // Per-input relocation claims can create this host before the pool
+        // exists. Append the remaining backend tables after those claims.
+        for id in dynamic.into_iter().chain(Some(plt)) {
+            let section = &outsecs.secs[id];
+            if plan.items.iter().any(|item| match item {
+                ScriptItem::Synthetic { name } => *name == section.name.as_ref(),
+                ScriptItem::DynamicRelocations { section, .. } => *section == id,
+                _ => false,
+            }) {
+                continue;
+            }
+            plan.items.push(ScriptItem::DynamicRelocations {
+                section: id,
+                size: section.size,
+                align: section.backend_alignment(),
+            });
+            outsecs.secs[plan.out_sec].size += outsecs.secs[id].size;
+        }
+        plan.address_sensitive = true;
+        outsecs.secs[plt].combine_with(plan.out_sec, true);
+        return;
+    }
     let first = dynamic.map_or(0, |id| outsecs.secs[id].size);
     let size = first + outsecs.secs[plt].size;
     let align = dynamic.map_or(outsecs.secs[plt].align, |id| {

@@ -367,7 +367,7 @@ fn configure_dynamic_relocations(
         } else {
             section_type
         };
-        let index = outsecs.get_sec(name, SHF_ALLOC, section_type);
+        let index = outsecs.get_payload_sec(name, SHF_ALLOC, section_type);
         let section = &mut outsecs.secs[index];
         let payload_alignment = plan.arch.word_size();
         section.size = if plan.android_packed_relocs {
@@ -388,7 +388,7 @@ fn configure_relative_relocations(
     plan: DynamicRelocationPlan,
 ) -> Option<OutputSectionId> {
     if let Some(relr_size) = plan.relr_size {
-        let index = outsecs.get_sec(
+        let index = outsecs.get_payload_sec(
             b".relr.dyn",
             SHF_ALLOC,
             if plan.android_relr_tags {

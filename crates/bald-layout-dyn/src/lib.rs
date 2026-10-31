@@ -543,7 +543,7 @@ pub fn build_dynamic_shape(
     if !opts.output.lld
         && let (Some(script), Some(info)) = (opts.script, dyn_info.as_ref())
     {
-        bald_layout_dyn_claims::combine_orphan_relocations(script, outsecs, info);
+        bald_layout_dyn_claims::combine_orphan_relocations(script, outsecs, info, script_plans);
     }
     Ok(DynShape {
         got,

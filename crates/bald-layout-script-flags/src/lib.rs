@@ -39,7 +39,12 @@ pub fn apply(
         if !lld
             || !matches!(
                 section.sh_type,
-                bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA
+                bald_elf_types::SHT_REL
+                    | bald_elf_types::SHT_RELA
+                    | bald_elf_types::SHT_RELR
+                    | 0x6000_0001
+                    | 0x6000_0002
+                    | bald_elf_types::SHT_ANDROID_RELR
             )
         {
             section.sh_type = bald_layout_script_types::nonallocated_output_type(&section.name);

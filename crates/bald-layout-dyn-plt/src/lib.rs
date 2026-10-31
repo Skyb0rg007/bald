@@ -64,7 +64,7 @@ pub fn configure_plt_relocations(
     } else {
         (b".rel.plt".as_slice(), SHT_REL)
     };
-    let rela_plt = outsecs.get_sec(name, SHF_ALLOC, section_type);
+    let rela_plt = outsecs.get_payload_sec(name, SHF_ALLOC, section_type);
     let section = &mut outsecs.secs[rela_plt];
     let payload_alignment = word;
     section.size = (metadata.plt_syms.len() as u64 + ifunc_count) * rel_bytes;

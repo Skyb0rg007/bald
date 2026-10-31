@@ -825,11 +825,7 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
             Some(LinkerMade {
                 name,
                 id: Some(OutputSectionId::from_usize_unchecked(id)),
-                sh_type: if name == b".note.gnu.property" {
-                    section.backend_type()
-                } else {
-                    linker_made_type(name)
-                },
+                sh_type: section.backend_type(),
                 size: if empty { 0 } else { section.size },
                 align: section.backend_alignment(),
                 flags: if name.starts_with(b".note.") {
@@ -919,15 +915,10 @@ pub fn apply_backend_inputs(
         // backend input. Assignments and fills do not supply a type.
         if let Some(sh_type) = plan.items.iter().find_map(|item| match item {
             ScriptItem::Data { .. } => Some(bald_elf_types::SHT_PROGBITS),
-            ScriptItem::Synthetic { name } => {
-                linker_made.iter().find(|m| m.name == *name).map(|m| {
-                    if m.name == b".note.gnu.property" {
-                        m.sh_type
-                    } else {
-                        linker_made_type(m.name)
-                    }
-                })
-            }
+            ScriptItem::Synthetic { name } => linker_made
+                .iter()
+                .find(|m| m.name == *name)
+                .map(|m| m.sh_type),
             _ => None,
         }) {
             outsecs[plan.out_sec].sh_type = sh_type;

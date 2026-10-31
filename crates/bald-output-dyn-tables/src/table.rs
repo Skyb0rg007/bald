@@ -210,14 +210,24 @@ pub fn write(
     let relocation_range = layout.relocation_range.or_else(|| {
         layout.sections.rela_dyn.map(|id| {
             let pool = section(id);
-            let plt_inside = layout
+            // Payload records have their own size even in mixed script hosts.
+            // LLD advertises the shared output's PLT tail in DT_RELASZ;
+            // loaders subtract that overlap before processing ordinary RELA.
+            let plt_tail = layout
                 .sections
                 .rela_plt
-                .filter(|&plt| plt != id)
                 .map(section)
-                .filter(|plt| plt.addr >= pool.addr && plt.addr < pool.addr + pool.size)
+                .filter(|plt| {
+                    layout.names.lld
+                        && plt.addr == pool.addr + pool.size
+                        && outsecs.iter().any(|host| {
+                            host.script_index().is_some()
+                                && host.addr == pool.addr
+                                && host.size == pool.size + plt.size
+                        })
+                })
                 .map_or(0, |plt| plt.size);
-            (pool.addr, pool.size - plt_inside)
+            (pool.addr, pool.size + plt_tail)
         })
     });
     if let Some((relocation_address, relocation_size)) =

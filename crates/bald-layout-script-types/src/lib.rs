@@ -789,7 +789,12 @@ pub fn update_output_size(
     if (!script.lld
         || !matches!(
             output.sh_type,
-            bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA
+            bald_elf_types::SHT_REL
+                | bald_elf_types::SHT_RELA
+                | bald_elf_types::SHT_RELR
+                | 0x6000_0001
+                | 0x6000_0002
+                | bald_elf_types::SHT_ANDROID_RELR
         ))
         && output.flags & SHF_ALLOC == 0
         && output_description(script, output).is_some_and(|description| description.nonalloc)
