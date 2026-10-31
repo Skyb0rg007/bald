@@ -142,7 +142,7 @@ pub fn positions(
             matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci)
         })
     };
-    let mut orphans = outsecs
+    let mut orphans: Vec<_> = outsecs
         .iter()
         .enumerate()
         .filter(|(_, output)| {
@@ -150,9 +150,17 @@ pub fn positions(
                 && !script_names(&output.name)
                 && sc.claim_linker_made(&output.name).is_none()
         })
-        .peekable();
-    if orphans.peek().is_none() {
+        .collect();
+    if orphans.is_empty() {
         return vec![None; outsecs.len()];
+    }
+    // BFD creates .dynamic before its backend's GOT tables. Placeholder
+    // sections must not reverse that order within the writable orphan class.
+    if let (Some(dynamic), Some(got)) = (
+        orphans.iter().position(|(_, o)| o.name.as_ref() == b".dynamic"),
+        orphans.iter().position(|(_, o)| matches!(o.name.as_ref(), b".got" | b".got.plt")),
+    ) && dynamic > got {
+        orphans[got..=dynamic].rotate_right(1);
     }
     // Property-note hosts retain NOTE type even after leading script data.
     // Build-id hosts acquire their input type only after orphan placement.
@@ -500,6 +508,7 @@ pub enum OrphanAnchor {
 /// Empty overwrite descriptions, with the physical section after which their
 /// assignments execute. Nonempty descriptions use the ordinary section events.
 pub fn empty_overwrite_positions(
+    arch: bald_elf_types::Arch,
     sc: &Sections,
     outsecs: &[OutputSection],
     fed: &[bool],
@@ -511,7 +520,7 @@ pub fn empty_overwrite_positions(
         }
     }
     if !sc.commands().iter().enumerate().any(|(ci, command)| matches!(command, Command::Output(output) if output.overwrite_orphan && by_command[ci].is_none())) { return Vec::new(); }
-    overwrite::empty_positions(sc, outsecs, fed, &by_command)
+    overwrite::empty_positions(arch, sc, outsecs, fed, &by_command)
 }
 
 #[cfg(test)]

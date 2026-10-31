@@ -133,7 +133,7 @@ pub fn orphan_output_name<'link>(
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
-    if lld && section_prefix(name, b".ltext") {
+    if lld && name.get(1) == Some(&b'l') && section_prefix(name, b".ltext") {
         if keep_text_prefix {
             for stem in [
                 b".ltext.hot".as_slice(),
@@ -828,7 +828,6 @@ pub fn clear_absent_property_storage(
 }
 /// Absorbed nonallocated metadata follows the host's final file placement.
 #[cold]
-#[expect(clippy::wildcard_enum_match_arm)]
 pub fn refresh_metadata_offsets(
     plans: &[bald_layout_script_types::ScriptSecPlan],
     outsecs: &mut [bald_layout_merge_types::OutputSection],
@@ -840,14 +839,29 @@ pub fn refresh_metadata_offsets(
         }
         for item in &plan.items {
             let source = match item {
-                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => Some(section.index()),
+                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => {
+                    Some(section.index())
+                }
                 bald_layout_script_types::ScriptItem::Synthetic { name }
                     if bald_layout_script_types::metadata_name(name)
                         || matches!(*name, b".rela.dyn" | b".rel.dyn") =>
                 {
-                    outsecs.iter().position(|section| section.name.as_ref() == *name)
+                    outsecs
+                        .iter()
+                        .position(|section| section.name.as_ref() == *name)
                 }
-                _ => None,
+                bald_layout_script_types::ScriptItem::ClassSlot { .. }
+                | bald_layout_script_types::ScriptItem::Input { .. }
+                | bald_layout_script_types::ScriptItem::Align(_)
+                | bald_layout_script_types::ScriptItem::SetDot { .. }
+                | bald_layout_script_types::ScriptItem::Advance(_)
+                | bald_layout_script_types::ScriptItem::Data { .. }
+                | bald_layout_script_types::ScriptItem::Symbol { .. }
+                | bald_layout_script_types::ScriptItem::Fill { .. }
+                | bald_layout_script_types::ScriptItem::Commons { .. }
+                | bald_layout_script_types::ScriptItem::Synthetic { .. }
+                | bald_layout_script_types::ScriptItem::RelocationSlot { .. }
+                | bald_layout_script_types::ScriptItem::Merged { .. } => None,
             };
             if let Some(source) = source.filter(|&source| source != host) {
                 outsecs[source].offset =

@@ -249,14 +249,20 @@ impl<'a> EhInputs<'a> {
     pub unsafe fn new(files: &'a [FileRef<'a>], placements: &'a [(usize, usize)]) -> Self {
         Self { files, placements }
     }
-    pub fn dead_target(&self, resolution: &Resolution<'_>, file: FileId, symbol: u32) -> bool {
+    pub fn dead_target(
+        &self,
+        resolution: &Resolution<'_>,
+        file: FileId,
+        symbol: u32,
+        lld: bool,
+    ) -> bool {
         bald_eh_frame_policy::dead_target(
             self.files,
             &resolution.globals,
             &resolution.file_globals,
             file,
             symbol,
-            false,
+            lld,
             |section| {
                 let Some(&(address, len)) = self.placements.get(section.file().index()) else {
                     return false;

@@ -338,3 +338,41 @@ fn unallocated_ungrouped_note_relocations_have_gc_capacity_in_both_encodings() {
         }
     }
 }
+
+#[test]
+fn lld_rela_uses_fixed_records_and_the_selected_symtab() {
+    for link in [0, 1, 2, 99] {
+        for stride in [0, 24, 32] {
+            let storage = LinkStorage::new();
+            let mut sections = headers(SHT_RELA, true);
+            sections[3].sh_link = link;
+            sections[3].sh_entsize = stride;
+            sections[3].sh_size = 24;
+            let bytes = [0u8; 24];
+            let parsed = bald_input_relocations::parse_with_mode(
+                &storage,
+                "lld.o",
+                &bytes,
+                &sections,
+                (1, Some(&sections[2])),
+                1,
+                true,
+            )
+            .unwrap();
+            assert_eq!(parsed.relas.get(1).len(), 1);
+            sections[3].sh_size = 23;
+            assert!(
+                bald_input_relocations::parse_with_mode(
+                    &storage,
+                    "lld.o",
+                    &bytes,
+                    &sections,
+                    (1, Some(&sections[2])),
+                    1,
+                    true,
+                )
+                .is_err()
+            );
+        }
+    }
+}

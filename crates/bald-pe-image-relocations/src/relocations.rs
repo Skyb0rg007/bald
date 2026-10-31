@@ -250,6 +250,9 @@ fn apply_section(
             )?;
             continue;
         }
+        if opts.gnu && opts.machine != bald_coff_types::IMAGE_FILE_MACHINE_ARM64 {
+            target = bald_pe_gnu_reach::section_target(target, reloc.rtype, opts.image_base);
+        }
         let gnu_unresolved = opts.gnu && target.absolute && {
             let out = placements[job.section].out;
             bald_pe_gnu_reach::bind_unresolved(
@@ -267,8 +270,6 @@ fn apply_section(
             });
             proof.record(reloc, local_rvas[reloc.symbol.index()], target.rva, code);
         }
-        // BFD's undefined relocations use the output section's VA, including
-        // SECREL modulo 2^32; SECTION uses the undefined section number zero.
         let gnu_section_relative = opts.gnu
             && (target.absolute || gnu_unresolved)
             && opts.machine != bald_coff_types::IMAGE_FILE_MACHINE_ARM64
@@ -431,7 +432,6 @@ fn apply_by_section(
         .collect();
     concat(results)
 }
-
 #[inline]
 fn section_job(
     object_index: usize,
@@ -490,7 +490,6 @@ fn section_job(
         rva,
     }))
 }
-
 /// Write deferred DWARF once, and refresh the rare loaded section referencing it.
 #[expect(
     clippy::too_many_arguments,
@@ -544,7 +543,6 @@ pub fn finish_deferred(
     }
     Ok(())
 }
-
 /// Resolve absolute/image-base/import entries through ordinary name resolution.
 pub fn entry_rva(
     name: &str,

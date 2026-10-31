@@ -133,7 +133,7 @@ pub fn plan(
     let mut replace_directives = rustc_hash::FxHashSet::default();
     if opts.all_symbols && opts.filter.lld && !input_edata {
         replace_directives.extend(requests[..directives].iter().map(|r| r.name.clone()));
-        for request in &opts.requests[..] {
+        for request in opts.requests {
             replace_directives.remove(&request.name);
         }
     }
@@ -402,7 +402,7 @@ fn add_all_symbols(
                             == 0
                     })
                 }
-            } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
+            } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE && !filter.lld {
                 true
             } else if symbol.common_size().is_some() && commons.contains_key(symbol_name) {
                 // Only allocated commons survive overrides by strong definitions.

@@ -137,6 +137,54 @@ pub fn parse<'link>(
     (symbol_count, symbol_table): (usize, Option<&Shdr>),
     relocation_tables: usize,
 ) -> Result<Parsed<'link>> {
+    parse_impl::<false>(
+        storage,
+        name,
+        data,
+        sections,
+        (symbol_count, symbol_table),
+        relocation_tables,
+    )
+}
+
+pub fn parse_with_mode<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+    sections: &'link [Shdr],
+    (symbol_count, symbol_table): (usize, Option<&Shdr>),
+    relocation_tables: usize,
+    lld: bool,
+) -> Result<Parsed<'link>> {
+    if lld {
+        parse_impl::<true>(
+            storage,
+            name,
+            data,
+            sections,
+            (symbol_count, symbol_table),
+            relocation_tables,
+        )
+    } else {
+        parse_impl::<false>(
+            storage,
+            name,
+            data,
+            sections,
+            (symbol_count, symbol_table),
+            relocation_tables,
+        )
+    }
+}
+
+fn parse_impl<'link, const LLD: bool>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+    sections: &'link [Shdr],
+    (symbol_count, symbol_table): (usize, Option<&Shdr>),
+    relocation_tables: usize,
+) -> Result<Parsed<'link>> {
     // Map each section to its RELA section so relocation application can
     // find relocations in O(1) per section. Symbol indices are validated
     // up front only for relocations targeting SHF_ALLOC sections: those
@@ -190,10 +238,12 @@ pub fn parse<'link>(
                 )));
             }
             let linked = sections.get(shdr.sh_link as usize);
-            if !linked.is_some_and(|linked| {
-                linked.sh_type == SHT_SYMTAB
-                    && symbol_table.is_some_and(|table| std::ptr::eq(linked, table))
-            }) {
+            if !(LLD && shdr.sh_type == SHT_RELA)
+                && !linked.is_some_and(|linked| {
+                    linked.sh_type == SHT_SYMTAB
+                        && symbol_table.is_some_and(|table| std::ptr::eq(linked, table))
+                })
+            {
                 return Err(msg(format!(
                     "{name}: relocation section does not link to the object's symbol table"
                 )));
@@ -244,7 +294,7 @@ pub fn parse<'link>(
             // Whether the arm already proved every symbol index in range.
             let (secrelas, symbols_checked): (Relocations<'link>, bool) = match shdr.sh_type {
                 SHT_RELA => {
-                    if shdr.sh_entsize != size_of::<Rela>() as u64 {
+                    if !LLD && shdr.sh_entsize != size_of::<Rela>() as u64 {
                         let size = shdr.sh_entsize;
                         return Err(msg(format!(
                             "{name}: invalid RELA entry size {size} (expected {})",

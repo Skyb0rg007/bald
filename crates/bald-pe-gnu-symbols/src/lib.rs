@@ -178,16 +178,27 @@ pub fn define<'a>(
         defined.push((b"__IAT_start__", at, id));
         defined.push((b"__IAT_end__", at, id));
     }
-    if objects.iter().any(|object| {
-        object.symbols.iter().any(|symbol| {
-            symbol.name_len == 5
-                && symbol.section_number == 0
-                && object.symbol_name(symbol) == b"etext"
-        })
-    }) && let Some(id) = named(prepared, b".text")
+    let mut text_refs = 0u8;
+    for object in objects {
+        for symbol in &object.symbols {
+            if symbol.section_number == 0 && matches!(symbol.name_len, 5 | 6) {
+                text_refs |= match object.symbol_name(symbol) {
+                    b"etext" => 1,
+                    b"_etext" if prepared.i386 => 2,
+                    _ => 0,
+                };
+            }
+        }
+    }
+    if text_refs != 0
+        && let Some(id) = named(prepared, b".text")
     {
         let output = &prepared.outsecs[id.index()];
-        defined.push((b"etext", output.rva + output.size, id));
+        for (bit, name) in [(1, b"etext".as_slice()), (2, b"_etext")] {
+            if text_refs & bit != 0 {
+                defined.push((name, output.rva + output.size, id));
+            }
+        }
     }
     // `.CRT`'s groups in script order; an empty group's markers stand
     // where the previous group ended.

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-error = { path = "../bald-error" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-eh-frame-live = { path = "../bald-eh-frame-live" }

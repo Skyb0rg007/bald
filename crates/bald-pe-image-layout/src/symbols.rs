@@ -231,6 +231,7 @@ pub fn resolve_with_synthetics<'a>(
         &mut definitions,
         prepared,
         !options.stdcall.msvc || options.stdcall.mingw,
+        options.gnu_ld,
     );
     let mut symbols = Symbols {
         unresolved: FxHashSet::default(),
@@ -329,10 +330,11 @@ fn add_synthetic_definitions<'a>(
     definitions: &mut NameMap<'a, Def>,
     prepared: &Prepared<'a>,
     mingw: bool,
+    gnu: bool,
 ) {
-    // CRTs reference the bounds even when auto-import is disabled. An empty
-    // list needs no storage: both addresses can name the start of the image's
-    // first section. Preserve any input-provided bounds in that case.
+    // CRTs reference the bounds even when auto-import is disabled. LLD has
+    // reserved an empty data home; GNU may alias the first section instead.
+    // Preserve input-provided bounds for that GNU fallback.
     let bounds = mingw
         .then(|| {
             prepared
@@ -355,6 +357,9 @@ fn add_synthetic_definitions<'a>(
                 start + size,
             ),
         ] {
+            if !gnu && !prepared.i386 && name.starts_with(b"___") {
+                continue;
+            }
             if prepared.runtime_pseudo_reloc.is_some() {
                 definitions.insert(name, Def::synthetic(rva, out));
             } else {
@@ -374,6 +379,9 @@ fn add_synthetic_definitions<'a>(
         (b"___CTOR_LIST__".as_slice(), prepared.ctor_list_out),
         (b"___DTOR_LIST__".as_slice(), prepared.dtor_list_out),
     ] {
+        if !gnu && !prepared.i386 && name.starts_with(b"___") {
+            continue;
+        }
         // The linker's list wins over an input's (see GNU ld's script).
         if let Some(out) = out {
             definitions.insert(name, Def::synthetic(prepared.outsecs[out.index()].rva, out));

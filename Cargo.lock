@@ -13868,6 +13868,7 @@ dependencies = [
  "bald-error",
  "bald-layout-placement",
  "bald-reloc-records",
+ "bald-reloc-scan",
  "bald-reloc-scan-loop",
 ]
 

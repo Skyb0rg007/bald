@@ -25,13 +25,25 @@ pub const UNKNOWN_CONTENT_HASH: u64 = 0;
 /// on this hash alone; the previous multiply-xor lanes cancelled paired
 /// high-bit edits.
 pub fn probe_hash(bytes: &[u8]) -> u64 {
-    let wide = twox_hash::XxHash3_128::oneshot(bytes);
+    fold_hash(twox_hash::XxHash3_128::oneshot(bytes))
+}
+
+fn fold_hash(wide: u128) -> u64 {
     let folded = (wide as u64) ^ ((wide >> 64) as u64);
     if folded == UNKNOWN_CONTENT_HASH {
         1
     } else {
         folded
     }
+}
+
+#[test]
+fn folded_digests_keep_both_lanes_and_reserve_zero() {
+    assert_eq!(fold_hash(0), 1);
+    assert_eq!(fold_hash(7), 7);
+    assert_eq!(fold_hash(7 << 64), 7);
+    assert_eq!(fold_hash((7 << 64) | 7), 1);
+    assert_eq!(fold_hash((7 << 64) | 3), 4);
 }
 
 /// Sorted, disjoint old-output ranges retained instead of new input. Allocated
@@ -529,6 +541,9 @@ fn fingerprint_keeping(
     let mut eh_count = 0;
     let mut secs = Vec::with_capacity(shnum);
     let mut patch_windows = output_compared.map(|_| Vec::with_capacity(shnum));
+    // A successful probe has just hashed this table in this immutable input.
+    // Retain one digest for its later section visit, never across invocations.
+    let mut verified_table: Option<(SectionId, u64)> = None;
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = view.section(i)?;
         let section = sec_range(i)?;
@@ -574,6 +589,8 @@ fn fingerprint_keeping(
         let compared = matches!(check, SectionCheck::Output | SectionCheck::Ignored);
         let sechash = if section.body.len == 0 || compared {
             0
+        } else if let Some((_, hash)) = verified_table.filter(|(index, _)| index.index() == i) {
+            hash
         } else {
             probe_hash(bytes)
         };
@@ -591,6 +608,7 @@ fn fingerprint_keeping(
                     None
                 };
                 if let Some(reused) = reused {
+                    verified_table = Some((rela_idx, fold_hash(reused.table_hash)));
                     // Proofs cover non-executable data; the branch walk has no edges.
                     rela = Some(RelaRecords::File(table.body));
                     size_relocations |= reused.size_relocations;

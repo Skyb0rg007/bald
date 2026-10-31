@@ -87,10 +87,14 @@ with tempfile.TemporaryDirectory() as temp:
     assert '.rela.plt' not in s, s
     assert s['.rela.dyn'][5] == 72, s
     assert s['.rela.dyn'][3] > s['.gnu.hash'][3], s
+    assert s['.dynamic'][3]+s['.dynamic'][5] <= s['.got'][3], s
     raw = Path('combined.out').read_bytes()
     tail = struct.unpack_from('<QQq', raw, s['.rela.dyn'][4]+48)
     assert tail[1] & 0xffffffff == 7, tail
     assert any('0000000000000048' in line and line.endswith('reloc_size') for line in run('readelf', '-sW', 'combined.out').splitlines())
+    for mode, flags in [('ld', ('-z', 'nocombreloc')), ('ld.lld', ())]:
+        separate = link('combined', 'SECTIONS { .text 0x1000 : { *(.text*) } .data : { *(.data*) } }', mode, '-shared', *flags)
+        assert '.rela.plt' in separate, separate
     print('F1737 PASS')
 
     for name, target, source in [('a64', 'aarch64-linux-gnu', '.globl f\nf: adr x0, x\nret\n.data\nx: .quad 1\n'), ('rv', 'riscv64-linux-gnu', '.globl f\nf: lla a0, x\nret\n.data\nx: .quad 1\n')]:
@@ -102,4 +106,7 @@ with tempfile.TemporaryDirectory() as temp:
             raw = Path(name+'.out').read_bytes()
             assert struct.unpack_from('<Q', raw, s['.got'][4])[0] == s['.dynamic'][3], s
             assert s['.got.plt'][5] == (24 if name == 'a64' else 16), s
+        run('./ld.lld', '-shared', name+'.o', '-o', name+'.out')
+        s = sections(name+'.out')
+        assert '.got' not in s and '.got.plt' not in s, s
     print('F1732 PASS')
