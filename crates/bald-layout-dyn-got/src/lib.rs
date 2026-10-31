@@ -140,7 +140,7 @@ pub fn configure_got_section(
     } else {
         SHF_ALLOC
     };
-    let index = outsecs.get_sec(b".got", flags, SHT_PROGBITS);
+    let index = outsecs.get_payload_sec(b".got", flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[index];
     section.flags |= flags;
     // A script's `.got` that `*.got` made the COMMON home is NOBITS; the

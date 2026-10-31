@@ -619,7 +619,8 @@ impl DynInfo {
         } else {
             b".bss"
         };
-        Some((section(name)?, copy.address))
+        let storage = if !copy.readonly { section(b".dynbss").or_else(|| section(name)) } else { section(name) };
+        Some((storage?, copy.address))
     }
 }
 

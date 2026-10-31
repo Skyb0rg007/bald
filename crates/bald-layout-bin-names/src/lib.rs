@@ -747,6 +747,7 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
         b".gnu.version_d" => SHT_GNU_VERDEF,
         b".gnu.version_r" => SHT_GNU_VERNEED,
         b".dynamic" => SHT_DYNAMIC,
+        b".dynbss" => bald_elf_types::SHT_NOBITS,
         b".rela.dyn" | b".rela.plt" | b".rela.iplt" => SHT_RELA,
         b".rel.dyn" | b".rel.plt" | b".rel.iplt" => SHT_REL,
         b".relr.dyn" => SHT_RELR,

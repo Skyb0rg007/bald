@@ -9,7 +9,6 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_flags::addressed_outputs;
 use bald_layout_script_flags::script_only_flags;
-use bald_layout_script_input_order::own::own_contents_first;
 use bald_layout_script_input_order::sort_gnu_contributions;
 use bald_layout_script_input_order::sort_pattern_contributions;
 use bald_layout_script_input_order::{init_priority_of, tree_order};
@@ -569,7 +568,14 @@ pub fn apply_script_order(
                 bald_script_expr::eval(e, &cenv)
                     .or_else(|error| {
                         let text = error.to_string();
-                        if !lld && (text.contains("division by zero") || text.contains("modulo by zero")) { Ok(1) } else { Err(error) }
+                        if !lld
+                            && (text.contains("division by zero")
+                                || text.contains("modulo by zero"))
+                        {
+                            Ok(1)
+                        } else {
+                            Err(error)
+                        }
                     })
                     .map_err(|e| anyhow::anyhow!("{}: SUBALIGN: {e}", os.name))?,
                 lld,
@@ -722,25 +728,6 @@ pub fn apply_script_order(
         if let Some(name) = own {
             items.push(ScriptItem::Synthetic { name });
         }
-        if let Some(own) = (linker_made
-            .iter()
-            .map(|&(n, _)| n)
-            .chain(own_orphan.map(|o| o.0)))
-        .find(|n| *n == os.name.as_bytes())
-            && !claims_relocations
-            && !bald_layout_script_types::metadata_name(own)
-            && !items.iter().any(|i| {
-                matches!(
-                    i,
-                    ScriptItem::Data { .. }
-                        | ScriptItem::Align(_)
-                        | ScriptItem::Advance(_)
-                        | ScriptItem::SetDot { .. }
-                )
-            })
-        {
-            own_contents_first(&mut items, &mut order_groups, own);
-        }
         outsecs.secs[idx].align = sec_align;
         let address_sensitive = outsecs.secs[idx].flags & SHF_ALLOC != 0
             || subalign.is_some_and(|align| align > 1)
@@ -884,7 +871,7 @@ pub fn apply_backend_inputs(
         let mut flags = None;
         for item in &plan.items {
             if let ScriptItem::Synthetic { name } = item
-                && let Some(input) = linker_made.iter().find(|m| m.name == *name)
+                && let Some(input) = linker_made.iter().find(|m| m.name == *name && m.size != 0)
             {
                 *flags.get_or_insert(0) |= input.flags;
             }
@@ -917,7 +904,7 @@ pub fn apply_backend_inputs(
             ScriptItem::Data { .. } => Some(bald_elf_types::SHT_PROGBITS),
             ScriptItem::Synthetic { name } => linker_made
                 .iter()
-                .find(|m| m.name == *name)
+                .find(|m| m.name == *name && m.size != 0)
                 .map(|m| m.sh_type),
             _ => None,
         }) {
@@ -932,7 +919,7 @@ pub fn apply_backend_inputs(
     }
     for item in &plan.items {
         if let ScriptItem::Synthetic { name } = item
-            && let Some(input) = linker_made.iter().find(|m| m.name == *name)
+            && let Some(input) = linker_made.iter().find(|m| m.name == *name && m.size != 0)
         {
             let host = &mut outsecs[plan.out_sec];
             host.align = host.align.max(if input.size == 0 {

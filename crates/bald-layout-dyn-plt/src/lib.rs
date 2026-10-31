@@ -158,7 +158,7 @@ pub fn configure_plt_relocations(
             }),
         };
     }
-    let got_plt = outsecs.get_sec(table_name, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    let got_plt = outsecs.get_payload_sec(table_name, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt];
     section.flags |= SHF_ALLOC | SHF_WRITE;
     section.inputs.set_lazy_binding_slots(true);
@@ -209,7 +209,7 @@ pub fn configure_reserved_got_plt(
     {
         return None;
     }
-    let id = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    let id = outsecs.get_payload_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[id];
     section.flags |= SHF_ALLOC | SHF_WRITE;
     let payload_alignment = arch.word_size();

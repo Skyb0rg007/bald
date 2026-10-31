@@ -66,7 +66,7 @@ pub fn configure_dynamic_table(
     } else {
         SHF_ALLOC | SHF_WRITE
     };
-    let dynamic = outsecs.get_sec(b".dynamic", flags, SHT_DYNAMIC);
+    let dynamic = outsecs.get_payload_sec(b".dynamic", flags, SHT_DYNAMIC);
     let section = &mut outsecs.secs[dynamic];
     let payload_alignment = word;
     section.size = dyn_count * word * 2;

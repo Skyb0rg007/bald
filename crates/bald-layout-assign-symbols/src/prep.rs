@@ -467,7 +467,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                     .get(b".data.rel.ro".as_slice())
                     .map_or(0, |s| outsecs[*s].addr)
             } else {
-                bss.map_or(bss_start, |section| section.addr)
+                by_name.get(b".dynbss".as_slice()).map(|id| &outsecs[*id]).or(bss).map_or(bss_start, |section| section.addr)
             };
         }
     }

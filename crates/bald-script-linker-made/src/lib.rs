@@ -48,6 +48,7 @@ linker_made! {
     (b".glink", SHF_ALLOC | SHF_EXECINSTR),
     (b".eh_frame_hdr", SHF_ALLOC),
     (b".eh_frame", SHF_ALLOC),
+    (b".dynbss", SHF_ALLOC | SHF_WRITE),
     (b".dynamic", SHF_ALLOC | SHF_WRITE),
     (b".got", SHF_ALLOC | SHF_WRITE),
     (b".got.plt", SHF_ALLOC | SHF_WRITE),

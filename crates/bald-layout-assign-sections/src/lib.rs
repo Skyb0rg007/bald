@@ -362,6 +362,7 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
+    bald_layout_script_input_order::own::append_copy_storage(opts.lld && by_name.contains_key(b".dynbss".as_slice()), &outsecs, &mut script_plans);
     bald_layout_script_input_order::own::script_hosts(&mut outsecs, &mut script_plans);
     let (emit_reloc_secs, mut named) = bald_layout_emit_relocs::plan_sections(
         (opts.emit_relocs, opts.lld),

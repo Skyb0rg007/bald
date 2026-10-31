@@ -177,12 +177,13 @@ pub fn allocate(
         }
     }
 
+    let scripted_bss = !outsecs.by_command.is_empty();
     let mut addresses = Vec::with_capacity(slots.len());
     for slot in &slots {
         let (name, ty): (&[u8], u32) = if slot.readonly {
             (b".data.rel.ro", bald_elf_types::SHT_PROGBITS)
         } else {
-            (b".bss", SHT_NOBITS)
+            (if scripted_bss { b".dynbss" } else { b".bss" }, SHT_NOBITS)
         };
         let id = outsecs.get_sec(name, SHF_ALLOC | SHF_WRITE, ty);
         let section = &mut outsecs.secs[id];
@@ -190,6 +191,9 @@ pub fn allocate(
         section.size = align_up(section.size, slot.alignment);
         addresses.push(section.size);
         section.size += slot.size;
+        if scripted_bss && !slot.readonly {
+            section.set_generated_alignment(section.align);
+        }
         match slot.largest {
             Largest::Copy(_) => {}
             Largest::Alias(alias) => aliases[alias].copy_record = true,
