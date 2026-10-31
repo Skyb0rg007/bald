@@ -495,6 +495,13 @@ pub fn prepare<'link>(
         &merge,
         &script_merge,
     );
+    for symbol in script_objsyms.values_mut() {
+        if let bald_layout_script_state::ObjSym::Sec { input, val, off, .. } = symbol {
+            let relaxed = deletions.remap(*input, *val);
+            *off = off.wrapping_sub(*val).wrapping_add(relaxed);
+            *val = relaxed;
+        }
+    }
     if let Some(dynamic) = &dyn_info {
         let section = |name: &[u8]| by_name.get(name).copied();
         bald_layout_script_imports::add(

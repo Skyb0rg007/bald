@@ -53,7 +53,7 @@ impl IslandSection {
     /// Each group's position and the bytes it takes (see `group_bytes`).
     fn spans(&self, stride: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let groups = self.positions.iter().zip(&self.counts);
-        groups.map(move |(&at, &count)| (at, group_bytes(at + self.phase, count, stride)))
+        groups.map(move |(&at, &count)| (at, group_bytes(at | self.phase, count, stride)))
     }
 }
 /// The injectable thunk groups for one layout pass.
@@ -427,7 +427,7 @@ fn plan_spaced(
     for output in outputs {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
-            phase: layout.outsecs[output].addr & 3,
+            phase: (osec.addr & 3) | (u64::from(layout.arm.is_some() && osec.align < 4) * 2),
             output,
             positions: Vec::new(),
             counts: Vec::new(),
@@ -552,7 +552,7 @@ fn plan_spaced(
                     .shift(output, group_position, false)
                     .saturating_sub(pads.shift(output, first_offset, true));
                 let bytes =
-                    group_bytes(group_position + section.phase, count, stride) + pads_between;
+                    group_bytes(group_position | section.phase, count, stride) + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count);
                 }
@@ -971,7 +971,7 @@ fn group_routes(
     let (offsets, used) = islands.slot_offsets(base, &group.targets, policy);
     if used > capacity {
         return Err(bald_error::internal(format!(
-            "aarch64 thunk group reserved {capacity} entries but needs more"
+            "thunk group reserved {capacity} entries but needs more"
         )));
     }
     let slots: FxHashMap<u64, u64> = (group.targets.iter().copied())

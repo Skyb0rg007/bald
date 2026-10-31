@@ -123,3 +123,20 @@ fn markers_demanded_only_by_a_shared_library_cover_both_search_paths() {
         }
     }
 }
+
+#[test]
+fn collected_weak_markers_keep_shared_definitions() {
+    if !elf_x86_64_host() { return; }
+    let mut t = TestDir::new();
+    let libobj = t.obj("lib.c", "int arr[3]={5,6,7}; extern int __start_myset[] __attribute__((alias(\"arr\"))); asm(\".globl __stop_myset\\n.set __stop_myset,arr+12\"); int lfun(void){return 0;}\n", &["-fPIC"]);
+    let library = t.path("libmarkers.so");
+    output_ok(Command::new("ld").arg("-shared").arg(&libobj).arg("-o").arg(&library), "link marker provider");
+    let object = t.obj("main.c", "extern int __start_myset[] __attribute__((weak)); extern int __stop_myset[] __attribute__((weak)); static __attribute__((section(\"myset\"),used)) int me=1; int lfun(void); int main(void){int n=0; for(int *q=__start_myset;q<__stop_myset;q++)n+=*q; return n==18 ? lfun() : 1;}\n", &["-fPIC"]);
+    let lld = t.path("ld.lld");
+    make_file_link(bald_executable(), &lld).unwrap();
+    for mode in ["-pie", "-no-pie"] {
+        let image = t.path("markers");
+        output_ok(Command::new("clang").arg(format!("-fuse-ld={}", lld.display())).arg(mode).arg(&object).arg(&library).arg("-Wl,--gc-sections").arg(format!("-Wl,-rpath,{}", t.dir.path().display())).arg("-o").arg(&image), "link collected markers");
+        assert_eq!(run(&image).status.code(), Some(0));
+    }
+}

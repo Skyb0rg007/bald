@@ -2752,3 +2752,23 @@ fn default_separate_code_follows_gnu_ld_per_target() {
         t.expect("bald", "ro 42\n");
     }
 }
+
+#[test]
+fn numeric_defsym_does_not_freeze_relaxed_alias() {
+    if !tools() { return; }
+    let t = R::new();
+    let object = t.cc("alias.s", ".text\n.globl _start,w_target\n_start: call foo\ncall foo\ncall ds_fn\nli a7,93\necall\nfoo: ret\nw_target: li a0,42\nret\n", "medany");
+    let image = t.link_ok("alias", "_start", &[&object], &["--defsym=ds_abs=0x1234", "--defsym=ds_fn=w_target"]);
+    assert_eq!(sym_addr(&image, "ds_fn"), sym_addr(&image, "w_target"));
+}
+
+#[test]
+fn gnu_symbolic_functions_binds_got_only_ifunc() {
+    if !tools() { return; }
+    let t = R::new();
+    let object = t.clang("ifunc_got.s", ".text\n.globl get,ifn\n.type ifn,@gnu_indirect_function\nifn: ret\nget: auipc a0,%got_pcrel_hi(ifn)\nld a0,%pcrel_lo(get)(a0)\nret\n", &["-fPIC"]);
+    let image = t.bald_ok("ifunc_got.so", &["-shared", "-Bsymbolic-functions"], &[&object]);
+    let relocs = readelf_stdout(&["-rW"], &image);
+    assert!(relocs.contains("R_RISCV_IRELATIVE"), "{relocs}");
+    assert!(!relocs.lines().any(|line| line.contains("R_RISCV_64") && line.contains("ifn")), "{relocs}");
+}
