@@ -294,3 +294,11 @@ pub fn rename_value_names(values: &mut [(String, u64)], wrap: &[String]) {
         rename(&wrapped, name);
     }
 }
+
+/// Apply the selected personality's assignment and expression mapping.
+pub fn rename_implicit_for(script: &mut ImplicitScript, wrap: &[String], lld: bool) {
+    if lld {
+        rename_implicit_assignments(script, wrap);
+    }
+    rename_implicit(script, wrap);
+}

@@ -1,4 +1,4 @@
-# ELF additions SHA256 3367ac2e07b8f736fa5f897b38457b209ce32d1641c0d94a10847894eff13797
+# ELF additions include elf.em, aarch64elf.em and riscvelf.em options.
 # GNU binutils 2.44 ld/lexsup.c spelling/option identity; include unsupported names to preserve ambiguity.
 # Source SHA256 e1e303e1f6d81ee149c8760103ac194359dbf400bb22dd00d4021c1b00877bfe
 Bdynamic regular@no_argument:OPTION_CALL_SHARED

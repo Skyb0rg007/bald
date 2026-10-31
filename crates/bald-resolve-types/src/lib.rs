@@ -1,4 +1,5 @@
-
+//! Sharded global symbol resolution in deterministic input order.
+//! Per-file dense maps let relocations reference globals without hashing names.
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::{STB_GLOBAL, STB_WEAK, STT_NOTYPE};
@@ -153,7 +154,6 @@ impl DynamicSource {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<DynamicSource>()];
-
 pub struct Global<'link> {
     pub name: &'link [u8],
     pub def: Definition,
@@ -339,12 +339,10 @@ impl<'link> Global<'link> {
     /// `--defsym` alias of a weak definition, the one strong global a weak
     /// symbol defines, is GLOBAL, as in GNU ld and lld.
     pub fn defined_info(&self, st_info: u8) -> u8 {
-        if self.rank == RANK_WEAK && st_info >> 4 == STB_GLOBAL {
-            (STB_WEAK << 4) | (st_info & 0xf)
-        } else if self.rank == RANK_STRONG && st_info >> 4 == STB_WEAK {
-            (STB_GLOBAL << 4) | (st_info & 0xf)
-        } else {
-            st_info
+        match (self.rank, st_info >> 4) {
+            (RANK_WEAK, STB_GLOBAL) => (STB_WEAK << 4) | (st_info & 0xf),
+            (RANK_STRONG, STB_WEAK) => (STB_GLOBAL << 4) | (st_info & 0xf),
+            _ => st_info,
         }
     }
 }
@@ -759,12 +757,13 @@ pub fn is_other_iplt_bound(name: &[u8], rela: bool) -> bool {
 /// bounds when anything names them, a shared library's definition
 /// included (LLD's `addReservedSymbols`; GNU ld's default script). An
 /// executable defines its own and exports it, as both linkers do.
-pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 7] = [
+pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 8] = [
     b"__bss_start",
     b"end",
     b"_end",
     b"etext",
     b"_etext",
+    b"__etext",
     b"edata",
     b"_edata",
 ];

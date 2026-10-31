@@ -2464,7 +2464,9 @@ ones, from COFF objects, import libraries and static archives.
 - GNU ld's PE options take one dash or two (`-Wl,-kill-at`,
   `-enable-stdcall-fixup`), as ld's do. An ELF link refuses them
   (`--dynamicbase`, `--heap`, `--pdb`, ...) as unknown flags, as GNU ld's
-  ELF emulations do; `--out-implib` stays its CMSE import library.
+  ELF emulations do. GNU ELF `--out-implib` writes a symbol-only ELF import
+  library with absolute global definitions; `--cmse-implib` selects the ARM
+  Secure Gateway variant.
 - `--subsystem <name|number>[:major[.minor]]` takes GNU ld's names
   (`native`, `windows`, `console`, `posix`, `wince`, `xbox`) or a number
   below 65536 in C syntax, and sets only the version parts given; anything

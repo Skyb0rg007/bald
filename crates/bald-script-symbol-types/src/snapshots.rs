@@ -53,6 +53,7 @@ pub struct Region {
 /// dot assignment prepares its address; symbols past _end are excluded.
 #[derive(Default)]
 pub struct Overlay {
+    pub explicit_lma: bool,
     /// An orphan interrupted consecutive members without ending their group.
     pub interrupted: bool,
     pub group: Option<u32>,

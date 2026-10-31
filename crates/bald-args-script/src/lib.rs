@@ -42,7 +42,6 @@ fn find_command_file(
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(found.as_bytes());
     found
 }
-
 pub fn check_default_path(
     root: Option<&Path>,
     path: &str,
@@ -700,10 +699,7 @@ pub fn apply_implicit_scripts(
             literal_bindings = Some(bindings);
         }
         bald_args_implicit_directives::apply(common, elf, &mut script, &mut format_selected)?;
-        if elf.linking.ld_lld {
-            bald_script_wrap::rename_implicit_assignments(&mut script, &wrap);
-        }
-        bald_script_wrap::rename_implicit(&mut script, &wrap);
+        bald_script_wrap::rename_implicit_for(&mut script, &wrap, elf.linking.ld_lld);
         if !elf.linking.ld_lld {
             bald_input_script::opening::record(&mut elf.script.cli_script_order, &script);
         }
@@ -789,6 +785,14 @@ pub fn apply_implicit_scripts(
     append_assignments(&mut sections, aliases);
     if let Some(layout) = sections.as_mut() {
         layout.lld = elf.linking.ld_lld;
+        if layout.lld && elf.script.defsyms_only {
+            let end = layout.commands().len();
+            for insert in &mut layout.inserts {
+                if insert.section.is_empty() {
+                    insert.end = end;
+                }
+            }
+        }
         layout.default_bounds_provided = elf.output_kind.is_shared();
         // Assignments-only positional scripts precede the built-in definitions.
         layout.default_precedes |= elf.script.defsyms_only && !layout.lld;
@@ -889,7 +893,6 @@ fn replace_layout(
     elf.script.script_sections = Some(std::sync::Arc::new(layout));
     Ok(())
 }
-
 /// Load the files the `-T` script's input descriptions name literally.
 pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> Result<()> {
     if state.common.lld {
@@ -917,7 +920,6 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> R
         &mut state.common.aux_hash,
     )
 }
-
 /// The whole command line's addresses, for the script it ended with.
 pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
     if let Some(sections) = state.script.script_sections.as_mut() {
@@ -940,7 +942,6 @@ pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
         set_address_overrides(sections, starts, state.common.image_base, control);
     }
 }
-
 /// `-Ttext=` and its kin place their section in a script's layout too, as
 /// ld's address statements do, and name a segment `SEGMENT_START` reads;
 /// `-Ttext-segment=` is that segment for "text-segment", and
@@ -966,7 +967,6 @@ pub fn set_address_overrides(
         segments,
     });
 }
-
 pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
     for input in inputs {
         if let InputKind::File(path) = &mut input.kind
@@ -988,7 +988,6 @@ pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
         }
     }
 }
-
 /// Class definitions may be referenced by a later explicit script.
 pub fn validate_classes(sections: Option<&Sections>) -> Result<()> {
     if let Some(classes) = sections.and_then(|s| s.classes.as_deref())

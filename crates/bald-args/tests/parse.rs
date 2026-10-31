@@ -1493,7 +1493,7 @@ fn arm_load_erratum_options_take_gnu_ld_values() {
     assert_eq!(cmse.elf.linking.out_implib, Some("new.o".into()));
     assert_eq!(
         ok(&["--out-implib=new.o", "a.o"]).elf.linking.out_implib,
-        None
+        Some("new.o".into())
     );
 }
 

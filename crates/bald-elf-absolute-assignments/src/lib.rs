@@ -386,6 +386,10 @@ impl BaseEnv for At<'_, '_, '_> {
     fn dot(&self) -> u64 {
         self.probe.base
     }
+    fn dot_section(&self) -> Option<SectionRef> {
+        (self.probe.lld && self.probe.script.inserts.iter().any(|insert| insert.section.is_empty() && insert.end != 0))
+            .then_some(SectionRef::Output(u32::MAX))
+    }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         if let Some(indices) = self.probe.history.get(name) {
             // A read sees the preceding assignment, or a forward definition

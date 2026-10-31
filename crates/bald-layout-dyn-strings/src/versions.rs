@@ -190,8 +190,7 @@ pub fn build_requirements<'link>(
         let metadata = dynamic_metadata(global_index, resolution, effective)?;
         let dso = metadata.source.dso()?;
         dsos[dso.index()]
-            .defs
-            .get(resolution.globals[global_index.index()].name)
+            .definition(resolution.globals[global_index.index()].name)
             .and_then(|symbol| symbol.version)
             .map(|version| (dso, version))
     };
