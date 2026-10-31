@@ -35,7 +35,7 @@ use bald_reloc_scan::{
     tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
+use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_sections};
 use bald_x86_got_relax::{GotUse, classify_gotpcrel_for};
 use rayon::prelude::*;
 const RC_KNOWN: u8 = 1 << 0;
@@ -366,14 +366,7 @@ impl RelocScan for X86<'_> {
 
     #[inline]
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
-        if !cx.common.lld {
-            return bald_reloc_scan_eh_x86_64::scan(cx, shndx, out, self.placements);
-        }
-        scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
-            R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16 => EhField::Absolute,
-            R_X86_64_PC16 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => EhField::PcRelative,
-            _ => EhField::Other,
-        })
+        bald_reloc_scan_eh_x86_64::scan(cx, shndx, out, self.placements)
     }
 }
 

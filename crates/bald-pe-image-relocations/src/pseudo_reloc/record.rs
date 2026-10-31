@@ -1,4 +1,3 @@
-//! Source ownership is collected only while native auto-import state is requested.
 use super::Entry;
 use anyhow::{Context, Result, ensure};
 use bald_pe_image_layout::symbols::Symbols;
@@ -44,7 +43,6 @@ impl<'a> Recorder<'a> {
             .collect();
         self.aliases = aliases;
     }
-
     pub fn capture(&mut self, source: Source<'a>) {
         let import = self.import_key(source.import);
         self.rows.entry(source.owner).or_default().push(Site {

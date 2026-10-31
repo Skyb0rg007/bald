@@ -605,8 +605,7 @@ pub fn assign_addresses<'link>(
         // offset within it, exactly as a compiler temporary's already is.
         filter_global_records(&mut global_records, retain, &relocation_needed);
     }
-    // Script-localized definitions are local in `.symtab`, as hidden ones
-    // are (`is_local_record`).
+    // Script-localized definitions are local in `.symtab`, like hidden ones (`is_local_record`).
     if prep.emit_symtab
         && let Some(script) = options.version_script
     {
