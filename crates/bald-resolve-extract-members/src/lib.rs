@@ -73,6 +73,9 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         let metadata = self.lazy_metadata[index].0;
         for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
             *slot = match *symbol {
+                LazySym::WeakUndef(name) if self.lazy.order().is_lld() => {
+                    self.lazy.entry(meta.h, meta.c, name.len())
+                }
                 LazySym::WeakUndef(_) => None,
                 LazySym::StrongUndef(_) if meta.flags & GsymMeta::REGISTER_REFERENCE != 0 => None,
                 LazySym::StrongUndef(name) if self.has_wrap => match (self.rename)(name) {

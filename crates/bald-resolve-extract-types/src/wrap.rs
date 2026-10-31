@@ -84,7 +84,9 @@ fn bindings<'a, 'link, T: ExtractionInput<'link>>(
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 for symbol in &object.symbols[object.first_global..] {
-                    if let Some(binding) = result.get_mut(object.sym_name(symbol)) {
+                    if let Some(binding) =
+                        result.get_mut(symbol_name(object.sym_name(symbol), !symbol.is_undef()))
+                    {
                         binding.note(!symbol.is_undef(), symbol.binding() != 2);
                     }
                 }
@@ -99,7 +101,7 @@ fn bindings<'a, 'link, T: ExtractionInput<'link>>(
                         LazySym::StrongUndef(name) => (*name, false, true),
                         LazySym::WeakUndef(name) => (*name, false, false),
                     };
-                    if let Some(binding) = result.get_mut(name) {
+                    if let Some(binding) = result.get_mut(symbol_name(name, definition)) {
                         binding.note(definition, strong);
                     }
                 }
@@ -107,11 +109,14 @@ fn bindings<'a, 'link, T: ExtractionInput<'link>>(
             ExtractionView::Dso(library) => {
                 for (&name, binding) in &mut result {
                     if let Some(symbol) = library.definition(name) {
-                        binding.dso = Some(!symbol.weak);
+                        binding.dso.get_or_insert(!symbol.weak);
                     }
                 }
                 for reference in &library.refs {
                     if let Some(binding) = result.get_mut(reference.name) {
+                        binding
+                            .dso
+                            .get_or_insert(reference.kind == bald_dynamic::DsoRefKind::Strong);
                         binding.dso_strong |= reference.kind == bald_dynamic::DsoRefKind::Strong;
                         binding.dso_weak |= reference.kind == bald_dynamic::DsoRefKind::Weak;
                     }
@@ -149,7 +154,7 @@ fn binding<'link, T: ExtractionInput<'link>>(
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 for symbol in &object.symbols[object.first_global..] {
-                    if object.sym_name(symbol) != name {
+                    if symbol_name(object.sym_name(symbol), !symbol.is_undef()) != name {
                         continue;
                     }
                     let strong = symbol.binding() != 2;
@@ -166,11 +171,11 @@ fn binding<'link, T: ExtractionInput<'link>>(
             } => {
                 for symbol in syms {
                     match symbol {
-                        LazySym::Def(original) if *original == name => {
+                        LazySym::Def(original) if symbol_name(original, true) == name => {
                             definition.get_or_insert(false);
                         }
                         LazySym::StrongDef(original) | LazySym::Common(original)
-                            if *original == name =>
+                            if symbol_name(original, true) == name =>
                         {
                             definition = Some(true)
                         }
@@ -188,7 +193,10 @@ fn binding<'link, T: ExtractionInput<'link>>(
             }
             ExtractionView::Dso(library) => {
                 if let Some(symbol) = library.definition(name) {
-                    dso = Some(!symbol.weak);
+                    dso.get_or_insert(!symbol.weak);
+                }
+                if let Some(reference) = library.refs.iter().find(|r| r.name == name) {
+                    dso.get_or_insert(reference.kind == bald_dynamic::DsoRefKind::Strong);
                 }
                 dso_weak |= library
                     .refs
@@ -447,4 +455,13 @@ pub fn option_roots<'link, T: ExtractionInput<'link>>(
             }
         })
         .collect()
+}
+
+// LLD inserts default-version definitions under their plain spelling.
+fn symbol_name(name: &[u8], definition: bool) -> &[u8] {
+    if definition && let Some(at) = name.windows(2).position(|w| w == b"@@") {
+        &name[..at]
+    } else {
+        name
+    }
 }

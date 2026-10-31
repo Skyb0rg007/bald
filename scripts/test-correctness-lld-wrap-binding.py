@@ -114,5 +114,67 @@ class Binding(unittest.TestCase):
             for inputs in [[archive, library], [library, archive]]:
                 self.compare([main, '-Wl,' + needed, *inputs], '-Wl,--wrap=x')
 
+    def test_F2161_F2162_default_version(self):
+        main = self.obj('main', 'int x(void); int __real_x(void); int __wrap_x(void){return 1000+__real_x();} int main(void){return x()!=1005;}')
+        versioned = self.obj('v', 'int impl(void){return 5;} __asm__(".symver impl,x@@V2");')
+        weak = self.obj('w', '__attribute__((weak)) int x(void){return 7;}')
+        archive = self.archive(versioned)
+        for definition in [versioned, archive]:
+            for prefix in ([[], [weak]] if definition == versioned else [[]]):
+                self.compare([main, *prefix, definition], '-Wl,--wrap=x')
+
+    def test_F2163_first_shared_mention(self):
+        main = self.obj('main', 'int main(void){return 0;}')
+        weak = self.dso('weak', '__attribute__((weak)) int x(void); int use(void){return x ? x() : -1;}')
+        strong = self.dso('strong', 'int x(void){return 3;}')
+        archive = self.archive(self.obj('a', 'int marker=1; int __wrap_x(void){return 7;}'))
+        for mode in ['reference', 'bald']:
+            for flags in ['--wrap=x', '--wrap=x,--wrap=unused1,--wrap=unused2,--wrap=unused3']:
+                output = self.link(mode, [main, weak, strong, archive], '-Wl,--no-as-needed,' + flags)
+                self.assertNotIn(b' marker', self.run_tool('nm', output))
+
+    def test_F2167_extracted_weak_reference(self):
+        main = self.obj('main', 'int getx(void); int main(void){return getx()!=-1;}')
+        library = self.dso('libu', 'extern int x; int use(void){return x;}')
+        member = self.obj('member', 'extern int x __attribute__((weak)); int getx(void){return &x ? x : -1;}')
+        provider = self.obj('provider', 'int x=6; int marker=1;')
+        self.run_tool('ar', 'rcs', 'libx.a', member)
+        self.run_tool('ar', 'rcs', 'libp.a', provider)
+        self.run_tool('ar', 'rcs', 'libboth.a', member, provider)
+        for mode in ['reference', 'bald']:
+            for archives in [['libx.a', 'libp.a'], ['libboth.a'], ['-Wl,--start-group', 'libx.a', 'libp.a', '-Wl,--end-group']]:
+                output = self.link(mode, [library, main, *archives], '-Wl,--allow-shlib-undefined')
+                self.assertNotIn(b' marker', self.run_tool('nm', output))
+
+        strong = self.obj('strongref', 'extern int x; int readx(void){return x;}')
+        for mode in ['reference', 'bald']:
+            output = self.link(mode, [library, main, strong, 'libx.a', 'libp.a'], '-Wl,--allow-shlib-undefined')
+            self.assertIn(b' marker', self.run_tool('nm', output))
+
+    def gnu_link(self, objects, *flags):
+        directory = self.root / 'gnu'
+        directory.mkdir(exist_ok=True)
+        if not (directory / 'ld.bfd').exists():
+            (directory / 'ld.bfd').symlink_to(BALD)
+        self.run_tool('gcc', '-B' + str(directory) + '/', '-fuse-ld=bfd', *objects, *flags, '-o', 'gnu.out')
+
+    def test_F2158_provide_keeps_prior_definition(self):
+        main = self.obj('main', 'extern int __real_x; int __wrap_x=99; int main(void){return __real_x!=10;}')
+        (self.root / 'provide.lds').write_text('PROVIDE(x = 6);')
+        for binding in ['', '__attribute__((weak))', '__attribute__((visibility("hidden")))']:
+            definition = self.obj('def', binding + ' int x=10;')
+            self.gnu_link([main, definition, 'provide.lds'], '-Wl,--wrap=x')
+            self.run_tool('./gnu.out')
+
+    def test_F2166_versioned_shared_reference(self):
+        provider = self.obj('provider', 'int x(void){return 3;}')
+        (self.root / 'v.map').write_text('V1 { global: x; local: *; };')
+        self.run_tool('gcc', '-shared', provider, '-Wl,--version-script=v.map', '-o', 'libv.so')
+        consumer = self.obj('consumer', 'int x(void); int call(void){return x();}')
+        self.run_tool('gcc', '-shared', consumer, '-L.', '-lv', '-o', 'libcsm.so')
+        main = self.obj('main', 'int call(void); int x(void); int __real_x(void); int __wrap_x(void){return 1000+__real_x();} int main(void){return call()!=3 || x()!=1003;}')
+        self.gnu_link([main, './libcsm.so', './libv.so'], '-Wl,--wrap=x')
+        self.run_tool('./gnu.out')
+
 if __name__ == '__main__':
     unittest.main()

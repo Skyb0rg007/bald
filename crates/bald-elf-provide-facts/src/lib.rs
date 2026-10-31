@@ -131,7 +131,11 @@ pub fn record(
     {
         for (index, symbol) in file.symbols.iter().enumerate().skip(file.first_global) {
             let raw_name = file.sym_name(symbol);
-            let name = renames.get(raw_name).copied().unwrap_or(raw_name);
+            let name = if symbol.is_undef() {
+                renames.get(raw_name).copied().unwrap_or(raw_name)
+            } else {
+                raw_name
+            };
             if file.sym_shndx(index) != 0 && queries.contains(name) {
                 definitions
                     .entry(name.to_vec())
@@ -199,9 +203,14 @@ pub fn adjusted(
         let mut elf = args.elf.clone();
         elf.dynamic.wrap.retain(|name| {
             files.iter().any(|file| {
-                file.symbols[file.first_global..]
-                    .iter()
-                    .any(|sym| file.sym_name(sym) == name.as_bytes())
+                file.symbols[file.first_global..].iter().any(|sym| {
+                    let raw = file.sym_name(sym);
+                    raw == name.as_bytes()
+                        || !sym.is_undef()
+                            && raw
+                                .strip_prefix(name.as_bytes())
+                                .is_some_and(|suffix| suffix.starts_with(b"@@"))
+                })
             }) || dsos.iter().any(|dso| {
                 dso.defs.contains_key(name.as_bytes())
                     || dso.refs.iter().any(|r| r.name == name.as_bytes())

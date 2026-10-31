@@ -2,7 +2,7 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{
-    Global, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx,
+    Global, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx,
     merge_visibility,
 };
 
@@ -119,15 +119,11 @@ pub fn transfer<'a>(
             }
         }
     }
-    let mut shared_strong = rustc_hash::FxHashSet::default();
-    for (name, strong) in shared_references {
+    for (name, _) in shared_references {
         if let Some(original) = name.strip_prefix(b"__real_")
             && wrapped.contains(original)
         {
             references.entry(original).or_insert(None);
-            if strong {
-                shared_strong.insert(original);
-            }
         }
     }
     for name in &wrapped {
@@ -142,13 +138,6 @@ pub fn transfer<'a>(
         if let Some(id) = lookup_gidx(shards, keys, name) {
             let global = &mut globals[id.index()];
             global.strong_ref = reference;
-            if matches!(global.rank, RANK_STRONG | RANK_WEAK) {
-                global.rank = if reference.is_some() || shared_strong.contains(name) {
-                    RANK_STRONG
-                } else {
-                    RANK_WEAK
-                };
-            }
         }
     }
 }

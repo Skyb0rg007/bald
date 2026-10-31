@@ -1,27 +1,12 @@
-//! The archive-extraction worklist drain.
-//!
-//! Queued undefined references extract the member chosen by GNU's scan order
-//! unless it is already live. A member can still be extracted after another
-//! reference defines its symbol: earlier archive strong definitions beat weak
-//! definitions, or collide with strong ones pulled from later archives.
-//! References read after a provider's archive wait for prior member chains to
-//! settle; they extract nothing once the symbol is defined.
-//!
-//! Multiple providers compete in GNU scan order. `Chosen` records contests
-//! that require another drain `in_scan_order`, including archive-map order and
-//! backward references handled on the next group pass.
-//!
-//! Large queues drain speculatively: the first reference to a candidate not
-//! yet live claims it; references defined by earlier claims are dropped.
-//! This preserves the serial live set, extraction order and `--why-extract`.
-
+//! Archive extraction in GNU scan order or LLD input order.
+//! Speculation preserves the serial live set, extraction order and causes;
+//! competing providers trigger an ordered replay through `Chosen`.
 use anyhow::Result;
 use bald_resolve_extract_waiting::scan::Waiting;
 use bald_resolve_lazy_providers::MemberIndex;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
-
 use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
 use bald_resolve_extract_members::symbols::{
@@ -32,32 +17,21 @@ use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_buffers::seen::DefinitionSet;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_scan_order::Visit;
-
 mod lld_order;
-
-/// Segments shorter than this are drained serially. Godot release queues
-/// about 1,700 references at first and 20,000 in all: drained serially below
-/// 4,096 they made the drain, which a wide pool waits on, 3 ms longer.
+/// Serial threshold tuned on Godot release archive queues.
 const SPECULATION_MIN: usize = 256;
-
-/// The drain's mutable state. `causes` is kept in lockstep with `queue` only
-/// when `want_why` is set.
+/// Drain state; `causes` tracks `queue` when `want_why` is set.
 pub struct DrainState<'s, 'link, 'table> {
     pub lazy: &'table LazyTable,
     pub queue: &'s mut Vec<QueueEntry<'table>>,
     pub causes: &'s mut Vec<Cause<'link>>,
     pub live: &'s mut [bool],
     pub chosen: &'s mut Chosen<'link>,
-    /// Run the parallel steps on the drain's own pool once set: the caller
-    /// sets it when extractions start queueing work (member parsing) on the
-    /// link pool. Until then a second pool only oversubscribes the cores.
+    /// Use a separate pool once member parsing occupies the link pool.
     pub own_pool: &'s Cell<bool>,
-    /// Draining in lld's order, the definitions inputs make after their
-    /// name's first provider, by input: lld finds the name defined from
-    /// when it reads the input (`Chosen::lld_order`).
+    /// LLD definition events, ordered by the point where each input is read.
     pub read_definitions: &'s [ReadDefinition<'table>],
 }
-
 /// Drain the queue. `members(index)` returns a lazy member's symbols (None
 /// for anything that is not a lazy summary); `on_extract(member, cause)`
 /// runs on this thread, in serial extraction order, for every member made
@@ -85,7 +59,6 @@ where
         SPECULATION_MIN,
     )
 }
-
 /// `drain` with an explicit speculation threshold, for equivalence tests.
 #[doc(hidden)]
 pub fn drain_with_threshold<'a, 'link, 'table, M, R, E>(
@@ -112,7 +85,6 @@ where
         own_pool,
         read_definitions,
     } = state;
-
     // lld decides every reference when it reads it.
     let late = if chosen.lld_order {
         Vec::new()
@@ -171,7 +143,6 @@ where
     }
     Ok(())
 }
-
 /// Take the references read after their symbol's first provider out of the
 /// queue, in order, with their causes. Draining in GNU ld's scan order, a
 /// reference whose provider's group is scanned again waits for that visit
@@ -205,7 +176,6 @@ fn take_late_references<'link, 'table>(
     causes.truncate(if want_why { kept } else { causes.len() });
     late
 }
-
 /// Drain the queue from `head` until nothing more is queued.
 #[expect(clippy::too_many_arguments)]
 fn settle<'a, 'link, 'table, M, R, E>(
@@ -294,7 +264,6 @@ where
     }
     Ok(())
 }
-
 /// Drain serially in GNU ld's archive-map order, with referrers in `causes`.
 /// Each reference waits for the next visit to its provider's archive.
 /// Visits sweep members in order until no extraction occurs. A backward
@@ -446,7 +415,6 @@ where
     }
     Ok(())
 }
-
 /// Decide the reference at `position`, and return the member it extracts.
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn serial_step<'a, 'link, 'table, const LLD: bool, M, R, E>(
@@ -552,7 +520,6 @@ where
     }
     Ok(Some(member))
 }
-
 /// Workers for the drain's parallel steps. The link pool is busy parsing
 /// the members the drain extracts, and its workers steal those older tasks
 /// before the drain's own splits; the drain is the critical path.
@@ -567,14 +534,12 @@ fn drain_pool() -> Option<&'static rayon::ThreadPool> {
     })
     .as_ref()
 }
-
 fn on_drain_pool<R: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() -> R + Send) -> R {
     match pool {
         Some(pool) => pool.install(work),
         None => work(),
     }
 }
-
 /// Drain `range` in parallel and return the next queue position.
 #[expect(clippy::too_many_arguments)]
 fn speculate<'a, 'link, 'table, M, R, E>(
@@ -669,7 +634,6 @@ where
     );
     Ok(end)
 }
-
 /// Claimed (offset, member) pairs of a segment: the first reference to
 /// each member that is not live extracts it, as in the serial drain, unless
 /// a reference before it took another provider of the name. A reference
@@ -735,7 +699,6 @@ where
         })
         .collect()
 }
-
 /// Drop each claimed member's references to symbols that it, or a member
 /// claimed before it, defines: the serial drain raises those definitions
 /// before it scans the reference. `found` is in claim order, and only

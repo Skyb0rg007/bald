@@ -1,6 +1,4 @@
-//! GNU DT_NEEDED traversal (`ldelf_handle_dt_needed`). Indirect libraries
-//! nominate exports, validate DSO references and bind weak regular references,
-//! without extracting archives or adding DT_NEEDED. LLD loads none.
+//! GNU DT_NEEDED traversal and indirect DSO reference validation.
 mod paths;
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
@@ -150,10 +148,8 @@ fn search<'link>(
         probes: FxHashMap::default(),
         dirs: FxHashMap::default(),
     };
-    // GNU ld looks for an entry once, for the first library it keeps that
-    // needs it. Which --as-needed library it keeps is known only later, so
-    // with one on the line each library needing an entry has it looked
-    // for, once per place the search depends on: the library's directory
+    // Look up each needed entry once; --as-needed selection is known only later, so with one on the line each library needing an entry has it looked
+    // for each directory affecting the search, including the library's directory
     // ($ORIGIN) and DT_RUNPATH. `closure` then walks only what GNU ld does.
     let speculative = dsos.iter().any(|dso| dso.as_needed);
     let mut out = NeededLibraries {
@@ -377,10 +373,14 @@ impl<'link> Search<'_, 'link> {
         };
         if context.wraps_shared_references() {
             for reference in &mut library.refs {
-                reference.name = context.shared_reference(reference.name);
+                if !reference.versioned {
+                    reference.name = context.shared_reference(reference.name);
+                }
             }
-            for (name, _) in &mut library.strong_undefs {
-                *name = context.shared_reference(name);
+            for (name, version) in &mut library.strong_undefs {
+                if version.is_none() {
+                    *name = context.shared_reference(name);
+                }
             }
         }
         if (library.e_machine, library.elf32, library.big_endian) != self.target {

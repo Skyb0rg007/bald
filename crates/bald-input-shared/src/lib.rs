@@ -38,10 +38,14 @@ pub fn expand_shared_object<'link>(
     }
     if context.wraps_shared_references() {
         for reference in &mut dso.refs {
-            reference.name = context.shared_reference(reference.name);
+            if !reference.versioned {
+                reference.name = context.shared_reference(reference.name);
+            }
         }
-        for (name, _) in &mut dso.strong_undefs {
-            *name = context.shared_reference(name);
+        for (name, version) in &mut dso.strong_undefs {
+            if version.is_none() {
+                *name = context.shared_reference(name);
+            }
         }
     }
     dso.copy_needed = copy_needed;

@@ -1,23 +1,10 @@
-//! The drain in lld's order, for bald run as ld.lld.
-//!
-//! lld reads the inputs in command-line order and settles each reference
-//! when it reads it: one to a name an archive member read before provides
-//! extracts that member at once, and the member's own references are
-//! settled, in symbol order, before the next reference; one to a name only
-//! a later member provides waits until lld reads that member. Either finds
-//! nothing to do where the name is defined by then, by a member extracted
-//! for an earlier reference too. So of two members defining a name, the
-//! one the first reference reaches keeps the other out, where the
-//! breadth-first drain extracted both and reported them colliding. An
-//! input that defines a name after its first provider defines it from when
-//! lld reads it, for a reference a member extracted later makes too.
+//! Archive extraction in LLD input order.
 use anyhow::Result;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
 use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_waiting::Waiting;
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
-
 use crate::serial_step;
 use bald_resolve_extract_queue::ReadDefinition;
 
@@ -45,7 +32,6 @@ where
     // When lld takes up a reference made when it read input `at`: then, if
     // it has read the member the reference extracts, or when it reads it.
     let when = |entry: &QueueEntry<'_>, at: usize| entry.target().max(at);
-    // Entry and script roots follow inputs; explicit -u roots precede them.
     let end = live.len();
     let reference_order = bald_resolve_extract_queue::order::ReferenceOrder::new(read_definitions);
     // The references queued so far, by when lld takes them up (sorted once:
@@ -70,11 +56,31 @@ where
     let mut now = 0;
     let mut defined = 0;
     let mut stack = Vec::new();
+    // Only DSO demands need binding history; ordinary archive links allocate nothing.
+    let mut regular_bindings: rustc_hash::FxHashMap<usize, Option<bool>> = read_definitions
+        .iter()
+        .filter(|event| event.reference)
+        .map(|event| (std::ptr::from_ref(event.state) as usize, None))
+        .collect();
+    let mut eager_strong = rustc_hash::FxHashMap::<usize, usize>::default();
+    if !regular_bindings.is_empty() {
+        for (position, entry) in queue.iter().enumerate() {
+            let key = std::ptr::from_ref(entry.entry.state(lazy)) as usize;
+            if let Some(&(_, WhyReferrer::File(file))) = causes.get(position)
+                && regular_bindings.contains_key(&key)
+                && reference_order.get(file.index(), entry.entry.state(lazy)) == 0
+            {
+                eager_strong
+                    .entry(key)
+                    .and_modify(|at| *at = (*at).min(file.index()))
+                    .or_insert(file.index());
+            }
+        }
+    }
     loop {
         let position = match stack.pop() {
             Some(position) => position,
             None => {
-                // Their order is not the queue's: fetch ahead.
                 if let Some(&(_, ahead)) = read.get(next_read + 16) {
                     queue[ahead].entry.prefetch(lazy);
                 }
@@ -109,6 +115,25 @@ where
                 position
             }
         };
+        if let Some(&(_, WhyReferrer::File(file))) = causes.get(position) {
+            let entry = queue[position].entry;
+            let dso = reference_order.get(file.index(), entry.state(lazy)) != 0;
+            if dso
+                && eager_strong
+                    .get(&(std::ptr::from_ref(entry.state(lazy)) as usize))
+                    .is_none_or(|at| *at > now)
+                && regular_bindings.get(&(std::ptr::from_ref(entry.state(lazy)) as usize))
+                    == Some(&Some(false))
+            {
+                continue;
+            }
+            if !dso
+                && let Some(binding) =
+                    regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
+            {
+                *binding = Some(true);
+            }
+        }
         // A name defined since the reference was made needs nothing more.
         let entry = &mut queue[position];
         entry.after_provider |= !entry.upgrade_common;
@@ -133,6 +158,33 @@ where
         let Some(member) = extracted else {
             continue;
         };
+        if !regular_bindings.is_empty()
+            && let Some((symbols, _, resolved)) = members(member)
+        {
+            for (symbol, entry) in symbols.iter().zip(resolved) {
+                if let Some(entry) = entry {
+                    match symbol {
+                        bald_input_types::LazySym::WeakUndef(_) => {
+                            if let Some(binding) = regular_bindings
+                                .get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
+                            {
+                                binding.get_or_insert(false);
+                            }
+                        }
+                        bald_input_types::LazySym::StrongUndef(_) => {
+                            if let Some(binding) = regular_bindings
+                                .get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
+                            {
+                                *binding = Some(true);
+                            }
+                        }
+                        bald_input_types::LazySym::Def(_)
+                        | bald_input_types::LazySym::StrongDef(_)
+                        | bald_input_types::LazySym::Common(_) => {}
+                    }
+                }
+            }
+        }
         if let Some(frontiers) = &mut chosen.lld_frontiers {
             frontiers[member] = now;
         }
