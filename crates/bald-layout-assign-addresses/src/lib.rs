@@ -72,7 +72,9 @@ pub fn assign_addresses(
 ) -> Result<AssignedAddresses> {
     if script_plan.is_none()
         && inputs.script.is_some_and(|script| {
-            script.insert().is_some() && insert_reflow_needed(script, inputs.script_plans, outsecs)
+            script.insert().is_some()
+                && (!script.phdrs().is_empty()
+                    || insert_reflow_needed(script, inputs.script_plans, outsecs))
         })
     {
         return insert::assign(

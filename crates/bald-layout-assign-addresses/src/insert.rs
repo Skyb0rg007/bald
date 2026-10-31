@@ -308,7 +308,37 @@ pub(super) fn assign(
             input.page,
             (input.relro_enabled, script.lld),
         );
-        let phnum = extras + laid.segments.len() as u64 + u64::from(effective_relro.is_some());
+        let declared = if script.phdrs().is_empty() {
+            None
+        } else {
+            let (headers, warnings) = bald_layout_script_phdr::declared_phdrs(
+                &bald_layout_script_phdr::DeclaredPhdrInputs {
+                    anchors: &[],
+                    sections: script,
+                    output_sections: outputs,
+                    order: input.order,
+                    load_segments: &laid.segments,
+                    symbols: ScriptSymbols {
+                        values: &settled.symbols.0,
+                        sections: &settled.symbols.1,
+                    },
+                    object_symbols: input.script_objsyms,
+                    headers_size: headers,
+                    page_size: input.page,
+                    arch: input.arch,
+                    lld: script.lld,
+                    relro: effective_relro,
+                },
+            )?;
+            for warning in warnings {
+                script.lazy_warnings.push_once(warning);
+            }
+            Some(headers)
+        };
+        let phnum = declared.as_ref().map_or(
+            extras + laid.segments.len() as u64 + u64::from(effective_relro.is_some()),
+            |headers| headers.len() as u64,
+        );
         bald_layout_segments::validate_elf_program_header_count(phnum)?;
         let next_headers = ehdr_size(input.arch) + phnum * phdr_size(input.arch);
         let cursor_owned = cursor_owners(script, outputs, input.order);
@@ -390,6 +420,7 @@ pub(super) fn assign(
                 file_data_end: off,
                 block_bases: replayed.bases,
                 script: PreparedScript {
+                    script_phdrs: declared,
                     type_choices: replayed.type_choices,
                     script_writes: fills,
                     script_regions: regions,
