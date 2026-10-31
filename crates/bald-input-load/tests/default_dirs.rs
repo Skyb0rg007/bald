@@ -49,3 +49,26 @@ fn sysroot_directory_bytes_remain_native() {
             .any(|dir| dir.as_os_str().as_bytes() == b"/sdk\xff/usr/lib/aarch64-linux-gnu")
     );
 }
+
+#[test]
+fn script_sysroot_markers_follow_personality() {
+    let storage = LinkStorage::new();
+    let cache = CacheHandles::new(None);
+    for lld in [false, true] {
+        let context = InputContext::new(&storage, cache.recorder(), false, false, None)
+            .with_lld(lld)
+            .with_sysroot(Some(Path::new("/sdk")));
+        for marker in ["$SYSROOT/lib", "${SYSROOT}/lib", "=/lib"] {
+            let expected = if lld && marker.starts_with('$') {
+                Path::new(marker)
+            } else {
+                Path::new("/sdk/lib")
+            };
+            assert_eq!(context.expand_search_dir(Path::new(marker)), expected);
+            assert_eq!(
+                context.script_input_path(Path::new("a.ld"), Path::new(marker)),
+                expected
+            );
+        }
+    }
+}

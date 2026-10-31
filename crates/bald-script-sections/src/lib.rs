@@ -715,7 +715,6 @@ impl Sections {
     pub fn sane_expr(&self) -> bool {
         self.sane_expr
     }
-
     pub fn set_sane_expr(&mut self) {
         self.sane_expr = true;
     }

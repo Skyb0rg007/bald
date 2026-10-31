@@ -17,6 +17,7 @@ pub fn decompress_section<'link>(
     shdr: &Shdr,
     legacy_zdebug: bool,
     elf32: bool,
+    lld: bool,
 ) -> Result<(&'link [u8], u64)> {
     if shdr.sh_type == SHT_NOBITS {
         return Err(literal("NOBITS sections cannot be compressed"));
@@ -61,7 +62,11 @@ pub fn decompress_section<'link>(
             "invalid decompressed section alignment {align}"
         )));
     }
-    let bytes = inflate(ch_type, size, stream)?;
+    let bytes = if !lld && ch_type == ELFCOMPRESS_ZLIB {
+        inflate_zlib(size, stream)?
+    } else {
+        inflate(ch_type, size, stream)?
+    };
     Ok((storage.retain(bytes), align))
 }
 
@@ -178,5 +183,53 @@ mod skippable_tests {
             stream.pop();
             assert!(inflate(ELFCOMPRESS_ZSTD, 6, &stream).is_err());
         }
+    }
+}
+
+/// BFD accepts a sequence of complete zlib members within one section.
+fn inflate_zlib(size: u64, mut stream: &[u8]) -> Result<Vec<u8>> {
+    use miniz_oxide::inflate::TINFLStatus;
+    use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
+    if size > 1 << 32 {
+        return Err(literal("implausible decompressed size"));
+    }
+    let mut out = vec![0; size as usize];
+    let mut written = 0;
+    loop {
+        let mut state = DecompressorOxide::default();
+        let (status, consumed, produced) = decompress(
+            &mut state,
+            stream,
+            &mut out[written..],
+            0,
+            inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
+                | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+        );
+        if status != TINFLStatus::Done || consumed == 0 {
+            return Err(literal("invalid or truncated zlib stream"));
+        }
+        written += produced;
+        stream = &stream[consumed..];
+        if written == out.len() || stream.is_empty() {
+            break;
+        }
+    }
+    if written != out.len() {
+        return Err(literal("decompressed size does not match header"));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod concatenated_tests {
+    #[test]
+    fn bounded_complete_zlib_members() {
+        let a = miniz_oxide::deflate::compress_to_vec_zlib(b"first", 6);
+        let b = miniz_oxide::deflate::compress_to_vec_zlib(b"second", 6);
+        let stream = [a, b].concat();
+        assert_eq!(super::inflate_zlib(11, &stream).unwrap(), b"firstsecond");
+        assert!(super::inflate_zlib(12, &stream).is_err());
+        assert!(super::inflate_zlib(10, &stream).is_err());
+        assert!(super::inflate_zlib(11, &stream[..stream.len() - 1]).is_err());
     }
 }

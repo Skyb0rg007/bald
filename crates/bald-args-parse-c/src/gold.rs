@@ -14,9 +14,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // ---- gold's spellings.
-        //
-        // Real requests bald can carry out with what it has.
         "--no-pic-executable" => state.elf_layout.pie = false,
         "--thread-count" => {
             state.common.threads = Some(

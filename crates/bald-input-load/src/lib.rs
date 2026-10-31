@@ -117,7 +117,11 @@ impl<'a> InputContext<'a> {
         &self.native_sources
     }
     pub fn expand_search_dir(&self, path: &Path) -> PathBuf {
-        bald_args_values::expand_sysroot_path(path, self.sysroot.as_deref())
+        if self.lld && !path.as_os_str().as_encoded_bytes().starts_with(b"=") {
+            path.to_path_buf()
+        } else {
+            bald_args_values::expand_sysroot_path(path, self.sysroot.as_deref())
+        }
     }
     pub fn note_search_dirs(&self, rank: u32, position: usize, dirs: &[PathBuf]) {
         if dirs.is_empty() {
@@ -296,6 +300,18 @@ impl<'a> InputContext<'a> {
     /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there.
     /// Explicit `=` and `$SYSROOT` names request this even in outside scripts.
     pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
+        if self.lld
+            && (input
+                .as_os_str()
+                .as_encoded_bytes()
+                .starts_with(b"$SYSROOT")
+                || input
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .starts_with(b"${SYSROOT}"))
+        {
+            return input.to_path_buf();
+        }
         bald_script_text::sysroot_input_path(
             self.sysroot.as_deref(),
             self.chroot.as_deref(),

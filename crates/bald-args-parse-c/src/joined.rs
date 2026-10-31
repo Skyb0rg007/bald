@@ -53,7 +53,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--entry=") => {
             state.common.entry = s["--entry=".len()..].to_string();
-            state.common.entry_explicit = true;
+            state.common.entry_explicit = !state.common.lld || !state.common.entry.is_empty();
+            if state.common.lld && state.common.entry.is_empty() {
+                state.common.entry = "_start".into();
+            }
         }
         s if s.starts_with("--version-script=") => load_version_script(
             &mut state.common.aux_files,

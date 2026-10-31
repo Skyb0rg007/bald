@@ -45,16 +45,15 @@ pub fn parse<'link>(
         }
         let raw = crate::section_data(inputs.data, inputs.headers, index, name)?;
         let (bytes, alignment) = if compressed {
-            crate::decompress_section(storage, raw, header, legacy, inputs.elf32).with_context(
-                || {
+            crate::decompress_section(storage, raw, header, legacy, inputs.elf32, inputs.lld)
+                .with_context(|| {
                     format!(
                         "{name}: cannot decompress section {}",
                         String::from_utf8_lossy(
                             tail.split(|byte| *byte == 0).next().unwrap_or_default()
                         )
                     )
-                },
-            )?
+                })?
         } else {
             (raw, stabs_alignment.unwrap_or(1))
         };

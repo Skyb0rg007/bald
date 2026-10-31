@@ -7,7 +7,7 @@ pub fn address(text: &str, lld: bool) -> Result<u64> {
         return super::number(text);
     }
     match strtoul(text) {
-        (Some(value), "") => Ok(value),
+        (Some(value), _) => Ok(value),
         _ => bail!("invalid number: {text}"),
     }
 }
@@ -18,8 +18,15 @@ pub fn size_pair(text: &str, option: &str, lld: bool) -> Result<(u64, Option<u64
     if reserve_text.is_empty() {
         bail!("{option}: missing reserve size");
     }
-    let reserve = address(reserve_text, lld)
-        .map_err(|_| anyhow::anyhow!("{option}: invalid reserve size `{reserve_text}`"))?;
+    let reserve = (if lld {
+        address(reserve_text, true)
+    } else {
+        match strtoul(reserve_text) {
+            (Some(value), "") => Ok(value),
+            _ => bail!("{option}: invalid reserve size `{reserve_text}`"),
+        }
+    })
+    .map_err(|_| anyhow::anyhow!("{option}: invalid reserve size `{reserve_text}`"))?;
     let commit = match fields.next() {
         Some("") => bail!("{option}: missing commit size after comma"),
         Some(value) => Some(

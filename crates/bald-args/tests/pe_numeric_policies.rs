@@ -118,7 +118,10 @@ fn mingw_numbers_preserve_native_whitespace_and_sign_rules() {
         for value in ["512 ", "512\t", "\u{a0}512", "512\u{2003}"] {
             for program in ["ld", "ld.lld"] {
                 assert!(
-                    parse(program, &[option, value, "-m", "i386pep"]).is_err(),
+                    parse(program, &[option, value, "-m", "i386pep"]).is_err()
+                        == (program == "ld.lld"
+                            || matches!(option, "--stack" | "--heap")
+                            || value.starts_with('\u{a0}')),
                     "{program} {option} {value:?}"
                 );
             }
