@@ -253,7 +253,8 @@ fn plan(
                     }
                 }
                 if !list[at..].iter().any(|&entry| {
-                    matches!(entry, Entry::Command(_)) && anchor_rank(entry).is_some()
+                    matches!(entry, Entry::Orphan(_))
+                        || matches!(entry, Entry::Command(_)) && anchor_rank(entry).is_some()
                 }) {
                     at = list
                         .iter()

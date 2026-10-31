@@ -208,6 +208,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub pac_iplt: bool,
     pub lld: bool,
     pub ldata_segment: Option<u64>,
+    pub bss_placed: bool,
 }
 
 pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
@@ -236,6 +237,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         pac_iplt,
         lld,
         ldata_segment,
+        bss_placed,
     } = request;
     // The traditional end symbols mark positions in the section order, as
     // GNU ld's default script and lld define them, not address maxima: a
@@ -281,7 +283,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let bss = by_name
         .get(b".bss".as_slice())
         .map(|section| &outsecs[*section]);
-    let bss_start = if !lld && arch.is_riscv() {
+    let mut bss_start = if !lld && arch.is_riscv() {
         by_name
             .get(b".sbss".as_slice())
             .map(|id| outsecs[*id].addr)
@@ -311,6 +313,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 let section = &outsecs[*section];
                 section.addr + section.size
             });
+    }
+    if !lld && bss_placed && script.is_none_or(|s| s.insert().is_some()) {
+        bss_start = file_backed_end;
     }
     // The default end assignment follows even an empty BSS description.
     // Explicit statements after BSS keep their own cursor, including low VMAs.

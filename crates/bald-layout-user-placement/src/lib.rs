@@ -7,7 +7,7 @@ pub mod order;
 
 use bald_address_domains::Lma;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{PF_R, PF_X, SHF_ALLOC};
+use bald_elf_types::{PF_R, PF_W, PF_X, SHF_ALLOC};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
@@ -35,6 +35,7 @@ pub fn segment_addresses(
     segments: &[Segment],
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
+    page: u64,
 ) -> Vec<(usize, u64, &'static str)> {
     let mut placed = Vec::new();
     if control.rodata_segment.is_none() && control.ldata_segment.is_none() {
@@ -49,15 +50,26 @@ pub fn segment_addresses(
         placed.push((i, addr, "-Tldata-segment"));
     }
     // The read-only data segment is the first one after the text that is
-    // neither writable nor executable. Under --no-rosegment there is none,
-    // and GNU ld likewise has nothing to place when rodata shares the text.
-    if let Some(addr) = control.rodata_segment
-        && let Some(text) = segments.iter().position(|seg| seg.flags & PF_X != 0)
-        && let Some(i) = segments[text + 1..]
+    // neither writable nor executable. With no such segment, the script
+    // cursor still moves: the following writable segment starts there.
+    if let Some(addr) = control.rodata_segment {
+        let text_end = segments
             .iter()
-            .position(|seg| seg.flags == PF_R && !large(seg))
-    {
-        placed.push((text + 1 + i, addr, "-Trodata-segment"));
+            .position(|seg| seg.flags & PF_X != 0)
+            .map_or(0, |i| i + 1);
+        if let Some((i, addr)) = segments[text_end..]
+            .iter()
+            .position(|seg| seg.flags == PF_R && seg.first <= seg.last && !large(seg))
+            .map(|i| (i, addr))
+            .or_else(|| {
+                segments[text_end..]
+                    .iter()
+                    .position(|seg| seg.flags & PF_W != 0 && !large(seg))
+                    .map(|i| (i, align_up(addr, page) + (addr & (page - 1))))
+            })
+        {
+            placed.push((text_end + i, addr, "-Trodata-segment"));
+        }
     }
     placed
 }

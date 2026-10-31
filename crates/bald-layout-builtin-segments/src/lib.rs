@@ -136,7 +136,7 @@ pub fn layout_reusing(
     let data_start = gnu_insert
         .filter(|_| magic == Magic::Normal)
         .and_then(|script| insert_data_position(script, outsecs, order));
-    let requested = user_placement::segment_addresses(control, segments, outsecs, order);
+    let requested = user_placement::segment_addresses(control, segments, outsecs, order, page);
     let relative = |section: &OutputSection| {
         script_addresses.is_some()
             && gnu_insert.is_some_and(|script| {
@@ -684,7 +684,7 @@ pub fn headers_apart(
     base: u64,
     page: u64,
 ) -> bool {
-    let requested = user_placement::segment_addresses(control, segments, outsecs, order);
+    let requested = user_placement::segment_addresses(control, segments, outsecs, order, page);
     if !requested.is_empty()
         && (control.ld_lld || requested.iter().any(|&(_, addr, _)| addr < base))
     {

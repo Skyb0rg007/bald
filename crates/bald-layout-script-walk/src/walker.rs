@@ -287,7 +287,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .eval_in((&assignment.expr, Some(assignment)), self.dot, None)
                     .with_context(|| format!("the assignment to `{}`", assignment.name))?;
                 if assignment.is_dot() {
-                    self.dot_sections.prefer_next = result.0 != self.dot;
+                    self.dot_sections.prefer_next = !self.inputs.lld || result.0 != self.dot;
                     self.dot = result.0;
                 } else {
                     self.define(&assignment.name, result, None);
