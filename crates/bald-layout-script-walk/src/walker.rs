@@ -118,7 +118,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.inputs.plans.get(self.plan_indices[section])
     }
     pub fn run(mut self, defer_regions: bool, arch: bald_elf_types::Arch) -> Result<PassResult> {
-        let events = events(
+        let events = events(arch,
             self.inputs.layout.sections,
             self.inputs.layout.order,
             self.outsecs,

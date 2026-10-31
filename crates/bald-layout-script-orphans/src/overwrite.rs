@@ -41,6 +41,7 @@ pub(super) fn positions(
 }
 
 pub(crate) fn empty_positions(
+    arch: bald_elf_types::Arch,
     sc: &Sections,
     outsecs: &[OutputSection],
     fed: &[bool],
@@ -48,7 +49,7 @@ pub(crate) fn empty_positions(
 ) -> Vec<(usize, Option<OrphanAnchor>)> {
     let mut previous = None;
     let mut result = Vec::new();
-    for entry in plan(sc, outsecs, fed, by_command, false, bald_elf_types::Arch::X86_64) {
+    for entry in plan(sc, outsecs, fed, by_command, false, arch) {
         match entry {
             Entry::Orphan(oi) => previous = Some(OrphanAnchor::Section(oi)),
             Entry::Command(ci) => {
