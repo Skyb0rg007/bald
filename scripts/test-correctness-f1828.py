@@ -26,4 +26,11 @@ with tempfile.TemporaryDirectory() as tmp:
             relocs=run('readelf','-rW','out')
             symbolic=any('TPOFF64' in x and 'tl0' in x for x in relocs.splitlines())
             assert symbolic == (model != 'local-exec'), (model,pie,relocs)
+    (root/'m.cc').write_text('inline thread_local int tl0=500; int main(){return tl0-500;}')
+    run('g++','-O1','-fPIC','-c','m.cc','-o','m.o')
+    for pie in ['-pie','-no-pie']:
+        run('g++','-B'+tmp+'/',pie,'m.o','-Wl,--as-needed','-L.','-ll','-o','out')
+        run('./out')
+        assert 'libl.so' not in run('readelf','-dW','out')
+        assert not any('TPOFF64' in x and 'tl0' in x for x in run('readelf','-rW','out').splitlines())
 print('F1828 passed')
