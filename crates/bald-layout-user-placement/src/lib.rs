@@ -23,7 +23,7 @@ use bald_layout_placement::Segment;
 pub fn large_data_rank(control: &LayoutControl, name: &[u8], text_start: bool) -> Option<u32> {
     match name {
         b".lrodata" if text_start || control.ldata_segment.is_some() => Some(45),
-        b".ldata" if control.ldata_segment.is_some() => Some(46),
+        b".ldata" if control.ldata_segment.is_some() || text_start && !control.ld_lld => Some(46),
         _ => None,
     }
 }
