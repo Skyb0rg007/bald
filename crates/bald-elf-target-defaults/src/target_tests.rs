@@ -72,3 +72,22 @@ fn inferred_abi_loaders_and_explicit_overrides() {
         }
     }
 }
+
+#[test]
+fn freebsd_output_format_brands_the_image() {
+    let std::ops::ControlFlow::Continue(parsed) =
+        bald_args::parse(["input.o"].into_iter()).unwrap()
+    else {
+        panic!("expected arguments")
+    };
+    let mut elf = parsed.elf;
+    elf.linking.ld_lld = true;
+    elf.script
+        .script_targets
+        .push("elf64-littleaarch64-freebsd".into());
+    let args = LinkArgs {
+        common: &parsed.common,
+        elf: &elf,
+    };
+    assert_eq!(super::osabi(&args, &[], &[], &[], &[]), 9);
+}

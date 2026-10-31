@@ -60,6 +60,16 @@ pub fn osabi(
     file_indices: &[usize],
     dso_indices: &[usize],
 ) -> u8 {
+    if args.elf.linking.ld_lld
+        && args
+            .elf
+            .script
+            .script_targets
+            .first()
+            .is_some_and(|name| name.ends_with("-freebsd"))
+    {
+        return 9;
+    }
     args.elf.optimization.osabi.unwrap_or_else(|| {
         if args.elf.linking.ld_lld && args.elf.optimization.emulation.is_some() {
             0
