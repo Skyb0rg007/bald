@@ -331,6 +331,7 @@ pub fn write_symbols<'link>(
                 // descriptor during eager binding would copy unfilled words.
                 if resolver.is_some_and(|resolver| value != resolver) {
                     info = (info & 0xf0) | STT_FUNC;
+                    size = 0;
                     shndx = section_of_value(value).unwrap_or(shndx);
                 }
                 // An alias is its own GLOBAL, zero-sized symbol. Inheriting
