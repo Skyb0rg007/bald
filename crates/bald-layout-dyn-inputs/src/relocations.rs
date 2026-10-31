@@ -8,9 +8,9 @@ use bald_input_types::{
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::GlobalSet;
-use bald_reloc::{BaseRelativeDynamic, base_relative_site, irelative_site, symbolic_word_gidx};
+use bald_reloc::{base_relative_site, irelative_site, symbolic_word_gidx};
 use bald_reloc_scan::GF_BASE_REL;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 #[derive(Clone, Copy, Default)]
 pub struct DynamicRelocCounts {
@@ -22,62 +22,6 @@ pub struct DynamicRelocCounts {
     /// The first dynamic relocation aimed at a section without SHF_WRITE:
     /// the output needs DT_TEXTREL, or `-z text` rejects it.
     pub first_textrel: Option<(usize, SectionRelocationId)>,
-}
-pub fn finalize_global_flags(
-    _files: &[FileRef],
-    resolution: &Resolution,
-    dynamic: Option<BaseRelativeDynamic<'_>>,
-    preemptible: &GlobalSet,
-    global_flags: &mut [u8],
-) {
-    if let Some(info) = dynamic
-        && !info.shared
-    {
-        for &gidx in info.plt_map.keys() {
-            if matches!(
-                resolution.globals[gidx.index()].def,
-                Definition::Dynamic { .. }
-            ) {
-                global_flags[gidx.index()] |= GF_BASE_REL;
-            }
-        }
-        for copy in info.copies {
-            global_flags[copy.global.index()] |= GF_BASE_REL;
-        }
-    }
-    // With .dynamic discarded there is no loader choosing an interposed
-    // address. Keep the scan's locally bound, base-relative classification.
-    if dynamic.is_some() {
-        for gidx in preemptible.iter() {
-            let global = &resolution.globals[gidx.index()];
-            let protected_object = global.visibility() == 3
-                && match global.def {
-                    Definition::Section(r) => {
-                        _files[r.file.index()].symbols[r.sym.index()].sym_type()
-                            == bald_elf_types::STT_OBJECT
-                    }
-                    Definition::Common { .. }
-                    | Definition::LinkerDefined
-                    | Definition::Absolute { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::Dynamic { .. }
-                    | Definition::DiscardedCommon { .. } => false,
-                };
-            if !protected_object {
-                global_flags[gidx.index()] &= !GF_BASE_REL;
-            }
-        }
-    }
-    #[cfg(debug_assertions)]
-    for gidx in (0..resolution.globals.len()).map(GlobalId::from_usize_unchecked) {
-        debug_assert_eq!(
-            global_flags[gidx.index()] & GF_BASE_REL != 0,
-            bald_reloc::base_relative_global(_files, resolution, dynamic, gidx),
-            "cached base-relative classification differs for global {}",
-            gidx.get()
-        );
-    }
 }
 #[expect(clippy::too_many_arguments)]
 pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(

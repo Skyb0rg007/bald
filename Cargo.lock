@@ -5280,6 +5280,7 @@ dependencies = [
  "bald-layout-dyn-select",
  "bald-layout-dyn-version-nodes",
  "bald-layout-dynamic-discard",
+ "bald-layout-import-flags",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
@@ -5748,11 +5749,14 @@ dependencies = [
 name = "bald-layout-import-flags"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-types",
  "bald-layout-dyn-select",
  "bald-layout-types",
  "bald-rayon",
+ "bald-reloc",
  "bald-reloc-scan",
+ "bald-resolve-types",
 ]
 
 [[package]]

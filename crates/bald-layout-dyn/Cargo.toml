@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-import-flags = { path = "../bald-layout-import-flags" }
 bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
 bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }

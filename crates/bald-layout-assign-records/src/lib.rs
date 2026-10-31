@@ -319,28 +319,17 @@ fn version_names_for<'link, T>(
     let mut versions = vec![None; count];
     for auxiliary in metadata.verneeds.iter().flat_map(|need| &need.auxes) {
         let tail = &metadata.dynstr[auxiliary.name.index()..];
-        let size = bald_byte_search::find(0, tail).unwrap_or(tail.len());
+        let size = spelling_delimiter(0, tail).unwrap_or(tail.len());
         let index = usize::from(auxiliary.index);
         if index >= versions.len() {
             versions.resize(index + 1, None);
         }
         versions[index] = Some(&tail[..size]);
     }
-    let suffix_bytes: usize = metadata
-        .versym
-        .iter()
-        .filter_map(|version| {
-            versions
-                .get(usize::from(version & 0x7fff))
-                .copied()
-                .flatten()
-        })
-        .map(|version| version.len() + 1)
-        .sum();
     storage.with_arena(|arena| {
-        // Every bare base spelling is already present in dynstr. Packing
-        // suffixes here avoids a separate arena reservation for each name.
-        let mut remaining = arena.alloc(metadata.dynstr.len() + suffix_bytes);
+        // Fill bounded chunks without a preliminary symbol/version walk.
+        // Skewed version lengths cannot inflate an upper-bound reservation.
+        let mut remaining = arena.alloc(4096);
         for (global, &version) in metadata.dynsyms.iter().zip(metadata.versym.iter().skip(1)) {
             let version = version & 0x7fff;
             let Some(Some(version)) = versions.get(usize::from(version)) else {
@@ -350,8 +339,7 @@ fn version_names_for<'link, T>(
                 .get_mut(global.index())
                 .and_then(Option::as_mut)
                 .map(&mut record_name);
-            let Some(name) = name.filter(|name| bald_byte_search::find(b'@', name).is_none())
-            else {
+            let Some(name) = name.filter(|name| spelling_delimiter(b'@', name).is_none()) else {
                 continue;
             };
             let length = name
@@ -359,6 +347,9 @@ fn version_names_for<'link, T>(
                 .checked_add(1)
                 .and_then(|length| length.checked_add(version.len()))
                 .expect("symbol spelling exceeds address space");
+            if remaining.len() < length {
+                remaining = arena.alloc(length.max(4096));
+            }
             let (bytes, rest) = remaining.split_at_mut(length);
             remaining = rest;
             *name = {
@@ -373,6 +364,16 @@ fn version_names_for<'link, T>(
             };
         }
     });
+}
+
+// Identifiers usually end within eight bytes; avoid dispatching a tiny search.
+#[inline]
+fn spelling_delimiter(needle: u8, bytes: &[u8]) -> Option<usize> {
+    let prefix = bytes.len().min(8);
+    bytes[..prefix]
+        .iter()
+        .position(|&byte| byte == needle)
+        .or_else(|| bald_byte_search::find(needle, &bytes[prefix..]).map(|at| prefix + at))
 }
 
 // Tiny symbol/version identifiers need no out-of-line dynamic-length memcpy.

@@ -1,5 +1,6 @@
 //! Import kind bits and dense per-file import aggregation.
 #![forbid(clippy::pub_use)]
+pub mod finalize;
 use bald_input_types::GlobalId;
 use bald_layout_dyn_select::{ImportFlags, RefFlags};
 use bald_layout_types::ImportKind;

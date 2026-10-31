@@ -7,6 +7,9 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 rayon.workspace = true
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }

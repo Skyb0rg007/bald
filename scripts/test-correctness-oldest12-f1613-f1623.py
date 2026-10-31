@@ -165,10 +165,17 @@ class Remaining(Audit):
             image=self.image('bald',[obj,shared],reference=reference)
             symbols=elf_symbols(elf(image))
             self.assertIn('foo@VA',symbols);self.assertIn('dv@VA',symbols)
+        explicit=self.obj('explicit-use','.text\n.globl _start\n_start: call versioned@PLT\nret\n.symver versioned,foo@VA\n')
+        for reference in REFERENCES:
+            image=self.image('bald',[explicit,shared],reference=reference)
+            symbols=elf_symbols(elf(image))
+            self.assertIn('foo@VA',symbols);self.assertNotIn('foo@VA@VA',symbols)
 
     def test_f1619_version_spelling_boundaries(self):
         names=['a','bc','def','ghij','klmno','pqrstu','vwxyzab','cdefghij','longer_than_eight']
+        names.append('n'*2048)
         versions=['V'+str(index)+'x'*index for index in range(len(names))]
+        versions[-1]='V'+'x'*2050
         lib=self.obj('spelling-lib','.text\n'+''.join(f'.globl {name}\n.type {name},@function\n{name}: ret\n' for name in names))
         mapping=self.root/'spelling.map';mapping.write_text(''.join(version+' { global: '+name+'; '+('local: *; ' if index==len(names)-1 else '')+'};\n' for index,(name,version) in enumerate(zip(names,versions))))
         shared=self.image('bald',[lib],['-shared','--version-script='+str(mapping)],True)
