@@ -96,12 +96,12 @@ pub fn header_switch(arg: &str, pe: &mut PeArgs) -> bool {
             pe.dynamic_base = Some(false);
             pe.high_entropy_va = false;
         }
-        "--disable-dynamicbase" => {
+        "--disable-dynamicbase" | "--no-dynamicbase" => {
             pe.dynamic_base = Some(false);
             pe.high_entropy_va = false;
         }
-        "--disable-high-entropy-va" => pe.high_entropy_va = false,
-        "--nxcompat" | "--disable-nxcompat" => pe.nx_compat = arg == "--nxcompat",
+        "--disable-high-entropy-va" | "--no-high-entropy-va" => pe.high_entropy_va = false,
+        "--nxcompat" | "--disable-nxcompat" | "--no-nxcompat" => pe.nx_compat = arg == "--nxcompat",
         "--tsaware" | "--disable-tsaware" => {
             pe.terminal_server_aware = Some(arg == "--tsaware");
         }
@@ -167,6 +167,34 @@ fn strtoll(text: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn negative_header_aliases_preserve_switch_order() {
+        for name in ["dynamicbase", "nxcompat", "high-entropy-va"] {
+            let mut alias = PeArgs::default();
+            let mut disable = PeArgs::default();
+            for pe in [&mut alias, &mut disable] {
+                header_switch("--high-entropy-va", pe);
+                header_switch("--nxcompat", pe);
+            }
+            assert!(header_switch(&format!("--no-{name}"), &mut alias));
+            assert!(header_switch(&format!("--disable-{name}"), &mut disable));
+            assert_eq!(
+                (
+                    alias.dynamic_base,
+                    alias.high_entropy_va,
+                    alias.nx_compat,
+                    alias.fixed
+                ),
+                (
+                    disable.dynamic_base,
+                    disable.high_entropy_va,
+                    disable.nx_compat,
+                    disable.fixed
+                )
+            );
+        }
+    }
 
     #[test]
     fn option_separator_prevents_file_names_from_selecting_an_emulation() {
@@ -293,9 +321,12 @@ mod packed_tests {
         "minor-subsystem-version",
         "no-bind",
         "no-default-excludes",
+        "no-dynamicbase",
+        "no-high-entropy-va",
         "no-insert-timestamp",
         "no-isolation",
         "no-leading-underscore",
+        "no-nxcompat",
         "no-seh",
         "nxcompat",
         "out-implib",

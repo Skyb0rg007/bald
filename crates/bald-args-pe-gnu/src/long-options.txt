@@ -50,9 +50,12 @@ minor-os-version
 minor-subsystem-version
 no-bind
 no-default-excludes
+no-dynamicbase
+no-high-entropy-va
 no-insert-timestamp
 no-isolation
 no-leading-underscore
+no-nxcompat
 no-seh
 nxcompat
 out-implib

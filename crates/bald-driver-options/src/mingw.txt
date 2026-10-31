@@ -307,3 +307,7 @@
 0 -whole-archive
 1 -wrap
 2 -wrap=
+0 --no-high-entropy-va
+0 --no-nxcompat
+0 -no-high-entropy-va
+0 -no-nxcompat

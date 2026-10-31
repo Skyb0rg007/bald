@@ -243,10 +243,9 @@ pub(super) fn object<'a>(
         && let Some(languages) = types
             .get_mut(&Name::Id(24))
             .and_then(|names| names.get_mut(&Name::Id(1)))
+        && languages.len() == 2
     {
-        if languages.len() == 2 {
-            languages.remove(&0);
-        }
+        languages.remove(&0);
     }
     if types.is_empty() {
         return None;

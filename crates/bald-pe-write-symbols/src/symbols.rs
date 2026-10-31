@@ -146,7 +146,7 @@ pub fn plan<'a>(
     if header_refs & 1 != 0 {
         directive_aliases.push((b"__image_base__", b"__ImageBase"));
     }
-    if header_refs & 2 != 0 {
+    if i386 || header_refs & 2 != 0 {
         directive_aliases.push((b"___ImageBase", b"__ImageBase"));
     }
     // BFD supplies both C-prefix spellings of the runtime lists.

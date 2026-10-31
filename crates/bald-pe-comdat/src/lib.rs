@@ -112,6 +112,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 | IMAGE_COMDAT_SELECT_SAME_SIZE
                 | IMAGE_COMDAT_SELECT_EXACT_MATCH
                 | IMAGE_COMDAT_SELECT_LARGEST
+                | 7 // IMAGE_COMDAT_SELECT_NEWEST: BFD keeps the first; LLD rejects below.
         ) {
             // LLVM/MSVC normally place the external leader immediately after
             // the section-definition symbol and its aux record. GNU COFF puts
@@ -479,13 +480,24 @@ fn select_comdats_policy(
 ) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
         .par_iter()
-        .map(|roles| {
+        .enumerate()
+        .map(|(object, roles)| {
             roles
                 .iter()
-                .map(|role| role.is_none() || matches!(role, Some(Comdat::Unique)))
-                .collect()
+                .enumerate()
+                .map(|(section, role)| {
+                    if gnu.is_none() && matches!(role, Some(Comdat::Leader { selection: 7, .. })) {
+                        return Err(bald_error::unsupported(format!(
+                            "{}: COMDAT section {} has unsupported selection 7",
+                            objects[object].name,
+                            section + 1
+                        )));
+                    }
+                    Ok(role.is_none() || matches!(role, Some(Comdat::Unique)))
+                })
+                .collect::<Result<Vec<_>>>()
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let groups: Vec<_> = info
         .par_iter()
         .enumerate()
@@ -721,6 +733,25 @@ mod comdat_key_tests {
         bytes[table + 16] = IMAGE_SYM_CLASS_EXTERNAL;
         bytes[strings..strings + 4].copy_from_slice(&((4 + string_bytes) as u32).to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn gnu_newest_keeps_first() {
+        let bytes = [
+            object_bytes(b"newest", 7, &[1]),
+            object_bytes(b"newest", 7, &[2, 3]),
+        ];
+        let objects: Vec<_> = bytes
+            .iter()
+            .map(|b| CoffObject::parse("newest", b).unwrap())
+            .collect();
+        let roles: Vec<_> = objects.iter().map(|o| comdat_info(o).unwrap()).collect();
+        let mut warnings = Vec::new();
+        let kept = select_comdats_gnu(&objects, &roles, None, &mut warnings).unwrap();
+        assert!(kept[0][0]);
+        assert!(!kept[1][0]);
+        assert!(warnings.is_empty());
+        assert!(select_comdats(&objects, &roles, false, None).is_err());
     }
 
     #[test]
