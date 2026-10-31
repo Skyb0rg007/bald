@@ -114,8 +114,6 @@ pub fn plt_address(
     let global = *resolution.file_globals[job.section.file().index()].get(index)?;
     Some(layout.dynamic.as_ref()?.plt_addr(layout.outsecs, global)? as i64)
 }
-/// local-exec; GD for an imported one to initial-exec, with the `%ebx`-relative offset of the negated-TP-offset slot the scan gave it.
-/// Only the psABI sequence's bytes relax.
 #[cold]
 pub fn i386_relaxed_tls(
     obj: &ObjectFile<'_>,
@@ -156,7 +154,6 @@ pub fn i386_relaxed_tls(
         layout.undefined_weak(obj, resolution, target),
     )))
 }
-/// A relocation in an allocated section names a local symbol of a section the link discarded (a COMDAT group whose kept copy is another file's):
 /// it has no address. ld.bfd and lld refuse it rather than write 0. As in
 /// lld, ppc's `.got2` and `.toc` may, and debug info is tombstoned instead.
 #[cold]

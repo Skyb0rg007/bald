@@ -1,8 +1,8 @@
-use std::mem::MaybeUninit;
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::{CompactRela, Relocations};
+use std::mem::MaybeUninit;
 /// Successful compact decode initialized every compact row. A non-fitting row
 /// falls back to a COMPLETE original decode, including all trailing validation.
 pub(crate) fn retained<'link>(

@@ -366,7 +366,13 @@ pub fn write_dynamic<'link>(
         },
     )?;
     if layout.arch.big_endian() {
-        swap_tables(out, layout.arch, layout.outsecs, sections, metadata.plt_syms.len() as u64);
+        swap_tables(
+            out,
+            layout.arch,
+            layout.outsecs,
+            sections,
+            metadata.plt_syms.len() as u64,
+        );
     }
     Ok(addends)
 }

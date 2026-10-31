@@ -5,11 +5,11 @@
 //! Decoding them all while parsing cost gigabytes of arena and page faults
 //! on the input phase's critical path, including for COMDAT copies that
 //! are later discarded unread.
-use std::sync::OnceLock;
 use anyhow::{Context, Result};
 use bald_elf_abi::Rela;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::{CompactRela, Relocations};
+use std::sync::OnceLock;
 /// A non-allocated section's CREL or profile REL table, size-checked at parse.
 #[derive(Clone)]
 pub struct LazyRelocations<'link> {

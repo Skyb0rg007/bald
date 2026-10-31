@@ -139,7 +139,9 @@ fn clear<const SPARC: bool, const M68K: bool>(
         if recorded && let Some(place) = dst.get_mut(at..at + width) {
             if unapplied.apply_relative {
                 place.copy_from_slice(&rela.r_addend.to_le_bytes()[..width]);
-                if layout.arch.big_endian() { place.reverse(); }
+                if layout.arch.big_endian() {
+                    place.reverse();
+                }
             } else {
                 place.fill(0);
             }
