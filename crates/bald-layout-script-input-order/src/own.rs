@@ -48,7 +48,11 @@ pub fn script_hosts(
 ) {
     for plan in plans {
         let id = plan.out_sec;
-        if !outputs[id.index()].backend_metadata.produced()
+        if plan
+            .items
+            .iter()
+            .any(|item| matches!(item, ScriptItem::ClassSlot { .. }))
+            || !outputs[id.index()].backend_metadata.produced()
             || bald_layout_script_types::metadata_name(&outputs[id.index()].name)
             || !plan.items.iter().any(|i| {
                 matches!(

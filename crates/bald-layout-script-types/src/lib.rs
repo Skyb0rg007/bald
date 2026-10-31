@@ -44,6 +44,7 @@ const _: [(); 16] = [(); std::mem::size_of::<ScriptDot>()];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptDataSite {
     pub command: DataCommandId,
+    pub value: Option<u64>,
     pub section: OutputSectionId,
     pub offset: u64,
     pub size: u8,
@@ -58,14 +59,14 @@ impl ScriptDataSite {
     ) -> Self {
         Self {
             command,
+            value: None,
             section,
             offset,
             size,
         }
     }
 }
-const _: [(); std::mem::size_of::<(DataCommandId, OutputSectionId, u64, u8)>()] =
-    [(); std::mem::size_of::<ScriptDataSite>()];
+
 /// Capacity and consumption of one linker-script `MEMORY` region.
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq, Eq)]

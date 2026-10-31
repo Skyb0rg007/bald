@@ -8,6 +8,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-symbol-types = { path = "../bald-script-symbol-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-script-eval-reuse = { path = "../bald-script-eval-reuse" }
+bald-layout-script-early = { path = "../bald-layout-script-early" }
+bald-layout-script-regions = { path = "../bald-layout-script-regions" }
+bald-layout-script-output = { path = "../bald-layout-script-output" }
+bald-script-early = { path = "../bald-script-early" }
+bald-script-env = { path = "../bald-script-env" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 anyhow.workspace = true
 rustc-hash.workspace = true

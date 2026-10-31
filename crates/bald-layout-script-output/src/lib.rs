@@ -1,14 +1,7 @@
-//! Script-declared program headers and synthetic data writes.
 mod partial;
 pub mod pass;
-
-use bald_address_domains::{FileOffset, Lma};
-use bald_script_symbol_types::snapshots::Region;
-use std::cell::Cell;
-
 use anyhow::Result;
-use rustc_hash::FxHashMap;
-
+use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::SHT_NOBITS;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_empty::EmptySections;
@@ -16,7 +9,9 @@ use bald_layout_script_state::{LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory
 use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_expr::DataCommandId;
 use bald_script_sections::{Command, DataCommand, SecCommand, Sections};
-
+use bald_script_symbol_types::snapshots::Region;
+use rustc_hash::FxHashMap;
+use std::cell::Cell;
 pub fn map_prefix_at(
     sections: &mut [OutputSection],
     members: &[usize],
@@ -85,7 +80,6 @@ pub fn map_prefix_at(
     })?;
     Ok(())
 }
-
 #[inline]
 pub fn data_writes(
     sc: &Sections,
@@ -218,7 +212,9 @@ fn data_writes_for(
             page,
             empty,
         };
-        let value = if relocatable && sc.lld {
+        let value = if let Some(value) = site.value {
+            Ok(value)
+        } else if relocatable && sc.lld {
             partial::eval(&d.expr, &env)
         } else {
             bald_script_expr::eval::eval_data(&d.expr, &env)
@@ -388,4 +384,12 @@ pub fn is_tbss(section: &OutputSection) -> bool {
 /// Only real GNU TLS inputs suppress process-image cursor advancement.
 pub fn cursor_tbss(section: &OutputSection, lld: bool) -> bool {
     is_tbss(section) && (lld || section.inputs.any())
+}
+
+pub fn eval_data_at(expr: &bald_script_expr::Expr, env: &LayoutEnv<'_>) -> bald_error::Result<u64> {
+    if env.relocatable && env.sc.lld {
+        partial::eval(expr, env)
+    } else {
+        bald_script_expr::eval::eval_data(expr, env)
+    }
 }

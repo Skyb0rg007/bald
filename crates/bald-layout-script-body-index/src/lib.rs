@@ -1,4 +1,5 @@
 //! Index section-body assignments for script evaluation and replay.
+pub mod data;
 use anyhow::Result;
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};

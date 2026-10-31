@@ -5956,9 +5956,18 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-layout-merge-types",
+ "bald-layout-script-early",
+ "bald-layout-script-output",
+ "bald-layout-script-regions",
  "bald-layout-script-state",
+ "bald-relink-reuse",
+ "bald-script-early",
+ "bald-script-env",
+ "bald-script-eval-reuse",
  "bald-script-expr",
  "bald-script-sections",
+ "bald-script-symbol-types",
  "rustc-hash",
 ]
 
