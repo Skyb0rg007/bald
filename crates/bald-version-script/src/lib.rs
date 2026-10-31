@@ -93,16 +93,11 @@ impl DynamicList {
         }
     }
     pub fn matches(&self, name: &[u8], is_data: bool) -> bool {
+        let default = self.lld.then(|| bald_byte_search::find(b'@', name)).flatten()
+            .filter(|&at| name.get(at + 1) == Some(&b'@'));
         (self.all_data && is_data)
-            || self.exact.contains(if self.lld {
-                name.windows(2)
-                    .position(|pair| pair == b"@@")
-                    .map_or(name, |at| &name[..at])
-            } else {
-                name
-            })
-            || (!(self.lld && name.windows(2).any(|pair| pair == b"@@"))
-                && self.globs.iter().any(|g| g.matches(name)))
+            || self.exact.contains(default.map_or(name, |at| &name[..at]))
+            || (default.is_none() && self.globs.iter().any(|g| g.matches(name)))
             || (!self.cpp.is_empty()
                 && bald_version_script_quoted::matches_cpp(&self.cpp, name, self.lld))
     }
@@ -456,7 +451,7 @@ impl VersionScript {
         remember: bool,
     ) -> Option<ExportVersion> {
         // Amortize a shared searcher's construction only across large tables.
-        let classify = || self.classify_with(name, globals.len() >= 4096, true);
+        let classify = || self.classify_with(name, globals.len() >= 4096, true, true);
         let key = globals.as_ptr() as usize;
         // SAFETY: AtomicU32 has u32's size, alignment and bit validity.
         let zeroed = || {
@@ -515,17 +510,22 @@ impl VersionScript {
     /// A `.symver` name (`base@VER`, `base@@VER`) is matched only against the
     /// node naming VER: see [`Self::classify_versioned`].
     pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
-        self.classify_with(name, false, true)
+        self.classify_with(name, false, true, true)
     }
     /// Classify only names explicitly matched by the script.
     pub fn classify_explicit(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
-        self.classify_with(name, accelerate, false)
+        self.classify_with(name, accelerate, false, true)
+    }
+    /// Match the complete spelling across the whole script, including @ suffixes.
+    pub fn classify_full(&self, name: &[u8]) -> Option<ExportVersion> {
+        self.classify_with(name, false, true, false)
     }
     fn classify_with(
         &self,
         name: &[u8],
         accelerate: bool,
         unmatched: bool,
+        symver: bool,
     ) -> Option<ExportVersion> {
         let demangled = self.demangle(name);
         // Wildcard-only scripts need none of the exact precedence work.
@@ -564,7 +564,7 @@ impl VersionScript {
                 return (!local).then_some(ExportVersion::Node(node));
             }
         }
-        if let Some(at) = bald_byte_search::find(b'@', name) {
+        if symver && let Some(at) = bald_byte_search::find(b'@', name) {
             let version = name[at + 1..].strip_prefix(b"@");
             let default = version.is_some();
             let version = version.unwrap_or(&name[at + 1..]);

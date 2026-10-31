@@ -285,7 +285,7 @@ pub fn scan_prepare(
                 } else if !lld_exports && symver.is_some() && shared && export_dynamic {
                     bald_version_script::ExportVersion::Base
                 } else if !lld_exports && symver.is_some() && !shared {
-                    vs.classify(g.name)?
+                    vs.classify_full(g.name)?
                 } else {
                     vs.classify_global(&resolution.globals, gidx, g.name, false)?
                 };

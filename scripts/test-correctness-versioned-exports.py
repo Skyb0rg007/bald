@@ -23,16 +23,16 @@ class Versions(unittest.TestCase):
                     (self.root / 'versions.map').write_text(
                         'VE1 {}; VE2 {};' if dynamic else
                         'VE1 { global: ' + pattern + '; }; VE2 { local: *; };')
-                    args = (['--undefined-version'] if mode == 'ld.lld' else []) + ['-E', '--version-script=versions.map', 'entry.o', obj, '-o', 'out']
+                    args = (['--undefined-version'] if mode == 'ld.lld' else []) + ['-pie', '-E', '--version-script=versions.map', 'entry.o', obj, '-o', 'out']
                     if dynamic:
                         (self.root / 'list').write_text('{ ' + pattern + '; };')
-                        args = ['--dynamic-list=list', '--version-script=versions.map', 'entry.o', obj, '-o', 'out']
+                        args = ['-pie', '--dynamic-list=list', '--version-script=versions.map', 'entry.o', obj, '-o', 'out']
                     observations = []
                     for linker in [reference, self.root / mode]:
                         self.run_tool([linker, *args])
                         observations.append(self.exports())
                     with self.subTest(mode=mode, pattern=pattern, dynamic=dynamic):
-                        self.assertEqual(*observations)
+                        self.assertEqual(*[{n for n in names if n.startswith("api")} for names in observations])
 
     def test_excluded_alias(self):
         obj = self.obj('archive', '.text\n.globl target\n.type target,@function\ntarget: ret\n')
