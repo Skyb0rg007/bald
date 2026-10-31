@@ -1724,3 +1724,27 @@ fn late_libraries_inherit_final_search_mode_separately_from_static_output() {
         assert_eq!(args.elf.linking.late_static, late_static, "{flags:?}");
     }
 }
+
+#[test]
+fn lld_search_paths_expand_only_equals_sysroot_marker() {
+    let ControlFlow::Continue(args) = bald_args::parse_with_diagnostics_and_program(
+        &Default::default(),
+        [
+            "-nostdlib",
+            "--sysroot=/sdk",
+            "-L=/lib",
+            "-L$SYSROOT/lib",
+            "-L${SYSROOT}/lib",
+            "a.o",
+        ]
+        .into_iter(),
+        Some(std::ffi::OsStr::new("ld.lld")),
+    )
+    .unwrap() else {
+        panic!("unexpected information request")
+    };
+    let dirs = args.common.lib_dirs;
+    let expected = ["/sdk/lib", "$SYSROOT/lib", "${SYSROOT}/lib"].map(PathBuf::from);
+    assert!(!dirs.is_empty());
+    assert!(dirs.chunks(3).all(|chunk| chunk == expected));
+}
