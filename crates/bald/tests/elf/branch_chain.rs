@@ -412,17 +412,21 @@ int main() {
 ",
     );
     let exe = t.path("exceptions");
-    output_ok(
-        Command::new("clang++")
-            .args(["-O2", "-g", "-fbasic-block-sections=all"])
-            .arg(format!("--ld-path={}", env!("CARGO_BIN_EXE_bald")))
-            .arg("-Wl,--optimize-bb-jumps,--no-fork")
-            .arg(&source)
-            .arg("-o")
-            .arg(&exe),
-        "clang++",
-    );
-    assert_eq!(run(&exe).status.code(), Some(0));
+    let linker = t.path("ld.lld");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &linker).unwrap();
+    for _ in 0..3 {
+        output_ok(
+            Command::new("clang++")
+                .args(["-O2", "-g", "-fbasic-block-sections=all"])
+                .arg(format!("--ld-path={}", linker.display()))
+                .arg("-Wl,--optimize-bb-jumps,--no-fork")
+                .arg(&source)
+                .arg("-o")
+                .arg(&exe),
+            "clang++",
+        );
+        assert_eq!(run(&exe).status.code(), Some(0));
+    }
 }
 
 #[test]

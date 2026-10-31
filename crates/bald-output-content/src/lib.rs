@@ -249,20 +249,32 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
     // SAFETY: this arm writes GOT, discovered merge, and synthetic ranges;
     // the sibling arm owns code-fill ranges only.
     let output = unsafe { output_view.as_mut_slice() };
+    // Copy jobs refill reused gaps too. Relaxed fall-through padding must
+    // run after those stores, rather than racing their default trap fill.
+    let fill = copy.inputs.layout.code_fill();
+    let defer_fill = copy.mode.reused
+        && fill.lld
+        && matches!(
+            fill.arch,
+            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+        )
+        && !fill.deletions.is_empty();
     let (_, result) = rayon::join(
         || {
             // SAFETY: code-fill and filler ranges contain no copied input
             // content and are disjoint from the other arm's writes.
             let output = unsafe { output_view.as_mut_slice() };
-            bald_output_code_fill::write_code_fill(
-                output,
-                copy.inputs.files,
-                copy.inputs.layout.code_fill(),
-                copy.mode.reused,
-            );
+            if !defer_fill {
+                bald_output_code_fill::write_code_fill(
+                    output,
+                    copy.inputs.files,
+                    copy.inputs.layout.code_fill(),
+                    copy.mode.reused,
+                );
+            }
         },
         || -> Result<()> {
-            let chunks = early_chunks(&copy);
+            let chunks = if defer_fill { None } else { early_chunks(&copy) };
             let copy_run = copy::run(&copy, chunks.as_ref(), &copy_error, output_view)?;
             got::write(output, copy.inputs.resolution, copy.inputs.layout.got())?;
             if copy.inputs.layout.merge_writes.is_empty() {
@@ -334,6 +346,9 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
         },
     );
     result?;
+    if defer_fill {
+        bald_output_code_fill::write_code_fill(output, copy.inputs.files, fill, true);
+    }
     if let Some(error) = copy_error
         .into_inner()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
