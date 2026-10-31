@@ -393,8 +393,23 @@ impl<'a> StartStop<'a> {
         }
     }
 
+    /// LLD always applies marker retention to glibc identifier sets.
+    pub fn libc_only(&mut self) {
+        self.markers
+            .retain(|&(_, name)| self.names[name as usize].starts_with(b"__libc_"));
+        self.filter = self
+            .markers
+            .iter()
+            .fold(0, |bits, (id, _)| bits | 1u64 << (id.index() % 64));
+        for (name, targets) in self.names.iter().zip(&mut self.targets) {
+            if !name.starts_with(b"__libc_") {
+                targets.clear();
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.names.is_empty()
+        self.markers.is_empty()
     }
 
     /// Only loader-visible markers root their sections merely by export.

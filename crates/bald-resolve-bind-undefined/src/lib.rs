@@ -98,6 +98,9 @@ pub fn classify<'link, const HEADER_START: bool>(
                     .any(|s| s.sh_flags & bald_elf_types::SHF_TLS != 0)
             }),
     };
+    if !inputs.symbols.ld_lld {
+        reference_lost_strong(globals, &undefined, inputs.files);
+    }
     for index in undefined {
         let global = &mut globals[index];
         if inputs.symbols.ld_lld
@@ -190,6 +193,7 @@ pub fn classify<'link, const HEADER_START: bool>(
             global.def = Definition::DeferredUndef;
         } else if (global.visibility == 0 || inputs.relocatable)
             && inputs.shared
+            && (inputs.symbols.ld_lld || global.lost_copy != bald_resolve_types::LostCopy::Strong || global.strong_ref.is_some())
             // A versioned reference names a version no provider defined,
             // so it cannot become an import (its verneed has no file). A
             // relocatable output keeps it undefined, versioned, as ld does.
@@ -212,7 +216,9 @@ pub fn classify<'link, const HEADER_START: bool>(
             };
             if weak_unresolved {
                 global.strong_ref = None;
-            } else if global.strong_ref.is_some() {
+            } else if global.strong_ref.is_some()
+                || global.lost_copy == bald_resolve_types::LostCopy::Weak
+            {
                 strong_dynamic_references.push(index);
             }
         } else if weak_unresolved {
@@ -225,5 +231,56 @@ pub fn classify<'link, const HEADER_START: bool>(
         strong_dynamic_references,
         start_stop_renamed,
         tls_candidates,
+    }
+}
+
+/// Only unmatched lost strong definitions need this scan. Batch their uses
+/// so an ODR violation with many missing members remains linear in input size.
+fn reference_lost_strong<'link>(
+    globals: &mut [Global<'link>],
+    undefined: &[usize],
+    files: &[FileRef<'link>],
+) {
+    let wanted: rustc_hash::FxHashMap<&'link [u8], usize> = undefined
+        .iter()
+        .copied()
+        .filter(|&i| {
+            globals[i].lost_copy == bald_resolve_types::LostCopy::Strong
+                && globals[i].strong_ref.is_none()
+        })
+        .map(|i| (globals[i].name, i))
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    for (file, obj) in files.iter().enumerate() {
+        let symbols: rustc_hash::FxHashMap<usize, usize> = obj
+            .symbols
+            .iter()
+            .enumerate()
+            .skip(obj.first_global)
+            .filter(|(_, sym)| sym.binding() != bald_elf_types::STB_WEAK)
+            .filter_map(|(i, sym)| wanted.get(obj.sym_name(sym)).map(|&global| (i, global)))
+            .collect();
+        if symbols.is_empty() {
+            continue;
+        }
+        for (section, header) in obj.sections.iter().enumerate() {
+            if header.sh_flags & bald_elf_types::SHF_ALLOC == 0 {
+                continue;
+            }
+            let Ok(relas) = obj.relas_for(section) else {
+                continue;
+            };
+            for rela in relas {
+                if let Some(&global) = symbols.get(&(rela.sym() as usize)) {
+                    globals[global]
+                        .strong_ref
+                        .get_or_insert(StrongReference::File(
+                            bald_input_types::FileId::from_usize_unchecked(file),
+                        ));
+                }
+            }
+        }
     }
 }

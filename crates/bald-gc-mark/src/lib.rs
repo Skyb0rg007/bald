@@ -707,7 +707,14 @@ pub fn gc_finish<'link>(
                     !lld && !start_stop_gc,
                 )
             });
-    let start_stop = start_stop.filter(|markers| !markers.is_empty());
+    let start_stop = start_stop
+        .map(|mut markers| {
+            if lld && start_stop_gc {
+                markers.libc_only();
+            }
+            markers
+        })
+        .filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
     } else {
@@ -719,24 +726,6 @@ pub fn gc_finish<'link>(
     };
     if let Some(sc) = script {
         late_roots.extend(script_keep_roots(files, sc));
-    }
-    if lld {
-        for (fi, obj) in files
-            .iter()
-            .enumerate()
-            .filter(|(_, obj)| obj.section_features.has_libc_atexit())
-        {
-            for (si, section) in obj.sections.iter().enumerate() {
-                if section.sh_flags & bald_elf_types::SHF_ALLOC != 0
-                    && obj.section_name(section) == b"__libc_atexit"
-                {
-                    late_roots.push(InputSectionId::new(
-                        FileId::from_usize_unchecked(fi),
-                        SectionId::from_usize_unchecked(si),
-                    ));
-                }
-            }
-        }
     }
     let mut start_stop_edges = None;
     let mut whole_marker_targets = Vec::new();
@@ -751,7 +740,7 @@ pub fn gc_finish<'link>(
     let marker_root_start = late_roots.len();
     let mut marker_references = Vec::new();
     if let Some(markers) = &start_stop
-        && !start_stop_gc
+        && (!start_stop_gc || lld)
         && !if keep_exported {
             !lld && markers.root_exports(resolution, version_script, &mut late_roots)
         } else {

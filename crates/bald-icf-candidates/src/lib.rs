@@ -837,7 +837,7 @@ pub fn build_candidate(
         None => None,
     };
     let fde_index = context.fde_indexes[file.index()].as_ref()?;
-    let fdes = fde_index.span(input);
+    let mut fdes = fde_index.span(input);
     let mut seed = h(0xB0_1D, 0);
     // LLD keeps distinct input flags, including GNU_RETAIN, in separate classes.
     seed = h(
@@ -858,15 +858,30 @@ pub fn build_candidate(
         &mut targets,
     )?;
     let find_lsda = !lsdas.is_empty() || *has_bare_lsda;
-    let lsda = hash_cfi(
-        relocations,
-        section,
-        lsda,
-        find_lsda,
-        (fde_index, fde_index.records(&fdes)),
-        &mut seed,
-        &mut targets,
-    )?;
+    let lsda = if relocations.binding.lld {
+        // LLD excludes an FDE whose CIE advertises an LSDA, regardless of
+        // the exception section's spelling. Other CFI never affects ICF.
+        for fde in fde_index.records(&fdes) {
+            let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
+            let cie = bytes.get(fde.cie_off as usize..(fde.cie_off + fde.cie_len) as usize)?;
+            let augmentation = cie.get(9..)?.split(|&byte| byte == 0).next()?;
+            if augmentation.contains(&b'L') {
+                return None;
+            }
+        }
+        fdes = 0..0;
+        None
+    } else {
+        hash_cfi(
+            relocations,
+            section,
+            lsda,
+            find_lsda,
+            (fde_index, fde_index.records(&fdes)),
+            &mut seed,
+            &mut targets,
+        )?
+    };
     if let Some(lsda) = lsda {
         hash_relocation_stream(relocations, file, obj, lsda, 0, &mut seed, &mut targets)?;
     }

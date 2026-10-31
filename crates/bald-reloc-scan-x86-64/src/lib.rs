@@ -328,6 +328,7 @@ impl RelocScan for X86<'_> {
                 }
                 RK_SIZE => loader_site(out, s.shndx, s.index, global, ImportKind::Size),
                 RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global) => {}
+                RK_TLSERR if !s.shared() && s.flags() & GF_DYNAMIC == 0 => {}
                 RK_TLSERR
                     if !s.shared()
                         && (!s.cx.common.lld || !s.cx.common.pic)
@@ -466,6 +467,8 @@ fn record_interposable_import(
         | R_X86_64_CODE_6_GOTPC32_TLSDESC => out.import(global, ImportKind::Tls),
         R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
             if s.shared() && (s.flags & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global)) => {}
+        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
+            if !s.shared() && s.flags & GF_DYNAMIC == 0 => {}
         R_X86_64_TPOFF32 | R_X86_64_TPOFF64
             if !s.shared()
                 && (!s.cx.common.lld || !s.cx.common.pic)

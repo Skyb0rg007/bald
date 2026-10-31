@@ -677,12 +677,8 @@ pub fn diagnose_live_undefined<'link>(
             {
                 return None;
             }
-            if inputs.ld_lld
-                && global.lost_copy == bald_resolve_types::LostCopy::Weak
-                && !matches!(
-                    global.strong_ref,
-                    Some(StrongReference::Forced | StrongReference::Expression)
-                )
+            if global.lost_copy == bald_resolve_types::LostCopy::Weak
+                && (inputs.ld_lld || global.strong_ref.is_none())
             {
                 return None;
             }

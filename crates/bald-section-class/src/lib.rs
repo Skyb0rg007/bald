@@ -258,7 +258,7 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
 /// Header counterpart of the compact graph-source classifier.
 #[inline]
 pub fn gc_source_header(header: &Shdr) -> bool {
-    header.sh_flags & bald_elf_types::SHF_ALLOC != 0
+    header.sh_flags & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_LINK_ORDER) != 0
         || header.sh_type == bald_elf_types::SHT_NOTE
             && header.sh_flags & bald_elf_types::SHF_GROUP == 0
 }

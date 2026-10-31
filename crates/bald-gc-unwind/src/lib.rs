@@ -130,12 +130,7 @@ fn link_order_group(fi: usize, obj: FileRef<'_>) -> Option<ArmedFdeGroup> {
     };
     for (index, section) in obj.sections.iter().enumerate() {
         let dependent = section.sh_flags & SHF_LINK_ORDER != 0 || section.sh_type == SHT_ARM_EXIDX;
-        if !dependent
-            || obj
-                .sec_class
-                .get(index)
-                .is_some_and(|class| !class.gc_source())
-        {
+        if !dependent {
             continue;
         }
         let link = section.sh_link as usize;
