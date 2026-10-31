@@ -41,7 +41,7 @@ pub fn write_code_fill(
     if let Some(byte) = layout.image.filler {
         write_filler(out, &layout, byte);
     }
-    if reused {
+    if reused && layout.deletions.is_empty() {
         return;
     }
     let exec: Vec<bool> = layout
@@ -232,6 +232,32 @@ pub fn write_code_fill(
     let local_gaps: Vec<_> = local_gaps
         .filter(|&&(sec, _, _)| !jumbled[sec.index()])
         .collect();
+    // Only relaxed x86 tails can fall through into an alignment gap.
+    let mut fallthrough = Vec::new();
+    if layout.lld && matches!(layout.arch, Arch::X86 | Arch::X86_64) && !layout.deletions.is_empty()
+    {
+        for (fi, rows) in layout.placements.iter().enumerate() {
+            for (si, p) in rows.iter().enumerate() {
+                let id = InputSectionId::from_usize_unchecked(fi, si);
+                let Some(sec) = p.out_sec.output_section() else {
+                    continue;
+                };
+                if !exec[sec.index()] {
+                    continue;
+                }
+                let original = files[fi].section_geometry(si).0;
+                if layout
+                    .deletions
+                    .ranges(id)
+                    .last()
+                    .is_some_and(|&(at, len)| u64::from(at) + u64::from(len) == original)
+                {
+                    fallthrough.push((sec, p.offset + size_of(fi, si)));
+                }
+            }
+        }
+    }
+    fallthrough.sort_unstable();
     let output = bald_parallel_write::SharedMut::new(out);
     let out_len = output.len();
     let arch = layout.arch;
@@ -247,7 +273,12 @@ pub fn write_code_fill(
         let fill = |from: usize, to: usize| {
             if to > from {
                 let slice = unsafe { output.range(from..to) };
-                bald_elf_code_fill::code_fill_for(arch, layout.lld, slice, from as u64);
+                bald_elf_code_fill::code_fill_for(
+                    arch,
+                    layout.lld && fallthrough.binary_search(&(sec, offset)).is_err(),
+                    slice,
+                    from as u64,
+                );
             }
         };
         // Veneer spans are sorted and disjoint, so their ends ascend too.

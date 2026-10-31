@@ -472,7 +472,7 @@ pub fn run<'link>(
             files,
             &discarded,
             &mut resolution,
-            resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
+            resolve.symbols.ld_lld && !resolve.relocatable,
             resolve.no_undefined,
             resolve.unresolved,
             resolve.script,
@@ -491,7 +491,7 @@ pub fn run<'link>(
             &discarded,
             &mut resolution,
             script,
-            resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
+            resolve.symbols.ld_lld && !resolve.relocatable,
             resolve.no_undefined,
             resolve.unresolved,
         );
@@ -535,7 +535,7 @@ pub fn run<'link>(
             &discarded,
             &mut resolution,
             script,
-            resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
+            resolve.symbols.ld_lld && !resolve.relocatable,
             resolve.no_undefined,
             resolve.unresolved,
         );

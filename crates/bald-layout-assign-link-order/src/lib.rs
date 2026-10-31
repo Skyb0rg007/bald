@@ -1,4 +1,4 @@
-//! Final-address ordering for mixed GNU link-order metadata.
+//! Final-position ordering for mixed link-order metadata.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_input_storage::LinkStorage;
@@ -20,7 +20,7 @@ pub fn prepare<'link>(
     options: SectionOptions<'_>,
     (deletions, folded): (&Deletions, &bald_folded_sections::FoldedSections),
 ) -> Result<Prepared<'link>> {
-    let mixed = !options.lld && bin.link_order_targets.iter().any(|t| t.section == t.target);
+    let mixed = bin.link_order_targets.iter().any(|t| t.section == t.target);
     let mut staged = None;
     if mixed {
         bin.link_order_targets.retain(|t| t.section != t.target);
@@ -47,22 +47,27 @@ pub fn prepare<'link>(
                 options,
                 (deletions, folded),
             )?;
-            let addresses: Vec<_> = candidate
+            let mut addresses: Vec<_> = candidate
                 .layout
                 .sections
                 .outsecs
                 .iter()
                 .map(|s| s.addr)
                 .collect();
+            if options.lld {
+                for (rank, section) in candidate.layout.sections.order.iter().enumerate() {
+                    addresses[section.index()] = rank as u64;
+                }
+            }
             let before: Vec<_> = bin.placements.iter().map(|p| p.to_vec()).collect();
-            let _ = bald_layout_bin_ordering::apply_link_order(
+            let targets = bald_layout_bin_ordering::apply_link_order(
                 diagnostics,
                 files,
                 deletions,
                 (&inputs, &mut bin.script_plans),
                 &mut bin.outsecs,
                 &mut bin.placements,
-                (options.incremental, false),
+                (options.incremental, options.lld),
                 Some(&addresses),
             );
             if before.iter().zip(&bin.placements).all(|(a, b)| {
@@ -70,6 +75,7 @@ pub fn prepare<'link>(
                     .zip(b.iter())
                     .all(|(a, b)| a.out_sec == b.out_sec && a.offset == b.offset)
             }) {
+                candidate.layout.sections.link_order_targets = targets;
                 candidate.layout.sections.merge_writes = std::mem::take(&mut bin.merge_writes);
                 staged = Some(candidate);
                 break;

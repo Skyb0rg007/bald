@@ -28,9 +28,7 @@ pub struct ScanPre {
     pub global_flags: Vec<u8>,
     pub per_file_got: Vec<ScanResult>,
 }
-
 use bald_layout_gnu_got_exports::scan_globals;
-
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
@@ -677,7 +675,7 @@ pub fn scan_pre(
             Ok(result)
         }))?;
 
-    if has_ifuncs && opts.arch == Arch::X86_64 && opts.prepare.shared && !opts.prepare.lld_exports {
+    if has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports {
         let local = ifunc_binding::local_ifuncs(
             files,
             resolution,
@@ -691,7 +689,9 @@ pub fn scan_pre(
                 .filter(|id| !local.contains(id))
                 .collect();
             for id in local {
+                // IFUNC + INTERPOSABLE: local GOT loads, symbolic data words.
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
+                    | if opts.arch == Arch::X86_64 { GF_INTERPOSABLE } else { 0 }
                     | bald_reloc_scan::GF_IFUNC
                     | bald_reloc_scan::GF_RELAXABLE;
             }
