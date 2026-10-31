@@ -297,6 +297,7 @@ impl BaseEnv for Early<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FactKind {
     Defined,
+    Reference,
     Provide,
     Default { command: usize, phase: DefaultPhase },
 }
@@ -375,10 +376,9 @@ pub fn observe_definitions(
         names.sort_unstable();
         names.dedup();
         for name in names {
-            let value = positions
-                .get(name.as_slice())
-                .is_some_and(|&(_, first)| first < at)
-                || input(&name, boundary);
+            let value = positions.get(name.as_slice()).is_some_and(|&(_, first)| {
+                first != usize::MAX && (definitions[first].1, first) < (boundary, at)
+            }) || input(&name, boundary);
             facts.push(Defined {
                 kind: FactKind::Defined,
                 boundary,

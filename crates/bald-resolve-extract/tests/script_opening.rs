@@ -92,7 +92,7 @@ fn select_scope(
         },
         openings: if grouped || event_order.is_some() {
             (0..if mode == 4 { 2 } else { 1 })
-                .map(|index| bald_input_script::opening::Position {
+                .map(|index| bald_input_script::opening::Position { deferred: false,
                     index,
                     start: if inside { 0 } else { at },
                     order: event_order.map_or(2 * at as u64, |orders| orders[index]),

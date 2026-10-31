@@ -13,7 +13,11 @@ pub fn record(
         .script
         .script_sections
         .as_deref()
-        .filter(|sections| sections.check_assignment_arithmetic || args.elf.linking.ld_lld)
+        .filter(|sections| {
+            sections.check_assignment_arithmetic || bald_script_early::needs_definitions(sections)
+                || args.elf.linking.ld_lld
+                || sections.effective_assignments().any(|a| a.provide)
+        })
     else {
         return;
     };
@@ -64,14 +68,54 @@ pub fn record(
         definitions
     };
     let mut facts = bald_script_early::observe_definitions(sections, definitions, &|_, _| false);
+    if !args.elf.linking.ld_lld {
+        let queried: rustc_hash::FxHashSet<_> = sections
+            .effective_assignments()
+            .filter(|a| a.provide)
+            .map(|a| a.name.as_bytes())
+            .collect();
+        let mut first = rustc_hash::FxHashMap::<Vec<u8>, usize>::default();
+        for (file, &at) in prepared.files.iter().zip(&prepared.file_indices) {
+            for (i, sym) in file.symbols.iter().enumerate().skip(file.first_global) {
+                let name = file.sym_name(sym);
+                if file.sym_shndx(i) == 0 && queried.contains(name) {
+                    first
+                        .entry(name.to_vec())
+                        .and_modify(|p| *p = (*p).min(at))
+                        .or_insert(at);
+                }
+            }
+        }
+        let mut records = rustc_hash::FxHashMap::<&[u8], Vec<usize>>::default();
+        for (name, boundary, _) in definitions.iter().rev() {
+            records.entry(name).or_default().push(*boundary);
+        }
+        for a in sections.effective_assignments() {
+            let Some(boundary) = records.get_mut(a.name.as_bytes()).and_then(Vec::pop) else {
+                continue;
+            };
+            if !a.provide {
+                continue;
+            }
+            facts.push(bald_script_early::Defined {
+                kind: bald_script_early::FactKind::Reference,
+                boundary,
+                assignment: Some(a.id),
+                name: a.name.as_bytes().to_vec(),
+                value: first
+                    .get(a.name.as_bytes())
+                    .is_some_and(|&at| at < boundary),
+            });
+        }
+    }
     let queries: rustc_hash::FxHashSet<_> = facts
         .iter()
-        .filter(|fact| !fact.value)
+        .filter(|fact| fact.kind == bald_script_early::FactKind::Defined && !fact.value)
         .map(|fact| fact.name.clone())
         .collect();
     let boundary = facts
         .iter()
-        .filter(|fact| !fact.value)
+        .filter(|fact| fact.kind == bald_script_early::FactKind::Defined && !fact.value)
         .map(|fact| fact.boundary)
         .max()
         .unwrap_or(0);
@@ -96,12 +140,18 @@ pub fn record(
             }
         }
     }
-    for fact in &mut facts {
+    for fact in facts.iter_mut().filter(|f| f.kind == bald_script_early::FactKind::Defined) {
         fact.value |= first
             .get(&fact.name)
             .is_some_and(|&at| args.elf.linking.ld_lld || at < fact.boundary);
     }
     if !facts.is_empty() {
+        facts.sort_unstable_by(|a, b| {
+            a.kind
+                .cmp(&b.kind)
+                .then_with(|| a.assignment.cmp(&b.assignment))
+                .then_with(|| a.name.cmp(&b.name))
+        });
         prepared.early_defined = Some(Box::new(facts));
     }
 }

@@ -8,9 +8,7 @@ use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_layout_bin_chunks::SecClass;
 use bald_layout_bin_classify::{FileBin, PreClass, classify_file, pack_file};
 use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
-use bald_layout_bin_merge_scan::{
-    scan_merge_sections_dispatch, scan_merge_sections_dispatch_pipelined,
-};
+use bald_layout_bin_merge_scan::{scan_merge_sections_dispatch, scan_merge_sections_dispatch_pipelined};
 use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
 use bald_layout_bin_script::{Contrib, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -41,6 +39,7 @@ pub(super) fn bin<'link>(
     let orphan_classes =
         script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
     let mut outsecs = OutSecs::default();
+    outsecs.append_descriptions = opts.script.is_some_and(|s| s.default_precedes && !s.lld);
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
     let mut merge_inputs = Vec::new();
     let mut property_inputs = Vec::new();
@@ -153,6 +152,7 @@ pub(super) fn bin<'link>(
                             c.sh_type,
                             opts.mode.lld(),
                         ),
+                        None if outsecs.append_descriptions => outsecs.get_default_sec(c.name, c.first_flags, c.sh_type),
                         None if !opts.mode.lld()
                             && bald_layout_section_init::default_statement(c.name)
                             && outsecs.by_name.contains_key(c.name) =>

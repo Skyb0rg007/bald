@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-early = { path = "../bald-script-early" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-types = { path = "../bald-layout-types" }

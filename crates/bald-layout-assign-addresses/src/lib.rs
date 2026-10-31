@@ -196,7 +196,11 @@ pub fn assign_addresses(
                         order,
                         script_dots,
                         object_symbols: script_objsyms,
-                        provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
+                        provided_symbols: &bald_layout_script_imports::provided(
+                            sc,
+                            resolution,
+                            early_defined,
+                        ),
                         base,
                         page,
                         segments: SegmentRules::gnu(control.script_separate_code(arch)),

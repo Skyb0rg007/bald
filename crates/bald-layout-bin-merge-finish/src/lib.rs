@@ -747,7 +747,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         let meta = name_meta[ni];
         let (fl, ty) = (meta.flags, meta.kind);
         let idx = if meta.mbind == 0 {
-            outsecs.get_sec(nm, fl, ty)
+            if script.is_some_and(|s| s.default_precedes && !s.lld) { outsecs.get_default_sec(nm, fl, ty) } else { outsecs.get_sec(nm, fl, ty) }
         } else {
             bald_layout_mbind::merge_section(outsecs, nm, fl, ty, meta.mbind)
         };

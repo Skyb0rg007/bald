@@ -335,7 +335,7 @@ pub fn prepare<'link>(
     let OutSecs {
         secs: mut outsecs,
         mut by_name,
-        by_command: _,
+        ..
     } = outsecs;
     if !opts.lld && opts.magic != Magic::OMagic {
         for output in &mut outsecs {
@@ -599,7 +599,7 @@ pub fn prepare<'link>(
                     order: &order,
                     script_dots: script_aux.dots(),
                     object_symbols: script_objsyms,
-                    provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
+                    provided_symbols: &bald_layout_script_imports::provided(sc, resolution, early_defined),
                     base: if opts.lld && !sc.default_precedes {
                         opts.image_base.unwrap_or(0)
                     } else {
@@ -613,9 +613,7 @@ pub fn prepare<'link>(
                         paging: Paging::of(opts.magic == NMagic, opts.magic == OMagic),
                     },
                     headerless: opts.headerless,
-                    load_headers: bald_layout_script_imports::reads_headers(
-                        sc, resolution, &outsecs,
-                    ) || interp_phdr.is_some(),
+                    load_headers: bald_layout_script_imports::reads_headers(sc, resolution, &outsecs, early_defined) || interp_phdr.is_some(),
                     relro_phdr,
                 },
                 &mut outsecs,

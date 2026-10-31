@@ -399,6 +399,9 @@ impl OrderedCommands {
         {
             positions.push(position);
         }
+        if matches!(event, CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) | CliScriptEvent::Defsym(_)) {
+            self.cli_defined.command(self.commands.len());
+        }
         match event {
             CliScriptEvent::Script(end) => {
                 self.extend(&original[*start..end], source, *start, position);

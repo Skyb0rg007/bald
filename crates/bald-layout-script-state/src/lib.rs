@@ -795,7 +795,6 @@ impl PassInputs<'_> {
     ) -> Option<(AssignId, &[bald_script_early::Defined])> {
         self.layout
             .early_defined
-            .filter(|_| self.lld)
             .zip(id)
             .map(|(facts, id)| (id, facts.as_slice()))
     }

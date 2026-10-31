@@ -181,6 +181,7 @@ impl<'a, 'link> Classes<'a, 'link> {
         kind: u32,
         lld: bool,
     ) -> OutputSectionId {
+        if self.script.default_precedes && !lld { return outputs.get_default_sec(name, flags, kind); }
         let class = (
             flags & SHF_ALLOC != 0,
             flags & SHF_ALLOC != 0 && kind != SHT_NOBITS,

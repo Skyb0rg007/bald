@@ -9378,3 +9378,5 @@ fn arm_xosegment_preserves_purecode_layout() {
         assert_eq!(images[0], images[1]);
     }
 }
+
+mod correctness_batch;

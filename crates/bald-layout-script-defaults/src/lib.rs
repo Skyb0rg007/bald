@@ -42,7 +42,7 @@ impl DefaultCursor {
         self.entry.commands = script
             .commands()
             .iter()
-            .map(|command| match command {
+            .enumerate().map(|(index, command)| match command {
                 Command::Output(output) => {
                     self.entry.has_output = true;
                     EntryCommand::Output {
@@ -58,6 +58,7 @@ impl DefaultCursor {
                     leading = true;
                     EntryCommand::Dot
                 }
+                Command::Assign(_) if script.cli_defined.is_command(index) => EntryCommand::Leading,
                 Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
                     leading = true;
                     EntryCommand::Leading

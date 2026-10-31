@@ -1,6 +1,5 @@
 //! GNU script opening phases and nested GROUP rescan boundaries.
 use crate::{ImplicitScript, ProvidePhase};
-
 pub fn inherit(scripts: &mut [ImplicitScript], inherited: bool, lld: bool) -> bool {
     let after = !lld && (inherited || scripts.iter().any(|script| script.sections.is_some()));
     if after {
@@ -10,7 +9,6 @@ pub fn inherit(scripts: &mut [ImplicitScript], inherited: bool, lld: bool) -> bo
     }
     after
 }
-
 #[derive(Default)]
 pub struct Groups {
     group: u32,
@@ -35,7 +33,6 @@ impl Groups {
         }
     }
 }
-
 /// One original input-boundary event, before its inputs are flattened.
 #[derive(Clone, Copy, Hash)]
 pub struct Position {
@@ -43,6 +40,7 @@ pub struct Position {
     pub start: usize,
     pub order: u64,
     pub group: bool,
+    pub deferred: bool,
 }
 /// GNU opening-time directives, allocated only for positional script effects.
 #[derive(Clone, Default)]
@@ -74,6 +72,7 @@ pub fn record(slot: &mut Option<Box<crate::CliScriptOrder>>, script: &crate::Imp
             start: script.scan_group.as_ref().map_or(position, |g| g.start),
             order: 2 * script.position as u64 + 1,
             group: script.scan_group.is_some(),
+            deferred: script.sections.is_some(),
         });
         records
             .definitions
@@ -88,6 +87,7 @@ pub fn record(slot: &mut Option<Box<crate::CliScriptOrder>>, script: &crate::Imp
                 .map_or(script.load_position, |g| g.start),
             order: 2 * script.position as u64 + 1,
             group: script.scan_group.is_some(),
+            deferred: script.sections.is_some(),
         });
         records.externs.push((name.clone(), script.load_position));
     }

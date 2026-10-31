@@ -61,7 +61,8 @@ pub(super) fn assign(
     mut fills: Vec<ScriptWrite>,
 ) -> Result<AssignedAddresses> {
     let script = input.script.expect("INSERT reflow has a script");
-    let provided = bald_layout_script_imports::provided(script, input.resolution);
+    let provided =
+        bald_layout_script_imports::provided(script, input.resolution, input.early_defined);
     let geometry = bald_layout_script_pass::prepare_replay(
         input.arch,
         script,

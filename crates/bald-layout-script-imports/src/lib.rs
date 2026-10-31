@@ -66,7 +66,11 @@ pub fn add(
 
 /// The script's PROVIDE assignments whose symbol nothing else defined, so
 /// the link defines it from the script.
-pub fn provided(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script_expr::AssignId> {
+pub fn provided(
+    sc: &Sections,
+    resolution: &Resolution,
+    facts: Option<&Vec<bald_script_early::Defined>>,
+) -> FxHashSet<bald_script_expr::AssignId> {
     if sc.lld || !sc.effective_assignments().any(|a| a.provide) {
         return sc
             .effective_assignments()
@@ -106,6 +110,7 @@ pub fn provided(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script
             bald_script_sections::Command::Discard(_) => {}
         }
     }
+    let references: FxHashMap<_, _> = facts.into_iter().flatten().filter(|f| f.kind == bald_script_early::FactKind::Reference).filter_map(|f| f.assignment.map(|id| (id, f.value))).collect();
     let mut seen = FxHashSet::default();
     let mut reads = FxHashSet::default();
     let mut result = FxHashSet::default();
@@ -115,10 +120,14 @@ pub fn provided(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script
                 let active = !seen.contains(a.name.as_bytes())
                     && resolution.lookup(a.name.as_bytes()).is_some_and(|g| {
                         matches!(g.def, Definition::LinkerDefined)
-                            && (!unconditional.contains(a.name.as_bytes())
-                                || reads.contains(a.name.as_bytes())
+                            && (reads.contains(a.name.as_bytes())
                                 || g.strong_ref.is_some_and(|r| {
-                                    !matches!(r, bald_resolve_types::StrongReference::Expression)
+                                    use bald_resolve_types::StrongReference;
+                                    match r {
+                                        StrongReference::Forced => true,
+                                        StrongReference::Expression => false,
+                                        StrongReference::File(_) => references.get(&a.id).copied().unwrap_or(true),
+                                    }
                                 }))
                     });
                 if !active {
@@ -132,6 +141,17 @@ pub fn provided(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script
         expr.value_refs(&mut names);
         reads.extend(names);
     }
+    // If no later statement supplied a referenced name, GNU retries its
+    // first PROVIDE in the next evaluation pass.
+    for a in sc.effective_assignments().filter(|a| a.provide) {
+        if !seen.contains(a.name.as_bytes())
+            && !unconditional.contains(a.name.as_bytes())
+            && resolution.active_provide(a.name.as_bytes())
+        {
+            result.insert(a.id);
+            seen.insert(a.name.as_bytes());
+        }
+    }
     result
 }
 
@@ -140,14 +160,18 @@ pub fn reads_headers(
     sc: &Sections,
     resolution: &Resolution,
     outputs: &[bald_layout_merge_types::OutputSection],
+    facts: Option<&Vec<bald_script_early::Defined>>,
 ) -> bool {
     if sc.lld {
         return sc.reads_headers_size();
     }
+    if sc.default_precedes {
+        return true;
+    }
     if !sc.reads_headers_size() {
         return false;
     }
-    let provided = provided(sc, resolution);
+    let provided = provided(sc, resolution, facts);
     let live: FxHashSet<_> = outputs.iter().filter_map(|o| o.script_index()).collect();
     let assignment = |a: &bald_script_expr::Assign| {
         (!a.provide || provided.contains(&a.id)) && a.expr.reads_headers_size()

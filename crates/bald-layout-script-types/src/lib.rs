@@ -342,6 +342,8 @@ pub struct ReplayOut {
 pub type SectionNames = hashbrown::HashMap<Box<[u8]>, OutputSectionId, rustc_hash::FxBuildHasher>;
 #[derive(Clone, Default)]
 pub struct OutSecs {
+    /// Appended GNU descriptions have identities separate from default outputs.
+    pub append_descriptions: bool,
     pub secs: Vec<OutputSection>,
     pub by_name: SectionNames,
     pub by_command: FxHashMap<usize, OutputSectionId>,
@@ -367,6 +369,11 @@ impl OutSecs {
                     self.secs[previous].script_name_primary = false;
                     *self.by_name.get_mut(name).unwrap() = index;
                 }
+                index
+            }
+            Some(_) if self.append_descriptions => {
+                let index = self.add_unique(name, flags & !SHF_GROUP, array_type(name, sh_type));
+                self.secs[index].script_name_primary = false;
                 index
             }
             Some(previous) => previous,
@@ -418,6 +425,18 @@ impl OutSecs {
     }
     #[inline(always)]
     pub fn get_default_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+        if self.append_descriptions
+            && self
+                .by_name
+                .get(name)
+                .is_some_and(|&i| self.secs[i].script_index().is_some())
+        {
+            let old = self.by_name[name];
+            self.secs[old].script_name_primary = false;
+            let index = self.add_unique(name, flags, array_type(name, sh_type));
+            *self.by_name.get_mut(name).unwrap() = index;
+            return index;
+        }
         self.get_sec_impl(name, flags, sh_type, false, true)
     }
     #[inline(always)]
@@ -526,7 +545,6 @@ impl OutSecs {
         self.get_sec(name, flags, sh_type)
     }
 }
-
 /// One parsed .eh_frame record (CIE or FDE) placed in the rebuilt section.
 #[derive(Clone)]
 pub struct Frag {
@@ -539,7 +557,6 @@ pub struct Frag {
     pub out_off: u64,
     pub kind: FragKind,
 }
-
 #[derive(Clone, Copy)]
 pub enum FragKind {
     Cie {
@@ -552,7 +569,6 @@ pub enum FragKind {
         pc_enc: u8,
     },
 }
-
 #[derive(Clone, Default)]
 pub struct EhFrames {
     pub frags: Vec<Frag>,

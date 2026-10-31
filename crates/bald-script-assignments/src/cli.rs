@@ -2,9 +2,11 @@
 use rustc_hash::FxHashSet;
 
 #[derive(Clone, Debug, Default)]
-pub struct Definitions(Option<Box<FxHashSet<Vec<u8>>>>, Option<Box<[usize]>>);
+pub struct Definitions(Option<Box<FxHashSet<Vec<u8>>>>, Option<Box<[usize]>>, Option<Box<FxHashSet<usize>>>);
 
 impl Definitions {
+    pub fn command(&mut self, index: usize) { self.2.get_or_insert_with(Default::default).insert(index); }
+    pub fn is_command(&self, index: usize) -> bool { self.2.as_ref().is_some_and(|s| s.contains(&index)) }
     pub fn insert(&mut self, name: &[u8]) {
         self.0
             .get_or_insert_with(Default::default)

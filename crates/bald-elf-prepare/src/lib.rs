@@ -77,7 +77,23 @@ pub fn prepare_link_expanded<'link>(
         .as_ref()
         .and_then(|o| o.opening.as_ref())
     {
-        definitions.extend_from_slice(&opening.definitions);
+        definitions.extend(
+            opening
+                .definitions
+                .iter()
+                .zip(&opening.positions)
+                .map(|(d, p)| {
+                    (
+                        d.0.clone(),
+                        if p.deferred && !args.elf.linking.ld_lld {
+                            raw.len()
+                        } else {
+                            d.1
+                        },
+                        d.2,
+                    )
+                }),
+        );
     }
     let mut provides = args
         .elf

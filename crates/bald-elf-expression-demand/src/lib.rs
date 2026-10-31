@@ -276,7 +276,7 @@ fn opening_positions(
                 index,
                 start,
                 order: (*position as u64).saturating_mul(2),
-                group: *group != 0,
+                group: *group != 0, deferred: false,
             }
         })
         .collect();
