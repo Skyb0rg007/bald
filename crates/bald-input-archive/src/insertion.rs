@@ -1,5 +1,5 @@
 //! GNU armap name order, independent of member extraction and object symtabs.
-pub fn gnu(data: &[u8], wide: bool) -> Option<Vec<Vec<u8>>> {
+pub fn gnu(data: &[u8], wide: bool) -> Option<Vec<&[u8]>> {
     let width = if wide { 8 } else { 4 };
     let mut count = 0usize;
     for &byte in data.get(..width)? {
@@ -10,13 +10,13 @@ pub fn gnu(data: &[u8], wide: bool) -> Option<Vec<Vec<u8>>> {
     let mut names = Vec::with_capacity(count.min(bytes.len()));
     for _ in 0..count {
         let end = bytes.iter().position(|b| *b == 0)?;
-        names.push(bytes[..end].to_vec());
+        names.push(&bytes[..end]);
         bytes = &bytes[end + 1..];
     }
     Some(names)
 }
 
-pub fn bsd(data: &[u8]) -> Option<Vec<Vec<u8>>> {
+pub fn bsd(data: &[u8]) -> Option<Vec<&[u8]>> {
     for little in [true, false] {
         if let Some(names) = bsd_endian(data, little) {
             return Some(names);
@@ -24,7 +24,7 @@ pub fn bsd(data: &[u8]) -> Option<Vec<Vec<u8>>> {
     }
     None
 }
-fn bsd_endian(data: &[u8], little: bool) -> Option<Vec<Vec<u8>>> {
+fn bsd_endian(data: &[u8], little: bool) -> Option<Vec<&[u8]>> {
     let word = |at: usize| -> Option<usize> {
         let bytes = data.get(at..at.checked_add(4)?)?.try_into().ok()?;
         Some(if little {
@@ -43,7 +43,7 @@ fn bsd_endian(data: &[u8], little: bool) -> Option<Vec<Vec<u8>>> {
     for row in (4..end).step_by(8) {
         let bytes = strings.get(word(row)?..)?;
         let len = bytes.iter().position(|b| *b == 0)?;
-        names.push(bytes[..len].to_vec());
+        names.push(&bytes[..len]);
     }
     Some(names)
 }

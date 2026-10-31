@@ -33,26 +33,28 @@ impl LinkStorage {
 }
 
 impl LinkStorage {
-    pub fn note_archive_symbols(&self, path: &str, names: Vec<Vec<u8>>) {
+    pub fn note_archive_symbols(&self, path: &str, names: Vec<&[u8]>) {
         self.parse
             .archive_symbols
             .get_or_init(Default::default)
             .lock()
             .unwrap()
-            .insert(path.to_owned(), names);
+            .insert(
+                path.to_owned(),
+                names
+                    .into_iter()
+                    .flat_map(|n| n.iter().copied().chain(std::iter::once(0)))
+                    .collect(),
+            );
     }
     pub fn archive_symbols<'a>(&'a self, path: &str) -> Option<Vec<&'a [u8]>> {
         let map = self.parse.archive_symbols.get()?.lock().unwrap();
         let names = map.get(path)?;
         Some(self.with_arena(|arena| {
-            names
-                .iter()
-                .map(|n| {
-                    let bytes = arena.alloc(n.len());
-                    bytes.copy_from_slice(n);
-                    &*bytes
-                })
-                .collect()
+            let bytes = arena.alloc(names.len());
+            bytes.copy_from_slice(names);
+            let bytes: &'a [u8] = bytes;
+            bytes.split(|b| *b == 0).filter(|n| !n.is_empty()).collect()
         }))
     }
 }
