@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run(["qemu-arm-static", "./out"], 7)
     for target, directive in [("x86_64-linux-gnu", ".quad"), ("i386-linux-gnu", ".long"), ("aarch64-linux-gnu", ".quad")]:
         assemble(f'.globl _start\n_start: ret\n.data\n{directive} s\n', target)
-        for expr, relative in [(". + 4", True), (". - 4", True), ("4 + .", True), (". + 0", True), (". & ~0xf", True), (". | 1", True), ("ALIGN(.,16)", True), ("(. + 4) - 4", True), (". + SIZEOF(.text)", True), ("0 ? 0 : . + 8", True), ("_start - .", False)]:
+        for expr, relative in [(".", True), ("_start + 4", True), (". - _start", False), ("ADDR(.text) + 4", True), ("ALIGN(16)", False), ("ABSOLUTE(.)", False), (". + 4", True), (". - 4", True), ("4 + .", True), (". + 0", True), (". & ~0xf", True), (". | 1", True), ("ALIGN(.,16)", True), ("(. + 4) - 4", True), (". + SIZEOF(.text)", True), ("0 ? 0 : . + 8", True), ("_start - .", False)]:
             pathlib.Path("script").write_text('SECTIONS { .text : { *(.text) } .data : { *(.data) } s = ' + expr + '; .bss : { *(.bss) } }')
             link("-pie", "-T", "script")
             rows = run(["readelf", "-rW", "out"])

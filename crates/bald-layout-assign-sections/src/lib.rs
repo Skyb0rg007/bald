@@ -119,25 +119,13 @@ fn order_sections(
                 );
             }
             if opts.lld {
-                order.sort_by_key(|&id| {
-                    let section = &outsecs[id];
-                    let mut key =
-                        bald_layout_builtin_order::key_for(section, true, opts.arch.e_machine());
-                    if !opts.headerless
-                        && section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
-                            == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
-                    {
-                        key.0 = 27;
-                    }
-                    if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
-                        == SHF_ALLOC | SHF_WRITE
-                        && bald_layout_builtin_segments::in_relro_for(section, opts.now, true)
-                    {
-                        (30, section.is_nobits(), key)
-                    } else {
-                        (key.0, false, key)
-                    }
-                });
+                bald_layout_builtin_order::sort_lld(
+                    outsecs,
+                    &mut order,
+                    opts.arch.e_machine(),
+                    opts.headerless,
+                    |s| bald_layout_builtin_segments::in_relro_for(s, opts.now, true),
+                );
             }
             if opts.lld && opts.headerless {
                 order.sort_by_key(|&id| {
@@ -499,7 +487,10 @@ pub fn prepare<'link>(
         &script_merge,
     );
     for symbol in script_objsyms.values_mut() {
-        if let bald_layout_script_state::ObjSym::Sec { input, val, off, .. } = symbol {
+        if let bald_layout_script_state::ObjSym::Sec {
+            input, val, off, ..
+        } = symbol
+        {
             let relaxed = deletions.remap(*input, *val);
             *off = off.wrapping_sub(*val).wrapping_add(relaxed);
             *val = relaxed;
@@ -764,13 +755,7 @@ pub fn prepare<'link>(
         )?,
     };
     if builtin_execute_only {
-        for segment in &mut segments {
-            if segment.flags == bald_elf_types::PF_R | bald_elf_types::PF_X
-                && !(segment.offset == 0 && segment.filesz >= headers_size)
-            {
-                segment.flags = bald_elf_types::PF_X;
-            }
-        }
+        bald_layout_segments::execute_only(&mut segments, headers_size);
     }
     let phnum = adjusted_phnum.unwrap_or(phnum);
     validate_elf_program_header_count(phnum)?;

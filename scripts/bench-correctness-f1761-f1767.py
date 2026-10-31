@@ -15,9 +15,9 @@ env = dict(os.environ, BALD_CACHE="0", RAYON_NUM_THREADS="1")
 report = {}
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
-    pathlib.Path("in.s").write_text('.globl _start\n_start: ret\n.data\n.quad 1\n' + ''.join(f'.section .rodata.x{i},"a"\n.quad {i}\n' for i in range(1024)))
+    pathlib.Path("in.s").write_text('.globl _start\n_start: ret\n.data\n.quad 1\n' + ''.join(f'.section .const{i},"a"\n.quad {i}\n' for i in range(1024)))
     subprocess.run(["as", "in.s", "-o", "in.o"], check=True)
-    for mode, args in [("ld", []), ("ld.lld", []), ("ld", ["-r"]), ("ld.lld", ["-z", "now"]), ("ld.lld", ["--unique=.rodata.*"])]:
+    for mode, args in [("ld", []), ("ld.lld", []), ("ld", ["-r"]), ("ld.lld", ["-z", "now"])]:
         counts = []
         for binary in binaries:
             link = pathlib.Path(mode)
