@@ -224,6 +224,7 @@ pub fn layout(
         relro.pad(from, to);
     }
     let declared = !policy.script.phdrs().is_empty();
+    let mut group_physical = Vec::new();
     if declared {
         groups = load_groups_at(
             policy.script,
@@ -233,7 +234,10 @@ pub fn layout(
             policy.physical,
         )?
         .into_iter()
-        .map(|(_, group)| group)
+        .map(|(index, group)| {
+            group_physical.push(policy.physical.get(index).copied().flatten());
+            group
+        })
         .collect();
     }
     // No segment for a lone `.tbss` at the end.
@@ -369,7 +373,7 @@ pub fn layout(
             offset += (groups.len() as u64 + 1).saturating_sub(reserved) * width;
         }
     }
-    for group in &groups {
+    for (group_index, group) in groups.iter().enumerate() {
         let (lead_position, lead) = group[0];
         let o = &outsecs[lead];
         let natural_alignment = group
@@ -409,6 +413,11 @@ pub fn layout(
             // offset stays congruent modulo the page, so the image loads).
             align: natural_alignment,
         };
+        if !policy.script.lld
+            && let Some(physical) = group_physical.get(group_index).copied().flatten()
+        {
+            segment.paddr = physical;
+        }
         let mut lma_end = u128::from(segment.paddr);
         // A declared LOAD holds the zeros of a NOBITS section ahead of a
         // loaded one in the file, where ld puts the section too.
@@ -428,7 +437,7 @@ pub fn layout(
                 // NOBITS does not consume its AT> region, but does consume
                 // space within a declared LOAD before subsequent bytes.
                 if !is_tbss(o) {
-                    if !policy.script.lld && o.is_nobits() && u128::from(o.lma.get()) < lma_end {
+                    if !policy.script.lld && u128::from(o.lma.get()) < lma_end {
                         address_diagnostics.push((
                             false,
                             format!(
@@ -603,7 +612,7 @@ pub fn finish(
             headerless: inputs.layout.headerless,
             page: inputs.layout.page,
             rules: inputs.layout.segments,
-            load_headers: inputs.layout.load_headers|| headers_used,
+            load_headers: inputs.layout.load_headers || headers_used,
             script: inputs.layout.sections,
             regions,
             assigned_regions,

@@ -707,13 +707,57 @@ pub fn absent_load(
     regions: &[Region],
     at: Option<u64>,
     align: u64,
-) -> Option<u64> {
-    at.or_else(|| {
-        output.lma_region.as_deref().and_then(|name| {
-            regions
-                .iter()
-                .find(|r| r.name == name)
-                .map(|r| bald_arithmetic::align_up_pow2(r.cursor, align.max(1)))
+    script: &bald_script_sections::Sections,
+    loads: &mut bald_script_symbol_types::snapshots::LoadTracking,
+    region: Option<usize>,
+    in_overlay: bool,
+) -> anyhow::Result<Option<u64>> {
+    let (_, inherited) = load_region(
+        Some(output),
+        script,
+        regions,
+        loads.previous,
+        (region, region),
+        (true, in_overlay),
+    )?;
+    if !script.lld {
+        loads.previous = Some((region, inherited));
+    }
+    Ok(at
+        .or_else(|| {
+            output.lma_region.as_deref().and_then(|name| {
+                regions
+                    .iter()
+                    .find(|r| r.name == name)
+                    .map(|r| bald_arithmetic::align_up_pow2(r.cursor, align.max(1)))
+            })
         })
-    })
+        .or_else(|| {
+            inherited
+                .map(|index| bald_arithmetic::align_up_pow2(regions[index].cursor, align.max(1)))
+        }))
+}
+
+/// GNU propagates AT> only through an explicitly declared VMA region.
+pub fn load_region(
+    output: Option<&bald_script_sections::OutputSection>,
+    script: &bald_script_sections::Sections,
+    regions: &[bald_script_symbol_types::snapshots::Region],
+    previous: Option<(Option<usize>, Option<usize>)>,
+    (declared, vma): (Option<usize>, Option<usize>),
+    (_allocated, in_overlay): (bool, bool),
+) -> anyhow::Result<(Option<usize>, Option<usize>)> {
+    let effective = vma;
+    let load = {
+        match output.and_then(|o| o.lma_region.as_deref()) {
+            Some(name) => Some(bald_layout_script_state::region_index(
+                script, regions, name,
+            )?),
+            None if !in_overlay && output.is_none_or(|o| o.at.is_none()) => previous
+                .filter(|&(region, _)| !script.lld && declared.is_some() && region == declared)
+                .and_then(|(_, load)| load),
+            None => None,
+        }
+    };
+    Ok((effective, load))
 }

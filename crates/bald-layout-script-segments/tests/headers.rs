@@ -216,3 +216,44 @@ fn declared_lld_offsets_follow_sections_and_shared_first_members() {
         assert_eq!(outputs.map(|o| o.offset.get()), [0xb0, 0xb4, 0xb8]);
     }
 }
+
+#[test]
+fn gnu_explicit_load_base_adjusts_initialized_sections_before_file_placement() {
+    for physical in [0x900000, 0xa00000] {
+        let script = bald_script_parse::parse_linking_for(
+            "PHDRS { data PT_LOAD AT(0x900000); } SECTIONS { .data : { *(.data) } :data .next : { *(.next) } :data }", None, false, false,
+        ).unwrap().sections.unwrap();
+        let mut outputs = vec![output(b".data", 0x401000, 3), output(b".next", 0x401004, 3)];
+        for (i, o) in outputs.iter_mut().enumerate() {
+            o.script_command = std::num::NonZeroU32::new(i as u32 + 1);
+        }
+        outputs[1].lma = Lma::new(0x411004);
+        let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+        let laid = layout(
+            &mut outputs,
+            &order,
+            120,
+            0x400000,
+            SegmentPolicy {
+                anchors: &[],
+                header_reserve: (0, 0),
+                physical: &[Some(physical)],
+                headerless: false,
+                page: 4096,
+                rules: SegmentRules::gnu(false),
+                load_headers: false,
+                script: &script,
+                regions: &[],
+                assigned_regions: &[],
+                relro_padding: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(laid.segments[0].paddr, physical);
+        assert_eq!(laid.segments[0].filesz, 8);
+        assert_eq!(outputs[1].offset.get(), outputs[0].offset.get() + 4);
+        assert_eq!(outputs[0].lma.get(), physical);
+        assert_eq!(outputs[1].lma.get(), physical + 4);
+        assert_eq!(laid.address_diagnostics.len(), 2);
+    }
+}

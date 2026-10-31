@@ -166,3 +166,48 @@ fn gnu_nonalloc_does_not_spend_load_region() {
         );
     }
 }
+
+#[test]
+fn gnu_every_statement_preserves_load_region_inheritance() {
+    for body in [
+        "*(.missing)",
+        ". += 0;",
+        ". = .;",
+        ". = ALIGN(8);",
+        "s = .; KEEP(*(.missing)) e = .;",
+    ] {
+        for kept in [false, true] {
+            let script = format!(
+                "MEMORY {{ ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K }} SECTIONS {{ .data : {{ *(.data) }} > RAM AT> ROM .empty : {{ {body} }} > RAM .next : {{ *(.next) }} > RAM }}"
+            );
+            let mut facts = vec![(b".data".as_slice(), 9, 1, 3)];
+            if kept {
+                facts.push((b".empty", 0, 1, 0));
+            }
+            facts.push((b".next", 4, 1, 3));
+            let out = walk(&script, false, &facts);
+            assert_eq!(out.last().unwrap().lma.get(), 0x1009, "{body}, kept={kept}");
+            if kept {
+                assert_eq!(out[1].lma.get(), 0x1009);
+            }
+        }
+    }
+}
+
+#[test]
+fn gnu_overlay_uses_previous_region_load_end() {
+    let out = walk(
+        "MEMORY { ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K } SECTIONS { .early : { *(.early) } > RAM .data : { *(.data) } > RAM AT> ROM OVERLAY : { .one { *(.one) } .two { *(.two) } .three { *(.three) } } > RAM }",
+        false,
+        &[
+            (b".early", 16, 1, 3),
+            (b".data", 6, 1, 3),
+            (b".one", 7, 1, 3),
+            (b".two", 3, 1, 3),
+            (b".three", 2, 1, 3),
+        ],
+    );
+    assert_eq!(out[2].lma.get(), 0x1006);
+    assert_eq!(out[3].lma.get(), 0x20010);
+    assert_eq!(out[4].lma.get(), 0x20013);
+}

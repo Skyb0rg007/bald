@@ -73,6 +73,8 @@ pub struct LoadTracking {
     /// Per run-time region (slot 0 for none): the address and load address
     /// of the last section placed there without a load region.
     pub last: Vec<Option<(u64, u64)>>,
+    /// End of the last section without a load region, for overlay chaining.
+    pub last_end: Vec<Option<u64>>,
     pub assigned: Vec<Option<usize>>,
     /// TLS NOBITS extent independent of the image location counter.
     pub tls_bss_end: u64,
@@ -106,6 +108,7 @@ impl LoadTracking {
     pub fn new(regions: usize, lld_insert: bool) -> Self {
         Self {
             last: vec![None; regions + 1],
+            last_end: vec![None; regions + 1],
             previous: None,
             assigned: Vec::new(),
             tls_bss_end: 0,

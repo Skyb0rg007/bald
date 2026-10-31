@@ -134,11 +134,12 @@ pub fn absent_header(
 pub fn note_load(
     loads: &mut bald_script_symbol_types::snapshots::LoadTracking,
     (vma, effective, load): (Option<usize>, Option<usize>, Option<usize>),
-    (address, lma): (u64, u64),
+    (address, lma, size): (u64, u64, u64),
     advances: bool,
 ) {
     if load.is_none() && advances {
         loads.last[bald_layout_script_types::region_slot(vma)] = Some((address, lma));
+        loads.last_end[bald_layout_script_types::region_slot(vma)] = Some(lma.wrapping_add(size));
     }
     loads.previous = Some((effective, load));
 }
@@ -148,7 +149,7 @@ pub fn load_address(
     overlay: &Overlay,
     regions: &[bald_script_symbol_types::snapshots::Region],
     (vma_region, lma_region, previous_load): (Option<usize>, Option<usize>, bool),
-    (at_value, last): (Option<u64>, Option<(u64, u64)>),
+    (at_value, last, last_end): (Option<u64>, Option<(u64, u64)>, Option<u64>),
     (partial, lld): (bool, bool),
     (padding, declared_align): (u64, u64),
 ) -> u64 {
@@ -175,7 +176,11 @@ pub fn load_address(
                     && at.is_none()
                     && output.is_none_or(|o| o.lma_region.is_none()))
     {
-        address
+        if in_overlay && !partial && !lld && !overlay.interrupted {
+            last_end.unwrap_or(address)
+        } else {
+            address
+        }
     } else if in_overlay {
         overlay.continuation_lma(address, partial && !lld)
     } else if let Some(value) = at_value {
@@ -221,33 +226,6 @@ pub fn load_address(
     } else {
         address
     }
-}
-/// GNU propagates AT> only through an explicitly declared VMA region.
-pub fn load_region(
-    output: Option<&bald_script_sections::OutputSection>,
-    script: &bald_script_sections::Sections,
-    regions: &[bald_script_symbol_types::snapshots::Region],
-    previous: Option<(Option<usize>, Option<usize>)>,
-    (declared, vma): (Option<usize>, Option<usize>),
-    (allocated, in_overlay): (bool, bool),
-) -> anyhow::Result<(Option<usize>, Option<usize>)> {
-    let effective = vma;
-    let load = if !allocated && !script.lld && output.is_none_or(|o| o.lma_region.is_none()) {
-        None
-    } else {
-        match output.and_then(|o| o.lma_region.as_deref()) {
-            Some(name) => Some(bald_layout_script_state::region_index(
-                script, regions, name,
-            )?),
-            None if !in_overlay && output.is_none_or(|o| o.addr.is_none() && o.at.is_none()) => {
-                previous
-                    .filter(|&(region, _)| !script.lld && declared.is_some() && region == declared)
-                    .and_then(|(_, load)| load)
-            }
-            None => None,
-        }
-    };
-    Ok((effective, load))
 }
 /// GNU checks memberships only for descriptions that survive; LLD ignores
 /// every membership if the script declares no PHDRS command.
@@ -327,7 +305,7 @@ pub fn finish_empty_load(
         note_load(
             loads,
             regions,
-            (section.addr, section.lma.get()),
+            (section.addr, section.lma.get(), 0),
             !crate::is_tbss(section),
         );
     }
@@ -354,7 +332,12 @@ pub fn note_input_load(
             })
         })
     {
-        note_load(loads, regions, addresses, !crate::is_tbss(section));
+        note_load(
+            loads,
+            regions,
+            (addresses.0, addresses.1, section.size),
+            !crate::is_tbss(section),
+        );
     }
 }
 /// GNU reports a backwards inherited placement even when it can reset its LMA.

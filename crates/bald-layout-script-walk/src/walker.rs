@@ -338,8 +338,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                             self.outsecs.iter().filter_map(|o| o.script_index()),
                         ),
                 );
-                let load =
-                    bald_layout_script_regions::absent_load(output, &self.regions, at, align);
+                let load = bald_layout_script_regions::absent_load(
+                    output, &self.regions, at, align, inputs.layout.sections,
+                    &mut self.loads, region, output.overlay.is_some() && output.overlay == self.overlay.group,
+                )?;
                 self.empty
                     .load_addresses
                     .insert(output.name.to_vec(), load.unwrap_or(body_dot));
@@ -348,17 +350,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     && let Some(groups) = self.load_lmas.as_mut()
                 {
                     groups.absent(inputs.layout.sections, index, body_dot, load);
-                }
-                if !inputs.lld {
-                    let (_, load) = pass::load_region(
-                        Some(output),
-                        inputs.layout.sections,
-                        &self.regions,
-                        self.loads.previous,
-                        (region, region),
-                        (true, output.overlay.is_some()),
-                    )?;
-                    self.loads.previous = Some((region, load));
                 }
                 let section = SectionRef::Name(output.name.clone());
                 let owner = self
@@ -382,6 +373,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .filter(|&g| !inputs.lld || self.overlay.group == Some(g))
                 {
                     let last = &mut self.loads.last[region_slot(region)];
+                    if load.is_none() && self.overlay.group != Some(group) {
+                        self.loads.last_end[region_slot(region)] = Some(body_dot);
+                    }
                     let member = (body_dot, load);
                     self.dot = pass::absent_overlay_member(&mut self.overlay, last, group, member);
                     return Ok(());
@@ -780,7 +774,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 (section, self.current_region, None),
             )?,
         };
-        let (tracking_region, lma_region) = pass::load_region(
+        let (tracking_region, lma_region) = bald_layout_script_regions::load_region(
             output.filter(|_| !inputs.relocatable || !inputs.lld),
             script,
             &self.regions,
@@ -809,7 +803,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 lma_region,
                 self.loads.previous.is_some_and(|(_, load)| load.is_some()),
             ),
-            (at_value, last),
+            (at_value, last, self.loads.last_end[region_slot(vma_region)]),
             (inputs.relocatable, inputs.lld),
             (padding, declared_align),
         );
@@ -849,6 +843,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 || (overlay_group.is_some() && !in_overlay));
         if tracked && (inputs.lld || lma_region.is_none()) {
             self.loads.last[region_slot(vma_region)] = Some((address, lma));
+            self.loads.last_end[region_slot(vma_region)] = Some(lma.wrapping_add(size));
         }
         if allocated || script.lld || output.is_some_and(|o| !o.nonalloc) {
             self.loads.previous = Some((tracking_region, lma_region));
