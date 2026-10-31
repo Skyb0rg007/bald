@@ -217,7 +217,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             sections.as_deref(),
             &dynamic.defsym_aliases,
             &dynamic.wrap,
-            &mut dynamic.undefined,
+            &mut dynamic.wrap_script_reads,
         );
         bald_script_wrap::rename_value_names(&mut dynamic.defsyms, &dynamic.wrap);
         bald_script_wrap::rename_assignments(

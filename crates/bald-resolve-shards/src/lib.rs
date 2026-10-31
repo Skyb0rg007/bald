@@ -734,8 +734,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     continue;
                 }
 
-                let weak = sym.binding() == STB_WEAK
-                    || (lld_duplicates && real_bindings.get(g.name) == Some(&false));
+                let weak = sym.binding() == STB_WEAK;
                 let unique = lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE;
                 if g.rank == RANK_UNDEF {
                     record_displaced(&mut positional_history, g, gidx);
@@ -782,6 +781,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         && (rank > g.rank || (unique && g.rank == RANK_COMMON)))
                 {
                     if allow_multiple_def
+                        || (lld_duplicates && real_bindings.get(g.name) == Some(&false))
                         || (!lld_duplicates
                             && (just_section(obj, sym_idx)
                                 || matches!(g.def, Definition::Section(previous) if just_section(files[previous.file.index()], previous.sym.index()))))

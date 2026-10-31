@@ -167,3 +167,15 @@ fn a_satisfied_version_alias_is_not_demanded_repeatedly() {
     assert_eq!(roots.demand(&files, &[true, true], &wrap).len(), 1);
     assert!(roots.demand(&files, &[true, true], &wrap).is_empty());
 }
+
+#[test]
+fn late_real_demand_preserves_an_existing_weak_original_reference() {
+    use bald_resolve_extract_types::wrap::late_roots;
+    let refs = [
+        LazySym::WeakUndef(b"foo"),
+        LazySym::StrongUndef(b"__real_foo"),
+    ];
+    let provider = [LazySym::StrongDef(b"foo")];
+    assert!(late_roots(&[Input(&refs)], &[true], &["foo".into()]).is_empty());
+    assert!(late_roots(&[LazyInput(&provider)], &[false], &["foo".into()]).is_empty());
+}

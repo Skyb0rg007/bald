@@ -39,7 +39,17 @@ fn original_script_reads_are_preserved_before_lld_wrap_redirection() {
         &mut roots,
     );
     assert_eq!(
-        roots.iter().map(|n| n.as_bytes()).collect::<Vec<_>>(),
+        roots
+            .iter()
+            .filter(|(_, condition)| condition.is_none())
+            .map(|(n, _)| n.as_bytes())
+            .collect::<Vec<_>>(),
         [b"foo", b"foo"]
     );
+    assert!(roots.iter().any(|(name, condition)| {
+        name.as_bytes() == b"foo"
+            && condition
+                .as_ref()
+                .is_some_and(|name| name.as_bytes() == b"unused")
+    }));
 }

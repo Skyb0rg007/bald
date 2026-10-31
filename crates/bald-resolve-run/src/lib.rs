@@ -419,11 +419,13 @@ pub fn resolve_finish<'link>(
         mut undefined,
         mut tls_candidates,
     } = merge_mid(mid, spare)?;
+    let merged_len = globals.len();
     if lld_duplicates && !wrap.is_empty() {
         bald_resolve_wrap_metadata::apply(
             files,
+            wrap,
             &file_globals,
-            &shards,
+            &mut shards,
             name_hash_keys,
             &mut globals,
         );
@@ -436,7 +438,6 @@ pub fn resolve_finish<'link>(
             files.first().map_or(0, |file| file.e_machine),
         )
     });
-    let merged_len = globals.len();
     if symbols.ld_lld {
         bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
     }
@@ -535,6 +536,9 @@ pub fn resolve_finish<'link>(
                 globals[global.index()].variant_cc = true;
             }
         }
+    }
+    if symbols.ld_lld && !wrap.is_empty() {
+        bald_resolve_wrap_metadata::transfer(files, wrap, &shards, name_hash_keys, &mut globals);
     }
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
     // `-r` preserves spellings for the final link, as GNU ld does.

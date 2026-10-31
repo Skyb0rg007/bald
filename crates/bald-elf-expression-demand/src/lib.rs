@@ -213,6 +213,21 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
             scan_position,
         });
     }
+    for (name, condition) in &args.elf.dynamic.wrap_script_reads {
+        plan.late_names.push(name.clone());
+        let read = Read {
+            name: name.clone(),
+            position: end,
+            scan_position: end,
+        };
+        if let Some(condition) = condition {
+            if let Some(provide) = plan.provides.iter_mut().find(|p| &p.name == condition) {
+                provide.reads.push(read);
+            }
+        } else {
+            plan.reads.push(read);
+        }
+    }
     // A script definition satisfies a read without extracting its archive
     // namesake. PROVIDE dependencies still activate through these names.
     let provided: FxHashSet<_> = plan.provides.iter().map(|p| p.name.clone()).collect();

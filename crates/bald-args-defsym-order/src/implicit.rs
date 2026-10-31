@@ -529,7 +529,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
             Some(sections),
             &[],
             &elf.dynamic.wrap,
-            &mut elf.dynamic.undefined,
+            &mut elf.dynamic.wrap_script_reads,
         );
     }
     bald_script_wrap::rename_references(Some(sections), &mut [], &elf.dynamic.wrap);

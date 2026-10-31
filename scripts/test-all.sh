@@ -113,7 +113,7 @@ for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py
              test-elf-memory-attributes.py \
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
-             test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
+             test-correctness-fifth-strings.py test-correctness-fifth-wrap.py test-correctness-lld-wrap-binding.py \
              test-correctness-fifth-search.py test-correctness-fifth-output.py \
              test-correctness-current-fifth-ten.py \
              test-correctness-sixth-elf.py test-correctness-sixth-expanded-elf.py; do

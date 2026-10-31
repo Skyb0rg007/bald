@@ -103,6 +103,7 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
 ) -> Result<Plan> {
     let mut current = Plan {
         lld: plan.lld,
+        late_names: plan.late_names.clone(),
         reads: plan.reads.clone(),
         externs: plan.externs.clone(),
         openings: plan.openings.clone(),

@@ -2,17 +2,35 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{
-    Global, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, lookup_gidx,
+    Global, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx,
     merge_visibility,
 };
 
-pub fn apply(
-    files: &[FileRef],
+pub fn apply<'link>(
+    files: &[FileRef<'link>],
+    wrap: &[String],
     file_globals: &[&mut [GlobalId]],
-    shards: &[Shard],
+    shards: &mut [Shard],
     keys: &NameHashKeys,
-    globals: &mut [Global],
+    globals: &mut Vec<Global<'link>>,
 ) {
+    let wrapped: rustc_hash::FxHashSet<_> = wrap.iter().map(|n| n.as_bytes()).collect();
+    let mut original_bindings = rustc_hash::FxHashMap::default();
+    for (file_index, file) in files.iter().enumerate() {
+        for symbol in &file.symbols[file.first_global..] {
+            if symbol.is_undef() && wrapped.contains(file.sym_name(symbol)) {
+                let id = intern_extra(shards, globals, keys, file.sym_name(symbol));
+                if symbol.binding() != 2 && globals[id.index()].rank == RANK_UNDEF {
+                    globals[id.index()].strong_ref = Some(StrongReference::File(
+                        FileId::from_usize_unchecked(file_index),
+                    ));
+                }
+                *original_bindings
+                    .entry(file.sym_name(symbol))
+                    .or_insert(false) |= symbol.binding() != 2;
+            }
+        }
+    }
     let mut demands: Vec<(GlobalId, bool, usize)> = Vec::new();
     let mut direct = Vec::new();
     for (file_index, file) in files.iter().enumerate() {
@@ -29,7 +47,12 @@ pub fn apply(
                 continue;
             }
             if original_name.starts_with(b"__real_") && symbol.binding() != 2 {
-                globals[target.index()].rank = RANK_STRONG;
+                let global = &mut globals[target.index()];
+                if global.rank == RANK_UNDEF {
+                    global.strong_ref = Some(StrongReference::File(FileId::from_usize_unchecked(
+                        file_index,
+                    )));
+                }
             }
             let Some(original) = lookup_gidx(shards, keys, original_name) else {
                 continue;
@@ -43,8 +66,15 @@ pub fn apply(
                 continue;
             }
             let original = &globals[original.index()];
-            let strong = original.rank > RANK_WEAK
-                || (original.rank == RANK_UNDEF && original.strong_ref.is_some());
+            let strong = if original.rank == RANK_UNDEF {
+                original_bindings
+                    .get(original_name)
+                    .copied()
+                    .unwrap_or(false)
+                    || matches!(original.strong_ref, Some(StrongReference::Forced))
+            } else {
+                original.rank > RANK_WEAK
+            };
             if let Some((_, binding, _)) = demands.iter_mut().find(|(id, _, _)| *id == target) {
                 *binding |= strong;
             } else {
@@ -65,7 +95,45 @@ pub fn apply(
     }
 }
 
-/// LLD transfers the binding of a real-name reference before merging definitions.
+/// Copy real-alias binding only after option roots have been installed.
+pub fn transfer(
+    files: &[FileRef],
+    wrap: &[String],
+    shards: &[Shard],
+    keys: &NameHashKeys,
+    globals: &mut [Global],
+) {
+    let wrapped: rustc_hash::FxHashSet<_> = wrap.iter().map(|n| n.as_bytes()).collect();
+    let mut references = rustc_hash::FxHashMap::default();
+    for (index, file) in files.iter().enumerate() {
+        for sym in &file.symbols[file.first_global..] {
+            if sym.is_undef()
+                && let Some(name) = file.sym_name(sym).strip_prefix(b"__real_")
+                && wrapped.contains(name)
+            {
+                let reference = references.entry(name).or_insert(None);
+                if sym.binding() != 2 {
+                    *reference = Some(StrongReference::File(FileId::from_usize_unchecked(index)));
+                }
+            }
+        }
+    }
+    for (name, reference) in references {
+        if let Some(id) = lookup_gidx(shards, keys, name) {
+            let global = &mut globals[id.index()];
+            global.strong_ref = reference;
+            if matches!(global.rank, RANK_STRONG | RANK_WEAK) {
+                global.rank = if reference.is_some() {
+                    RANK_STRONG
+                } else {
+                    RANK_WEAK
+                };
+            }
+        }
+    }
+}
+
+/// Capture real-name binding for LLD duplicate diagnostics.
 pub fn real_bindings(files: &[FileRef], wrap: &[String]) -> rustc_hash::FxHashMap<Vec<u8>, bool> {
     let mut bindings = rustc_hash::FxHashMap::default();
     if wrap.is_empty() {

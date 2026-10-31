@@ -172,11 +172,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         why.is_some(),
         (scan.as_ref(), &common_names),
     );
-    let reads = bald_resolve_script_opening::Reads::new(
-        files,
-        expressions.map_or(&[], |p| p.reads.as_slice()),
-        ld_lld,
-    );
+    let (ordinary_reads, late_reads) =
+        bald_resolve_extract_types::expressions::split_reads(expressions);
+    let reads = bald_resolve_script_opening::Reads::new(files, &ordinary_reads, ld_lld);
     if expressions.is_some() {
         bald_resolve_extract_expressions::seed(
             storage,
@@ -301,6 +299,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let link = Link {
         wrap: if ld_lld { wrap } else { &[] },
         load_order,
+        late_reads: &late_reads,
         storage,
         files,
         undefined,
@@ -448,6 +447,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 }
 struct Link<'a, 'link, 'table, T, R> {
     load_order: bool,
+    late_reads: &'a [bald_script_name::Name],
     wrap: &'a [String],
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
@@ -479,6 +479,7 @@ where
 {
     let &Link {
         load_order,
+        late_reads,
         wrap,
         storage,
         files,
@@ -604,6 +605,7 @@ where
         }
     }
     let mut codegen_pending = !codegen.queue.is_empty();
+    let mut late_reads = Some(late_reads);
     let mut real_roots = bald_resolve_extract_types::wrap::RealRoots::default();
     loop {
         drain_with_pipeline(
@@ -661,7 +663,14 @@ where
             continue;
         }
         if !chosen.needs_restart() && !released && !wrap.is_empty() {
-            let roots = real_roots.demand(files, &worklist.live, wrap);
+            let mut roots = real_roots.demand(files, &worklist.live, wrap);
+            if let Some(late_reads) = late_reads.take() {
+                roots.extend(bald_resolve_extract_types::wrap::unresolved_roots(
+                    files,
+                    &worklist.live,
+                    late_reads,
+                ));
+            }
             seed_command_line(
                 storage,
                 name_hash_keys,

@@ -520,6 +520,8 @@ pub struct DynamicArgs {
     /// -u/--undefined/--require-defined: enter these as strong undefined
     /// references (forcing archive extraction and rooting collection).
     pub undefined: Vec<bald_script_name::Name>,
+    /// Original LLD script reads, with an optional PROVIDE condition.
+    pub wrap_script_reads: Vec<(bald_script_name::Name, Option<bald_script_name::Name>)>,
     /// --require-defined: the subset of `undefined` that must end up defined.
     /// A plain `-u` left unsatisfied is not an error, as in ld and mold.
     pub require_defined: Vec<String>,

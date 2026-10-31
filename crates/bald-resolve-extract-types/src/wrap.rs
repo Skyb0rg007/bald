@@ -46,6 +46,8 @@ struct BindingStats {
     dso: Option<bool>,
     strong: bool,
     weak: bool,
+    dso_strong: bool,
+    dso_weak: bool,
 }
 impl BindingStats {
     fn note(&mut self, definition: bool, strong: bool) {
@@ -57,9 +59,16 @@ impl BindingStats {
         }
     }
     fn forces(&self, lazy: bool, forced: bool) -> bool {
+        let regular = self.strong || self.weak;
+        let strong = if regular {
+            self.strong
+        } else {
+            self.dso_strong
+        };
+        let weak = if regular { self.weak } else { self.dso_weak };
         self.definition
-            .or(self.dso)
-            .unwrap_or(self.strong || forced || lazy && !self.weak)
+            .or_else(|| (!regular).then_some(self.dso).flatten())
+            .unwrap_or(strong || forced || lazy && !weak)
     }
 }
 /// Batch the same eager binding observations used by `forces_wrapper`.
@@ -103,8 +112,8 @@ fn bindings<'a, 'link, T: ExtractionInput<'link>>(
                 }
                 for reference in &library.refs {
                     if let Some(binding) = result.get_mut(reference.name) {
-                        binding.strong |= reference.kind == bald_dynamic::DsoRefKind::Strong;
-                        binding.weak |= reference.kind == bald_dynamic::DsoRefKind::Weak;
+                        binding.dso_strong |= reference.kind == bald_dynamic::DsoRefKind::Strong;
+                        binding.dso_weak |= reference.kind == bald_dynamic::DsoRefKind::Weak;
                     }
                 }
             }
@@ -135,6 +144,7 @@ fn binding<'link, T: ExtractionInput<'link>>(
 ) -> (Option<bool>, bool, bool) {
     let (mut definition, mut strong_reference, mut weak_reference, mut dso) =
         (None, false, false, None);
+    let (mut dso_strong, mut dso_weak) = (false, false);
     for file in files {
         match file.extraction_view() {
             ExtractionView::Object(object) => {
@@ -180,11 +190,11 @@ fn binding<'link, T: ExtractionInput<'link>>(
                 if let Some(symbol) = library.definition(name) {
                     dso = Some(!symbol.weak);
                 }
-                weak_reference |= library
+                dso_weak |= library
                     .refs
                     .iter()
                     .any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Weak);
-                strong_reference |= library
+                dso_strong |= library
                     .refs
                     .iter()
                     .any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
@@ -192,7 +202,16 @@ fn binding<'link, T: ExtractionInput<'link>>(
             ExtractionView::Summary { lazy: true, .. } => {}
         }
     }
-    (definition.or(dso), strong_reference, weak_reference)
+    let regular = strong_reference || weak_reference;
+    (
+        definition.or_else(|| (!regular).then_some(dso).flatten()),
+        if regular {
+            strong_reference
+        } else {
+            dso_strong
+        },
+        if regular { weak_reference } else { dso_weak },
+    )
 }
 
 /// Each deferred name is demanded once, even when an input's versioned
@@ -270,6 +289,13 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
     if remaining == 0 {
         return Vec::new();
     }
+    // LLD preserves a regular undefined binding when adding the late demand.
+    for (i, name) in wrap.iter().enumerate() {
+        if demanded[i] && !real_root(files, name.as_bytes()) {
+            demanded[i] = false;
+            remaining -= 1;
+        }
+    }
     for (index, file) in files.iter().enumerate() {
         if !live[index] {
             continue;
@@ -315,5 +341,49 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
     wrap.iter()
         .enumerate()
         .filter_map(|(i, name)| demanded[i].then(|| name.as_str().into()))
+        .collect()
+}
+
+/// Script reads only fetch names still undefined after the input scan.
+pub fn unresolved_roots<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    live: &[bool],
+    names: &[bald_script_name::Name],
+) -> Vec<bald_script_name::Name> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut pending: rustc_hash::FxHashSet<_> = names.iter().map(|n| n.as_bytes()).collect();
+    for (i, file) in files.iter().enumerate() {
+        if !live[i] {
+            continue;
+        }
+        match file.extraction_view() {
+            ExtractionView::Object(object) => {
+                for sym in &object.symbols[object.first_global..] {
+                    if !sym.is_undef() {
+                        pending.remove(object.sym_name(sym));
+                    }
+                }
+            }
+            ExtractionView::Summary { syms, .. } => {
+                for sym in syms {
+                    match sym {
+                        LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) => {
+                            pending.remove(n);
+                        }
+                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => {}
+                    }
+                }
+            }
+            ExtractionView::Dso(dso) => {
+                pending.retain(|n| dso.definition(n).is_none());
+            }
+        }
+    }
+    names
+        .iter()
+        .filter(|n| pending.remove(n.as_bytes()))
+        .cloned()
         .collect()
 }
