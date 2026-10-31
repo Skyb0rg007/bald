@@ -166,7 +166,9 @@ pub(super) fn configure_dynamic_sections(
         (opts.shared, opts.pie, opts.lld),
         opts.bind_now,
         opts.symbolic,
-        opts.dt_flags | (u64::from(plan.counts.first_textrel.is_some()) * DF_TEXTREL),
+        opts.dt_flags
+            | (u64::from(plan.counts.first_textrel.is_some() || opts.lld && !opts.text)
+                * DF_TEXTREL),
         opts.dt_flags_1,
     );
     let (dynamic, dyn_count) = bald_layout_dyn_init::table::configure_dynamic_table(

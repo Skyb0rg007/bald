@@ -3,7 +3,6 @@ use crate::Expr;
 use bald_script_env::values::{offset_end, vma};
 use bald_script_env::{Env, SectionRef, SymbolOrigin};
 use bald_script_operators::{BinOp, ConstantKind, align_n, alignment};
-/// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Base {
     Number,
@@ -125,7 +124,6 @@ impl<'a> Evaluator<'a> {
             base: Base::Absolute,
         }
     }
-    /// An absolute address read as an offset into the current section.
     #[inline(always)]
     fn rel_from_abs(&mut self, value: u64) -> Val {
         self.from_dot = true;
@@ -162,6 +160,27 @@ impl<'a> Evaluator<'a> {
             },
         }
     }
+    fn end_offset(&mut self, value: u64, base: &Base) -> u64 {
+        match base {
+            Base::Offset(s) | Base::ForcedOffset(s) if value == u64::MAX => {
+                offset_end(self.env, self.section, s)
+            }
+            Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => self
+                .env
+                .section_ref(s)
+                .filter(|(address, _)| value == address.wrapping_sub(1))
+                .map_or(value, |(address, _)| {
+                    address.wrapping_add(offset_end(self.env, self.section, s))
+                }),
+            Base::Input(_) | Base::ForcedInput(_) | Base::Offset(_) | Base::ForcedOffset(_) => {
+                value
+            }
+            Base::Number | Base::Absolute => {
+                self.from_dot = false;
+                value
+            }
+        }
+    }
     fn number(&mut self, value: u64) -> Val {
         if self.lld {
             self.from_dot = false;
@@ -182,7 +201,6 @@ impl<'a> Evaluator<'a> {
             base: Base::Number,
         }
     }
-    /// GNU fold_binary: unify bases, moving a plain number's adopted base right.
     fn unify(&mut self, mut l: Val, mut r: Val) -> (Val, Val) {
         if l.base != r.base {
             if l.base != Base::Number && r.base != Base::Number {
@@ -286,29 +304,7 @@ impl<'a> Evaluator<'a> {
             },
             _ => Base::Absolute,
         };
-        let value = match &base {
-            Base::Offset(s) | Base::ForcedOffset(s) => {
-                if value == u64::MAX {
-                    offset_end(self.env, self.section, s)
-                } else {
-                    value
-                }
-            }
-            // Only output-section offset -1 denotes the section's current end.
-            Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => {
-                match self.env.section_ref(s) {
-                    Some((address, _)) if value == address.wrapping_sub(1) => {
-                        address.wrapping_add(offset_end(self.env, self.section, s))
-                    }
-                    _ => value,
-                }
-            }
-            Base::Input(_) | Base::ForcedInput(_) => value,
-            Base::Number | Base::Absolute => {
-                self.from_dot = false;
-                value
-            }
-        };
+        let value = self.end_offset(value, &base);
         Ok(Val { value, base })
     }
     #[inline(never)]
@@ -398,7 +394,7 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Expr::LoadAddr(name) => {
-                if !self.lld && env.section_has_at(name) {
+                if self.lld || env.section_has_at(name) {
                     self.from_dot = false;
                 }
                 Val {
@@ -511,6 +507,11 @@ impl<'a> Evaluator<'a> {
                         v.value
                     } else {
                         align_n(v.value, align)
+                    };
+                    let value = if discard_alignment {
+                        value
+                    } else {
+                        self.end_offset(value, &v.base)
                     };
                     Val {
                         value,

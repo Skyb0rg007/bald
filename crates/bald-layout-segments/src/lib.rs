@@ -786,6 +786,18 @@ fn script_note_contiguous(
 ) -> bool {
     use bald_script_expr::Expr;
     let desc = |section| bald_layout_script_types::output_description(script, section);
+    if desc(current).is_none()
+        && script.regions().is_empty()
+        && let Some(output) = desc(previous)
+        && !output.noload
+        && output.region.is_none()
+        && output.lma_region.is_none()
+        && let Some(command) = previous.script_index()
+    {
+        return !script.commands()[command + 1..].iter()
+            .take_while(|command| !matches!(command, bald_script_sections::Command::Output(_)))
+            .any(|command| matches!(command, bald_script_sections::Command::Assign(assign) if assign.is_dot()));
+    }
     if script.lld {
         return previous.lma.get().checked_add(previous.size) == Some(current.lma.get())
             && previous.addr.checked_add(previous.size) == Some(current.addr)

@@ -65,3 +65,15 @@ fn lld_section_end_sentinel_is_an_offset_not_an_address() {
         assert_eq!(value, address.wrapping_sub(2), "{address:#x}");
     }
 }
+
+#[test]
+fn lld_aligned_section_end_sentinel() {
+    let env = Text {
+        address: 0x401009,
+        size: 0x28,
+    };
+    for (delta, expected) in [(2, 0x401031), (10, 0x401000)] {
+        let expr = Expr::Align(Some(Box::new(below(delta))), Box::new(Expr::Num(8)));
+        assert_eq!(eval_in_section(&expr, &env, None).unwrap().0, expected);
+    }
+}

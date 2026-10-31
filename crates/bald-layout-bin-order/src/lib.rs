@@ -31,6 +31,7 @@ pub fn place_first(
         deletions,
         (placements, outsecs),
         incremental,
+        false,
     );
 }
 
@@ -51,6 +52,27 @@ pub fn place_last(
         deletions,
         (placements, outsecs),
         incremental,
+        false,
+    );
+}
+
+/// Order LLD constructor arrays while retaining numeric priority precedence.
+pub fn place_arrays(
+    wanted: &[InputSectionId],
+    files: &[FileRef],
+    deletions: &Deletions,
+    placements: &mut [&mut [Placement]],
+    outsecs: &mut [OutputSection],
+    incremental: bool,
+) {
+    place(
+        wanted,
+        true,
+        files,
+        deletions,
+        (placements, outsecs),
+        incremental,
+        true,
     );
 }
 
@@ -61,6 +83,7 @@ fn place(
     deletions: &Deletions,
     (placements, outsecs): (&mut [&mut [Placement]], &mut [OutputSection]),
     incremental: bool,
+    arrays: bool,
 ) {
     let mut rank: FxHashMap<InputSectionId, usize> = FxHashMap::default();
     let mut touched: Vec<OutputSectionId> = Vec::new();
@@ -69,10 +92,12 @@ fn place(
         let Some(output_section) = p.out_sec.output_section() else {
             continue;
         };
-        if matches!(
-            outsecs[output_section].name.as_ref(),
-            b".init" | b".fini" | b".init_array" | b".fini_array" | b".ctors" | b".dtors"
-        ) {
+        let name = outsecs[output_section].name.as_ref();
+        let array = matches!(
+            name,
+            b".init_array" | b".fini_array" | b".ctors" | b".dtors"
+        );
+        if matches!(name, b".init" | b".fini") || array != arrays {
             continue;
         }
         rank.insert(section, i);
@@ -109,6 +134,16 @@ fn place(
                 section,
             )
         });
+        if arrays {
+            list.sort_by_key(|&(_, section)| {
+                let file = files[section.file().index()];
+                bald_layout_bin_names::init_priority(
+                    file.section_name(&file.sections[section.section().index()]),
+                    &outsecs[out_idx].name,
+                    true,
+                )
+            });
+        }
         let output = &outsecs[out_idx];
         let size = lay_out(
             files,
@@ -403,4 +438,39 @@ pub fn write_symbol_order(
     }
     out.flush()?;
     Ok(())
+}
+
+/// COMMON allocations follow LLD's input symbol insertion order, then explicit rank.
+pub fn sort_commons(
+    commons: &mut [(bald_input_types::GlobalId, u64, u64)],
+    files: &[FileRef],
+    resolution: &Resolution,
+    wanted: &[Vec<u8>],
+) {
+    if commons.len() < 2 {
+        return;
+    }
+    let mut order = FxHashMap::default();
+    for file in files {
+        for symbol in &file.symbols[file.first_global..] {
+            if let Some(id) = resolution.lookup_idx(file.sym_name(symbol)) {
+                let next = order.len();
+                order.entry(id).or_insert(next);
+            }
+        }
+    }
+    let rank: FxHashMap<&[u8], usize> = wanted
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, name)| (name.as_slice(), index))
+        .collect();
+    commons.sort_by_key(|&(id, _, _)| {
+        (
+            rank.get(resolution.globals[id.index()].name)
+                .copied()
+                .unwrap_or(usize::MAX),
+            order.get(&id).copied().unwrap_or(usize::MAX),
+        )
+    });
 }

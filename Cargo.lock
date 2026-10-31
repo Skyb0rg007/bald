@@ -11104,6 +11104,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-pe-values",
  "bald-coff",
+ "bald-coff-directives",
  "bald-input-file-name",
  "bald-pe-gnu-directives",
 ]
@@ -11313,6 +11314,7 @@ dependencies = [
  "bald-pe-incr",
  "bald-pe-incr-container",
  "bald-pe-incr-files",
+ "bald-pe-incr-image",
  "bald-pe-incr-narrow",
  "bald-pe-incr-pdb",
  "bald-pe-incr-selection",
@@ -15117,6 +15119,7 @@ dependencies = [
  "bald-error",
  "bald-script-clause-policy",
  "bald-script-decls",
+ "bald-script-expr",
  "bald-script-fill-eval",
  "bald-script-name",
  "bald-script-name-lex",

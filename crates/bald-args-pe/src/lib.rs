@@ -135,6 +135,8 @@ pub struct PeArgs {
     pub map_exports: bool,
     /// MinGW DLL side outputs and automatic export selection.
     pub out_implib: Option<PathBuf>,
+    pub support_old_code: bool,
+    pub compat_implib: bool,
     pub output_def: Option<PathBuf>,
     /// The `.def` file came from lld-link's `-output-def:`, written in its
     /// format rather than GNU ld's.
@@ -398,6 +400,8 @@ impl Default for PeArgs {
             lld_map: None,
             map: None,
             out_implib: None,
+            support_old_code: false,
+            compat_implib: false,
             output_def: None,
             map_exports: false,
             lld_output_def: false,

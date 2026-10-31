@@ -52,6 +52,7 @@ pub fn plan<'a>(
     stdcall: bald_pe_write_types::StdcallExports,
     prefer_nonzero_weak: bool,
     mingw_driver: bool,
+    leading_underscore: bool,
 ) -> Result<SymbolPlan<'a>> {
     let bald_pe_symbol_declarations::Definitions {
         mut defined,
@@ -65,6 +66,7 @@ pub fn plan<'a>(
         |oi, si, name| sections.comdats[oi][si].is_some_and(|role| role.replaces_name(name)),
         !stdcall.msvc || stdcall.mingw,
         mingw_driver,
+        leading_underscore,
     );
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let mut choices = bald_pe_weak::Selection::default();
@@ -129,6 +131,29 @@ pub fn plan<'a>(
     }
     if header_refs & 2 != 0 {
         directive_aliases.push((b"___ImageBase", b"__ImageBase"));
+    }
+    // BFD supplies both C-prefix spellings of the runtime lists.
+    if !stdcall.msvc {
+        if ctor_list_out.is_some() {
+            directive_aliases.push((
+                if i386 {
+                    b"__CTOR_LIST__"
+                } else {
+                    b"___CTOR_LIST__"
+                },
+                ctor,
+            ));
+        }
+        if dtor_list_out.is_some() {
+            directive_aliases.push((
+                if i386 {
+                    b"__DTOR_LIST__"
+                } else {
+                    b"___DTOR_LIST__"
+                },
+                dtor,
+            ));
+        }
     }
     let alternate_by_source = directive_aliases.iter().copied().collect();
 

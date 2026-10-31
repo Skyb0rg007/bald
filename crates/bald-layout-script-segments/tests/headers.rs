@@ -78,7 +78,7 @@ fn lld_headers_use_lowest_allocated_vma_instead_of_first_script_output() {
                             0x500123
                         };
                         // GNU sorts by physical address; its first section is the minimum too.
-                        let mapped = !headerless && (minimum & 4095 >= 120 || required);
+                        let mapped = !headerless && (minimum & 4095 >= 120 || required && !lld);
                         let headers = laid.segments.iter().find(|seg| seg.offset == 0);
                         assert_eq!(
                             headers.is_some(),

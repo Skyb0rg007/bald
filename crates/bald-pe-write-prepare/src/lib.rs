@@ -140,7 +140,6 @@ pub struct PrepareOptions<'a> {
     /// The entry symbol, if any.
     pub entry: &'a str,
 }
-
 #[derive(Clone, Copy)]
 pub struct SyntheticOptions<'a> {
     /// The extended DLL characteristics record (CET_COMPAT is 1); zero
@@ -166,7 +165,6 @@ pub struct SyntheticOptions<'a> {
     /// lld-link's `/SECTIONLAYOUT`: these output sections first, in order.
     pub section_layout: &'a [Vec<u8>],
 }
-
 #[derive(Clone, Copy)]
 pub struct DelayLayout {
     pub data: OutputSectionId,
@@ -179,13 +177,11 @@ pub struct DelayLayout {
     pub xdata: OutputSectionId,
     pub xdata_off: u64,
 }
-
 #[derive(Clone, Copy)]
 pub enum IdataSection {
     Short(OutputSectionId),
     Mixed(OutputSectionId),
 }
-
 impl IdataSection {
     pub fn id(self) -> OutputSectionId {
         match self {
@@ -193,7 +189,6 @@ impl IdataSection {
         }
     }
 }
-
 pub fn prepare_timed<'a>(
     objects: &'a [CoffObject<'a>],
     source_imports: &[ShortImport],
@@ -211,8 +206,12 @@ pub fn prepare_timed<'a>(
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     // GC and safe ICF must see the same COFF targets as the export table,
     // including decorated names that resolve through weak/alternate aliases.
-    let export_requests =
-        bald_pe_write_exports::collect(objects, source_imports, opts.exports, i386)?;
+    let export_requests = bald_pe_write_exports::collect(
+        objects,
+        source_imports,
+        opts.exports,
+        opts.exports.filter.i386,
+    )?;
     // lld-link takes an i386 `/ORDER` file's undecorated names as C names.
     let mingw = opts.exports.stdcall.mingw;
     let order: Vec<bstr::BString> = (opts.call_graph.order.iter())
@@ -267,6 +266,7 @@ pub fn prepare_timed<'a>(
         opts.exports.stdcall,
         !opts.gnu_ld && opts.duplicate_weak.is_none(),
         opts.mingw_driver,
+        opts.exports.filter.i386,
     )?;
     if let Some(warn) = opts.duplicate_weak {
         sections
@@ -304,7 +304,7 @@ pub fn prepare_timed<'a>(
         &sections.placements,
         &symbols.common_place,
         opts.exports,
-        i386,
+        opts.exports.filter.i386,
         export_requests,
         input_edata,
     )?;
@@ -350,7 +350,6 @@ pub fn prepare_timed<'a>(
         (force_unresolved || arm64 && !symbols.absolute_names.is_empty())
             .then_some(&unresolved as &dyn Fn(&[u8]) -> bool),
     )?;
-
     let SectionPlan {
         comdats,
         outsecs,
@@ -399,7 +398,6 @@ pub fn prepare_timed<'a>(
         arm64_range_thunks,
         order,
     } = synthetics;
-
     Ok(Prepared {
         deferred_merges,
         merged: Vec::new(),
@@ -446,7 +444,6 @@ pub fn prepare_timed<'a>(
         reserves: Vec::new(),
     })
 }
-
 /// Append a linker-generated table to the read-only data section before layout.
 pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSectionId, u64)> {
     let index = if let Some(&index) = prepared.out_index.get(b".rdata".as_slice()) {

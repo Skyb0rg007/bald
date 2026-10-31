@@ -243,11 +243,14 @@ pub fn extract<'a>(
                             .par_iter()
                             .filter(|&&key| !cached_objects.contains_key(&key))
                             .filter_map(|&key| {
-                                let object = coff::CoffObject::parse(
+                                let mut object = coff::CoffObject::parse(
                                     archives.get(&key.0)?.object_name(&paths[key.0], key.1),
                                     coff_member(archives, key)?,
                                 )
                                 .ok()?;
+                                if exports.gnu {
+                                    object.retain_gnu_directives();
+                                }
                                 let planned = PlannedSymbols::new(&object, known, exports.gnu);
                                 let mut next: Vec<_> = planned
                                     .known_references()

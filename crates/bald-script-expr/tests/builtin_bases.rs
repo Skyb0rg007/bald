@@ -108,3 +108,24 @@ fn gnu_retains_its_section_relative_builtin_policy() {
         );
     }
 }
+
+#[test]
+fn lld_loadaddr_discards_condition_dot_provenance() {
+    let env = Context {
+        lld: true,
+        start: None,
+    };
+    for condition in [Expr::Dot, Expr::Num(1)] {
+        let expr = Expr::Cond(
+            Box::new(condition),
+            Box::new(Expr::LoadAddr(".data".into())),
+            Box::new(Expr::Num(0)),
+        );
+        for section in [None, Some(".data")] {
+            assert_eq!(
+                eval_in(&expr, &env, section).unwrap(),
+                (0x20000, SymbolSection::Absolute)
+            );
+        }
+    }
+}
