@@ -47,31 +47,25 @@ pub struct ScriptSymbols<'a> {
 pub enum ObjSym {
     Abs(u64),
     Undefined(u64),
-    /// Backend storage at an offset in a linker-created output section.
     Output(OutputSectionId, u64),
-    /// A name the linker defines at the image's bounds (`_end`, `__start_SEC`).
     Bound(bald_layout_script_bounds::Bound),
-    /// Allocated COMMON, whose block can move during script replay.
     Common {
         sec: OutputSectionId,
         off: u64,
         val: u64,
     },
-    /// `outsecs[sec].addr + off`, refreshed from input placement each pass.
     Sec {
         sec: OutputSectionId,
         off: u64,
         input: InputSectionId,
         val: u64,
     },
-    /// Merged input offset, refreshed when its script block moves.
     Merged {
         sec: OutputSectionId,
         off: u64,
         block: u32,
         base: u64,
     },
-    /// Defined by a DSO, without an available numeric script value.
     DefinedOnly,
 }
 #[cfg(target_pointer_width = "64")]
@@ -497,6 +491,35 @@ impl BaseEnv for LayoutEnv<'_> {
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         if self.relocatable && self.sc.lld {
             return self.section(name).map(|(address, _)| address);
+        }
+        if self.sc.lld
+            && self.outsecs.iter().any(|o| {
+                o.name.as_ref() == name && o.flags & bald_elf_types::SHF_TLS != 0 && o.is_nobits()
+            })
+        {
+            let has_load = if self.sc.phdrs().is_empty() {
+                false
+            } else {
+                let order: Vec<_> = (0..self.outsecs.len())
+                    .map(bald_layout_merge_types::OutputSectionId::from_usize_unchecked)
+                    .collect();
+                bald_layout_script_phdr_members::load_members_with_anchors(
+                    self.sc,
+                    self.outsecs,
+                    &order,
+                    &[],
+                )
+                .ok()
+                .is_some_and(|m| {
+                    self.outsecs
+                        .iter()
+                        .position(|o| o.name.as_ref() == name)
+                        .is_some_and(|i| m.owners[i].is_some())
+                })
+            };
+            if !has_load {
+                return self.section(name).map(|(address, _)| address);
+            }
         }
         self.placed_section(name)
             .map(|o| {

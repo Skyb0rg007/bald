@@ -1,0 +1,85 @@
+//! LLD assigns each section once, using its last declared LOAD's first member.
+use crate::SegmentPolicy;
+use anyhow::Result;
+use bald_address_domains::FileOffset;
+use bald_elf_types::SHF_ALLOC;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_script_output::congruent;
+use bald_layout_script_phdr_members::load_members_with_anchors;
+
+pub(super) fn offsets(
+    outputs: &mut [OutputSection],
+    order: &[OutputSectionId],
+    headers: u64,
+    policy: &SegmentPolicy<'_>,
+) -> Result<u64> {
+    let membership = load_members_with_anchors(policy.script, outputs, order, policy.anchors)?;
+    let mut off = headers;
+    for &id in order {
+        let i = id.index();
+        if outputs[i].flags & SHF_ALLOC == 0 {
+            continue;
+        }
+        let owner = membership.owners[i];
+        let first = owner.and_then(|g| membership.members[g].first().copied());
+        let pos = if let Some(first) = first {
+            if first == i {
+                congruent(off, outputs[i].addr, policy.page.max(outputs[i].align))
+            } else {
+                outputs[first]
+                    .offset
+                    .get()
+                    .wrapping_add(outputs[i].addr.wrapping_sub(outputs[first].addr))
+            }
+        } else {
+            congruent(off, 0, outputs[i].align.max(1))
+        };
+        outputs[i].offset = FileOffset::new(pos);
+        if !outputs[i].is_nobits() {
+            off = pos + outputs[i].size;
+        }
+    }
+    Ok(off)
+}
+
+/// LLD creates headers before address assignment and before removing empty LOADs.
+pub fn header_loads(
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    rules: bald_layout_placement::SegmentRules,
+    script: &bald_script_sections::Sections,
+) -> u64 {
+    let Some(lld) = rules.lld else {
+        return 0;
+    };
+    let mut count = 1;
+    let mut flags = bald_elf_types::PF_R;
+    let mut previous = None;
+    let mut relro = crate::relro::Run::default();
+    for &id in order {
+        let sec = &outputs[id];
+        if sec.flags & SHF_ALLOC == 0 || sec.is_nobits() && sec.flags & bald_elf_types::SHF_TLS != 0
+        {
+            continue;
+        }
+        let next = sec.perm_for(true);
+        let description = sec
+            .script_index()
+            .and_then(|i| match &script.commands()[i] {
+                bald_script_sections::Command::Output(o) => Some(o),
+                _ => None,
+            });
+        let regions = description
+            .map(|o| (o.region.as_deref(), o.lma_region.as_deref()))
+            .unwrap_or_default();
+        let changed = previous.is_some_and(|p| p != regions)
+            || previous.is_some() && description.is_some_and(|o| o.at.is_some());
+        let relro_end = lld.relro.is_some_and(|now| relro.step(sec, now));
+        if lld.breaks(flags, next) || changed || relro_end {
+            count += 1;
+            flags = next;
+        }
+        previous = Some(regions);
+    }
+    count
+}

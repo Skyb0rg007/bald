@@ -663,6 +663,7 @@ impl SegmentRules {
 /// ld.lld's permission and RELRO rules for segments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LldSegments {
+    pub xosegment: bool,
     /// `--rosegment` (the default): read-only data does not share code's
     /// segment. `--no-rosegment` lets a read-only section join an
     /// executable one, and the reverse.
@@ -678,16 +679,27 @@ impl LldSegments {
     /// The rule when run as ld.lld (`lld`), else none; `relro` as
     /// [`Self::relro`].
     pub fn when(lld: bool, rosegment: bool, relro: Option<bool>) -> Option<Self> {
-        lld.then_some(Self { rosegment, relro })
+        lld.then_some(Self {
+            rosegment,
+            relro,
+            xosegment: false,
+        })
     }
 
-    /// Whether lld starts a new LOAD for a section of permissions `next`
-    /// in one whose first section has `lead` (lld's `incompatible`; every
-    /// bald section is readable, so `--no-xosegment` changes nothing).
+    /// Control whether execute-only sections require their own LOAD.
+    pub fn with_xosegment(mut self, enabled: bool) -> Self {
+        self.xosegment = enabled;
+        self
+    }
+    /// Whether the next permissions require a new LOAD.
     pub fn breaks(self, lead: u32, next: u32) -> bool {
         let mut incompatible = lead ^ next;
-        if next & PF_W == 0 && !self.rosegment && lead != PF_X && next != PF_X {
+        if next & PF_W == 0 && !self.rosegment && (!self.xosegment || lead != PF_X && next != PF_X)
+        {
             incompatible &= !PF_X;
+        }
+        if next & PF_W == 0 && !self.xosegment {
+            incompatible &= !bald_elf_types::PF_R;
         }
         incompatible != 0
     }

@@ -83,7 +83,6 @@ fn order_sections(
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type))
             as u16;
-        // Non-PowerPC TOC names are writable GNU orphans, outside RELRO.
         if !opts.lld
             && osec.rank == 34
             && ((osec.name.as_ref() == b".toc" && !opts.arch.is_ppc64())
@@ -137,6 +136,9 @@ fn order_sections(
                     opts.headerless,
                     |s| bald_layout_builtin_segments::in_relro_for(s, opts.now, true),
                 );
+            }
+            if opts.lld && opts.control.xosegment {
+                bald_layout_builtin_order::sort_execute_only(outsecs, &mut order);
             }
             if opts.lld && opts.headerless {
                 order.sort_by_key(|&id| {
@@ -606,7 +608,8 @@ pub fn prepare<'link>(
                     page,
                     segments: SegmentRules {
                         separate_code: (opts.control).script_separate_code(arch),
-                        lld: LldSegments::when(opts.lld, opts.rosegment, lld_relro),
+                        lld: LldSegments::when(opts.lld, opts.rosegment, lld_relro)
+                            .map(|s| s.with_xosegment(opts.control.xosegment)),
                         paging: Paging::of(opts.magic == NMagic, opts.magic == OMagic),
                     },
                     headerless: opts.headerless,
@@ -662,7 +665,7 @@ pub fn prepare<'link>(
             opts.magic,
             opts.rosegment,
             opts.section_start,
-            (false, opts.lld),
+            (false, opts.lld, opts.control.xosegment),
             (script_plan.is_some(), gnu_insert, opts.script.is_none()),
         ),
     };
@@ -674,7 +677,6 @@ pub fn prepare<'link>(
     {
         extra_phdrs -= 1;
     }
-    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code, as lld's read-only segment does.
     let headers_apart = script_plan.is_none()
         && ordered.is_none()
         && opts.magic == Magic::Normal
@@ -886,7 +888,6 @@ pub fn prepare<'link>(
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last, align)| (order[first], order[last], align))
         .collect();
-    // A zero-length copy still defines a symbol in its storage section.
     if let Some(dynamic) = dyn_info.as_ref().filter(|d| !d.metadata.copies.is_empty()) {
         for name in [b".bss".as_slice(), b".data.rel.ro".as_slice()] {
             if let Some(&id) = by_name.get(name)

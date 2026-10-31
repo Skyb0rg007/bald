@@ -12,6 +12,7 @@
 //! (run as ld.lld) a skipped page, nor permissions under `-N`, where lld
 //! makes every section RWX.
 
+pub mod lld;
 mod relro;
 
 use anyhow::Result;
@@ -480,6 +481,9 @@ pub fn layout(
                 image_end = image_end.max(end);
             }
         }
+        if policy.rules.lld.is_some_and(|s| !s.xosegment) && segment.flags == PF_X {
+            segment.flags |= PF_R;
+        }
         segments.push(segment);
     }
     // Sections outside every segment — empty ones, a lone trailing `.tbss`,
@@ -501,6 +505,9 @@ pub fn layout(
                 o.offset = FileOffset::new(offset);
             }
         }
+    }
+    if declared && policy.script.lld {
+        offset = lld::offsets(outsecs, order, headers_size, &policy)?;
     }
     if policy.rules.paging == Paging::OMagic && policy.rules.lld.is_some() {
         for segment in &mut segments {

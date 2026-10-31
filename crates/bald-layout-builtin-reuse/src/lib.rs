@@ -244,7 +244,7 @@ pub fn positional_snapshot(
         magic,
         rosegment,
         section_start,
-        (execute_only, lld),
+        (execute_only, lld, control.xosegment),
         (false, None, true),
     );
     let apart = magic == bald_args_elf::Magic::Normal

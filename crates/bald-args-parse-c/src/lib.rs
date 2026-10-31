@@ -43,7 +43,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .map_err(|_| anyhow::anyhow!("invalid split-stack adjustment: {value}"))?;
             return Ok(true);
         }
-        // Positional, as in ld: it decides what LINKER_VERSION writes in the
         // scripts that follow it.
         "--enable-linker-version" | "--disable-linker-version" => {
             state.script.linker_version = arg == "--enable-linker-version";
@@ -89,6 +88,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     if matches!(arg, "--xosegment" | "--no-xosegment") {
         state.elf_layout.xosegment = arg == "--xosegment";
+        state.elf_layout.control.xosegment = state.elf_layout.xosegment;
         return Ok(true);
     }
     if compat::handle(arg)? {

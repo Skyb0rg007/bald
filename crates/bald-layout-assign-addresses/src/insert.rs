@@ -92,7 +92,7 @@ pub(super) fn assign(
             input.magic,
             input.rosegment,
             input.section_start,
-            (input.execute_only, script.lld),
+            (input.execute_only, script.lld, input.control.xosegment),
             (false, (!script.lld).then_some(script), false),
         );
         split_addresses(&mut segments, input.order, outputs, &addresses, script);

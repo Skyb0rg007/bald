@@ -167,3 +167,52 @@ fn lld_removed_header_load_keeps_initial_file_table_reservation() {
         }
     }
 }
+
+#[test]
+fn declared_lld_offsets_follow_sections_and_shared_first_members() {
+    for middle in [":NONE", ":a"] {
+        let parsed = bald_script_parse::parse_linking_for(
+            &format!("PHDRS {{ a PT_LOAD FILEHDR PHDRS; b PT_LOAD; }} SECTIONS {{ .text : {{ *(.text) }} :a :b .rodata : {{ *(.rodata) }} {middle} .data : {{ *(.data) }} :b }}"),
+            None, false, true,
+        ).unwrap();
+        let script = parsed.sections.unwrap();
+        let mut outputs = [
+            output(b".text", 0x100b0, 6),
+            output(b".rodata", 0x100b4, 2),
+            output(b".data", 0x100b8, 3),
+        ];
+        for (i, o) in outputs.iter_mut().enumerate() {
+            o.script_command = std::num::NonZeroU32::new(i as u32 + 1);
+        }
+        let order = [
+            OutputSectionId::from_u32(0),
+            OutputSectionId::from_u32(1),
+            OutputSectionId::from_u32(2),
+        ];
+        layout(
+            &mut outputs,
+            &order,
+            176,
+            0x10000,
+            SegmentPolicy {
+                anchors: &[],
+                header_reserve: (0, 0),
+                physical: &[],
+                headerless: false,
+                page: 4096,
+                rules: SegmentRules {
+                    separate_code: false,
+                    lld: LldSegments::when(true, true, None),
+                    paging: Paging::Demand,
+                },
+                load_headers: true,
+                script: &script,
+                regions: &[],
+                assigned_regions: &[],
+                relro_padding: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(outputs.map(|o| o.offset.get()), [0xb0, 0xb4, 0xb8]);
+    }
+}

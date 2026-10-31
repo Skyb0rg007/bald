@@ -72,6 +72,7 @@ pub enum OrderToken {
 
 #[derive(Clone, Debug, Default)]
 pub struct LayoutControl {
+    pub xosegment: bool,
     /// Append the GNU built-in script's linker version to .comment.
     pub linker_version: bool,
     /// GNU NMAGIC retains default-script RELRO placement without a RELRO header.

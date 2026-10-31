@@ -18,13 +18,12 @@ pub fn build_load_segments(
     magic: bald_args_elf::Magic,
     rosegment: bool,
     section_start: &[(String, u64)],
-    (execute_only, lld): (bool, bool),
+    (execute_only, lld, xosegment): (bool, bool, bool),
     (scripted, gnu_insert, scriptless): (bool, Option<&bald_script_sections::Sections>, bool),
 ) -> (Vec<Segment>, bool) {
     let one_segment =
         magic == bald_args_elf::Magic::OMagic || !lld && magic == bald_args_elf::Magic::NMagic;
     let mut segments: Vec<Segment> = Vec::new();
-    // After an orphan placed by hand, the layout resumes where it was.
     let mut after_orphan = false;
     if !scripted {
         // GNU's INSERT augments the default script inside its existing LOAD
@@ -39,6 +38,9 @@ pub fn build_load_segments(
             // Without a read-only segment, read-only sections share code's
             // LOAD; one that merges with no code stays R (GNU ld, lld).
             let mut perm = outsecs[i].perm_for(lld);
+            if lld && !xosegment && perm == PF_X {
+                perm |= PF_R;
+            }
             if magic == bald_args_elf::Magic::OMagic && perm & PF_X != 0 {
                 perm |= PF_W;
             }
@@ -92,8 +94,7 @@ pub fn build_load_segments(
                     if (seg.flags == perm
                         || gnu_insert.is_some() && segment_perm == grouping_perm
                         || !rosegment
-                            && segment_perm != PF_X
-                            && grouping_perm != PF_X
+                            && (!xosegment || segment_perm != PF_X && grouping_perm != PF_X)
                             && (segment_perm | grouping_perm) & PF_W == 0)
                         && (!placed || lld && scriptless)
                         && !resumes
@@ -110,7 +111,6 @@ pub fn build_load_segments(
             }
         }
     }
-
     // The first LOAD carries the readable ELF and program headers. Any later
     // executable LOAD can be made execute-only.
     if execute_only {

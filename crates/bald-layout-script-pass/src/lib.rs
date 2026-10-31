@@ -290,7 +290,16 @@ pub fn assign(
         bald_layout_script_state::refresh_common_symbols(&mut objsyms, common_block);
         let objsyms_view = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
-        let headers_size = ehdr_size(arch) + (phnum + dropped_header_load) * phdr_size(arch);
+        let header_count = if lld
+            && declared.is_none()
+            && !headerless
+            && segments.paging == bald_layout_placement::Paging::Demand
+        {
+            extras + bald_layout_script_segments::lld::header_loads(outsecs, order, segments, sc)
+        } else {
+            phnum + dropped_header_load
+        };
+        let headers_size = ehdr_size(arch) + header_count * phdr_size(arch);
         let (mut pass, queries) = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
@@ -353,7 +362,6 @@ pub fn assign(
         common_block = pass.replayed.bases.commons;
         merge_bases.clone_from(&pass.replayed.bases.merged);
         let segment_count = pass.segments.len();
-        // LLD evaluates SIZEOF_HEADERS before dropping PT_PHDR and its header LOAD.
         let next_dropped_header_load = 2 * u64::from(
             lld && !headerless
                 && declared.is_none()
@@ -457,9 +465,6 @@ pub fn assign(
             if let Some(headers) = &mut phdrs {
                 apply_at_padding(sc, outsecs, order, anchors, headers, &mut pass.file_offset)?;
             }
-            // Its page padding must still be mapped on kernels whose pages
-            // are smaller than DATA_SEGMENT_ALIGN's maximum. Keep it NOBITS
-            // padding, and leave explicitly declared PHDRS under script control.
             // (lld's region ends with its `.relro_padding`, past the LOAD.)
             if phdrs.is_none()
                 && let Some(bounds) = live_relro
@@ -480,7 +485,7 @@ pub fn assign(
                 warnings,
                 plan: Plan {
                     segments: pass.segments,
-                    phnum,
+                    phnum: phdrs.as_ref().map_or(phnum, |headers| headers.len() as u64),
                     headers_size,
                     file_off: pass.file_offset,
                     image_end: pass.image_end,
@@ -499,9 +504,6 @@ pub fn assign(
         declared = next_declared;
         extras = actual_extras;
         let actual = segment_count as u64;
-        // SIZEOF_HEADERS can move a section across a page and alternate the
-        // LOAD count. Reserve the larger header table on a detected cycle;
-        // its unused entries become PT_NULL. Ordinary convergence is unchanged.
         if previous_requested == Some(actual) && actual != nseg {
             segment_floor = segment_floor.max(nseg).max(actual);
         }
@@ -748,7 +750,6 @@ pub fn symbols(
         "the script's symbols do not settle: their expressions keep changing each other",
     ))
 }
-
 #[cold]
 pub fn kept_backend_inputs(
     outsecs: &[OutputSection],
@@ -773,7 +774,6 @@ pub fn kept_backend_inputs(
     }
     kept
 }
-
 #[cold]
 pub fn keep_empty_common(
     plans: &mut [ScriptSecPlan],

@@ -31,11 +31,9 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
             && (name == b".got.plt"
                 || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
 }
-/// Read-only sections (`-z rodynamic`) and address-free `.tbss` need no RELRO.
 pub fn in_relro(section: &OutputSection, now: bool) -> bool {
     in_relro_for(section, now, false)
 }
-/// LLD also protects writable array sections regardless of their names.
 pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
     (lld || !matches!(section.name.as_ref(), b".toc" | b".got2") || section.rank == 34)
         && section.flags & SHF_WRITE != 0
@@ -705,7 +703,9 @@ pub fn headers_apart(
     if section_start.is_empty() {
         // lld maps the headers with its first segment, the R+X one under
         // `--no-rosegment`, whatever `-z separate-code` says.
-        return (rosegment || !control.ld_lld)
+        return (rosegment
+            || !control.ld_lld
+            || control.xosegment && segments.first().is_some_and(|s| s.flags == PF_X))
             && segments
                 .first()
                 .is_some_and(|segment| segment.flags & PF_X != 0);
