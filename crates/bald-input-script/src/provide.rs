@@ -195,11 +195,11 @@ impl Capture {
         ));
         order.gnu_defaults.sort_by_key(|default| default.command);
         let output = &mut order.gnu_provides;
-        for (ordinal, assign) in assignments(sections).enumerate() {
+        for assign in assignments(sections) {
             // CLI assignments can be inserted before a captured provider.
             // They preserve provider order but shift its final ordinal.
-            if records.peek().is_some_and(|(at, fact)| {
-                *at <= ordinal && assign.provide && assign.name.as_bytes() == fact.name
+            if records.peek().is_some_and(|(_, fact)| {
+                assign.provide && assign.name.as_bytes() == fact.name
             }) {
                 let (_, mut record) = records.next().unwrap();
                 record.assignment = assign.id;

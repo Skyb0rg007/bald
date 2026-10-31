@@ -1,7 +1,8 @@
 //! Compare input contributions against existing output outside relocation fields.
 #![forbid(unsafe_code)]
 use bald_input_fingerprint::SecFp;
-use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies};
+use bald_input_patch_spans::union::WindowView;
+use bald_input_patch_spans::{GapCopy, gap_copies};
 /// The result of comparing a contribution against the authenticated output.
 pub enum Comparison {
     Unchanged,
@@ -20,7 +21,7 @@ impl Comparison {
 /// Code repairs and relaxation keep their existing whole-window patch path.
 /// `windows` has the same sorted, bounded union contract as `matches_output`.
 pub fn compare_output(
-    windows: &[(usize, usize)],
+    windows: WindowView<'_>,
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,
@@ -59,7 +60,7 @@ fn equal_gap(left: &[u8], right: &[u8]) -> bool {
 }
 
 fn changed_gaps(
-    windows: &[(usize, usize)],
+    windows: WindowView<'_>,
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,
@@ -72,7 +73,11 @@ fn changed_gaps(
     let out = output.get(out_off..out_off.checked_add(len)?)?;
     let mut copies = Vec::new();
     let mut at = 0;
-    for &(start, end) in windows.iter().chain([&(len, len)]) {
+    for window in windows.iter().chain([bald_input_patch_spans::PatchWindow {
+        start: len,
+        end: len,
+    }]) {
+        let (start, end) = (window.start, window.end);
         if start > at && !equal_gap(&input[at..start], &out[at..start]) {
             // Keep collection bounded when a body edit changes many gaps.
             // Falling back reuses the ordinary window plan, never a prefix.
@@ -96,7 +101,7 @@ fn changed_gaps(
 /// `windows` must be the sorted union retained by `fingerprint_for_patch`
 /// for this section and these input bytes.
 pub fn matches_output(
-    windows: &[(usize, usize)],
+    windows: WindowView<'_>,
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,
@@ -119,7 +124,8 @@ pub fn matches_output(
         return false;
     };
     let mut at = 0;
-    for &(start, end) in windows {
+    for window in windows.iter() {
+        let (start, end) = (window.start, window.end);
         if start > at && !equal_gap(&input[at..start], &out[at..start]) {
             return false;
         }
@@ -131,7 +137,7 @@ pub fn matches_output(
 /// `matches_output` for a section relaxation shrank: each gap between
 /// windows is compared where the deletions moved it.
 fn matches_relaxed_output(
-    windows: &[(usize, usize)],
+    windows: WindowView<'_>,
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,
@@ -145,10 +151,7 @@ fn matches_relaxed_output(
     // A deletion proof belongs to a relocated section. Its retained windows
     // have already been decoded, bounded and merged during fingerprinting.
     sec.rela.as_ref()?;
-    let windows: Vec<_> = windows
-        .iter()
-        .map(|&(start, end)| PatchWindow { start, end })
-        .collect();
+    let windows: Vec<_> = windows.iter().collect();
     let copies = gap_copies(&windows, deletions, len)?;
     let removed: u64 = deletions.iter().map(|&(_, count)| u64::from(count)).sum();
     if size != (len as u64).checked_sub(removed)? {

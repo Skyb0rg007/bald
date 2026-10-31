@@ -10,7 +10,6 @@ use bald_layout_insert_contract::{
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
-
 /// Whether an output section belongs to the RELRO run: the TLS template,
 /// the loader-filled tables and, under `-z now`, the PLT's slots: `.got.plt`,
 /// or ppc64's data `.plt` (not SPARC's code).
@@ -35,16 +34,15 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
             && (name == b".got.plt"
                 || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
 }
-
 /// Whether `section` needs RELRO space: already read-only sections
 /// (`-z rodynamic`) and the address-free `.tbss` do not.
 pub fn in_relro(section: &OutputSection, now: bool) -> bool {
     in_relro_for(section, now, false)
 }
-
 /// LLD also protects writable array sections regardless of their names.
 pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
-    section.flags & SHF_WRITE != 0
+    (lld || !matches!(section.name.as_ref(), b".toc" | b".got2") || section.rank == 34)
+        && section.flags & SHF_WRITE != 0
         && (now || !section.inputs.lazy_binding_slots())
         && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (is_relro(&section.name, section.flags, now)
@@ -136,7 +134,7 @@ pub fn layout_reusing(
     let data_start = gnu_insert
         .filter(|_| magic == Magic::Normal)
         .and_then(|script| insert_data_position(script, outsecs, order));
-    let requested = user_placement::segment_addresses(control, segments, outsecs, order);
+    let requested = user_placement::segment_addresses(control, segments, outsecs, order, page);
     let relative = |section: &OutputSection| {
         script_addresses.is_some()
             && gnu_insert.is_some_and(|script| {
@@ -684,7 +682,7 @@ pub fn headers_apart(
     base: u64,
     page: u64,
 ) -> bool {
-    let requested = user_placement::segment_addresses(control, segments, outsecs, order);
+    let requested = user_placement::segment_addresses(control, segments, outsecs, order, page);
     if !requested.is_empty()
         && (control.ld_lld || requested.iter().any(|&(_, addr, _)| addr < base))
     {
@@ -807,7 +805,9 @@ pub fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
 
 /// A combined GOT with lazy PLT slots stays writable until eager binding.
 pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
-    (now || !section.inputs.lazy_binding_slots()) && is_ld_relro(&section.name, section.flags, now)
+    (!matches!(section.name.as_ref(), b".toc" | b".got2") || section.rank == 34)
+        && (now || !section.inputs.lazy_binding_slots())
+        && is_ld_relro(&section.name, section.flags, now)
 }
 
 /// Where GNU ld starts a data segment under RELRO

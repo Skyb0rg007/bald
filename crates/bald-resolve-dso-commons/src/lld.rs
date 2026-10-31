@@ -39,7 +39,7 @@ pub fn grow(
         let events = interrupted.get_mut(&GlobalId::from_usize_unchecked(index));
         if let Some(events) = events {
             for (index, dso) in dsos.iter().enumerate() {
-                if let Some(symbol) = dso.defs.get(global.name) {
+                if let Some(symbol) = dso.definition(global.name) {
                     events.push((
                         super::replay::position(
                             dso_positions.get(index).copied().unwrap_or(index),
@@ -52,7 +52,7 @@ pub fn grow(
             }
         } else {
             for dso in dsos {
-                if let Some(symbol) = dso.defs.get(global.name) {
+                if let Some(symbol) = dso.definition(global.name) {
                     *size = (*size).max(symbol.size);
                 }
             }

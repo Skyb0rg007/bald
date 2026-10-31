@@ -58,7 +58,7 @@ fn plan(size: usize, windows: Vec<PatchWindow>) -> PatchPlan {
                 size: size as u64,
                 src_off: 0,
                 mode: PatchMode::Window {
-                    windows,
+                    windows: windows.into(),
                     zero_to: 0,
                 },
                 sechash_field_off: None,
@@ -133,7 +133,7 @@ fn main() {
                 size: 128,
                 src_off: i * 128,
                 mode: PatchMode::Window {
-                    windows: Vec::new(),
+                    windows: Vec::new().into(),
                     zero_to: 0,
                 },
                 sechash_field_off: None,

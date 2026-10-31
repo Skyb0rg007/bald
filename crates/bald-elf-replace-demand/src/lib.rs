@@ -29,9 +29,13 @@ pub fn preflight<'s>(
         return Ok(());
     };
     let old: FxHashMap<&str, _> = state.objects.iter().map(|o| (o.key.as_str(), o)).collect();
+    let archives = demanded_archives(state);
     let mut risky = FxHashSet::default();
     for input in &changes.files {
         if input.data.starts_with(b"!<arch>\n") {
+            if !archive_may_lose_demand(&archives, &input.cache_path) {
+                continue;
+            }
             let Some(members) = bald_elf_archive_patch::regular_members(input.data) else {
                 return Ok(());
             };
@@ -64,6 +68,28 @@ pub fn preflight<'s>(
         })
         .collect::<Result<Vec<_>, String>>()?;
     shelf.check_archive_demand(&risky, &roots, tables, true)
+}
+
+/// Only a placed member with recorded undefined names can lose a demand.
+fn demanded_archives(state: &State) -> FxHashSet<&str> {
+    state
+        .objects
+        .iter()
+        .filter(|object| !object.undefined.is_empty())
+        .filter_map(|object| {
+            object
+                .key
+                .strip_suffix(')')?
+                .split_once('(')
+                .map(|(archive, _)| archive)
+        })
+        .collect()
+}
+
+fn archive_may_lose_demand(archives: &FxHashSet<&str>, path: &str) -> bool {
+    // The existing stable member-key parser splits at the first '('. Keep
+    // ambiguous archive paths on its ordinary scan rather than excluding them.
+    path.contains('(') || archives.contains(bald_input_name::stable_input_name(path).as_ref())
 }
 
 fn lost(

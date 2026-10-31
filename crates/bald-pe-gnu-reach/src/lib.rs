@@ -351,3 +351,16 @@ mod tests {
         assert!(disp(0x8050_0000, true, i32::MIN).is_some());
     }
 }
+
+/// GNU's synthetic image-base target is absolute for SECTION and SECREL.
+pub fn section_target(
+    mut target: bald_pe_write_plan::RelocTarget,
+    rtype: u16,
+    base: u64,
+) -> bald_pe_write_plan::RelocTarget {
+    if matches!(rtype, 10 | 11) && !target.absolute && target.out.is_none() && target.rva == 0 {
+        target.absolute = true;
+        target.rva = base;
+    }
+    target
+}

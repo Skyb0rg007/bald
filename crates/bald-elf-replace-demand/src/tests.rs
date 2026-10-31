@@ -1,6 +1,6 @@
-use super::lost;
+use super::{archive_may_lose_demand, demanded_archives, lost};
 use bald_elf_replace_elf::{SECTION_SIZE, SYMBOL_SIZE, Section, Symbol};
-use bald_elf_replace_state::{Name, Object};
+use bald_elf_replace_state::{Name, Object, State};
 use bald_elf_types::{SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STB_LOCAL, STB_WEAK};
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::{NameHashContext, name_confirm};
@@ -87,5 +87,66 @@ fn owned_definitions_and_unreadable_symbols_do_not_trigger_the_probe() {
         let mut risky = FxHashSet::default();
         lost(&old, data, context.keys(), &mut risky);
         assert!(risky.is_empty());
+    }
+}
+
+#[test]
+fn archive_filter_preserves_risky_members_across_rustc_session_paths() {
+    let state = State {
+        objects: [
+            ("root/rustcA1b2C3/lib.a(crate.unit.abcdefg.rcgu.o)", true),
+            ("root/rustcA1b2C3/lib.a(other.o)", true),
+            ("other.a(member.o)", false),
+            ("loose.o", true),
+        ]
+        .into_iter()
+        .map(|(key, undefined)| Object {
+            key: bald_elf_replace_old::stable(key),
+            undefined: if undefined {
+                vec![b"needed".to_vec()]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    let archives = demanded_archives(&state);
+    assert_eq!(archives.len(), 1);
+    for path in [
+        "root/rustcA1b2C3/lib.a",
+        "root/rustcZ9y8X7/lib.a",
+        "root/rustc/lib.a",
+    ] {
+        assert!(archive_may_lose_demand(&archives, path), "{path}");
+    }
+    for path in [
+        "other.a",
+        "loose.o",
+        "root/rustcZ9y8X7/lib.a.extra",
+        "root/else/lib.a",
+    ] {
+        assert!(!archive_may_lose_demand(&archives, path), "{path}");
+    }
+}
+
+#[test]
+fn archive_filter_keeps_ambiguous_member_keys_on_the_ordinary_scan() {
+    for state in [
+        State::default(),
+        State {
+            objects: vec![Object {
+                key: "dir(with-parens)/lib.a(member.o)".into(),
+                undefined: vec![b"needed".to_vec()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    ] {
+        let archives = demanded_archives(&state);
+        assert!(archive_may_lose_demand(&archives, "dir(with-parens)/lib.a"));
+        assert!(archive_may_lose_demand(&archives, "lib(with-parens).a"));
+        assert!(!archive_may_lose_demand(&archives, "unrelated.a"));
     }
 }

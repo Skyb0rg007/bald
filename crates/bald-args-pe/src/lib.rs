@@ -17,6 +17,7 @@ pub struct PeArgs {
     pub lld_mingw: bool,
     /// GNU --dll alone selects the image kind without --shared auto-export.
     pub gnu_dll_only: bool,
+    pub gnu_dll: bool,
     /// Packed warning-policy state; use the named accessors below.
     pub warning_flags: u8,
     /// GNU ld's i386 stdcall export options (`--kill-at`,
@@ -318,6 +319,7 @@ impl Default for PeArgs {
             auto_import_disabled: false,
             lld_mingw: false,
             gnu_dll_only: false,
+            gnu_dll: false,
             warning_flags: 0,
             stdcall: bald_pe_write_types::StdcallExports::default(),
             auto_image_base: false,

@@ -144,6 +144,9 @@ pub fn absorbed_into(
     section: usize,
 ) -> Option<usize> {
     let o = &outsecs[section];
+    if let Some(host) = outsecs[section].combined_host() {
+        return Some(host.index());
+    }
     if fed.get(section).copied().unwrap_or(false) {
         return None;
     }
@@ -179,6 +182,7 @@ pub fn drop_absorbed(
 /// Sort keys for the output sections under a replacing script. `fed` says
 /// which received input sections.
 pub fn order_keys(
+    arch: Arch,
     sc: &Sections,
     outsecs: &[OutputSection],
     fed: &[bool],
@@ -193,7 +197,7 @@ pub fn order_keys(
             slot.get_or_insert(index);
         }
     }
-    let placed = orphan::positions(sc, outsecs, fed, &by_command, lld, input_types);
+    let placed = orphan::positions(sc, outsecs, fed, &by_command, lld, input_types, arch);
     // Position, rank and permissions of every section the script names, by
     // the index of the COMMAND that names it — the same index the address
     // walk counts commands by, so an orphan anchored here lands after the

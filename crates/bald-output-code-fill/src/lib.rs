@@ -41,7 +41,10 @@ pub fn write_code_fill(
     if let Some(byte) = layout.image.filler {
         write_filler(out, &layout, byte);
     }
-    if reused && layout.deletions.is_empty() {
+    let relaxed_x86 = layout.lld
+        && matches!(layout.arch, Arch::X86 | Arch::X86_64)
+        && !layout.deletions.is_empty();
+    if reused && !relaxed_x86 {
         return;
     }
     let exec: Vec<bool> = layout
@@ -234,8 +237,7 @@ pub fn write_code_fill(
         .collect();
     // Only relaxed x86 tails can fall through into an alignment gap.
     let mut fallthrough = Vec::new();
-    if layout.lld && matches!(layout.arch, Arch::X86 | Arch::X86_64) && !layout.deletions.is_empty()
-    {
+    if relaxed_x86 {
         for (fi, rows) in layout.placements.iter().enumerate() {
             for (si, p) in rows.iter().enumerate() {
                 let id = InputSectionId::from_usize_unchecked(fi, si);

@@ -17,12 +17,12 @@ use bstr::{BStr, BString, ByteSlice, ByteVec};
 
 /// IMPORT_OBJECT_CONST, which bald_coff_archive reads but does not name.
 const IMPORT_TYPE_CONST: u16 = 2;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Write;
 mod compat;
 mod descriptor;
 use bald_pe_implib_names::renames;
-use bald_pe_implib_names::{import_symbol, lld_link_import_symbol};
+use bald_pe_implib_names::lld_link_import_symbol;
 
 /// A `.def` file for `exports`, naming the DLL `dll_name`; an executable's
 /// (`None`) lists only its exports, as GNU ld and lld write it. With
@@ -69,6 +69,40 @@ pub fn definition_file(
     }
     debug_assert_eq!(out.len(), size);
     out
+}
+
+/// Select the driver-specific module-definition header.
+pub fn driver_definition_file(
+    name: Option<BString>,
+    output: Option<&[u8]>,
+    exports: &[ExportSymbol],
+    internal: Option<bool>,
+    base: u64,
+) -> Vec<u8> {
+    if internal.is_none() {
+        definition_file(output, exports, None)
+    } else {
+        gnu_definition_file(name.as_ref().map(|n| n.as_slice()), exports, internal, base)
+    }
+}
+
+/// GNU writes a module name only when an input definition supplied one.
+pub fn gnu_definition_file(
+    name: Option<&[u8]>,
+    exports: &[ExportSymbol],
+    internal: Option<bool>,
+    base: u64,
+) -> Vec<u8> {
+    if internal.is_none() {
+        return definition_file(name, exports, None);
+    }
+    let header = name.map(|name| {
+        let mut line = b"\"".to_vec();
+        line.extend_from_slice(name);
+        line.extend_from_slice(format!("\" BASE=0x{base:x}").as_bytes());
+        line
+    });
+    definition_file(header.as_deref(), exports, internal)
 }
 
 fn internal_name(symbol: &ExportSymbol, internal: Option<bool>) -> Option<&[u8]> {
@@ -143,9 +177,6 @@ pub fn lld_link_definition_file(exports: &[ExportSymbol]) -> Vec<u8> {
 /// Whose rules name an import library's symbols.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Naming {
-    /// GNU ld's `--out-implib` for the DLL it links.
-    Gnu,
-    GnuUnderscore,
     /// lld-link's `/implib`, whose exports name MSVC symbols (MinGW ones
     /// under `-lldmingw`).
     Msvc {
@@ -182,20 +213,13 @@ pub fn gnu_import_library(
     exports: &[ExportSymbol],
     extras: GnuExtras<'_>,
 ) -> Result<Vec<u8>> {
-    let (mut members, mut index_symbols) = if extras.compat {
-        compat::members(machine, dll_name, exports, extras.leading_underscore)?
-    } else {
-        import_members(
-            machine,
-            dll_name,
-            exports,
-            if extras.leading_underscore {
-                Naming::GnuUnderscore
-            } else {
-                Naming::Gnu
-            },
-        )?
-    };
+    let (mut members, mut index_symbols) = compat::members(
+        machine,
+        dll_name,
+        exports,
+        extras.leading_underscore,
+        extras.compat,
+    )?;
     let mut names = Vec::new();
     for (name, bytes, defined) in extras.objects {
         for symbol in defined {
@@ -260,7 +284,6 @@ fn import_members(
         bail!("PE import-library DLL name contains a NUL byte");
     }
     let public: Vec<&ExportSymbol> = exports.iter().filter(|symbol| !symbol.private).collect();
-    let exported: HashSet<&[u8]> = public.iter().map(|symbol| symbol.name.as_slice()).collect();
     let names: Vec<(BString, u16)> = public
         .iter()
         .map(|symbol| match naming {
@@ -274,15 +297,13 @@ fn import_members(
             }
             Naming::Dll => (symbol.name.clone(), IMPORT_NAME_NAME),
             Naming::Msvc { mingw } => lld_link_import_symbol(machine, symbol, mingw),
-            Naming::Gnu => import_symbol(machine, symbol, &exported),
-            Naming::GnuUnderscore => import_symbol(IMAGE_FILE_MACHINE_I386, symbol, &exported),
         })
         .collect();
     // The descriptor members first, as lld-link /implib and llvm-dlltool
     // order them, then each import's short member and its symbol pair.
     let mut members = Vec::with_capacity(public.len() + 3);
     let mut index_symbols = Vec::with_capacity(public.len() * 2 + 3);
-    for (member, symbol) in descriptor::members(machine, dll_name)? {
+    for (member, symbol) in descriptor::members(machine, dll_name, false)? {
         index_symbols.push((symbol, members.len()));
         members.push(member);
     }

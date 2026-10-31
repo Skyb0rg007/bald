@@ -175,8 +175,7 @@ fn apply(
             let tls_collision = symbol.sym_type == STT_TLS
                 && libraries.iter().any(|other| {
                     other
-                        .defs
-                        .get(name)
+                        .definition(name)
                         .is_some_and(|other| other.sym_type != STT_TLS)
                 });
             let global = if shared {

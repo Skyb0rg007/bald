@@ -808,6 +808,7 @@ pub fn clear_absent_property_storage(
 }
 /// Absorbed nonallocated metadata follows the host's final file placement.
 #[cold]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn refresh_metadata_offsets(
     plans: &[bald_layout_script_types::ScriptSecPlan],
     outsecs: &mut [bald_layout_merge_types::OutputSection],
@@ -956,8 +957,7 @@ pub fn named_by_relocatable_script(name: &[u8]) -> bool {
         return false;
     }
     const EXACT: &[&[u8]] = &[
-        b".text",
-        b".stub",
+        b".text", b".stub",
         b".gnu.warning",
         b".rodata",
         b".data",

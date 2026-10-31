@@ -1,5 +1,6 @@
 use bald_error::implementation::integer_context as int_context;
 use bald_input_patch_relocs::PatchReloc;
+use bald_input_patch_spans::union::WindowView;
 use std::ops::Range;
 mod loader;
 use anyhow::{Context, Result};
@@ -110,7 +111,7 @@ impl ValidatedRange {
 pub struct ValidatedWindowPatch<'a> {
     output: ValidatedRange,
     input: &'a [u8],
-    windows: &'a [bald_input_patch_spans::PatchWindow],
+    windows: WindowView<'a>,
     slot: ValidatedRange,
 }
 impl<'a> ValidatedWindowPatch<'a> {
@@ -125,7 +126,7 @@ impl<'a> ValidatedWindowPatch<'a> {
     #[inline]
     /// Sorted, disjoint section-relative windows, checked against this output.
     /// Borrowing the immutable plan retains their bounds for the patch lifetime.
-    pub const fn relative_windows(&self) -> &'a [bald_input_patch_spans::PatchWindow] {
+    pub const fn relative_windows(&self) -> WindowView<'a> {
         self.windows
     }
     #[inline]
@@ -332,7 +333,7 @@ pub fn validate_patch_plan<'a>(
                         destinations.push(slot.as_range());
                     }
                     let mut previous_end = 0usize;
-                    for window in windows {
+                    for window in windows.view().iter() {
                         if window.start < previous_end
                             || window.end < window.start
                             || window.end > output.len()
@@ -346,7 +347,7 @@ pub fn validate_patch_plan<'a>(
                     operations.push(ValidatedPatchOperation::Window(ValidatedWindowPatch {
                         output,
                         input: &patch_file.data[section.src_off..input_end],
-                        windows,
+                        windows: windows.view(),
                         slot,
                     }));
                 }
