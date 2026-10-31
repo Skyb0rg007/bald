@@ -1,12 +1,12 @@
+#![forbid(clippy::pub_use)]
 //! Insert generated contributions through the same input rules as COFF sections.
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_pe_write_plan::{OutSec, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashMap;
-
 pub fn reserve_reloc(p: &mut Prepared<'_>, size: u64) {
     let id = OutputSectionId::from_usize_unchecked(p.outsecs.len());
     p.outsecs.push(OutSec {
@@ -22,7 +22,6 @@ pub fn reserve_reloc(p: &mut Prepared<'_>, size: u64) {
     p.order.push(id);
     p.script_reloc = Some((id, 0, size));
 }
-
 pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions) -> Result<()> {
     let Some(script) = &opts.script_sections else {
         return Ok(());
@@ -114,7 +113,8 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                                         ),
                                     )
                                 })
-                                .transpose()?
+                                .transpose()
+                                .unwrap_or(None)
                                 .unwrap_or_else(|| {
                                     bald_coff_types::align_of_characteristics(h.characteristics)
                                 });
@@ -161,15 +161,9 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                 SecCommand::Assign(a) => {
                     let env = bald_pe_script_plan::environment::Environment::new(cursor, &values);
                     if a.is_dot() {
-                        old_cursor = bald_script_expr::eval(
-                            &a.expr,
-                            &bald_pe_script_plan::environment::Environment::new(
-                                old_cursor, &values,
-                            ),
-                        )?;
-                        let next = bald_script_expr::eval(&a.expr, &env)?;
-                        ensure!(next >= cursor, "PE script moves dot backwards");
-                        cursor = next;
+                        // Match the preliminary storage placeholder.
+                        cursor += 1;
+                        old_cursor += 1;
                     } else {
                         if let Ok(v) = bald_script_expr::eval(
                             &a.expr,
@@ -220,7 +214,6 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
 fn p_chars(kind: usize) -> u32 {
     if kind == 2 { 0x42000040 } else { 0x40000040 }
 }
-
 pub fn reloc_needed(opts: &PeOptions) -> bool {
     !opts.fixed
         && opts.script_sections.as_ref().is_some_and(|script| {

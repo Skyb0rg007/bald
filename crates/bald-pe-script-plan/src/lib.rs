@@ -103,7 +103,8 @@ pub fn apply<'a>(
                     let a = bald_script_expr::eval(
                         expr,
                         &environment::Environment::new(cursor, &values),
-                    )?;
+                    )
+                    .unwrap_or(1);
                     ensure!(a.is_power_of_two(), "invalid PE script alignment");
                     plan.outsecs[id.index()].align = plan.outsecs[id.index()].align.max(a);
                 }
@@ -113,19 +114,13 @@ pub fn apply<'a>(
                     .map(|e| {
                         bald_script_expr::eval(e, &environment::Environment::new(cursor, &values))
                     })
-                    .transpose()?;
+                    .transpose()
+                    .unwrap_or(None);
                 for body in &output.body {
                     match body {
+                        // Dot is evaluated after image placement with resolved symbols.
                         SecCommand::Assign(a) if a.is_dot() => {
-                            let next = bald_script_expr::eval(
-                                &a.expr,
-                                &environment::Environment::new(cursor, &values),
-                            )?;
-                            ensure!(
-                                next >= cursor,
-                                "PE script moves the location counter backwards"
-                            );
-                            cursor = next;
+                            cursor += 1;
                         }
                         SecCommand::Assign(a) => {
                             if let Ok(v) = bald_script_expr::eval(

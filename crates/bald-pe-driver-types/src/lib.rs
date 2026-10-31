@@ -4,6 +4,7 @@ use bald_pe_definition_types::ModuleDefinition;
 use std::path::PathBuf;
 
 pub struct LoadedInputs<'link> {
+    pub implicit_assignments: Vec<bald_script_expr::Assign>,
     pub objects: Vec<CoffObject<'link>>,
     pub imports: Vec<ShortImport>,
     pub entry: String,
@@ -189,4 +190,31 @@ pub fn dependency_manifest_path(options: &PeArgs, output: &std::path::Path) -> O
             path.into()
         })
     })
+}
+
+pub fn with_implicit_assignments(
+    sections: Option<&bald_script_sections::Sections>,
+    implicit_assignments: Vec<bald_script_expr::Assign>,
+) -> Option<bald_script_sections::Sections> {
+    let mut script_sections = sections.cloned();
+    if !implicit_assignments.is_empty() {
+        let script = script_sections.get_or_insert_with(|| {
+            bald_script_sections::Sections::from_parsed(
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        });
+        script.edit_commands(|commands| {
+            commands.extend(
+                implicit_assignments
+                    .into_iter()
+                    .map(bald_script_sections::Command::Assign),
+            )
+        });
+    }
+    script_sections
 }

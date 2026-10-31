@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-expr = { path = "../bald-script-expr" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-pe-definition-types = { path = "../bald-pe-definition-types" }
 rustc-hash.workspace = true

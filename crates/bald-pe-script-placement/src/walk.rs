@@ -15,13 +15,14 @@ use bald_script_expr::{
 };
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::{FxHashMap, FxHashSet};
-
 pub struct Program<'a> {
     pub assignments: Vec<Assignment<'a>>,
     pub starts: Vec<(String, u64)>,
+    pub tables: Vec<(usize, OutputSectionId, u64, u64)>,
+    pub offsets: Vec<(usize, usize, u64)>,
+    pub sizes: Vec<(OutputSectionId, u64, u64)>,
     pub data: Vec<(OutputSectionId, u64, Vec<u8>)>,
 }
-
 pub fn run<'a>(
     p: &Prepared<'_>,
     objects: &[CoffObject<'_>],
@@ -92,6 +93,9 @@ pub fn run<'a>(
             assignments: Vec::new(),
             starts: Vec::new(),
             data: Vec::new(),
+            offsets: Vec::new(),
+            tables: Vec::new(),
+            sizes: Vec::new(),
         };
         let mut dot = opts.image_base + headers;
         let mut current = None;
@@ -101,7 +105,23 @@ pub fn run<'a>(
             .collect();
         let mut synthetic_claimed = [false; 3];
         let mut cursors = FxHashMap::default();
-        for command in script.commands() {
+        for command in crate::statements::ordered(p, script) {
+            let command = match command {
+                Ok(command) => command,
+                Err(id) => {
+                    let section = &p.outsecs[id.index()];
+                    let address = bald_pe_script_plan::environment::align(
+                        dot,
+                        p.sect_align.max(section.align),
+                    )?;
+                    program
+                        .starts
+                        .push((String::from_utf8(section.name.clone())?, address));
+                    dot = address + section.size;
+                    current = Some(id);
+                    continue;
+                }
+            };
             let env = Environment {
                 defined: &defined,
                 dot,
@@ -154,25 +174,25 @@ pub fn run<'a>(
                     }
                     let section = &p.outsecs[id.index()];
                     let repeated = cursors.contains_key(&id);
-                    let address = if repeated {
-                        opts.image_base + section.rva
-                    } else if script.inserts.is_empty() {
-                        let value = output
-                            .addr
-                            .as_ref()
-                            .map(|e| bald_script_expr::eval(e, &env))
-                            .transpose()?;
-                        bald_pe_script_plan::environment::align(
-                            value.unwrap_or(dot),
-                            p.sect_align.max(section.align),
-                        )?
+                    let alignment = output
+                        .align
+                        .as_ref()
+                        .map(|e| bald_script_expr::eval(e, &env))
+                        .transpose()?
+                        .unwrap_or(section.align);
+                    ensure!(alignment.is_power_of_two(), "invalid PE script alignment");
+                    let value = output
+                        .addr
+                        .as_ref()
+                        .map(|e| bald_script_expr::eval(e, &env))
+                        .transpose()?;
+                    let address = if repeated { opts.image_base + section.rva } else if let Some(value) = value {
+                        bald_pe_script_plan::environment::align(value, p.sect_align)?
                     } else {
-                        opts.image_base + section.rva
+                        bald_pe_script_plan::environment::align(dot, p.sect_align.max(alignment))?
                     };
-                    if script.inserts.is_empty() && !repeated {
-                        program
-                            .starts
-                            .push((String::from_utf8(output.name.as_bytes().to_vec())?, address));
+                    if !repeated {
+                        program.starts.push((String::from_utf8(output.name.as_bytes().to_vec())?, address));
                     }
                     let start = opts.image_base + section.rva;
                     let mut cursor = cursors.get(&id).copied().unwrap_or(0);
@@ -210,10 +230,12 @@ pub fn run<'a>(
                                             .checked_sub(start)
                                             .context("PE script dot is before section start")?;
                                         ensure!(
-                                            next >= cursor && next <= section.size,
+                                            next >= cursor,
                                             "PE script dot exceeds planned section storage"
                                         );
-                                        padding(&mut program, id, cursor, next, &fill);
+                                        if strict {
+                                            padding(&mut program, id, cursor, next, &fill);
+                                        }
                                         cursor = next;
                                     }
                                     Err(error) if strict && (settled || final_pass) => {
@@ -253,6 +275,11 @@ pub fn run<'a>(
                             }
                             SecCommand::Input(spec) => {
                                 let mut end = cursor;
+                                let subalign = output
+                                    .subalign
+                                    .as_ref()
+                                    .map(|e| bald_script_expr::eval(e, &env))
+                                    .transpose()?;
                                 let mut ranges = Vec::new();
                                 for (oi, object) in objects.iter().enumerate() {
                                     for (si, header) in object.sections.iter().enumerate() {
@@ -261,7 +288,7 @@ pub fn run<'a>(
                                             || pl.dropped
                                             || pl.out != id
                                             || !spec.matches(
-                                                object.name.as_str().into(),
+                                                object.origin.source(&object.name),
                                                 object.section_name_at(si),
                                                 0,
                                             )
@@ -271,15 +298,31 @@ pub fn run<'a>(
                                         claimed[oi][si] = true;
                                         ranges.push((
                                             pl.off,
-                                            pl.off
-                                                + u64::from(
-                                                    header
-                                                        .size_of_raw_data
-                                                        .max(header.virtual_size),
-                                                ),
+                                            oi,
+                                            si,
+                                            u64::from(
+                                                header.size_of_raw_data.max(header.virtual_size),
+                                            ),
                                         ));
                                     }
                                 }
+                                ranges.sort_unstable();
+                                let mut packed = Vec::new();
+                                for (_, oi, si, size) in ranges {
+                                    let alignment = subalign.unwrap_or_else(|| {
+                                        bald_coff_types::align_of_characteristics(
+                                            objects[oi].sections[si].characteristics,
+                                        )
+                                    });
+                                    let next = bald_pe_script_plan::environment::align(
+                                        start + end,
+                                        alignment,
+                                    )? - start;
+                                    program.offsets.push((oi, si, next));
+                                    packed.push((next, next + size));
+                                    end = next + size;
+                                }
+                                let mut ranges = packed;
                                 let tables = [
                                     p.runtime_pseudo_reloc
                                         .map(|t| (b".rdata_runtime_pseudo_reloc".as_slice(), t)),
@@ -295,13 +338,23 @@ pub fn run<'a>(
                                         && spec.matches("<linker>".into(), name, 0)
                                     {
                                         synthetic_claimed[ti] = true;
-                                        ranges.push((off, off + size));
+                                        let next = bald_pe_script_plan::environment::align(
+                                            start + end,
+                                            4,
+                                        )? - start;
+                                        program.tables.push((ti, id, next, size));
+                                        ranges.push((next, next + size));
+                                        end = next + size;
+                                        let _ = off;
                                     }
                                 }
                                 ranges.sort_unstable();
+                                end = cursor;
                                 for (off, finish) in ranges {
                                     if off > end {
-                                        padding(&mut program, id, end, off, &fill);
+                                        if strict {
+                                            padding(&mut program, id, end, off, &fill);
+                                        }
                                     }
                                     end = end.max(finish);
                                 }
@@ -318,12 +371,24 @@ pub fn run<'a>(
                             }
                         }
                     }
+                    let mut size = cursor;
+                    for (oi, object) in objects.iter().enumerate() {
+                        for (si, h) in object.sections.iter().enumerate() {
+                            let pl = p.placements[oi][si];
+                            if !claimed[oi][si] && !pl.dropped && pl.out == id {
+                                size = size.max(
+                                    pl.off + u64::from(h.size_of_raw_data.max(h.virtual_size)),
+                                );
+                            }
+                        }
+                    }
+                    if p.common_out == Some(id) {
+                        size =
+                            size.max(p.common_spans.iter().map(|(o, s)| o + s).max().unwrap_or(0));
+                    }
+                    program.sizes.push((id, size, alignment));
                     cursors.insert(id, cursor);
-                    dot = if repeated {
-                        dot.max(address + section.size)
-                    } else {
-                        address + section.size
-                    };
+                    dot = if repeated { dot.max(address + size) } else { address + size };
                     current = Some(id);
                 }
             }
@@ -341,7 +406,6 @@ pub fn run<'a>(
     }
     unreachable!("finite PE script evaluation")
 }
-
 fn assign<'a>(
     a: &'a Assign,
     env: &Environment<'_, '_>,

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-expr = { path = "../bald-script-expr" }
 bald-args-common = { path = "../bald-args-common" }
 bald-pe-binary-input = { path = "../bald-pe-binary-input" }
 bald-pe-input-policy = { path = "../bald-pe-input-policy" }

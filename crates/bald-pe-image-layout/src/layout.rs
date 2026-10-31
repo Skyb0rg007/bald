@@ -9,7 +9,6 @@ use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::build_reloc;
 use bald_pe_write_types::OutputSectionId;
-
 pub struct ImageLayout {
     pub headers_size: u64,
     pub explicit_reloc: Option<u64>,
@@ -17,7 +16,6 @@ pub struct ImageLayout {
     pub next_file_offset: u64,
     image_end: u64,
 }
-
 impl ImageLayout {
     /// The prefix preceding deferred DWARF sections, for exact `.reloc` placement.
     pub fn prefix(&self, next_rva: u64, next_file_offset: u64) -> Self {
@@ -30,7 +28,6 @@ impl ImageLayout {
         }
     }
 }
-
 /// Normal output order ends in DWARF. Explicit section layouts retain their order.
 pub fn debug_tail(prepared: &Prepared<'_>, objects: &[bald_coff::CoffObject<'_>]) -> Option<usize> {
     let first = prepared
@@ -59,12 +56,10 @@ pub fn debug_tail(prepared: &Prepared<'_>, objects: &[bald_coff::CoffObject<'_>]
     }
     Some(first)
 }
-
 pub struct RelocLayout {
     pub directory: [u64; 2],
     pub image_end: u64,
 }
-
 fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
     if alignment == 0 {
         bail!("PE alignment must be nonzero");
@@ -72,7 +67,6 @@ fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
     bald_arithmetic::checked_align_up(value, alignment)
         .context("PE layout overflows 64 bits while aligning")
 }
-
 fn checked_pe_size(value: u64, field: &str) -> Result<()> {
     u32::try_from(value).map_err(|conversion_error| {
         int_context_message(
@@ -82,7 +76,6 @@ fn checked_pe_size(value: u64, field: &str) -> Result<()> {
     })?;
     Ok(())
 }
-
 /// `pe_offset`: where the PE header starts, after the DOS program.
 pub fn place_sections(
     prepared: &mut Prepared<'_>,
@@ -173,7 +166,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
                 "PE section overlaps image headers"
             );
             anyhow::ensure!(
-                address % prepared.sect_align.max(section.align) == 0,
+                address % prepared.sect_align == 0,
                 "PE section address is not a multiple of its alignment"
             );
             rva = address;
@@ -182,7 +175,14 @@ fn place_sections_impl<const EXPLICIT: bool>(
             if explicit.is_some() { None } else { reuse },
             b"pe-virtual",
             rva,
-            &[(prepared.sect_align.max(section.align), section.size)],
+            &[(
+                if explicit.is_some() {
+                    1
+                } else {
+                    prepared.sect_align.max(section.align)
+                },
+                section.size,
+            )],
         )?;
         section.rva = addresses[0];
         rva = end;

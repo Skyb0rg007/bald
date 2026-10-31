@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-script-synthetic = { path = "../bald-pe-script-synthetic" }
 bald-pe-write-image = { path = "../bald-pe-write-image" }
 bald-pe-script-placement = { path = "../bald-pe-script-placement" }
 

@@ -81,6 +81,7 @@ pub fn finish<'link>(
         settings,
         warnings: load_warnings,
         lto_emitted: _,
+        implicit_assignments,
     } = loaded;
     ensure!(
         !ld_lld
@@ -129,7 +130,6 @@ pub fn finish<'link>(
     } else {
         import_name.clone()
     };
-    // lld-link: `.drectve` /SUBSYSTEM replaces the command line's.
     let subsystem = match settings.subsystem(pe_args.subsystem.as_deref()) {
         Some(name) => subsystem_id(name).unwrap_or(SUBSYSTEM_CONSOLE),
         // lld-link infers it from main, wmain, WinMain or wWinMain.
@@ -306,7 +306,7 @@ pub fn finish<'link>(
     // A MinGW link auto-imports where a reference needed it.
     let auto_import = pe_args.auto_import || !auto_import_names.is_empty();
     let mut opts = PeOptions {
-        script_sections: request.script_sections.cloned(),
+        script_sections: bald_pe_driver_types::with_implicit_assignments(request.script_sections, implicit_assignments),
         section_starts: request.section_starts.to_vec(),
         command_absolute_values: bald_pe_command_symbols::absolute::wide_values(request.defsyms),
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "pe"),

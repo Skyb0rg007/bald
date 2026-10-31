@@ -19,16 +19,17 @@ pub fn expand<'a>(
     modes: &mut Vec<InputMode>,
     dirs: &[PathBuf],
     context: &InputContext<'a>,
-) -> Result<()> {
+) -> Result<Vec<bald_script_expr::Assign>> {
     if datas
         .iter()
         .zip(modes.iter())
         .all(|(data, mode)| mode.binary || binary(data))
     {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut expansion = Expansion {
         context,
+        assignments: Vec::new(),
         dirs: dirs.to_vec(),
         stack: Vec::new(),
         targets: Vec::new(),
@@ -42,11 +43,12 @@ pub fn expand<'a>(
     *paths = expansion.paths;
     *datas = expansion.datas;
     *modes = expansion.modes;
-    Ok(())
+    Ok(expansion.assignments)
 }
 
 struct Expansion<'c, 'a> {
     context: &'c InputContext<'a>,
+    assignments: Vec<bald_script_expr::Assign>,
     dirs: Vec<PathBuf>,
     stack: Vec<PathBuf>,
     targets: Vec<u16>,
@@ -133,7 +135,9 @@ impl<'a> Expansion<'_, 'a> {
         }
         script.target_constraints.clear();
         script.output_formats.clear();
-        let directives = bald_input_script::directives(&path.display().to_string(), &mut script)?;
+        let mut directives =
+            bald_input_script::directives(&path.display().to_string(), &mut script)?;
+        self.assignments.append(&mut directives.assignments);
         ensure!(
             !directives.has_directives(),
             "{}: PE implicit scripts support input lists and search directories",

@@ -247,9 +247,9 @@ fn link_output<'a>(
         );
     }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
-    let scripted_reloc = script::synthetic::reloc_needed(opts);
+    let scripted_reloc = bald_pe_script_synthetic::reloc_needed(opts);
     if scripted_reloc {
-        script::synthetic::reserve_reloc(&mut prepared, reloc_size);
+        bald_pe_script_synthetic::reserve_reloc(&mut prepared, reloc_size);
     }
     script::place(&mut prepared, objects, opts)?;
     phase("pe-security-reserve");

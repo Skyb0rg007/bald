@@ -133,7 +133,6 @@ pub fn load<'link>(
                     InputKind::NativeFile(path) => path.clone(),
                     InputKind::Lib(_) | InputKind::Framework(_) => unreachable!(),
                 };
-                // Search bare SDK names in /LIBPATH and LIB; lld-link also tries .obj.
                 let is_file = |p: &std::path::Path| {
                     bald_input_probe::is_file(input_context.cache_recorder(), p)
                 };
@@ -188,8 +187,6 @@ pub fn load<'link>(
                 bail!("-framework {name} is a Mach-O option, but this is a PE link")
             }
             InputKind::Lib(name) => {
-                // GNU ld's PE search: import libraries first, `-Bstatic` only `libNAME.a`, and
-                // `-l:FILE` names the file.
                 let candidates: Vec<String> = match name.strip_prefix(':') {
                     Some(file) => vec![file.to_string()],
                     None if input.link_static => {
@@ -285,15 +282,17 @@ pub fn load<'link>(
     } else {
         Default::default()
     };
-    if !pe_args.lld_link && !request.ld_lld {
+    let implicit_assignments = if !pe_args.lld_link && !request.ld_lld {
         bald_pe_driver_paths::scripts::expand(
             &mut paths,
             &mut datas,
             &mut modes,
             lib_dirs,
             input_context,
-        )?;
-    }
+        )?
+    } else {
+        Vec::new()
+    };
     bald_pe_driver_paths::binary::prepare(
         &paths,
         &mut datas,
@@ -978,6 +977,7 @@ pub fn load<'link>(
     timer.phase("pe-parse");
     Ok((
         LoadedInputs {
+            implicit_assignments,
             objects,
             imports,
             entry,

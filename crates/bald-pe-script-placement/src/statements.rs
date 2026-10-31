@@ -1,45 +1,33 @@
-//! Output statements exist even when their input wildcard is empty.
-pub fn rank(name: &[u8]) -> Option<usize> {
-    const ORDER: &[&[u8]] = &[
-        b".text",
-        b".data",
-        b".rdata",
-        b".pdata",
-        b".xdata",
-        b".bss",
-        b".edata",
-        b".idata",
-        b".CRT",
-        b".tls",
-        b".endjunk",
-        b".rsrc",
-        b".reloc",
-        b".stab",
-        b".stabstr",
-        b".debug_aranges",
-        b".debug_pubnames",
-        b".debug_info",
-        b".debug_abbrev",
-        b".debug_line",
-        b".debug_frame",
-        b".debug_str",
-        b".debug_loc",
-        b".debug_macinfo",
-        b".debug_weaknames",
-        b".debug_funcnames",
-        b".debug_typenames",
-        b".debug_varnames",
-        b".debug_pubtypes",
-        b".debug_ranges",
-        b".debug_types",
-        b".debug_addr",
-        b".debug_line_str",
-        b".debug_loclists",
-        b".debug_macro",
-        b".debug_names",
-        b".debug_rnglists",
-        b".debug_str_offsets",
-        b".debug_sup",
-    ];
-    ORDER.iter().position(|&statement| statement == name)
+/// Splice each fragment's command run at its output's final position.
+pub fn ordered<'a>(
+    p: &bald_pe_write_prepare::Prepared<'_>,
+    script: &'a bald_script_sections::Sections,
+) -> Vec<Result<&'a bald_script_sections::Command, bald_pe_write_types::OutputSectionId>> {
+    use bald_script_sections::Command;
+    if script.inserts.is_empty() {
+        return script.commands().iter().map(Ok).collect();
+    }
+    let mut groups: rustc_hash::FxHashMap<_, Vec<_>> = rustc_hash::FxHashMap::default();
+    let mut pending = Vec::new();
+    let mut last = None;
+    for command in script.commands() {
+        pending.push(command);
+        if let Command::Output(o) = command {
+            groups.entry(o.name.as_bytes()).or_default().append(&mut pending);
+            last = Some(o.name.as_bytes());
+        }
+    }
+    if let Some(last) = last {
+        groups.get_mut(last).unwrap().append(&mut pending);
+    }
+    let mut result = Vec::new();
+    for &id in &p.order {
+        if let Some(commands) = groups.remove(p.outsecs[id.index()].name.as_slice()) {
+            result.extend(commands.into_iter().map(Ok));
+        } else {
+            result.push(Err(id));
+        }
+    }
+    result.extend(pending.into_iter().map(Ok));
+    result
 }

@@ -8,9 +8,8 @@ use bald_pe_write_types::OutputSectionId;
 use bald_script_sections::Command;
 mod environment;
 mod statements;
-pub mod synthetic;
-mod walk;
 
+mod walk;
 pub fn place(
     prepared: &mut Prepared<'_>,
     objects: &[CoffObject<'_>],
@@ -24,7 +23,7 @@ pub fn place(
         !opts.icf.enabled(),
         "PE scripts with ICF need script-aware folding"
     );
-    synthetic::place(prepared, objects, opts)?;
+    bald_pe_script_synthetic::place(prepared, objects, opts)?;
     if script.inserts.is_empty() {
         let mut order = Vec::new();
         for output in script.commands().iter().filter_map(Command::output) {
@@ -60,13 +59,13 @@ pub fn place(
             let at = if let Some(at) = prepared.order.iter().position(|id| Some(*id) == anchor) {
                 at + usize::from(insert.after)
             } else {
-                let rank = statements::rank(insert.section.as_bytes())
+                let rank = bald_pe_section_plan::rank(insert.section.as_bytes())
                     .context("PE INSERT anchor section does not exist")?;
                 prepared
                     .order
                     .iter()
                     .position(|id| {
-                        statements::rank(&prepared.outsecs[id.index()].name)
+                        bald_pe_section_plan::rank(&prepared.outsecs[id.index()].name)
                             .is_some_and(|next| next > rank)
                     })
                     .unwrap_or(prepared.order.len())
@@ -76,13 +75,12 @@ pub fn place(
     }
     Ok(())
 }
-
-pub fn layout(
-    prepared: &mut Prepared<'_>,
+pub fn layout<'a>(
+    prepared: &mut Prepared<'a>,
     pe_offset: usize,
     reuse: Option<&bald_relink_reuse::Session>,
     opts: &PeOptions,
-    objects: &[CoffObject<'_>],
+    objects: &'a [CoffObject<'a>],
 ) -> Result<layout::ImageLayout> {
     let mut result = layout::place_sections_at(
         prepared,
@@ -94,19 +92,57 @@ pub fn layout(
     if opts.script_sections.is_none() {
         return Ok(result);
     }
-    for _ in 0..8 {
-        let program = walk::run(prepared, objects, opts, None, result.headers_size, false)?;
+    // Only script links pay for convergence. Every pass resolves symbols from
+    // the previous placement, then sizes inputs and symbols with one evaluator.
+    for _ in 0..prepared.outsecs.len().saturating_add(2).max(8) {
+        let mut symbols = bald_pe_image_layout::symbols::resolve(objects, opts, prepared)?;
+        let imports = bald_pe_image_layout::symbols::import_addresses(prepared);
+        bald_pe_gnu_symbols::define_all(&mut symbols, objects, prepared, &imports, opts);
+        let program = walk::run(
+            prepared,
+            objects,
+            opts,
+            Some(&symbols),
+            result.headers_size,
+            false,
+        )?;
+        let mut changed = false;
+        for (kind, id, off, size) in program.tables {
+            match kind {
+                0 => {
+                    changed |= prepared.runtime_pseudo_reloc != Some((id, off, size));
+                    prepared.runtime_pseudo_reloc = Some((id, off, size));
+                }
+                1 => {
+                    changed |= prepared.edata_offset != off;
+                    prepared.edata_offset = off;
+                }
+                _ => {
+                    changed |= prepared.script_reloc != Some((id, off, size));
+                    prepared.script_reloc = Some((id, off, size));
+                }
+            }
+        }
+        for (oi, si, off) in program.offsets {
+            changed |= prepared.placements[oi][si].off != off;
+            prepared.placements[oi][si].off = off;
+        }
+        for (id, size, alignment) in program.sizes {
+            changed |= prepared.outsecs[id.index()].align != alignment;
+            prepared.outsecs[id.index()].align = alignment;
+            changed |= prepared.outsecs[id.index()].size != size;
+            prepared.outsecs[id.index()].size = size;
+        }
         let mut starts = program.starts;
         starts.extend_from_slice(&opts.section_starts);
         let before: Vec<_> = prepared.outsecs.iter().map(|s| s.rva).collect();
         result = layout::place_sections_at(prepared, pe_offset, None, &starts, opts.image_base)?;
-        if prepared.outsecs.iter().map(|s| s.rva).eq(before) {
+        if !changed && prepared.outsecs.iter().map(|s| s.rva).eq(before) {
             return Ok(result);
         }
     }
     anyhow::bail!("PE script section addresses do not converge")
 }
-
 pub fn define<'a>(
     symbols: &mut Symbols<'a>,
     objects: &[CoffObject<'_>],
@@ -142,7 +178,6 @@ pub fn define<'a>(
     }
     Ok(())
 }
-
 pub fn write(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
@@ -171,7 +206,6 @@ pub fn write(
     }
     Ok(())
 }
-
 pub(crate) struct Assignment<'a> {
     name: &'a [u8],
     value: u64,

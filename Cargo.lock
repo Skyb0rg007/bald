@@ -11463,6 +11463,7 @@ dependencies = [
  "bald-pe-input-policy",
  "bald-pe-write-types",
  "bald-rayon",
+ "bald-script-expr",
  "bald-symbol-pattern",
  "bald-test-support-codecs",
  "bald-vfs-overlay",
@@ -11552,6 +11553,7 @@ dependencies = [
  "bald-pe-export-request",
  "bald-pe-write-plan",
  "bald-pool-policy",
+ "bald-script-expr",
  "bald-script-name",
  "bald-script-sections",
  "bald-version-script",
@@ -13096,8 +13098,11 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-gnu-symbols",
  "bald-pe-image-layout",
  "bald-pe-script-plan",
+ "bald-pe-script-synthetic",
+ "bald-pe-section-plan",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-types",
@@ -13127,6 +13132,22 @@ dependencies = [
  "bald-script-pattern-order",
  "bald-script-sections",
  "bald-script-sort-kind",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-script-synthetic"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-script-plan",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
+ "bald-script-expr",
+ "bald-script-sections",
  "rustc-hash",
 ]
 
@@ -13432,6 +13453,7 @@ dependencies = [
  "bald-pe-map",
  "bald-pe-pdb",
  "bald-pe-script-placement",
+ "bald-pe-script-synthetic",
  "bald-pe-section-discovery",
  "bald-pe-section-plan",
  "bald-pe-security",
