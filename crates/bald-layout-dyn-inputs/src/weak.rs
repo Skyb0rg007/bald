@@ -11,12 +11,13 @@ pub fn direct_zero(
     kinds: &bald_layout_dyn_select::ImportFlags,
     flags: &mut [u8],
     pie: bool,
+    settle_data: bool,
 ) {
     imports.retain(|id| {
         let refs = kinds[id];
         if flags[id.index()] & GF_UNDEFINED_WEAK != 0
             && (if pie {
-                !refs.got() && !refs.plt_call() && !refs.tls() && !refs.direct()
+                refs.direct() || (settle_data && !refs.got() && !refs.plt_call() && !refs.tls())
             } else {
                 refs.direct()
             })

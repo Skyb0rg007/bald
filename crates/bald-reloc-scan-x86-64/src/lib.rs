@@ -225,7 +225,6 @@ impl RelocScan for X86<'_> {
         class & RC_ABS64 != 0
     }
 
-    /// Common classes need symbols only for imports and IFUNCs.
     #[inline(always)]
     fn resolves(&self, _: &FileCx<'_>, class: u8) -> bool {
         class & (RC_FULL | RC_PIE_ABS | RC_SYMBOL) != 0
@@ -244,10 +243,13 @@ impl RelocScan for X86<'_> {
                 return Ok(0);
             };
             let kind = (class >> RK_SHIFT) & RK_MASK;
-            // A position-dependent executable's weak reference nothing
-            // defines is 0 in a field the link fills, as in GNU ld and lld:
-            // only its GOT entries and calls are the loader's.
-            if !s.cx.common.pic
+            // Non-PIC weak fields settle locally. GNU code references also
+            // force every view of the weak symbol to zero in a PIE.
+            if (!s.cx.common.pic
+                || (!s.shared()
+                    && !s.cx.common.lld
+                    && section.executable
+                    && matches!(kind, RK_ABSREF | RK_ABSDIRECT)))
                 && s.flags() & GF_UNDEFINED_WEAK != 0
                 && matches!(kind, RK_DIRECT | RK_ABSREF | RK_ABSDIRECT)
             {
@@ -258,13 +260,11 @@ impl RelocScan for X86<'_> {
             }
             match kind {
                 RK_DIRECT if local_relative(s.flags(), s.rtype()) => {}
-                // Nothing could carry it out: the loader may bind the name
-                // elsewhere, and a PLT entry is not the data's address.
                 RK_DIRECT
-                    if s.shared()
-                        && !s.cx.common.lld
-                        && section.writable
-                        && s.rtype() == R_X86_64_PC32 =>
+                    if !s.cx.common.lld
+                        && (s.shared() || loader_weak(s.cx, s.flags()) && section.writable)
+                        && (s.rtype() == R_X86_64_PC64
+                            || section.writable && s.rtype() == R_X86_64_PC32) =>
                 {
                     loader_site(out, s.shndx, s.index, global, ImportKind::AbsRef);
                 }
@@ -391,8 +391,7 @@ fn loader_site(out: &mut Demands, shndx: usize, index: usize, global: GlobalId, 
     out.import(global, kind);
 }
 
-/// A PIE's unresolved weak reference needs loader lookup; a PC/GOT offset
-/// or canonical PLT cannot preserve its null address. GNU refuses these.
+/// A PIE's unresolved weak reference may need loader lookup.
 #[inline(always)]
 fn loader_weak(cx: &FileCx<'_>, flags: u8) -> bool {
     cx.common.pic && flags & GF_UNDEFINED_WEAK != 0
@@ -431,7 +430,11 @@ fn record_interposable_import(
 ) -> Result<()> {
     match s.rtype {
         _ if local_relative(s.flags, s.rtype) => {}
-        R_X86_64_PC32 if s.shared() && !s.cx.common.lld && section.writable => {
+        R_X86_64_PC32 | R_X86_64_PC64
+            if !s.cx.common.lld
+                && (s.shared() || loader_weak(s.cx, s.flags) && section.writable)
+                && (s.rtype == R_X86_64_PC64 || section.writable) =>
+        {
             out.absolute
                 .push(site.expect("PC32 relocation has an input location"));
             out.import(global, ImportKind::AbsRef);

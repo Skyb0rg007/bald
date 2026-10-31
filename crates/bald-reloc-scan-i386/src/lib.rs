@@ -248,7 +248,13 @@ impl RelocScan for I386 {
                 let Some(global) = s.interposable() else {
                     return Ok(0);
                 };
-                if !s.cx.common.pic && s.flags() & GF_UNDEFINED_WEAK != 0 {
+                if (!s.cx.common.pic
+                    || (!s.shared()
+                        && !s.cx.common.lld
+                        && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR
+                            != 0))
+                    && s.flags() & GF_UNDEFINED_WEAK != 0
+                {
                     // Match x86-64: data-only words need no loader name;
                     // a direct word also settles any GOT view to zero.
                     if !s.cx.common.lld

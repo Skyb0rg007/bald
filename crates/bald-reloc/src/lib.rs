@@ -484,13 +484,16 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
     }
 }
 /// A site the loader fills with a record of its own type, rather than a
-/// word relocation: a SIZE one ([`size_site`]), an i386 PIE's R_386_PC32 naming
-/// a library's function ([`bald_reloc_scan::dynamic_pc32`]), and the
-/// fields of [`bald_reloc_scan::loader_type_word`].
+/// word relocation: SIZE, x86 PC-relative fields, and the narrow fields of
+/// [`bald_reloc_scan::loader_type_word`].
 #[inline]
 pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
     size_site(arch, rtype)
-        || arch == Arch::X86_64 && matches!(rtype, bald_elf_types::R_X86_64_32 | R_X86_64_PC32)
+        || arch == Arch::X86_64
+            && matches!(
+                rtype,
+                bald_elf_types::R_X86_64_32 | R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64
+            )
         || arch == Arch::Ppc32
             && matches!(
                 rtype,

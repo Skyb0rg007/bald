@@ -1,0 +1,24 @@
+use bald_input_types::GlobalId;
+use bald_layout_dyn_inputs::weak::direct_zero;
+use bald_layout_dyn_select::{ImportFlags, RefFlags};
+use bald_reloc_scan::{GF_INTERPOSABLE, GF_UNDEFINED_WEAK};
+
+#[test]
+fn pie_code_demands_override_got_but_data_demands_do_not() {
+    let ids: Vec<_> = (0..3).map(GlobalId::from_usize_unchecked).collect();
+    let kinds = ImportFlags::Sparse(
+        [
+            (ids[0], RefFlags(RefFlags::DIRECT | RefFlags::GOT)),
+            (ids[1], RefFlags(RefFlags::ABS_REF | RefFlags::GOT)),
+            (ids[2], RefFlags(RefFlags::ABS_REF)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let mut flags = vec![GF_UNDEFINED_WEAK | GF_INTERPOSABLE; 3];
+    let mut imports = ids.clone();
+    direct_zero(&mut imports, &kinds, &mut flags, true, true);
+    assert_eq!(imports, vec![ids[1]]);
+    assert_eq!(flags[0], GF_UNDEFINED_WEAK);
+    assert_eq!(flags[2], GF_UNDEFINED_WEAK);
+}
