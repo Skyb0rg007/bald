@@ -15,11 +15,6 @@ fn empty_pe_output_resets_explicit_output() {
         ),
         ("lld-link", vec!["c.obj", "/out:", "/out:x.exe"], "x.exe"),
         ("ld.lld", vec!["-m", "i386pep", "c.obj", "-o", ""], "c.exe"),
-        (
-            "ld.lld",
-            vec!["-m", "i386pep", "c.obj", "--output="],
-            "c.exe",
-        ),
     ] {
         let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
             &Diagnostics::default(),

@@ -13,7 +13,8 @@ with tempfile.TemporaryDirectory() as tmp:
   a=d/'a.o';run('clang','--target='+arch+'-w64-mingw32','-c',src,'-o',a)
   src.write_text('int dup(void){return 2;}');b=d/'b.o';run('clang','--target='+arch+'-w64-mingw32','-c',src,'-o',b)
   for flag in ['--dll','--shared']:
-   out=d/'out.dll';run(ld,flag,a,b,'--noinhibit-exec','-o',out)
+   out=d/'out.dll';result=run(ld,flag,a,b,'--noinhibit-exec','-o',out)
+   assert 'duplicate symbol' in result.stderr,result.stderr
    raw=out.read_bytes();pe=struct.unpack_from('<I',raw,60)[0];entry=struct.unpack_from('<I',raw,pe+40)[0]
    assert bool(entry)==(flag=='--dll'),(arch,flag,entry)
   if arch=='i686':

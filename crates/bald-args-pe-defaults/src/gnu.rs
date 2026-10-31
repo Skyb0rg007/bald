@@ -15,11 +15,6 @@ pub fn option<'a>(
         state.common.output_explicit = !output.is_empty();
         return Ok(true);
     }
-    if state.common.lld && arg == "--output=" {
-        state.common.output = "".into();
-        state.common.output_explicit = false;
-        return Ok(true);
-    }
     if arg == "--dll" {
         if !state.common.lld && state.common.relocatable {
             return Err(literal("-r and --dll may not be used together"));
