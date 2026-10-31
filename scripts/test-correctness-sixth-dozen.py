@@ -60,6 +60,8 @@ class SixthDozen(unittest.TestCase):
         self.link('--icf=all','--ignore-data-address-equality','a.o')
         e=self.elf()
         pointers=struct.unpack('<QQQQ',e.section_bytes(e.sections['.data']))
+        self.assertGreater(pointers[0],0)
+        self.assertGreater(pointers[2],0)
         self.assertEqual(pointers[0],pointers[1])
         self.assertEqual(pointers[2],pointers[3])
     def test_f1675(self):

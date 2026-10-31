@@ -140,6 +140,18 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     if section_end > output.len() {
         bail!("GOT output range exceeds the image");
     }
+    // Shared interposable globals use GLOB_DAT, whose applied addend is zero.
+    // Keep the dense all-import case out of per-slot membership lookups.
+    if layout.arch == Arch::X86_64
+        && layout.shared
+        && layout.got.entries.len() >= 64
+        && layout.unapplied.is_some_and(|places| places.apply_relative && places.glob_dat.len() == layout.got.entries.len())
+        && layout.got.entries.iter().all(|(entry, _)| matches!(entry,
+            GotEntry::Addr(GotTarget::Global(global)) if layout.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0))
+        && write_globals(&mut output[section_start..section_end], &layout.got.entries, |_| Ok(0))?
+    {
+        return Ok(());
+    }
     let imports = layout
         .unapplied
         .map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
