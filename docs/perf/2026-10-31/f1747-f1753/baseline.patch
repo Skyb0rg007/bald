@@ -1,0 +1,482 @@
+diff --git a/crates/bald-layout-assign-records/src/lib.rs b/crates/bald-layout-assign-records/src/lib.rs
+index 9ecbbf3038..061def8faa 100644
+--- a/crates/bald-layout-assign-records/src/lib.rs
++++ b/crates/bald-layout-assign-records/src/lib.rs
+@@ -153,9 +153,9 @@ pub fn bulk_copy_records(
+ 
+ /// A `--defsym` alias is a GLOBAL symbol of size 0 in `.symtab`, as in
+ /// ld.bfd and lld, even when its target is weak or GNU-unique. Version-script
+-/// localization is applied afterward. GNU preserves displaced DSO metadata.
+-pub fn alias_records(records: &mut GlobalRecords<'_>, resolution: &Resolution<'_>, lld: bool) {
+-    for alias in &resolution.defsym_aliases {
++/// localization is applied afterward.
++pub fn alias_records(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
++    for alias in aliases {
+         let symbol = record_mut(records, alias.index());
+         if let Some(symbol) = symbol {
+             symbol.st_size = 0;
+@@ -169,16 +169,6 @@ pub fn alias_records(records: &mut GlobalRecords<'_>, resolution: &Resolution<'_
+             record.origin = None;
+         }
+     }
+-    if !lld {
+-        for (&id, definition) in &resolution.original_script_defs {
+-            if let bald_resolve_types::Definition::Dynamic { sym_type, size, .. } = *definition
+-                && let Some(symbol) = record_mut(records, id.index())
+-            {
+-                symbol.st_size = size;
+-                symbol.st_info = (symbol.st_info & 0xf0) | sym_type;
+-            }
+-        }
+-    }
+ }
+ 
+ /// Mark the definitions the version script localizes `STB_LOCAL`.
+diff --git a/crates/bald-layout-assign-values/src/lib.rs b/crates/bald-layout-assign-values/src/lib.rs
+index 4fe1b94368..adca261af4 100644
+--- a/crates/bald-layout-assign-values/src/lib.rs
++++ b/crates/bald-layout-assign-values/src/lib.rs
+@@ -127,7 +127,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
+             absolute_syms,
+         }
+     }
+-    /// Value alias targets first; `bulk` is the detached COPY table.
++    /// Value ordinary targets (COMMONs and imports get their slots only at
++    /// layout) before the `--defsym` aliases themselves are valued. `bulk`
++    /// is the COPY table detached for `assign_bulk_copies`, when it was.
+     pub fn settle_alias_targets(
+         &mut self,
+         resolution: &Resolution<'link>,
+@@ -152,16 +154,22 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
+                     STT_NOTYPE
+                 }
+             };
+-            let mut copy = Global { ..*global };
++            let mut copy = Global {
++                name: global.name,
++                def: global.def,
++                value: global.value,
++                rank: global.rank,
++                strong_ref: global.strong_ref,
++                undef_type: global.undef_type,
++                visibility: global.visibility,
++                tls: global.tls,
++                lost_copy: global.lost_copy,
++                version_alias: global.version_alias,
++                variant_cc: global.variant_cc,
++                unique: global.unique,
++            };
+             self.resolve_general(index.index(), &mut copy)?;
+-            let dynamic = self.layout.synthetic.dyn_info.as_ref();
+-            if !self.lld
+-                && matches!(global.def, Definition::Dynamic { .. })
+-                && let Some(address) =
+-                    dynamic.and_then(|d| d.plt_addr(&self.layout.sections.outsecs, index))
+-            {
+-                copy.value = SymbolValue::resolved(address);
+-            }
++            // Value a detached COPY target as `assign_bulk_copies` will.
+             if let (Definition::Dynamic { .. }, Some(bulk), Some(d)) =
+                 (global.def, bulk, self.layout.synthetic.dyn_info.as_ref())
+                 && d.plt_addr(&self.layout.sections.outsecs, index).is_none()
+@@ -169,15 +177,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
+             {
+                 copy.value = SymbolValue::resolved(slot.address);
+             }
+-            if let Definition::Dynamic { weak, source, .. } = global.def
++            if let Definition::Dynamic { weak, .. } = global.def
+                 && !self.layout.synthetic.dyn_info.as_ref().is_some_and(|d| {
+                     (bulk.unwrap_or(&d.metadata.copies).iter()).any(|c| c.global == index)
+-                        || d.link_storage(
+-                            index,
+-                            weak && (self.lld || source.dso().is_none()),
+-                            |_| None,
+-                        )
+-                        .is_some()
++                        || d.link_storage(index, weak, |_| None).is_some()
+                 })
+             {
+                 anyhow::bail!(
+@@ -206,9 +209,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
+     }
+     /// Linker values follow script assignments and `--defsym` aliases.
+     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
+-        if let Some(at) = name.iter().position(|&byte| byte == b'@') {
+-            name = &name[..at];
+-        }
+         for _ in 0..=self.linker_aliases.len() {
+             if let Some(&value) = self.symbols.script_syms.get(name) {
+                 anyhow::ensure!(
+diff --git a/crates/bald-layout-assign/src/lib.rs b/crates/bald-layout-assign/src/lib.rs
+index e9f22023e2..c43237bf35 100644
+--- a/crates/bald-layout-assign/src/lib.rs
++++ b/crates/bald-layout-assign/src/lib.rs
+@@ -594,7 +594,7 @@ pub fn assign_addresses<'link>(
+     if let Some(copies) = bulk_copies {
+         assign_bulk_copies(&mut layout, resolution, copies);
+     }
+-    alias_records(&mut global_records, resolution, options.sections.lld);
++    alias_records(&mut global_records, &resolution.defsym_aliases);
+     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
+     let retain_set: Option<FxHashSet<&[u8]>> = options
+         .retain_symbols
+diff --git a/crates/bald-layout-dyn-common/src/export_versions.rs b/crates/bald-layout-dyn-common/src/export_versions.rs
+index 68b66ad967..16c2666c31 100644
+--- a/crates/bald-layout-dyn-common/src/export_versions.rs
++++ b/crates/bald-layout-dyn-common/src/export_versions.rs
+@@ -4,14 +4,12 @@ use bald_input_types::{FileRef, GlobalId};
+ use bald_resolve_types::{Definition, Resolution};
+ use bald_script_sections::Sections;
+ use rustc_hash::{FxHashMap, FxHashSet};
++
+ /// The global an executable exports for `gidx`: a plain name `foo@@V`
+ /// answers is only that definition's lookup alias, and the versioned global
+ /// is the one to export.
+ #[inline]
+ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: GlobalId) -> GlobalId {
+-    if resolution.is_defsym_alias(gidx) {
+-        return gidx;
+-    }
+     if let Definition::Section(r) = resolution.globals[gidx.index()].def
+         && (resolution.globals[gidx.index()].version_alias
+             || files[r.file.index()].versioned_globals)
+@@ -23,6 +21,7 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
+     }
+     gidx
+ }
++
+ /// DSO-only PROVIDE demand does not turn a versioned definition into a
+ /// base-name override. Actual regular declarations and forced references do.
+ fn versioned_only(dsos: &[&SharedObject<'_>], name: &[u8]) -> bool {
+@@ -44,6 +43,7 @@ fn versioned_only(dsos: &[&SharedObject<'_>], name: &[u8]) -> bool {
+     }
+     versioned
+ }
++
+ pub fn finish(
+     dsos: &[&SharedObject<'_>],
+     resolution: &Resolution<'_>,
+@@ -51,23 +51,6 @@ pub fn finish(
+     (exports, library_exports): (&mut Vec<GlobalId>, usize),
+     versions: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
+ ) {
+-    if !resolution.original_script_defs.is_empty() {
+-        let mut index = 0;
+-        exports.retain(|id| {
+-            let implicit = index >= library_exports;
+-            index += 1;
+-            let remove = implicit
+-                && matches!(
+-                    resolution.original_script_defs.get(id),
+-                    Some(Definition::Dynamic { .. })
+-                )
+-                && versioned_only(dsos, resolution.globals[id.index()].name);
+-            if remove {
+-                versions.remove(id);
+-            }
+-            !remove
+-        });
+-    }
+     if let Some(script) = script {
+         let provides: FxHashSet<_> = script
+             .symbols()
+diff --git a/crates/bald-layout-dyn-common/src/lib.rs b/crates/bald-layout-dyn-common/src/lib.rs
+index f906d2df2f..78031fabce 100644
+--- a/crates/bald-layout-dyn-common/src/lib.rs
++++ b/crates/bald-layout-dyn-common/src/lib.rs
+@@ -4,9 +4,11 @@ use bald_args_elf::HashStyle;
+ use bald_elf_hash::{elf_hash, gnu_hash};
+ use bald_input_types::DsoId;
+ use rustc_hash::FxHashSet;
++
+ pub mod binding;
+ pub mod collected;
+ pub mod needed;
++
+ /// O(1) name tag for the auto-export Bloom prescreen: length plus the
+ /// boundary bytes, mixed with one multiply. Deliberately NOT a full-name
+ /// hash — avoiding that scan for the ~99% of DSO names that cannot match
+@@ -26,6 +28,7 @@ pub fn quick_tag(name: &[u8]) -> u64 {
+     };
+     (a ^ b.rotate_left(32) ^ n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+ }
++
+ /// Split a possibly-versioned symbol name produced by `.symver`. GNU as
+ /// encodes the version directly in the name: `foo@VER` is a non-default
+ /// binding (matched only by an explicit version request), `foo@@VER` is the
+@@ -52,6 +55,7 @@ pub fn split_symver(name: &[u8]) -> (&[u8], Option<(&[u8], bool)>) {
+         None => (name, None),
+     }
+ }
++
+ /// DSO parsing indexes a versioned definition twice: once by its base name
+ /// (when it is the default version) and once by a synthetic `base@version`
+ /// lookup key for explicit requests. The latter is not an ELF symbol alias
+@@ -63,6 +67,7 @@ pub fn is_version_lookup_key(name: &[u8], version: Option<&[u8]>) -> bool {
+             && name[name.len() - version.len()..] == *version
+     })
+ }
++
+ /// Compute the requested loader-visible name hashes while `name` is hot.
+ #[inline]
+ pub fn dynamic_symbol_hashes(name: &[u8], style: HashStyle) -> (u32, u32) {
+@@ -81,6 +86,7 @@ pub fn dynamic_symbol_hashes(name: &[u8], style: HashStyle) -> (u32, u32) {
+         }
+     }
+ }
++
+ /// Mark an explicitly retained DSO and the explicitly supplied libraries in
+ /// its immediate DT_NEEDED list. GNU ld uses that one-hop set to decide whether
+ /// a repeated --as-needed input needs a direct dependency; it does not recurse
+@@ -113,6 +119,7 @@ pub fn mark_available_dsos(
+     }
+     added
+ }
++
+ /// The libraries whose references the output answers for: run as GNU ld,
+ /// those `needed::kept_by_selection` keeps, on the line or loaded for
+ /// DT_NEEDED; run as ld.lld (`lld`), those on the line that selection kept.
+@@ -136,12 +143,14 @@ pub fn kept_libraries<'a, 'link>(
+         None => dsos.iter().chain(&needed.libraries).collect(),
+     }
+ }
++
+ /// A negative-only screen for costly full-name lookups. A hit must always be
+ /// followed by the caller's exact lookup; boundary-tag collisions are harmless.
+ pub struct NameFilter {
+     words: Vec<u64>,
+     mask: usize,
+ }
++
+ impl NameFilter {
+     pub fn new(names: usize) -> Self {
+         let bits = names
+@@ -154,22 +163,27 @@ impl NameFilter {
+             mask: bits - 1,
+         }
+     }
++
+     #[inline]
+     fn bit(&self, name: &[u8]) -> usize {
+         (quick_tag(name) >> 32) as usize & self.mask
+     }
++
+     pub fn insert(&mut self, name: &[u8]) {
+         let bit = self.bit(name);
+         self.words[bit / 64] |= 1 << (bit % 64);
+     }
++
+     pub fn may_contain(&self, name: &[u8]) -> bool {
+         let bit = self.bit(name);
+         self.words[bit / 64] & (1 << (bit % 64)) != 0
+     }
+ }
++
+ #[cfg(test)]
+ mod filter_tests {
+     use super::NameFilter;
++
+     #[test]
+     fn filter_never_rejects_inserted_names() {
+         let names: Vec<_> = (0..10000).map(|i| format!("symbol_{i}_suffix")).collect();
+@@ -182,7 +196,9 @@ mod filter_tests {
+         assert!(filter.may_contain(b""));
+     }
+ }
++
+ pub mod undefined;
++
+ /// Locate the regular input owning a definition for a DSO diagnostic.
+ /// COMMON ownership is needed only on the non-exported diagnostic path.
+ pub fn definition_file<'link>(
+@@ -210,6 +226,7 @@ pub fn definition_file<'link>(
+         | Definition::DiscardedCommon { .. } => None,
+     }
+ }
++
+ /// An exported default version of this particular symbol, rather than a
+ /// different versioned name that happens to live in the same object.
+ pub fn default_version_alias(
+diff --git a/crates/bald-layout-gnu-got-exports/src/lib.rs b/crates/bald-layout-gnu-got-exports/src/lib.rs
+index 034a85ebea..e445a2c32a 100644
+--- a/crates/bald-layout-gnu-got-exports/src/lib.rs
++++ b/crates/bald-layout-gnu-got-exports/src/lib.rs
+@@ -134,10 +134,7 @@ pub fn drop_unneeded_exports(
+             keep
+         });
+     }
+-    if script.is_some()
+-        || !resolution.start_stop_defined.is_empty()
+-        || !resolution.original_script_defs.is_empty()
+-    {
++    if script.is_some() || !resolution.start_stop_defined.is_empty() {
+         let libraries = kept.map_or_else(
+             || dsos.iter().chain(&needed.libraries).collect(),
+             |kept| kept.libraries(dsos, needed),
+diff --git a/crates/bald-layout-script-imports/src/lib.rs b/crates/bald-layout-script-imports/src/lib.rs
+index 775546dbe9..7267f27c0d 100644
+--- a/crates/bald-layout-script-imports/src/lib.rs
++++ b/crates/bald-layout-script-imports/src/lib.rs
+@@ -32,16 +32,11 @@ pub fn add(
+     let metadata = &dynamic.metadata;
+     let storage = |name: &[u8]| {
+         let global = resolution.lookup_idx(name)?;
+-        let Definition::Dynamic { weak, source, .. } = resolution.globals[global.index()].def
+-        else {
++        let Definition::Dynamic { weak, .. } = resolution.globals[global.index()].def else {
+             return None;
+         };
+         dynamic
+-            .link_storage(
+-                global,
+-                weak && (metadata.lld || source.dso().is_none()),
+-                &section,
+-            )
++            .link_storage(global, weak, &section)
+             .map(|(sec, off)| ObjSym::Output(sec, off))
+     };
+     if !metadata.lld {
+diff --git a/crates/bald-output-dyn-symbols/src/lib.rs b/crates/bald-output-dyn-symbols/src/lib.rs
+index bbf655128e..611a540641 100644
+--- a/crates/bald-output-dyn-symbols/src/lib.rs
++++ b/crates/bald-output-dyn-symbols/src/lib.rs
+@@ -208,7 +208,7 @@ pub fn write_symbols<'link>(
+         })
+         .flatten();
+         let mut defined = None;
+-        let (mut st_info, shndx, mut size, value) = match g.def {
++        let (st_info, shndx, size, value) = match g.def {
+             Definition::Dynamic {
+                 sym_type: resolved_type,
+                 size,
+@@ -503,16 +503,6 @@ pub fn write_symbols<'link>(
+                 ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
+             }
+         };
+-        if !layout.lld
+-            && let Some(Definition::Dynamic {
+-                sym_type,
+-                size: original_size,
+-                ..
+-            }) = resolution.original_script_defs.get(&gidx)
+-        {
+-            st_info = (st_info & 0xf0) | sym_type;
+-            size = *original_size;
+-        }
+         // Resolution already merged declaration visibility at the winner.
+         // ppc64 also publishes where the definition's local entry point is.
+         let mut st_other = g.visibility();
+diff --git a/crates/bald-resolve-defsym/src/explicit.rs b/crates/bald-resolve-defsym/src/explicit.rs
+index 354dac6806..bf118e4b4c 100644
+--- a/crates/bald-resolve-defsym/src/explicit.rs
++++ b/crates/bald-resolve-defsym/src/explicit.rs
+@@ -131,38 +131,6 @@ pub fn inject<'link>(
+     let provides = capture_provides(&inputs, globals, shards, name_hash_keys);
+     let mut originals = FxHashMap::default();
+     inputs.storage.with_arena(|arena| {
+-        // Capture displaced DSO metadata before installing assignments. Walk only
+-        // the sparse assignment names, never the full global table.
+-        for name in inputs
+-            .defsyms
+-            .iter()
+-            .map(|(name, _)| name.as_bytes())
+-            .chain(inputs.aliases.iter().map(|(name, _)| name.as_bytes()))
+-            .chain(inputs.script_symbols.iter().map(|(name, ..)| *name))
+-        {
+-            if let Some((provider, symbol)) = inputs
+-                .dsos
+-                .iter()
+-                .enumerate()
+-                .find_map(|(i, dso)| dso.defs.get(name).map(|symbol| (i, symbol)))
+-            {
+-                let index = intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
+-                if globals[index.index()].rank != RANK_UNDEF {
+-                    continue;
+-                }
+-                originals.insert(
+-                    index,
+-                    Definition::Dynamic {
+-                        source: bald_resolve_types::DynamicSource::provider(
+-                            bald_input_types::DsoId::from_usize_unchecked(provider),
+-                        ),
+-                        sym_type: symbol.import_type(),
+-                        size: symbol.size,
+-                        weak: false,
+-                    },
+-                );
+-            }
+-        }
+         for (name, value) in inputs.defsyms {
+             let name = arena.aligned_copy(name.as_bytes());
+             let index = intern_extra(shards, globals, name_hash_keys, name);
+diff --git a/crates/bald-resolve-symver/src/lib.rs b/crates/bald-resolve-symver/src/lib.rs
+index 0a5dd320a9..32ddd9de7e 100644
+--- a/crates/bald-resolve-symver/src/lib.rs
++++ b/crates/bald-resolve-symver/src/lib.rs
+@@ -87,7 +87,7 @@ pub fn fold_versions<'link>(
+         })
+         .partition(|&(_, name, at, ..)| name.get(at + 1) == Some(&b'@'));
+     // Build once rather than compare every version with every --defsym.
+-    let explicit_names: FxHashSet<&[u8]> = if defsyms.is_empty() && defsym_aliases.is_empty() {
++    let explicit_names: FxHashSet<&[u8]> = if defaults.is_empty() {
+         FxHashSet::default()
+     } else {
+         defsyms
+@@ -413,7 +413,7 @@ pub fn fold_versions<'link>(
+             global.visibility = STV_HIDDEN;
+         }
+     }
+-    if !lld_duplicates || !explicit_names.is_empty() {
++    if !lld_duplicates {
+         for source in 0..globals.len() {
+             if globals[source].rank != RANK_UNDEF
+                 && !matches!(globals[source].def, Definition::Dynamic { .. })
+@@ -428,11 +428,6 @@ pub fn fold_versions<'link>(
+             let Some(target) = lookup_gidx(shards, name_hash_keys, base) else {
+                 continue;
+             };
+-            let assigned = explicit_names.contains(base)
+-                || matches!(globals[target.index()].def, Definition::LinkerDefined);
+-            if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)) {
+-                continue;
+-            }
+             // Only the first provider matters, and only its default version
+             // redirects through the regular plain-name definition.
+             let default = dsos
+@@ -444,7 +439,7 @@ pub fn fold_versions<'link>(
+                     }))
+                 })
+                 .unwrap_or(false);
+-            if default || assigned {
++            if default {
+                 let source = GlobalId::from_usize_unchecked(source);
+                 if let Some(reference) = globals[source.index()].strong_ref {
+                     globals[target.index()].strong_ref = Some(reference);
+diff --git a/crates/bald-script-rejected/src/metadata.rs b/crates/bald-script-rejected/src/metadata.rs
+index e145b44f1d..a7e0d23c36 100644
+--- a/crates/bald-script-rejected/src/metadata.rs
++++ b/crates/bald-script-rejected/src/metadata.rs
+@@ -33,11 +33,7 @@ pub fn redefined(
+         }
+     }
+     for symbol in &resolution.script_symbols {
+-        if !matches!(
+-            resolution.original_script_defs.get(&symbol.global),
+-            Some(Definition::Dynamic { .. })
+-        ) && let Some(value) = result.get_mut(&symbol.global)
+-        {
++        if let Some(value) = result.get_mut(&symbol.global) {
+             value.0 = symbol.sym_type;
+         }
+     }
+@@ -46,10 +42,6 @@ pub fn redefined(
+     for &(alias, target) in &resolution.linker_aliases {
+         if let Some(id) = resolution.lookup_idx(alias)
+             && result.contains_key(&id)
+-            && !matches!(
+-                resolution.original_script_defs.get(&id),
+-                Some(Definition::Dynamic { .. })
+-            )
+             && let Some(target) = resolution.lookup_idx(target)
+             && let Some((kind, _)) = result
+                 .get(&target)
