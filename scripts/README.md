@@ -240,6 +240,15 @@ Wild and Mold built by Bald's pinned Rust toolchain. The W6/W8 workloads link
 they do not change when a rival does. Do not compare results collected during
 compiler builds.
 
+Record the frequency policy on the actual test CPUs, including governor,
+driver, frequency limits and shared policy CPUs. `bench_manifest.linux_host_controls`
+includes this mapping; a machine-wide list of governor names cannot identify
+the policy used by a pinned run. Keep power-policy diagnostics separate from
+qualification: changing governors must not erase an existing regression.
+The [C caller-time investigation](results/c-caller-frequency-2026-11-01/README.md)
+shows a proposal retiring fewer instructions while running slower under
+`schedutil`, with the comparison reversing under `performance`.
+
 ## Families
 
 - `bench-*` measures a linker or transforms benchmark results. Shared Python

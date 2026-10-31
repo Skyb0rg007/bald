@@ -347,6 +347,23 @@ def linux_host_controls(cgroup: Path | None = None) -> dict[str, object]:
             break
         current = current.parent
 
+    affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
+    cpu_root = Path("/sys/devices/system/cpu")
+    frequency_policies = {}
+    for cpu in affinity or []:
+        policy = cpu_root / f"cpu{cpu}" / "cpufreq"
+        frequency_policies[str(cpu)] = {
+            "policy_path": str(policy.resolve()) if policy.is_dir() else None,
+            **{
+                name: read(policy / name)
+                for name in (
+                    "scaling_driver", "scaling_governor",
+                    "scaling_min_freq", "scaling_max_freq",
+                    "cpuinfo_min_freq", "cpuinfo_max_freq",
+                    "affected_cpus", "related_cpus",
+                )
+            },
+        }
     governors = sorted({
         value
         for path in Path("/sys/devices/system/cpu").glob(
@@ -365,8 +382,8 @@ def linux_host_controls(cgroup: Path | None = None) -> dict[str, object]:
     return {
         "cgroup": str(cgroup) if cgroup is not None else None,
         "cgroup_chain_leaf_to_root": cgroup_chain,
-        "cpu_affinity": sorted(os.sched_getaffinity(0))
-        if hasattr(os, "sched_getaffinity") else None,
+        "cpu_affinity": affinity,
+        "cpu_frequency_policies": frequency_policies,
         "cpu_online": read(Path("/sys/devices/system/cpu/online")),
         "smt_control": read(Path("/sys/devices/system/cpu/smt/control")),
         "scaling_governors": governors,
