@@ -9,17 +9,18 @@ use bald_input_types::SectionId;
 use std::process::Command;
 
 fn object(sized: bool) -> Vec<u8> {
-    let dir = tempfile::tempdir().unwrap();
     let last = if sized {
         ".quad target@SIZE"
     } else {
         ".quad target"
     };
-    std::fs::write(
-        dir.path().join("input.s"),
-        format!(".data\n.rept 64\n.quad target\n.space 8\n.endr\n{last}\n.space 8\n.fill 64,1,9\n"),
-    )
-    .unwrap();
+    assemble(&format!(
+        ".data\n.rept 64\n.quad target\n.space 8\n.endr\n{last}\n.space 8\n.fill 64,1,9\n"
+    ))
+}
+fn assemble(source: &str) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("input.s"), source).unwrap();
     let output = Command::new("clang")
         .current_dir(dir.path())
         .args(["-c", "input.s", "-o", "input.o"])
@@ -68,6 +69,85 @@ fn compare(actual: &Fingerprint, expected: &Fingerprint) {
     );
     for (a, b) in actual.secs.iter().zip(&expected.secs) {
         assert_eq!((a.sechash, a.winhash), (b.sechash, b.winhash));
+    }
+}
+
+// ELF section order is arbitrary. Keep the null header fixed, remapping the
+// symbol and relocation references along with each other header.
+fn reordered(mut bytes: Vec<u8>, order: u8) -> Vec<u8> {
+    let original = bytes.clone();
+    let u16_at = |at| u16::from_le_bytes(original[at..at + 2].try_into().unwrap()) as usize;
+    let u32_at = |at| u32::from_le_bytes(original[at..at + 4].try_into().unwrap()) as usize;
+    let u64_at = |at| u64::from_le_bytes(original[at..at + 8].try_into().unwrap()) as usize;
+    let (table, count) = (u64_at(40), u16_at(60));
+    let mut old_indices: Vec<_> = (0..count).collect();
+    if order == 1 {
+        old_indices[1..].reverse();
+    } else if order == 2 {
+        old_indices[1..].sort_by_key(|&i| (u32_at(table + i * 64 + 4) == 4, i));
+    }
+    let mut new_indices = vec![0; count];
+    for (new, &old) in old_indices.iter().enumerate() {
+        new_indices[old] = new;
+    }
+    bytes[62..64].copy_from_slice(&(new_indices[u16_at(62)] as u16).to_le_bytes());
+    for (new, &old) in old_indices.iter().enumerate() {
+        let (from, to) = (table + old * 64, table + new * 64);
+        bytes[to..to + 64].copy_from_slice(&original[from..from + 64]);
+        let link = u32_at(from + 40);
+        if link != 0 {
+            bytes[to + 40..to + 44].copy_from_slice(&(new_indices[link] as u32).to_le_bytes());
+        }
+        let kind = u32_at(from + 4);
+        if kind == 4 {
+            let target = new_indices[u32_at(from + 44)];
+            bytes[to + 44..to + 48].copy_from_slice(&(target as u32).to_le_bytes());
+        } else if kind == 2 {
+            let (offset, len) = (u64_at(from + 24), u64_at(from + 32));
+            for at in (offset..offset + len).step_by(24) {
+                let index = u16_at(at + 6);
+                if index != 0 && index < count {
+                    bytes[at + 6..at + 8]
+                        .copy_from_slice(&(new_indices[index] as u16).to_le_bytes());
+                }
+            }
+        }
+    }
+    bytes
+}
+
+#[test]
+fn verified_table_digests_keep_every_section_hash_for_arbitrary_section_orders() {
+    let assembly = ".section .data.a,\"aw\"\n.rept 65\n.quad target\n.space 8\n.endr\n\
+        .section .data.b,\"aw\"\n.rept 65\n.quad target+7\n.space 8\n.endr\n\
+        .section .rodata.digest,\"a\"\n.fill 1560,1,83\n";
+    let base = assemble(assembly);
+    for order in 0..3 {
+        let bytes = reordered(base.clone(), order);
+        for incremental in [false, true] {
+            let fp = fingerprint_for_cache(&bytes, incremental, &|_| true, &[]).unwrap();
+            assert_eq!(fp.window_proofs.len(), 144);
+            let blob = encode(&fp, &bytes, incremental);
+            let cached = decode_patch_blob(&blob).unwrap();
+            let expected = fingerprint(&bytes).unwrap();
+            compare(
+                &fingerprint_for_patch_reusing(&bytes, &|_| false, &cached.window_proofs).unwrap(),
+                &expected,
+            );
+            for sec in fp.secs.iter().filter(|sec| sec.rela.is_some()) {
+                let records = sec.rela.as_ref().unwrap().bytes(&bytes).unwrap();
+                let offset = records.as_ptr() as usize - bytes.as_ptr() as usize;
+                for at in [offset + 16, offset + records.len() - 1, sec.body.offset] {
+                    let mut changed = bytes.clone();
+                    changed[at] ^= 1;
+                    compare(
+                        &fingerprint_for_patch_reusing(&changed, &|_| false, &cached.window_proofs)
+                            .unwrap(),
+                        &fingerprint(&changed).unwrap(),
+                    );
+                }
+            }
+        }
     }
 }
 
