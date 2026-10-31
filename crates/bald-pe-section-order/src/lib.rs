@@ -267,6 +267,18 @@ pub fn order(
                 }
             }
         }
+        if group.is_none() {
+            group = object
+                .symbols
+                .iter()
+                .filter(|symbol| {
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0
+                })
+                .find_map(|symbol| {
+                    let name = object.symbol_name(symbol);
+                    import_heads.get(name).cloned()
+                });
+        }
         if group.is_none() && !delay_heads.is_empty() {
             group = object
                 .symbols
