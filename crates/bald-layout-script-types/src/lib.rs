@@ -90,11 +90,7 @@ pub enum ScriptItem {
     },
     /// `. = ALIGN(n)`.
     Align(u64),
-    /// `. = <expr>`: the location counter moved to an address the script
-    /// computed — the kernel's `.text` aligns a thunk to a 2 MB alias this
-    /// way. The expression is evaluated by layout, which is the only place
-    /// that knows what the symbols in it are worth, so the item carries only
-    /// the assignment's id.
+    /// `. = <expr>`: the location counter moved to an address the script computed — the kernel's `.text` aligns a thunk to a 2 MB alias this way. The expression is evaluated by layout, which is the only place that knows what the symbols in it are worth, so the item carries only the assignment's id.
     SetDot { id: AssignId },
     /// `. += n`.
     Advance(u64),
@@ -106,9 +102,7 @@ pub enum ScriptItem {
     Fill { pattern: Vec<u8> },
     /// The common symbols allocated in this section (`*(COMMON)`).
     Commons { align: u64, size: u64 },
-    /// A section the linker makes (`.got`, the build-id note) that a pattern
-    /// here claims, as ld's patterns claim the sections of its own internal
-    /// input: its bytes go here, at whatever size it has by then.
+    /// A section the linker makes (`.got`, the build-id note) that a pattern here claims, as ld's patterns claim the sections of its own internal input: its bytes go here, at whatever size it has by then.
     Synthetic { name: &'static [u8] },
     /// Cold GNU dynamic-relocation input reservation, replaced after sizing.
     RelocationSlot {
@@ -120,21 +114,17 @@ pub enum ScriptItem {
         size: u64,
         align: u64,
     },
-    /// The deduplicated contents of the SHF_MERGE inputs of one class
-    /// (flags, entry size and alignment) in this section, where the first of
-    /// them stood: ld merges them into that one.
+    /// The deduplicated contents of the SHF_MERGE inputs of one class (flags, entry size and alignment) in this section, where the first of them stood: ld merges them into that one.
     Merged { block: u32, align: u64, size: u64 },
 }
-/// Where a script walk's replay put the blocks binning laid out ahead of
-/// it, which their contents' offsets are rebased onto.
+/// Where a script walk's replay put the blocks binning laid out ahead of it, which their contents' offsets are rebased onto.
 #[derive(Clone, Debug, Default)]
 pub struct BlockBases {
     /// (output section, offset) of the common symbols' block.
     pub commons: Option<(OutputSectionId, u64)>,
     /// (merged block, offset in its section).
     pub merged: Vec<(u32, u64)>,
-    /// Offset of the rebuilt `.eh_frame` records in their own output
-    /// section (`EhFrames::base`).
+    /// Offset of the rebuilt `.eh_frame` records in their own output section (`EhFrames::base`).
     pub eh_frame: u64,
     /// (section, start, end): the linker's own contents in an output
     /// section of their name that holds input sections too.
