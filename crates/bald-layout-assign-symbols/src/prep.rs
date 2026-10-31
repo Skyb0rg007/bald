@@ -1,5 +1,4 @@
 use bald_layout_script_types::SectionNames;
-
 use bald_elf_abi::Sym;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHN_ABS};
 use bald_input_types::{GlobalId, SymbolValue};
@@ -90,6 +89,7 @@ impl GlobalPrep {
 
     /// Default empty descriptions retain the preceding emitted section's identity.
     pub fn empty_bound_owner(&self, name: &[u8], value: u64) -> Option<OutputSectionId> {
+        if let Some(owner) = self.insert_bounds.as_ref().and_then(|bounds| bounds.owner(name)) { return Some(owner); }
         let index = match name {
             b"_end" | b"end"
                 if value

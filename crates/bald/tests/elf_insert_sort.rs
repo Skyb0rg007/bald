@@ -589,4 +589,6 @@ fn gnu_missing_sdata_assignment_keeps_its_statement_cursor() {
     std::fs::write(&script,"SECTIONS { .ins : { *(.custom) } } INSERT AFTER .data;").unwrap();
     output_ok(Command::new(bald_executable()).args(["-m","elf64lriscv"]).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),"missing sdata cursor");
     assert_eq!(sym_addr_opt(&image,"__SDATA_BEGIN__"),sym_addr_opt(&image,"ins_end"));
+    let table=Command::new("nm").arg(&image).output().unwrap();
+    assert!(String::from_utf8(table.stdout).unwrap().lines().any(|line| line.ends_with(" D __SDATA_BEGIN__")));
 }

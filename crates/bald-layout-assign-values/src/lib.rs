@@ -355,19 +355,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> (u16, u32) {
         let by_value = || {
-            self.section_of_value(bald_layout_symbol_range::lookup_address(
-                name,
-                value,
-                self.prep.image_end,
-                self.prep.arch.word_size(),
-                self.prep.gnu_end,
-            ))
-            .or_else(|| {
-                self.prep
-                    .empty_bound_section(name, value)
-                    .filter(|_| !self.symbols.script_syms.contains_key(name))
-            })
-            .map_or((SHN_ABS, 0), symbol_section)
+            self.prep.empty_bound_section(name, value)
+                .filter(|_| !self.symbols.script_syms.contains_key(name))
+                .or_else(|| self.section_of_value(bald_layout_symbol_range::lookup_address(
+                    name, value, self.prep.image_end, self.prep.arch.word_size(), self.prep.gnu_end,
+                )))
+                .map_or((SHN_ABS, 0), symbol_section)
         };
         match self.symbols.script_sym_sections.get(name) {
             Some(
