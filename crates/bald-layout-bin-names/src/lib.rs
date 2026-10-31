@@ -821,13 +821,17 @@ pub fn refresh_metadata_offsets(
             continue;
         }
         for item in &plan.items {
-            if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
-                && bald_layout_script_types::metadata_name(name)
-                && let Some(source) = outsecs
-                    .iter()
-                    .position(|section| section.name.as_ref() == *name)
-                && source != host
-            {
+            let source = match item {
+                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => Some(section.index()),
+                bald_layout_script_types::ScriptItem::Synthetic { name }
+                    if bald_layout_script_types::metadata_name(name)
+                        || matches!(*name, b".rela.dyn" | b".rel.dyn") =>
+                {
+                    outsecs.iter().position(|section| section.name.as_ref() == *name)
+                }
+                _ => None,
+            };
+            if let Some(source) = source.filter(|&source| source != host) {
                 outsecs[source].offset =
                     outsecs[host].offset + outsecs[source].addr - outsecs[host].addr;
             }

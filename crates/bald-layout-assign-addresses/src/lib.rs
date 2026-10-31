@@ -263,12 +263,7 @@ pub fn assign_addresses(
         .map(|section| section.offset + (relro_addr - section.addr))
         .unwrap_or(FileOffset::new(relro_addr.saturating_sub(base)));
     bald_layout_unloaded::lay_out(outsecs, order, &mut off);
-    if script_plans
-        .first()
-        .is_some_and(|plan| plan.metadata_input_available())
-    {
-        bald_layout_bin_names::refresh_metadata_offsets(script_plans, outsecs);
-    }
+    bald_layout_bin_names::refresh_metadata_offsets(script_plans, outsecs);
     Ok(AssignedAddresses {
         headers_addr: (base != inputs_base).then_some(base),
         adjusted_phnum: None,

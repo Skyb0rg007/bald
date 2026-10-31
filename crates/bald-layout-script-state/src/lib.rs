@@ -294,6 +294,14 @@ impl BaseEnv for LayoutEnv<'_> {
         }))
     }
     fn dot(&self) -> u64 {
+        if self.sc.lld
+            && let Some(section) = self.dot_section.map(|i| &self.outsecs[i])
+            && section.is_nobits()
+            && section.flags & bald_elf_types::SHF_TLS != 0
+            && self.dot.wrapping_sub(section.addr) == u64::MAX
+        {
+            return section.addr.wrapping_add(section.size);
+        }
         self.dot
     }
     fn dot_section(&self) -> Option<bald_script_env::SectionRef> {

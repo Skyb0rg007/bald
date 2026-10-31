@@ -419,7 +419,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.write_body_symbols(section, self.outsecs[section].script_index())?;
         self.place_lma(section, None, self.outsecs[section].align.max(1), None, 0)?;
         self.loads.record(section, None, &self.outsecs[section]);
-        if !is_tbss(&self.outsecs[section]) {
+        if !bald_layout_script_output::cursor_tbss(&self.outsecs[section], self.inputs.lld) {
             self.dot = address + size;
         }
         Ok(())
@@ -861,7 +861,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &mut self.dot,
             overlay_group,
             (address, lma, size),
-            !is_tbss(&self.outsecs[section]),
+            !bald_layout_script_output::cursor_tbss(&self.outsecs[section], self.inputs.lld),
         );
         Ok(())
     }

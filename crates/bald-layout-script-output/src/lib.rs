@@ -398,3 +398,7 @@ pub fn advance_cursor(
 pub fn is_tbss(section: &OutputSection) -> bool {
     section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS
 }
+/// Only real GNU TLS inputs suppress process-image cursor advancement.
+pub fn cursor_tbss(section: &OutputSection, lld: bool) -> bool {
+    is_tbss(section) && (lld || section.inputs.any())
+}
