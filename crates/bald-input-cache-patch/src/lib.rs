@@ -22,7 +22,8 @@ use bald_input_fingerprint::{
 };
 use bald_input_patch_bytes::InputBytes;
 use bald_input_patch_compare::{Comparison, compare_output};
-use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, windows_from_union};
+use bald_input_patch_spans::union::WindowUnion;
+use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
 /// How one drifted section is patched.
@@ -30,10 +31,7 @@ pub enum PatchMode {
     /// Same size: copy the new bytes, restore the previously-applied
     /// output bytes over every window range (section-relative). `zero_to`
     /// optionally refills the tail; ordinary body patches preserve it.
-    Window {
-        windows: Vec<PatchWindow>,
-        zero_to: u64,
-    },
+    Window { windows: WindowUnion, zero_to: u64 },
     /// Copy selected gaps outside the relocation windows. Relaxed sections
     /// shift these spans past deleted bytes; ordinary sections may omit
     /// spans already equal to the output. Window bytes stay intact.
@@ -107,7 +105,7 @@ impl PatchSec {
             size: 0,
             src_off: 0,
             mode: PatchMode::Window {
-                windows: Vec::new(),
+                windows: WindowUnion::default(),
                 zero_to: 0,
             },
             sechash_field_off,
@@ -435,7 +433,7 @@ pub fn build_patch_file(
             SectionCheck::Output => {
                 !size_drift && sec.winhash == pb.winhash[i] && {
                     comparison = compare_output(
-                        &windows,
+                        windows.view(),
                         sec,
                         &data,
                         pb.jobs.get(&section),
@@ -503,7 +501,7 @@ pub fn build_patch_file(
             if let Some(deletions) = pb.deletions.get(&section) {
                 // Relaxation decides from relocations and addresses alone,
                 // both unchanged, so it deletes the same ranges again.
-                let windows = windows_from_union(windows);
+                let windows = windows.into_explicit();
                 let removed: u64 = deletions.iter().map(|&(_, count)| u64::from(count)).sum();
                 if job_size != (sec.body.len as u64).checked_sub(removed)? {
                     return None;
@@ -543,7 +541,7 @@ pub fn build_patch_file(
                 mode: match comparison {
                     Comparison::Gaps(copies) => PatchMode::Gaps { copies, zero_to: 0 },
                     Comparison::Unchanged | Comparison::Changed => PatchMode::Window {
-                        windows: windows_from_union(windows),
+                        windows,
                         zero_to: 0,
                     },
                 },
@@ -930,7 +928,7 @@ pub fn build_patch_file(
                 size: len as u64,
                 src_off: sec.body.offset + in_off,
                 mode: PatchMode::Window {
-                    windows,
+                    windows: windows.into(),
                     zero_to: 0,
                 },
                 sechash_field_off: hash_fields

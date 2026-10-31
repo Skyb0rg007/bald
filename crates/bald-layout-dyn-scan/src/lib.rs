@@ -28,9 +28,7 @@ pub struct ScanPre {
     pub global_flags: Vec<u8>,
     pub per_file_got: Vec<ScanResult>,
 }
-
 use bald_layout_gnu_got_exports::scan_globals;
-
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
@@ -198,7 +196,8 @@ pub fn scan_prepare(
                 }
                 Definition::LinkerDefined
                     if bald_resolve_types::start_stop_suffix(g.name).is_some()
-                        || bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
+                        || (bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
+                            || !lld_exports && !shared && g.name == b"__executable_start")
                         || script_defined.contains(g.name)
                         || (resolution.linker_aliases.iter())
                             .any(|&(alias, _)| alias == g.name) =>
@@ -395,9 +394,7 @@ pub fn scan_prepare(
         exports.push(id);
     }
     let library_exports = exports.len();
-    // Executables export definitions a DSO names so runtime lookup agrees
-    // with internal binding. These exports never become preemptible. GNU
-    // filters dropped libraries and inherited versions after DSO selection.
+    // Export DSO-referenced definitions, filtering GNU versions after selection.
     if !shared && !export_dynamic && !dsos.is_empty() {
         let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
         let mut consider = |gidx: GlobalId| {
@@ -427,7 +424,8 @@ pub fn scan_prepare(
                         && (script_defined.contains(g.name)
                             || resolution.is_defsym_alias(gidx)
                             || resolution.start_stop_defined.contains(&gidx)
-                            || bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name))
+                            || (bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
+                                || !lld_exports && !shared && g.name == b"__executable_start"))
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
                 Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
@@ -677,7 +675,7 @@ pub fn scan_pre(
             Ok(result)
         }))?;
 
-    if has_ifuncs && opts.arch == Arch::X86_64 && opts.prepare.shared && !opts.prepare.lld_exports {
+    if has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports {
         let local = ifunc_binding::local_ifuncs(
             files,
             resolution,
@@ -691,7 +689,9 @@ pub fn scan_pre(
                 .filter(|id| !local.contains(id))
                 .collect();
             for id in local {
+                // IFUNC + INTERPOSABLE: local GOT loads, symbolic data words.
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
+                    | if opts.arch == Arch::X86_64 { GF_INTERPOSABLE } else { 0 }
                     | bald_reloc_scan::GF_IFUNC
                     | bald_reloc_scan::GF_RELAXABLE;
             }

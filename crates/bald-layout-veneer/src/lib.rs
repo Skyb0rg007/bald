@@ -53,7 +53,7 @@ impl IslandSection {
     /// Each group's position and the bytes it takes (see `group_bytes`).
     fn spans(&self, stride: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let groups = self.positions.iter().zip(&self.counts);
-        groups.map(move |(&at, &count)| (at, group_bytes(at + self.phase, count, stride)))
+        groups.map(move |(&at, &count)| (at, group_bytes(at | self.phase, count, stride)))
     }
 }
 /// The injectable thunk groups for one layout pass.
@@ -390,6 +390,10 @@ fn plan_spaced(
             for call in &mut walk.far {
                 call.index += base as u32;
             }
+            if layout.arm.is_some() {
+                walk.far
+                    .retain(|call| !call.in_reach(spacing - (spacing >> 3)));
+            }
             walk.far
         })
         .collect();
@@ -423,7 +427,7 @@ fn plan_spaced(
     for output in outputs {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
-            phase: layout.outsecs[output].addr & 3,
+            phase: (osec.addr & 3) | (u64::from(layout.arm.is_some() && osec.align < 4) * 2),
             output,
             positions: Vec::new(),
             counts: Vec::new(),
@@ -432,7 +436,7 @@ fn plan_spaced(
         let stubs = stub_ends.iter().filter(|&&(o, _)| o == output);
         let end = (stubs.map(|&(_, end)| end)).fold(layout.inputs_end(files, output), u64::max);
         let mut boundaries = BoundarySearch::new(layout, output, end, range);
-        if layout.outsecs[output].script_command.is_some() {
+        if layout.outsecs[output].script_index().is_some() {
             boundaries = boundaries.with_ends(layout.placements.iter().zip(files).flat_map(
                 |(placed, file)| {
                     placed.iter().enumerate().filter_map(move |(i, p)| {
@@ -459,32 +463,39 @@ fn plan_spaced(
             let first_offset = first.site.checked_sub(osec.addr).ok_or_else(|| {
                 bald_error::internal("aarch64 branch site precedes its output section")
             })?;
-            // The farthest boundary strictly after the first site and within
-            // the leading reach.
+            // Prefer a forward boundary within reach.
             let reach = first_offset.saturating_add(leading_reach);
             let mut group_position = boundaries
                 .below(reach)
                 .filter(|&position| position > first_offset)
+                .or_else(|| {
+                    layout
+                        .arm
+                        .and_then(|_| boundaries.below(first_offset.saturating_add(1)))
+                        .filter(|&position| first_offset - position < leading_reach)
+                })
                 .ok_or_else(|| {
                     anyhow::anyhow!(
                         "{arch} branch at {:#x} to {:#x} is out of range and no thunk \
                          boundary is reachable — an input section exceeds the {range}-byte \
                          branch range",
                         first.site,
-                        first.target,
+                        first.target & !(1u64 << 63),
                     )
                 })?;
 
+            let mut batch_end = if layout.arm.is_some() {
+                group_position.saturating_add(leading_reach)
+            } else {
+                group_position
+            };
             let (needed_calls, count) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
-                // Each chunk keeps its calls' indices and distinct targets in
-                // one pass: Chrome thunks two million of its calls in four
-                // groups, and rayon's adaptive split of a filtered collect
-                // cost more than the filtering.
+                // Collect call indices and distinct targets in one pass.
                 let needs_thunk = |call: &bald_veneer_bins::Binned| {
                     let site_offset = call.site.wrapping_sub(osec.addr);
-                    if site_offset < lower || site_offset >= group_position {
+                    if site_offset < lower || site_offset >= batch_end {
                         return false;
                     }
                     // Destinations before the leading cursor have their final
@@ -506,7 +517,7 @@ fn plan_spaced(
                         });
                     !known_direct
                 };
-                let batch = bins.between(output, lower, group_position);
+                let batch = bins.between(output, lower, batch_end);
                 let chunk = batch
                     .len()
                     .div_ceil(rayon::current_num_threads())
@@ -541,18 +552,14 @@ fn plan_spaced(
                     .shift(output, group_position, false)
                     .saturating_sub(pads.shift(output, first_offset, true));
                 let bytes =
-                    group_bytes(group_position + section.phase, count, stride) + pads_between;
+                    group_bytes(group_position | section.phase, count, stride) + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count);
                 }
                 // A dense batch can need more stubs than its reserved gap.
-                // Move the boundary earlier and split it instead of rejecting
-                // a valid image. Each retry strictly shortens the batch.
-                let midpoint = first_offset + (group_position - first_offset) / 2;
+                let midpoint = first_offset + group_position.saturating_sub(first_offset) / 2;
                 let Some(position) = boundaries.below(midpoint + 1).filter(|&p| p > first_offset)
                 else {
-                    // With no split point, the reservation is only a heuristic:
-                    // bound the furthest slot from the earliest call instead.
                     if group_position
                         .saturating_sub(first_offset)
                         .saturating_add(bytes)
@@ -567,6 +574,7 @@ fn plan_spaced(
                     ));
                 };
                 group_position = position;
+                batch_end = position;
             };
             if needed_calls.iter().any(|needed| !needed.is_empty()) {
                 let island = IslandRef {
@@ -579,12 +587,11 @@ fn plan_spaced(
                 let id = groups.len() as u32;
                 let routes = bald_parallel_write::SharedMut::new(&mut planned_routes);
                 needed_calls.par_iter().flatten().for_each(|&index| {
-                    // SAFETY: each call index occurs once in one batch, and
-                    // batches are disjoint site ranges.
+                    // SAFETY: disjoint batches contain each call index once.
                     unsafe { routes.write(index as usize, id) };
                 });
             }
-            lower = group_position;
+            lower = batch_end;
         }
         if !section.positions.is_empty() {
             sections.push(section);
@@ -640,9 +647,6 @@ fn walk_parts(
 ) -> anyhow::Result<Option<Vec<Buckets>>> {
     let bases = &plan.bases;
     let total = bases.last().copied().unwrap_or(0);
-    // Chunks bucket their branches by planned group, so each group's
-    // branches stay in relocation order without sorting them all. Calls are
-    // checked as they are walked rather than collected first.
     let size = total.div_ceil(rayon::current_num_threads()).max(1 << 14);
     call_chunks(bases, size)
         .into_par_iter()
@@ -760,7 +764,6 @@ fn far_parts(
             for file_idx in chunk {
                 let obj = &files[file_idx];
                 for planned_call in &far[file_idx] {
-                    // Planning keeps far calls only when every origin is known.
                     let Origin::Known {
                         shndx,
                         at,
@@ -910,7 +913,6 @@ pub fn finalize(
             "aarch64 veneer redirects were finalized twice",
         ));
     }
-    // Groups are independent and already in (section, group) order.
     let pads = islands.pad_addresses(outsecs);
     let groups = route
         .groups
@@ -923,8 +925,6 @@ pub fn finalize(
         let (mut group_redirects, group_veneers) = group?;
         let output = islands.sections[routed.island.section].output;
         let osec = &outsecs[output];
-        // OVERLAY members share addresses: a site there is found by its
-        // file offset, as each member has its own veneers (GNU ld's too).
         if shares_addresses(outsecs, osec) {
             for (site, veneer) in &mut group_redirects {
                 aliased.push(((osec.offset + (*site - osec.addr)).get(), *veneer));
@@ -938,7 +938,6 @@ pub fn finalize(
                 .map(|v| v.in_section(output.index())),
         );
     }
-    // Each pad, `bti c; b target`, is a stub tagged in its target.
     let mut pad_stubs: Vec<Veneer> = Vec::with_capacity(pads.len());
     for (&target, &pad) in &pads {
         if !in_range(pad + 4, target, range) {
@@ -972,7 +971,7 @@ fn group_routes(
     let (offsets, used) = islands.slot_offsets(base, &group.targets, policy);
     if used > capacity {
         return Err(bald_error::internal(format!(
-            "aarch64 thunk group reserved {capacity} entries but needs more"
+            "thunk group reserved {capacity} entries but needs more"
         )));
     }
     let slots: FxHashMap<u64, u64> = (group.targets.iter().copied())

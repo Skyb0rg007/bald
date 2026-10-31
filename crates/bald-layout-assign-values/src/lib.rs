@@ -68,7 +68,6 @@ pub struct GlobalResolvePolicy<'a> {
     pub relocation_needed: &'a [bool],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
-    /// See `Resolution::linker_aliases`.
     pub linker_aliases: &'a [(&'a [u8], &'a [u8])],
     pub start_stop_renamed: &'a [(&'a [u8], &'a [u8])],
 }
@@ -127,7 +126,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             absolute_syms,
         }
     }
-    /// Value ordinary targets before aliases; `bulk` is the detached COPY table.
+    /// Value alias targets first; `bulk` is the detached COPY table.
     pub fn settle_alias_targets(
         &mut self,
         resolution: &Resolution<'link>,
@@ -152,22 +151,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     STT_NOTYPE
                 }
             };
-            let mut copy = Global {
-                name: global.name,
-                def: global.def,
-                value: global.value,
-                rank: global.rank,
-                strong_ref: global.strong_ref,
-                undef_type: global.undef_type,
-                visibility: global.visibility,
-                tls: global.tls,
-                lost_copy: global.lost_copy,
-                version_alias: global.version_alias,
-                variant_cc: global.variant_cc,
-                unique: global.unique,
-            };
+            let mut copy = Global { ..*global };
             self.resolve_general(index.index(), &mut copy)?;
-            // Value a detached COPY target as `assign_bulk_copies` will.
+            let dynamic = self.layout.synthetic.dyn_info.as_ref();
+            if !self.lld
+                && matches!(global.def, Definition::Dynamic { .. })
+                && let Some(address) =
+                    dynamic.and_then(|d| d.plt_addr(&self.layout.sections.outsecs, index))
+            {
+                copy.value = SymbolValue::resolved(address);
+            }
             if let (Definition::Dynamic { .. }, Some(bulk), Some(d)) =
                 (global.def, bulk, self.layout.synthetic.dyn_info.as_ref())
                 && d.plt_addr(&self.layout.sections.outsecs, index).is_none()
@@ -175,10 +168,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             {
                 copy.value = SymbolValue::resolved(slot.address);
             }
-            if let Definition::Dynamic { weak, .. } = global.def
+            if let Definition::Dynamic { weak, source, .. } = global.def
                 && !self.layout.synthetic.dyn_info.as_ref().is_some_and(|d| {
                     (bulk.unwrap_or(&d.metadata.copies).iter()).any(|c| c.global == index)
-                        || d.link_storage(index, weak, |_| None).is_some()
+                        || d.link_storage(
+                            index,
+                            weak && (self.lld || source.dso().is_none()),
+                            |_| None,
+                        )
+                        .is_some()
                 })
             {
                 anyhow::bail!(
@@ -207,6 +205,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
     /// Linker values follow script assignments and `--defsym` aliases.
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
+        if let Some(at) = name.iter().position(|&byte| byte == b'@') {
+            name = &name[..at];
+        }
         for _ in 0..=self.linker_aliases.len() {
             if let Some(&value) = self.symbols.script_syms.get(name) {
                 anyhow::ensure!(
@@ -242,7 +243,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 .map_or(0, |section| self.layout.sections.outsecs[section].addr),
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
-            b"__bss_start" if self.lld => self.bounds(b".bss", false).0,
+            b"__bss_start" if self.lld => self.bounds(self.prep.bss_section(&self.symbols.by_name), false).0,
             b"__bss_start" => self.prep.bss_start,
             b"_end" | b"end" => bald_layout_symbol_range::end_value(
                 self.prep.image_end,
@@ -649,7 +650,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             Definition::Dynamic {
                 sym_type,
                 size,
-                weak,
+                mut weak,
                 source,
             } => {
                 if source.dso().is_none() && self.unused_discarded_copy(global_index, global) {
@@ -707,7 +708,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .find(|copy| copy.global == global_id)
                     {
                         global.value = SymbolValue::resolved(copy.address);
-                        copied = true;
+                        copied = true; if !self.lld { weak = copy.weak; }
                     }
                     if !dynamic.metadata.dynsym_undef_overrides.is_empty()
                         && let Some(&(t, s)) =
@@ -786,12 +787,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let original = self
                     .rejected
                     .get(&GlobalId::from_usize_unchecked(global_index));
-                let (shndx, index) = if ehdr {
+                let (shndx, index) = if ehdr || (!self.lld && global.name == b"_TLS_MODULE_BASE_") {
                     self.layout
                         .sections
                         .order
                         .iter()
-                        .find(|s| self.layout.sections.outsecs[**s].flags & SHF_ALLOC != 0)
+                        .find(|s| self.layout.sections.outsecs[**s].flags & if ehdr { SHF_ALLOC } else { SHF_TLS } != 0)
                         .map(|s| {
                             symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
                         })
@@ -810,7 +811,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 {
                     self.symbols
                         .by_name
-                        .get(b".bss".as_slice())
+                        .get(self.prep.bss_section(&self.symbols.by_name))
                         .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
                         .filter(|&index| index != 0)
                         .or_else(|| self.prep.empty_bound_section(global.name, value))
@@ -857,7 +858,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         symbol: Sym {
                             st_name: index,
                             st_info: (original.map_or(
-                                if script_hidden
+                                if script_hidden || global.name == b"_TLS_MODULE_BASE_"
                                     || toc
                                     || ehdr
                                     || !self.lld
@@ -983,8 +984,7 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
     let section = object.sym_real_section(origin.sym.index())?;
     Some(InputSectionId::new(origin.file, section))
 }
-/// Omit ICF-folded records; representatives already name unchanged addresses.
-/// Run after resolution while definitions are cached (a cold pass cost Chrome 0.7%).
+/// Omit ICF-folded records immediately after resolution, while definitions are cached.
 #[inline]
 pub fn defined_in_folded(
     files: &[FileRef],

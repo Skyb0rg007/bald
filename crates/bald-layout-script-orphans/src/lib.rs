@@ -126,6 +126,7 @@ pub fn positions(
     command_sections: &[Option<usize>],
     lld: bool,
     input_types: &[(OutputSectionId, u32)],
+    arch: bald_elf_types::Arch,
 ) -> Vec<Option<(i64, u32)>> {
     if lld
         || sc
@@ -133,7 +134,7 @@ pub fn positions(
             .iter()
             .any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan))
     {
-        return overwrite::positions(sc, outsecs, fed, command_sections, lld);
+        return overwrite::positions(sc, outsecs, fed, command_sections, lld, arch);
     }
     let commands = &sc.commands();
     let script_names = |name: &[u8]| {
@@ -141,17 +142,25 @@ pub fn positions(
             matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci)
         })
     };
-    let mut orphans = outsecs
+    let mut orphans: Vec<_> = outsecs
         .iter()
         .enumerate()
         .filter(|(_, output)| {
-            output.flags & SHF_ALLOC != 0
+            output.flags & SHF_ALLOC != 0 && output.combined_host().is_none()
                 && !script_names(&output.name)
                 && sc.claim_linker_made(&output.name).is_none()
         })
-        .peekable();
-    if orphans.peek().is_none() {
+        .collect();
+    if orphans.is_empty() {
         return vec![None; outsecs.len()];
+    }
+    // BFD creates .dynamic before its backend's GOT tables. Placeholder
+    // sections must not reverse that order within the writable orphan class.
+    if let (Some(dynamic), Some(got)) = (
+        orphans.iter().position(|(_, o)| o.name.as_ref() == b".dynamic"),
+        orphans.iter().position(|(_, o)| matches!(o.name.as_ref(), b".got" | b".got.plt")),
+    ) && dynamic > got {
+        orphans[got..=dynamic].rotate_right(1);
     }
     // Property-note hosts retain NOTE type even after leading script data.
     // Build-id hosts acquire their input type only after orphan placement.
@@ -195,13 +204,13 @@ pub fn positions(
                 | Command::Assert(..) => return None,
             },
         };
-        let named = CLASSES
+        let named = if name == b".sdata" { CONTENTS | ALLOC | LOAD } else { CLASSES
             .iter()
             .filter_map(|class| class.anchor())
             .find(|(anchor, _)| *anchor == name)
-            .map_or(0, |(_, flags)| flags);
+            .map_or(0, |(_, flags)| flags) };
         let unplaced = Statement {
-            flags: named,
+            flags: named & !CONTENTS,
             sh_type: None,
             inputs: false,
         };
@@ -231,6 +240,12 @@ pub fn positions(
                 sh_type: Some(sh_type),
                 inputs: true,
             });
+        }
+        if named != 0 && !fed.get(oi).copied().unwrap_or(false)
+            && !body.iter().any(|c| matches!(c, SecCommand::Data(_)))
+            && !o.backend_metadata.produced()
+        {
+            return Some(unplaced);
         }
         // A body that only moves `.` (`.stack : { . += 0x40; }`) has no
         // flags yet when ld places orphans: no orphan follows it.
@@ -276,7 +291,14 @@ pub fn positions(
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
         let entry = Entry::Orphan(oi);
         let mut after = class_last[ci].or(class_anchor[ci]).or_else(|| {
-            let found = find_by_flags(&list, &statement_of, flags, o.sh_type, true)
+            let empty_hold = (class == Class::Bss).then(|| {
+                list.iter().copied().rev().find(|entry| {
+                    let Entry::Command(index) = *entry else { return false; };
+                    matches!(&commands[index], Command::Output(os) if matches!(os.name.as_bytes(), b".rodata" | b".sdata"))
+                        && statement_of(*entry).is_some_and(|s| !s.inputs && s.sh_type.is_none())
+                })
+            }).flatten();
+            let found = empty_hold.or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true))
                 .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, false))?;
             Some(found)
         });
@@ -486,6 +508,7 @@ pub enum OrphanAnchor {
 /// Empty overwrite descriptions, with the physical section after which their
 /// assignments execute. Nonempty descriptions use the ordinary section events.
 pub fn empty_overwrite_positions(
+    arch: bald_elf_types::Arch,
     sc: &Sections,
     outsecs: &[OutputSection],
     fed: &[bool],
@@ -497,7 +520,7 @@ pub fn empty_overwrite_positions(
         }
     }
     if !sc.commands().iter().enumerate().any(|(ci, command)| matches!(command, Command::Output(output) if output.overwrite_orphan && by_command[ci].is_none())) { return Vec::new(); }
-    overwrite::empty_positions(sc, outsecs, fed, &by_command)
+    overwrite::empty_positions(arch, sc, outsecs, fed, &by_command)
 }
 
 #[cfg(test)]

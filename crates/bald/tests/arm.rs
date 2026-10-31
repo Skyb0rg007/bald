@@ -2585,3 +2585,32 @@ fn relocatable_unwind_tables_merge_in_code_order() {
         assert!(addends[0] < addends[1], "{name}: {addends:x?}");
     }
 }
+
+#[test]
+fn growing_thumb_islands_do_not_overwrite_next_section() {
+    if !elf_tools::available("clang") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("phase.s");
+    let object = elf_tools::clang_object(
+        &src,
+        ".arch armv7-a\n.syntax unified\n.thumb\n.text\n.p2align 2\n.globl _start\n.thumb_func\n_start: nop\n.section s0,\"ax\",%progbits\n.p2align 1\n.thumb_func\nf0: bl far\nbx lr\n.section s1,\"ax\",%progbits\n.p2align 1\n.thumb_func\nf1: bl far\nbx lr\n.section sz,\"ax\",%progbits\n.globl fz\n.thumb_func\nfz: movs r0,#42\nbx lr\n.section .far,\"ax\",%progbits\n.thumb_func\nfar: bx lr\n",
+        &["--target=armv7a-none-eabi"],
+    );
+    let image = dir.path().join("phase");
+    elf_tools::bald_ok(
+        &image,
+        &[
+            "--section-start=.far=0x100000",
+            "--section-start=.text=0x8000000",
+            "-static",
+        ],
+        &[&object],
+    );
+    let address = sym_addr(&image, "fz") & !1;
+    assert_eq!(
+        elf_tools::read_at_va(&image, address, 4),
+        [0x2a, 0x20, 0x70, 0x47]
+    );
+}

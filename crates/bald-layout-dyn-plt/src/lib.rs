@@ -95,6 +95,7 @@ pub fn configure_plt_relocations(
     };
     let plt = outsecs.get_payload_sec(code_name, plt_flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt];
+    section.flags |= plt_flags;
     let payload_alignment = 16;
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
@@ -159,6 +160,7 @@ pub fn configure_plt_relocations(
     }
     let got_plt = outsecs.get_sec(table_name, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt];
+    section.flags |= SHF_ALLOC | SHF_WRITE;
     section.inputs.set_lazy_binding_slots(protection.arm_got);
     if gnu_ppc {
         // A script's `.plt : { *(.plt) }` made it with the flags other
@@ -194,9 +196,10 @@ pub fn configure_plt_relocations(
 pub fn configure_reserved_got_plt(
     outsecs: &mut OutSecs,
     arch: Arch,
+    gnu: bool,
     script: Option<&bald_script_sections::Sections>,
 ) -> Option<OutputSectionId> {
-    if !matches!(arch, Arch::X86 | Arch::X86_64)
+    if !(matches!(arch, Arch::X86 | Arch::X86_64) || gnu && (arch.is_aarch64() || arch.is_riscv()))
         || script.is_some_and(|script| {
             matches!(
                 script.place(script.linker_file(), b".got.plt", SHF_ALLOC | SHF_WRITE),
@@ -208,6 +211,7 @@ pub fn configure_reserved_got_plt(
     }
     let id = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[id];
+    section.flags |= SHF_ALLOC | SHF_WRITE;
     let payload_alignment = arch.word_size();
     section.size = arch.got_plt_reserved() * arch.word_size();
     section.set_generated_alignment(payload_alignment);

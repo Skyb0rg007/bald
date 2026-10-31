@@ -25,6 +25,12 @@ pub fn import_symbol(
             IMPORT_NAME_NOPREFIX,
         );
     }
+    if machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64
+        && let Some(symbol) = &export.symbol
+        && kill_at(symbol) == Some(name.as_slice())
+    {
+        return (symbol.clone(), IMPORT_NAME_UNDECORATE);
+    }
     if machine != IMAGE_FILE_MACHINE_I386
         || name.first().is_some_and(|b| matches!(b, b'?' | b'@'))
         || name.find(b"@@").is_some()
@@ -35,11 +41,13 @@ pub fn import_symbol(
     // `--kill-at`: the stdcall or fastcall symbol, its decoration undone for
     // the loader. An `--add-stdcall-alias` alias, whose decorated name is
     // exported too, is the plain C name's.
-    if let Some(symbol) = &export.symbol {
+    if let Some(symbol) = &export.symbol
+        && export.mangled_from().is_some()
+    {
         if machine == IMAGE_FILE_MACHINE_I386
             && decorated_base(symbol, true).is_some()
             && renames::applied(IMPORT_NAME_UNDECORATE, symbol) == *name
-            && !names.contains(symbol.as_slice())
+            && !names.contains(symbol.strip_prefix(b"_").unwrap_or(symbol))
         {
             return (symbol.clone(), IMPORT_NAME_UNDECORATE);
         }

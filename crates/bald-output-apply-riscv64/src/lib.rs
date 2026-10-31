@@ -797,6 +797,13 @@ pub fn apply_section<'link, const BE: bool>(
             // later SUB subtracts, re-encoded in the assembler's bytes; a pair's
             // difference they cannot hold, or a negative one, is refused (GNU ld).
             R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => {
+                if !layout.lld
+                    && symbol_flags
+                        .get(rela.sym() as usize)
+                        .is_some_and(|f| f & bald_input_types::symbol_flags::DISCARDED != 0)
+                {
+                    continue;
+                }
                 let (cur, len) = read_uleb128(dst, off)?;
                 let v = if unallocated && rela.sym() == 0 {
                     0

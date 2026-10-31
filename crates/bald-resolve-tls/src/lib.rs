@@ -8,7 +8,7 @@
 
 use rustc_hash::FxHashMap;
 
-use bald_dynamic::SharedObject;
+use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_elf_types::{SHF_TLS, SHN_ABS, STT_NOTYPE, STT_TLS};
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Global, tls_mismatch};
@@ -28,6 +28,7 @@ pub fn diagnose_tls_mismatches(
     globals: &[Global<'_>],
     file_globals: &[&mut [GlobalId]],
     candidates: &[GlobalId],
+    lld: bool,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     errors: &mut Vec<String>,
 ) {
@@ -39,6 +40,9 @@ pub fn diagnose_tls_mismatches(
                 let file = files[symbol.file.index()];
                 let index = symbol.sym.index();
                 let symbol = &file.symbols[index];
+                if lld && symbol.sym_type() == STT_NOTYPE {
+                    continue;
+                }
                 // An untyped label in a TLS section is a TLS definition.
                 symbol.sym_type() == STT_TLS
                     || (symbol.sym_type() == STT_NOTYPE
@@ -46,7 +50,12 @@ pub fn diagnose_tls_mismatches(
                             file.sections[section.index()].sh_flags & SHF_TLS != 0
                         }))
             }
-            Definition::Dynamic { sym_type, .. } => sym_type == STT_TLS,
+            Definition::Dynamic { sym_type, .. } => {
+                if lld && sym_type == STT_NOTYPE {
+                    continue;
+                }
+                sym_type == STT_TLS
+            }
             Definition::Absolute { sym_type, .. } if sym_type != STT_NOTYPE => sym_type == STT_TLS,
             Definition::Common { .. } => global.tls & bald_resolve_types::TLS_COMMON != 0,
             Definition::LinkerDefined
@@ -77,6 +86,9 @@ pub fn diagnose_tls_mismatches(
             let Some(mismatch) = pending.get_mut(&id.get()) else {
                 continue;
             };
+            if lld && symbol.sym_type() == STT_NOTYPE {
+                continue;
+            }
             let is_tls = symbol.sym_type() == STT_TLS
                 || (!symbol.is_undef()
                     && symbol.sym_type() == STT_NOTYPE
@@ -102,6 +114,21 @@ pub fn diagnose_tls_mismatches(
     for id in ids {
         let mismatch = &pending[&id];
         let global = &globals[id as usize];
+        let dynamic_reference = (lld && mismatch.reference.is_none())
+            .then(|| {
+                dsos.iter().find(|dso| {
+                    dso.refs.iter().any(|reference| {
+                        reference.kind != DsoRefKind::Needed
+                            && reference.name == global.name
+                            && reference.sym_type != STT_NOTYPE
+                            && (reference.sym_type == STT_TLS) != mismatch.definition_is_tls
+                    })
+                })
+            })
+            .flatten();
+        if lld && mismatch.reference.is_none() && dynamic_reference.is_none() {
+            continue;
+        }
         let file_name = |index: Option<usize>| index.map_or("<unknown>", |index| files[index].name);
         let definition = match global.def {
             Definition::Section(symbol) => {
@@ -131,7 +158,10 @@ pub fn diagnose_tls_mismatches(
             }
         };
         let name = diagnostics.symbol(global.name);
-        let reference = file_name(mismatch.reference.map(|(index, _)| index));
+        let reference = dynamic_reference.map_or_else(
+            || file_name(mismatch.reference.map(|(index, _)| index)),
+            |dso| dso.name.as_str(),
+        );
         let kind = if mismatch.reference.is_some_and(|(_, defined)| defined) {
             "definition"
         } else {
@@ -183,8 +213,7 @@ pub fn diagnose_shared_tls(
                     continue;
                 }
                 if other
-                    .defs
-                    .get(name)
+                    .definition(name)
                     .is_some_and(|symbol| symbol.sym_type != STT_TLS)
                 {
                     conflicts

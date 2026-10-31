@@ -39,7 +39,7 @@ pub fn capture(
                 .position(|&byte| byte == b'@')
                 .unwrap_or(name.len())];
             dsos.iter()
-                .filter_map(|dso| dso.defs.get(name).or_else(|| dso.defs.get(base)))
+                .filter_map(|dso| dso.definition(name).or_else(|| dso.definition(base)))
                 .any(|symbol| {
                     symbol.sym_type == STT_NOTYPE
                         || symbol.protected && matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)

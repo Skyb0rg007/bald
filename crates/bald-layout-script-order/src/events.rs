@@ -8,6 +8,7 @@ use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
 
 pub fn events(
+    arch: bald_elf_types::Arch,
     sections: &Sections,
     order: &[OutputSectionId],
     outsecs: &[OutputSection],
@@ -19,7 +20,7 @@ pub fn events(
         .iter()
         .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan))
     {
-        bald_layout_script_orphans::empty_overwrite_positions(
+        bald_layout_script_orphans::empty_overwrite_positions(arch,
             sections,
             outsecs,
             &crate::fed_sections(outsecs, placements),

@@ -4,7 +4,9 @@
 //! for `--defsym` aliases and localized by a version script.
 
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
+use bald_elf_types::{
+    SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_TLS,
+};
 use bald_got_types::GotTarget;
 use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
@@ -136,6 +138,10 @@ pub fn bulk_copy_records(
         {
             (record.st_shndx, record.st_name) = symbol_section(shndx);
             record.st_value = copy.address;
+            if !dynamic.metadata.lld {
+                record.st_info =
+                    (record.st_info & 15) | (if copy.weak { STB_WEAK } else { STB_GLOBAL } << 4);
+            }
             record.st_size = dynamic
                 .metadata
                 .dynsym_undef_overrides
@@ -147,9 +153,9 @@ pub fn bulk_copy_records(
 
 /// A `--defsym` alias is a GLOBAL symbol of size 0 in `.symtab`, as in
 /// ld.bfd and lld, even when its target is weak or GNU-unique. Version-script
-/// localization is applied afterward.
-pub fn alias_records(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
-    for alias in aliases {
+/// localization is applied afterward. GNU preserves displaced DSO metadata.
+pub fn alias_records(records: &mut GlobalRecords<'_>, resolution: &Resolution<'_>, lld: bool) {
+    for alias in &resolution.defsym_aliases {
         let symbol = record_mut(records, alias.index());
         if let Some(symbol) = symbol {
             symbol.st_size = 0;
@@ -161,6 +167,16 @@ pub fn alias_records(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
             && let Some(Some(record)) = records.get_mut(alias.index())
         {
             record.origin = None;
+        }
+    }
+    if !lld {
+        for (&id, definition) in &resolution.original_script_defs {
+            if let bald_resolve_types::Definition::Dynamic { sym_type, size, .. } = *definition
+                && let Some(symbol) = record_mut(records, id.index())
+            {
+                symbol.st_size = size;
+                symbol.st_info = (symbol.st_info & 0xf0) | sym_type;
+            }
         }
     }
 }
@@ -253,6 +269,7 @@ pub fn canonical_ifunc_records(
                 continue;
             }
             record.st_info = (record.st_info & 0xf0) | STT_FUNC;
+            record.st_size = 0;
             record.st_value = value;
             if let Some(section) = context.section_of_value(record.st_value) {
                 (record.st_shndx, record.st_name) = symbol_section(section);

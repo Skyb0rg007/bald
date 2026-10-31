@@ -91,9 +91,8 @@ pub fn thunk_slots(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u6
 /// around it grow. An r2-saving thunk takes two whenever the distance could
 /// still reach the `b`'s 32 MiB limit: a quarter of it leaves room for the
 /// group's own entries and every island that can come between the thunk and
-/// its target. A Power10 thunk takes two in a group whose slots can fall at
-/// 60 mod 64: every slot is a multiple of 16 bytes, so only a group at 12
-/// mod 16 has any. And a thunk is planned as far from half the far
+/// its target. A Power10 thunk reserves two slots because earlier islands can move
+/// its prefixed instruction to 60 mod 64. And a thunk is planned as far from half the far
 /// distance: the islands cannot close the other half.
 #[inline]
 pub fn thunk_slots_bound(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u64 {
@@ -104,7 +103,7 @@ pub fn thunk_slots_bound(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy)
         THUNK_SAVE_R2 if far => 3,
         THUNK_SAVE_R2 => 1 + u64::from(at.abs_diff(target) >= 1 << 23),
         THUNK_PCREL if !policy.power10 => 3,
-        THUNK_PCREL => 1 + u64::from(at % 16 == 12),
+        THUNK_PCREL => 2,
         _ => 1 + u64::from(far),
     }
 }

@@ -208,7 +208,7 @@ pub fn write_symbols<'link>(
         })
         .flatten();
         let mut defined = None;
-        let (st_info, shndx, size, value) = match g.def {
+        let (mut st_info, shndx, mut size, value) = match g.def {
             Definition::Dynamic {
                 sym_type: resolved_type,
                 size,
@@ -331,6 +331,7 @@ pub fn write_symbols<'link>(
                 // descriptor during eager binding would copy unfilled words.
                 if resolver.is_some_and(|resolver| value != resolver) {
                     info = (info & 0xf0) | STT_FUNC;
+                    size = 0;
                     shndx = section_of_value(value).unwrap_or(shndx);
                 }
                 // An alias is its own GLOBAL, zero-sized symbol. Inheriting
@@ -433,6 +434,23 @@ pub fn write_symbols<'link>(
                         .unwrap_or(SHN_ABS)
                     }
                     None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
+                    // Layout has evaluated import aliases against COPY/PLT storage.
+                    // Its owner supersedes the pre-layout expression classification.
+                    None if let Some(&index) = resolution
+                        .script_sections
+                        .as_deref()
+                        .and_then(|indices| indices.get(&gidx)) =>
+                    {
+                        if index == bald_resolve_types::SCRIPT_ABSOLUTE {
+                            SHN_ABS
+                        } else {
+                            sec_shndx
+                                .get(index as usize)
+                                .copied()
+                                .filter(|&index| index != 0)
+                                .unwrap_or(SHN_ABS)
+                        }
+                    }
                     // Placed as in .symtab: absolute, or where ld.lld puts
                     // `f + 1` (in `f`'s section).
                     None if let Some(script) = resolution.script_symbol(gidx)
@@ -503,6 +521,16 @@ pub fn write_symbols<'link>(
                 ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
             }
         };
+        if !layout.lld
+            && let Some(Definition::Dynamic {
+                sym_type,
+                size: original_size,
+                ..
+            }) = resolution.original_script_defs.get(&gidx)
+        {
+            st_info = (st_info & 0xf0) | sym_type;
+            size = *original_size;
+        }
         // Resolution already merged declaration visibility at the winner.
         // ppc64 also publishes where the definition's local entry point is.
         let mut st_other = g.visibility();

@@ -133,6 +133,23 @@ pub fn orphan_output_name<'link>(
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
+    if lld && section_prefix(name, b".ltext") {
+        if keep_text_prefix {
+            for stem in [
+                b".ltext.hot".as_slice(),
+                b".ltext.unlikely",
+                b".ltext.startup",
+                b".ltext.exit",
+                b".ltext.split",
+                b".ltext.unknown",
+            ] {
+                if section_prefix(name, stem) {
+                    return stem;
+                }
+            }
+        }
+        return b".ltext";
+    }
     if lld && name.get(1) == Some(&b'c') && section_prefix(name, b".ctors") {
         return b".ctors";
     }
@@ -312,12 +329,8 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
             key
         });
     }
-    let default = InitPriority(if lld { 65536 } else { u32::MAX });
-    let suffixed = if lld {
-        default
-    } else {
-        InitPriority(u32::MAX - 1)
-    };
+    let default = InitPriority(u32::MAX);
+    let suffixed = InitPriority(u32::MAX - 1);
     if let Some(rest) = in_name
         .strip_prefix(b".ctors.".as_slice())
         .or_else(|| in_name.strip_prefix(b".dtors.".as_slice()))
@@ -839,6 +852,7 @@ pub fn clear_absent_property_storage(
 }
 /// Absorbed nonallocated metadata follows the host's final file placement.
 #[cold]
+#[expect(clippy::wildcard_enum_match_arm)]
 pub fn refresh_metadata_offsets(
     plans: &[bald_layout_script_types::ScriptSecPlan],
     outsecs: &mut [bald_layout_merge_types::OutputSection],
@@ -849,13 +863,17 @@ pub fn refresh_metadata_offsets(
             continue;
         }
         for item in &plan.items {
-            if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
-                && bald_layout_script_types::metadata_name(name)
-                && let Some(source) = outsecs
-                    .iter()
-                    .position(|section| section.name.as_ref() == *name)
-                && source != host
-            {
+            let source = match item {
+                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => Some(section.index()),
+                bald_layout_script_types::ScriptItem::Synthetic { name }
+                    if bald_layout_script_types::metadata_name(name)
+                        || matches!(*name, b".rela.dyn" | b".rel.dyn") =>
+                {
+                    outsecs.iter().position(|section| section.name.as_ref() == *name)
+                }
+                _ => None,
+            };
+            if let Some(source) = source.filter(|&source| source != host) {
                 outsecs[source].offset =
                     outsecs[host].offset + outsecs[source].addr - outsecs[host].addr;
             }

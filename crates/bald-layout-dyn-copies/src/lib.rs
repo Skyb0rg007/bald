@@ -1,5 +1,5 @@
 //! Space in `.bss` for the data an executable copy-relocates from shared
-//! libraries: one slot per distinct source address.
+//! libraries: LLD groups by address; GNU shares only weak/strong aliases.
 
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -55,6 +55,7 @@ pub fn allocate(
     resolution: &Resolution,
     outsecs: &mut OutSecs,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    (lld, weak_copies): (bool, bool),
 ) -> Result<()> {
     if copies.is_empty() {
         return Ok(());
@@ -66,6 +67,38 @@ pub fn allocate(
     };
     // The slot each copy shares, by library address, and each copy's
     // size; the first copy of an address leads its slot.
+    // Strong GNU names retain separate storage; weak names share a strong copy.
+    let mut strong = FxHashMap::default();
+    if !lld && weak_copies {
+        for (index, copy) in copies.iter().enumerate() {
+            if displaced.contains(&copy.global) {
+                continue;
+            }
+            let global = &resolution.globals[copy.global.index()];
+            if let Some(metadata) = dynamic_metadata(copy.global, resolution, effective)
+                && let Some(dso) = metadata.source.dso()
+                && let Some(symbol) = dsos[dso.index()].defs.get(global.name)
+                && !symbol.weak
+            {
+                strong.entry((dso, symbol.value)).or_insert(index);
+            }
+        }
+    }
+    // A weak copy can lead an unreferenced strong alias (e.g. __environ).
+    if !lld && weak_copies {
+        for alias in aliases.iter().filter(|a| !a.weak) {
+            let index = alias.copy.index();
+            let global = copies[index].global;
+            if let Some(metadata) = dynamic_metadata(global, resolution, effective)
+                && let Some(dso) = metadata.source.dso()
+                && let Some(symbol) = dsos[dso.index()]
+                    .defs
+                    .get(resolution.globals[global.index()].name)
+            {
+                strong.entry((dso, symbol.value)).or_insert(index);
+            }
+        }
+    }
     let mut by_source = FxHashMap::default();
     let mut slot_of_copy = Vec::with_capacity(copies.len());
     let mut slots: Vec<Slot> = Vec::new();
@@ -89,13 +122,19 @@ pub fn allocate(
             .ok_or_else(|| {
                 bald_error::internal("internal error: COPY relocation global is out of range")
             })?;
-        let symbol = source.defs.get(global.name);
+        let symbol = source.definition(global.name);
         let (source_value, alignment) = symbol.map_or((0, 1), |symbol| {
             (symbol.value, source.copy_alignment(symbol))
         });
         copy.weak = symbol.is_some_and(|s| s.weak);
         copy.readonly = symbol.is_some_and(|s| s.readonly);
-        let solitary = displaced.contains(&global_index).then_some(index);
+        let solitary = if displaced.contains(&global_index) || !lld && !copy.weak {
+            Some(index)
+        } else if !lld {
+            Some(strong.get(&(dso, source_value)).copied().unwrap_or(index))
+        } else {
+            None
+        };
         let alignment = if solitary.is_some() && !common_alignments.is_empty() {
             common_alignments
                 .get(&global_index)
@@ -104,18 +143,23 @@ pub fn allocate(
         } else {
             alignment
         };
-        let slot = *by_source
-            .entry((dso, source_value, solitary))
-            .or_insert_with(|| {
-                slots.push(Slot {
-                    lead: index,
-                    largest: Largest::Copy(index),
-                    size: metadata.size,
-                    alignment,
-                    readonly: copy.readonly,
-                });
-                slots.len() - 1
+        let mut new_slot = || {
+            slots.push(Slot {
+                lead: index,
+                largest: Largest::Copy(index),
+                size: metadata.size,
+                alignment,
+                readonly: copy.readonly,
             });
+            slots.len() - 1
+        };
+        let slot = if !lld && !weak_copies {
+            new_slot()
+        } else {
+            *by_source
+                .entry((dso, source_value, solitary))
+                .or_insert_with(new_slot)
+        };
         slot_of_copy.push(slot);
         let slot = &mut slots[slot];
         if metadata.size > slot.size {

@@ -6,6 +6,7 @@ use bald_elf_types::{
     SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_input_patch_spans::relocations::{relocation_windows_tracking, windows_of};
+use bald_input_patch_spans::union::WindowUnion;
 use bald_input_window_proof::{ProofInput, WindowProofs};
 
 use bald_binary_read::read_u64_le as rd_u64;
@@ -24,13 +25,25 @@ pub const UNKNOWN_CONTENT_HASH: u64 = 0;
 /// on this hash alone; the previous multiply-xor lanes cancelled paired
 /// high-bit edits.
 pub fn probe_hash(bytes: &[u8]) -> u64 {
-    let wide = twox_hash::XxHash3_128::oneshot(bytes);
+    fold_hash(twox_hash::XxHash3_128::oneshot(bytes))
+}
+
+fn fold_hash(wide: u128) -> u64 {
     let folded = (wide as u64) ^ ((wide >> 64) as u64);
     if folded == UNKNOWN_CONTENT_HASH {
         1
     } else {
         folded
     }
+}
+
+#[test]
+fn folded_digests_keep_both_lanes_and_reserve_zero() {
+    assert_eq!(fold_hash(0), 1);
+    assert_eq!(fold_hash(7), 7);
+    assert_eq!(fold_hash(7 << 64), 7);
+    assert_eq!(fold_hash((7 << 64) | 7), 1);
+    assert_eq!(fold_hash((7 << 64) | 3), 4);
 }
 
 /// Sorted, disjoint old-output ranges retained instead of new input. Allocated
@@ -274,7 +287,7 @@ pub struct Fingerprint {
     pub eh: Option<EhFp>,
     pub secs: Vec<SecFp>,
     /// Invocation-owned windows retained only for a patch, never cache preparation.
-    pub patch_windows: Option<Vec<Vec<(usize, usize)>>>,
+    pub patch_windows: Option<Vec<WindowUnion>>,
     /// Bounded, immutable proofs appended only when recording a cache.
     pub window_proofs: Vec<u8>,
     /// For each section that IS an SHT_RELA or SHT_CREL table: the section it
@@ -528,6 +541,9 @@ fn fingerprint_keeping(
     let mut eh_count = 0;
     let mut secs = Vec::with_capacity(shnum);
     let mut patch_windows = output_compared.map(|_| Vec::with_capacity(shnum));
+    // A successful probe has just hashed this table in this immutable input.
+    // Retain one digest for its later section visit, never across invocations.
+    let mut verified_table: Option<(SectionId, u64)> = None;
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = view.section(i)?;
         let section = sec_range(i)?;
@@ -573,95 +589,102 @@ fn fingerprint_keeping(
         let compared = matches!(check, SectionCheck::Output | SectionCheck::Ignored);
         let sechash = if section.body.len == 0 || compared {
             0
+        } else if let Some((_, hash)) = verified_table.filter(|(index, _)| index.index() == i) {
+            hash
         } else {
             probe_hash(bytes)
         };
         let mut rela = None;
-        let (winhash, windows) = if let Some(rela_idx) = rela_idx.filter(|_| section.body.len > 0) {
-            let table = sec_range(rela_idx.index())?;
-            let alloc = section.flags & SHF_ALLOC != 0;
-            let len = section.body.len;
-            let reused = if eligible && table.sh_type == SHT_RELA {
-                cached_windows.and_then(|proofs| {
-                    proofs.probe(i, arch, section.flags, bytes, bytes_of(table.body))
-                })
-            } else {
-                None
-            };
-            if let Some(reused) = reused {
-                // Proofs cover non-executable data; the branch walk has no edges.
-                rela = Some(RelaRecords::File(table.body));
-                size_relocations |= reused.size_relocations;
-                (reused.winhash, reused.windows)
-            } else {
-                let windows = if table.sh_type == SHT_CREL {
-                    // The cache keeps decoded records only when it snapshots them.
-                    let relas = decode_crel(bytes_of(table.body))?;
-                    let pairs = relas
-                        .iter()
-                        .map(|r| Some((r.r_offset, r.r_info as u32, r.r_addend as u64)));
-                    let windows = windows_of(arch, pairs, len, alloc, &mut size_relocations)?;
-                    branch_hash = branches::extend(
-                        branch_hash,
-                        arch,
-                        i,
-                        section.flags,
-                        bytes,
-                        relas.iter().copied(),
-                    );
-                    rela = keep_decoded.then(|| RelaRecords::from_crel(&relas));
-                    windows
+        let (winhash, windows, regular) =
+            if let Some(rela_idx) = rela_idx.filter(|_| section.body.len > 0) {
+                let table = sec_range(rela_idx.index())?;
+                let alloc = section.flags & SHF_ALLOC != 0;
+                let len = section.body.len;
+                let reused = if eligible && table.sh_type == SHT_RELA {
+                    cached_windows.and_then(|proofs| {
+                        proofs.probe(i, arch, section.flags, bytes, bytes_of(table.body))
+                    })
                 } else {
-                    branch_hash = branches::extend(
-                        branch_hash,
-                        arch,
-                        i,
-                        section.flags,
-                        bytes,
-                        bytes_of(table.body)
-                            .as_chunks::<24>()
-                            .0
-                            .iter()
-                            .map(|r| Rela {
-                                r_offset: rd_u64(r, 0).unwrap(),
-                                r_info: rd_u64(r, 8).unwrap(),
-                                r_addend: rd_u64(r, 16).unwrap() as i64,
-                            }),
-                    );
-                    rela = Some(RelaRecords::File(table.body));
-                    relocation_windows_tracking(
-                        arch,
-                        bytes_of(table.body),
-                        len,
-                        alloc,
-                        &mut size_relocations,
-                    )?
+                    None
                 };
-                let mut h = FNV_OFFSET;
-                for &(lo, hi) in &windows {
-                    h = mix_bytes(h ^ (lo as u64), &bytes[lo..hi]);
-                }
-                if record_proofs && eligible && table.sh_type == SHT_RELA {
-                    bald_input_window_proof::record(
-                        &mut window_proof_bytes,
-                        ProofInput {
-                            section: i,
+                if let Some(reused) = reused {
+                    verified_table = Some((rela_idx, fold_hash(reused.table_hash)));
+                    // Proofs cover non-executable data; the branch walk has no edges.
+                    rela = Some(RelaRecords::File(table.body));
+                    size_relocations |= reused.size_relocations;
+                    (reused.winhash, Vec::new(), Some(reused.windows))
+                } else {
+                    let windows = if table.sh_type == SHT_CREL {
+                        // The cache keeps decoded records only when it snapshots them.
+                        let relas = decode_crel(bytes_of(table.body))?;
+                        let pairs = relas
+                            .iter()
+                            .map(|r| Some((r.r_offset, r.r_info as u32, r.r_addend as u64)));
+                        let windows = windows_of(arch, pairs, len, alloc, &mut size_relocations)?;
+                        branch_hash = branches::extend(
+                            branch_hash,
                             arch,
-                            flags: section.flags,
-                            body: bytes,
-                            records: bytes_of(table.body),
-                            windows: &windows,
-                            winhash: h,
-                        },
-                    );
+                            i,
+                            section.flags,
+                            bytes,
+                            relas.iter().copied(),
+                        );
+                        rela = keep_decoded.then(|| RelaRecords::from_crel(&relas));
+                        windows
+                    } else {
+                        branch_hash = branches::extend(
+                            branch_hash,
+                            arch,
+                            i,
+                            section.flags,
+                            bytes,
+                            bytes_of(table.body)
+                                .as_chunks::<24>()
+                                .0
+                                .iter()
+                                .map(|r| Rela {
+                                    r_offset: rd_u64(r, 0).unwrap(),
+                                    r_info: rd_u64(r, 8).unwrap(),
+                                    r_addend: rd_u64(r, 16).unwrap() as i64,
+                                }),
+                        );
+                        rela = Some(RelaRecords::File(table.body));
+                        relocation_windows_tracking(
+                            arch,
+                            bytes_of(table.body),
+                            len,
+                            alloc,
+                            &mut size_relocations,
+                        )?
+                    };
+                    let mut h = FNV_OFFSET;
+                    for &(lo, hi) in &windows {
+                        h = mix_bytes(h ^ (lo as u64), &bytes[lo..hi]);
+                    }
+                    if record_proofs && eligible && table.sh_type == SHT_RELA {
+                        bald_input_window_proof::record(
+                            &mut window_proof_bytes,
+                            ProofInput {
+                                section: i,
+                                arch,
+                                flags: section.flags,
+                                body: bytes,
+                                records: bytes_of(table.body),
+                                windows: &windows,
+                                winhash: h,
+                            },
+                        );
+                    }
+                    (h, windows, None)
                 }
-                (h, windows)
-            }
-        } else {
-            (0, Vec::new())
-        };
+            } else {
+                (0, Vec::new(), None)
+            };
         if let Some(retained) = &mut patch_windows {
-            retained.push(windows);
+            retained.push(match regular {
+                Some(windows) => WindowUnion::Regular(windows),
+                None => WindowUnion::from_pairs(windows),
+            });
         }
         secs.push(SecFp {
             sechash,

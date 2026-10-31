@@ -55,6 +55,7 @@ pub struct ResolveInputs<'a, 'link> {
 
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
+    pub pic: bool,
     pub relocatable: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub discarded: &'a [Option<Vec<bool>>],
@@ -363,6 +364,13 @@ pub fn resolve_finish<'link>(
         && !symbols.ld_lld
         && (standard_symbols
             || script_layout.is_some_and(|script| script.default_overrides(b"_end")));
+    let executable_start = standard_symbols
+        && !relocatable
+        && !shared
+        && !symbols.ld_lld
+        && dsos
+            .iter()
+            .any(|dso| dso.refs.iter().any(|r| r.name == b"__executable_start"));
     let dynamic_spare = if standard_symbols && !relocatable && !dsos.is_empty() {
         bald_resolve_types::STANDARD_LINKER_SYMBOLS
             .iter()
@@ -375,6 +383,7 @@ pub fn resolve_finish<'link>(
     };
     // Bound pending insertions before filling the final global table.
     let spare = [
+        usize::from(executable_start),
         defsyms.len(),
         just_symbols.0.len(),
         script_symbols.len(),
@@ -465,6 +474,15 @@ pub fn resolve_finish<'link>(
             intern_extra(&mut shards, &mut globals, name_hash_keys, target);
         }
     });
+    // GNU's default script PROVIDEs this even when only a DSO references it.
+    if executable_start {
+        intern_extra(
+            &mut shards,
+            &mut globals,
+            name_hash_keys,
+            b"__executable_start",
+        );
+    }
     // Define DSO-provided standard bounds and DSO-referenced section markers.
     if !relocatable {
         let standard = (bald_resolve_types::STANDARD_LINKER_SYMBOLS.iter()).filter(|&&name| {
@@ -577,6 +595,7 @@ pub fn resolve_finish<'link>(
             &globals,
             &file_globals,
             &tls_candidates,
+            symbols.ld_lld,
             diagnostics,
             &mut errors,
         );
@@ -681,11 +700,15 @@ pub fn diagnose_live_undefined<'link>(
             {
                 return None;
             }
-            // Like lld and GNU ld, even a weak reference to an unprovided `name@VERSION` is
-            // an error: there is no file to record the requirement against.
+            // GNU non-PIE executables may resolve an unprovided weak version to zero.
+            // Other output personalities require a version provider.
             let reference = match global.strong_ref {
                 Some(reference) => Some(reference),
-                None if bald_byte_search::find(b'@', global.name).is_some() => None,
+                None if bald_byte_search::find(b'@', global.name).is_some()
+                    && (inputs.ld_lld || inputs.pic || inputs.shared) =>
+                {
+                    None
+                }
                 // Only the lost copy's own references: the relocation scan
                 // counts just those made through a defined symbol.
                 None if !inputs.ld_lld

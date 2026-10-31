@@ -655,7 +655,11 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
 fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bool) {
     let mut roots = Vec::new();
     if args.elf.output_kind.is_relocatable() {
-        return (roots, false);
+        let explicit = args.common.entry_explicit;
+        if explicit {
+            roots.push(args.common.entry_name().into());
+        }
+        return (roots, explicit);
     }
     if let Some(entry) = args
         .elf

@@ -74,6 +74,7 @@ pub fn bin_core<'link>(
                     naming: opts.naming(),
                     resolution: gc.resolution,
                     gc_sections: true,
+                    lld: opts.mode.lld(),
                     script: opts.script,
                     merge_inputs: &ps.merge_inputs,
                     merge_roots: gc.merge_roots,
