@@ -1,0 +1,943 @@
+diff --git a/CORRECTNESS-BACKLOG.md b/CORRECTNESS-BACKLOG.md
+index a9ba9d3951..4740b11686 100644
+--- a/CORRECTNESS-BACKLOG.md
++++ b/CORRECTNESS-BACKLOG.md
+@@ -1741,43 +1741,45 @@ LLD's `declareSymbols` creates every script/`--defsym`-assigned name as an `STT_
+ `m.o` calls only `__real_f0`; `liba.a(a.o)` defines `f0` (24); `libl.so` (later on the line) defines `f0` (10). LLD 23 resolves `f0` to the library (the lazy archive symbol is never demanded under the name `f0` during the scan) and prints 10; bald extracts `a.o` and prints 24. With a later *object* `b.o` defining `f0` instead of the library, LLD links and binds `b.o` (prints 33), while bald extracts `a.o` too and refuses "duplicate symbol: f0 >>> defined in liba.a(a.o) >>> defined in b.o". The Z4-9 repair made ld.lld-mode extraction ignore the `X → __wrap_X` rename ("LLD archive extraction now resolves original names before wrapping") but left the `__real_X → X` half of the table in force during the scan. When nothing later defines `X` all agree (the member is extracted at the end, 24), and GNU ld 2.42 renames at lookup time (extracts `a.o`, prints 24 / refuses the duplicate), which bald's GNU mode matches. Found by the fuzzer (seed lld/735).
+ - `crates/bald-resolve-extract/src/engine.rs:86-92` (ld.lld mode removes only the `X` keys from `build_wrap_rename`; the `__real_X → X` entries still rename object references during the archive scan)
+ - Repro: `echo 'int f0(void){return 10;}' > l.c; gcc -shared -fPIC l.c -o libl.so; echo 'int f0(void){return 24;}' > a.c; echo 'int f0(void){return 33;}' > b.c; printf '#include <stdio.h>\nint __real_f0(void);\nint main(void){printf("%%d\\n", __real_f0());return 0;}\n' > m.c; gcc -c -fPIE a.c b.c m.c; ar rcs liba.a a.o; gcc -fuse-ld=lld -B<dir with ld.lld->bald> -pie m.o liba.a -L. -ll -Wl,-rpath,. -Wl,--wrap=f0 -o x; ./x; gcc -fuse-ld=lld -B<same> -pie m.o liba.a b.o -Wl,--wrap=f0 -o y` → bald prints `24`; second link `error[malformed-input]: duplicate symbol: f0` (LLD 23: prints `10`; second link succeeds and prints `33`)
+-- [ ] F1796: In ld.lld mode scan archives with no `--wrap` renames at all (original names), and apply `__real_X → X` demand only after all inputs, as LLD's `addWrappedSymbols` does.
++- [x] F1796: In ld.lld mode scan archives with no `--wrap` renames at all (original names), and apply `__real_X → X` demand only after all inputs, as LLD's `addWrappedSymbols` does.
+ 
+ ### F1797 — GNU + ld.lld/x86-64 PIE: a linker-script assignment aliasing a copy-relocated shared variable (`d2 = d1;`, `d1` from `libl.so`) is written as an *absolute* symbol (`d2` `OBJECT GLOBAL ABS` = the copy's link-time address) in `.dynsym`, so a library that references `d2` reads an unrelocated address and the program crashes (SIGSEGV); GNU ld 2.42 and LLD 23 make `d2` section-relative (`.bss` copy section) and it runs (confirmed crash)
+ In a PIE the executable copies `d1` into its `.bss` (`R_X86_64_COPY d1`); a script `d2 = d1;` must define `d2` relative to that copy so that the loader relocates it. GNU and LLD both export `d2` with the copy's section index (value 0x4010, shndx 26) and the library's `d2` reference resolves to the run-time copy (`17 17 L 17`). Bald exports `d2` with `st_shndx = SHN_ABS`, value 0x4018: the loader does not add the load base, the library dereferences 0x4018 and crashes before printing. Non-PIE outputs are unaffected (absolute = final address), and the same alias given as `--defsym=d2=d1` is correct (the defsym path values a detached COPY target through `alias_targets`); only the script-expression path loses the section. The function form crashes the same way in GNU mode: `libl.so` defines `g` and calls a weak `h`; the PIE has `h = g;` → bald exports `h` `FUNC GLOBAL ABS` at the PLT entry's link-time address (GNU ld 2.42: `h` in `.plt` section 15, prints `31 31` / `L 31`; LLD refuses a script read of a shared symbol, as does bald's ld.lld mode). Found by the fuzzer (seeds gnu/821 and gnu/870, SIGSEGV).
+ - `crates/bald-layout-assign-values/src/lib.rs:146-191` (the `--defsym` alias path carries a copy-relocated `Definition::Dynamic` target's COPY slot and type; a script expression's symbol read of the same import yields a plain number, so the assigned symbol is classified absolute) — best effort
+ - Repro: `printf '#include <stdio.h>\nint d1[1] = {17};\nextern int d2[] __attribute__((weak));\nvoid rep(void){printf("L %%d\\n", d2 ? d2[0] : -1);}\n' > l2.c; gcc -shared -fPIC l2.c -o libl2.so; printf '#include <stdio.h>\nextern int d1[]; extern int d2[]; void rep(void);\nint main(void){printf("%%d %%d\\n", d1[0], d2[0]); rep(); return 0;}\n' > m2.c; gcc -c -fPIE m2.c; echo 'd2 = d1;' > s.lds; gcc -B<bindir>/ -pie m2.o s.lds -L. -ll2 -Wl,-rpath,. -o a; ./a; readelf --dyn-syms -W a | grep -E ' d[12]$'` → bald: SIGSEGV, `.dynsym` `d2` `OBJECT GLOBAL DEFAULT ABS` (GNU ld 2.42: prints `17 17` / `L 17`, `d2` in section 26; LLD 23 the same; bald ld.lld mode crashes the same way)
+-- [ ] F1797: When a script expression's value is a copy-relocated (or canonical-PLT) import, keep the result section-relative to the COPY/PLT slot, as the `--defsym` path already does.
++- [x] F1797: When a script expression's value is a copy-relocated (or canonical-PLT) import, keep the result section-relative to the COPY/PLT slot, as the `--defsym` path already does.
+ 
+ ### F1798 — ld.lld/ELF `--wrap=X` with a `--defsym`/script expression that reads `X` (`f0 = f2;` under `--wrap=f2`): the archive member defining `X` is not extracted, so `__real_X` stays null; LLD 23 adds every script-referenced name to the symbol table under its *original* spelling before wrapping, which extracts the member, and only then redirects the read to `__wrap_X` (confirmed wrong output)
+ `m.o` calls `f0()`; `w.o` defines `__wrap_f2() { return (__real_f2 ? __real_f2() : -1) + 1000; }`; `liba.a(a.o)` defines `f2` (52); `--defsym=f0=f2` (or a script `f0 = f2;`) with `--wrap=f2`. LLD's `addScriptReferencedSymbolsToSymTable` inserts an undefined `f2`, which pulls `a.o` out of the archive; the wrap redirection then makes the alias read `__wrap_f2`, whose `__real_f2` is now `a.o`'s `f2`: LLD prints 1052 (and exports `f2` with `-E`, so a library's weak `f2` binds to it). Bald's `bald-script-wrap` renames the read to `__wrap_f2` "once, before anything consults" it, so extraction never sees a demand for `f2`, `__real_f2` resolves to 0 and bald prints 999. GNU ld 2.42 looks the name up through its wrapped lookup and prints 999, which bald's GNU mode matches; without `--wrap` all agree on extraction (52). Found by the fuzzer (seed lld/1000; the library's view `L0:f2` also differs, 52 vs -1).
+ - `crates/bald-script-wrap/src/lib.rs:1-8,20-35` and `crates/bald-script-wrap/src/roots.rs` (script/`--defsym` reads are renamed before extraction roots are computed; in ld.lld mode the original name must also be an extraction root, as LLD's script-referenced undefined)
+ - Repro: `echo 'int f2(void){return 52;}' > a.c; printf '#include <stdio.h>\nint f0(void);\nint main(void){printf("%%d\\n", f0());return 0;}\n' > m.c; echo 'extern int __real_f2(void) __attribute__((weak)); int __wrap_f2(void){ return (__real_f2 ? __real_f2() : -1) + 1000; }' > w.c; gcc -c -fno-pic a.c m.c w.c; ar rcs liba.a a.o; gcc -fuse-ld=lld -B<dir with ld.lld->bald> -no-pie m.o w.o liba.a -Wl,--defsym=f0=f2 -Wl,--wrap=f2 -o x; ./x` → bald prints `999` (LLD 23: `1052`; same with a positional script `f0 = f2;` instead of the defsym)
+-- [ ] F1798: In ld.lld mode, treat the original (unwrapped) name of a script/`--defsym` read as a strong extraction root before applying the wrap rename to the read.
++- [x] F1798: In ld.lld mode, treat the original (unwrapped) name of a script/`--defsym` read as a strong extraction root before applying the wrap rename to the read.
+ 
+ ### F1799 — ld.lld/ELF: SHF_LINK_ORDER pieces of one output section whose linked sections lie in different output sections (clang ASan `asan_globals` for globals in `.bss`/`.data`/`.rodata`, hwasan_globals, sancov/patchable tables under `-z keep-text-section-prefix`, custom `"ao"`) are ordered by bald's output-section creation id; LLD 23 orders them by the linked output section's final position (confirmed wrong output)
+ In ld.lld mode bald's link-order pass, once the targets span several output sections, only warns "its SHF_LINK_ORDER sections point into several output sections" and sorts by `OutputSectionId` (the order output sections were first seen in the input), not by where the linked output sections end up. LLD's `compareByFilePosition` sorts by the linked output section's final index, then `outSecOff`. Address-ordered metadata tables built from link-order fragments (clang `-fsanitize=address` emits one `asan_globals` piece per global, linked to `.bss.x`/`.data.y`/`.rodata.z`; sancov `__sancov_pcs`; patchable entries in `.text`/`.text.hot`/`.text.unlikely`) come out in a different order whenever an object mentions a later output section first. F1630 (repaired) covers only GNU mode.
+ - `crates/bald-layout-bin-ordering/src/lib.rs:684-722` (ld.lld branch: the sort key for the mixed case is `target.0.get()`, the output-section id, rather than the output section's final rank/address)
+ - Repro: `printf '.section .data.x,"aw",@progbits\n.quad 0\n.section .rodata.y,"a",@progbits\n.quad 0\n.text\n.globl _start\n_start: ret\n.section .meta,"ao",@progbits,.data.x\n.byte 1\n.section .meta,"ao",@progbits,.rodata.y\n.byte 2\n.section .meta,"ao",@progbits,.text\n.byte 3\n' | as -o lo5.o; ld.lld lo5.o -o o; readelf -x .meta o` → bald `03 01 02` (text, data, rodata) plus a warning (LLD 23.1.1: `02 03 01`, i.e. .rodata < .text < .data, LLD's address order)
+-- [ ] F1799: In ld.lld mode, sort mixed-target link-order pieces by the linked output section's final order (then offset) once output sections are ordered, as `compareByFilePosition` does.
++- [x] F1799: In ld.lld mode, sort mixed-target link-order pieces by the linked output section's final order (then offset) once output sections are ordered, as `compareByFilePosition` does.
+ 
+ ### F1800 — ELF (ld.lld and GNU mode): an output section whose SHF_LINK_ORDER inputs link into several output sections is written without SHF_LINK_ORDER and with sh_link 0; LLD 23 and GNU ld 2.42 keep `L` and point sh_link at a linked output section (confirmed wrong output, low)
+ Every clang `-fsanitize=address` link with globals in more than one of `.bss`/`.data`/`.rodata` hits this: bald writes `asan_globals ... WA 0 0` where LLD writes `WAL 27` and GNU ld `WAL 30`; the same for `hwasan_globals` (bald `A 0`, LLD `AL 1`) and any `"ao"` table whose targets span output sections. In ld.lld mode the mixed case pushes no `LinkOrderTarget`; in GNU mode a self-target is pushed for address sorting and then removed before header emission, so the header loses the flag in both modes. Tools that rely on the output's link-order flag/sh_link (post-link rewriters, `ld -r`-style consumers of the output, objcopy section association) see a plain data section.
+ - `crates/bald-layout-bin-ordering/src/lib.rs:684-701` (ld.lld: mixed → warning only, no `LinkOrderTarget`); `crates/bald-layout-assign-link-order/src/lib.rs:23-26` (GNU: the self-target is `retain`ed away, so no sh_link/SHF_LINK_ORDER is written)
+ - Repro: `printf '.globl _start\n.section .text.foo,"ax",@progbits\n_start: ret\n.section .data.d,"aw",@progbits\nd: .quad 1\n.section meta,"awo",@progbits,.text.foo\n.quad _start\n.section meta,"awo",@progbits,.data.d,unique,1\n.quad d\n' | as -o lo2.o; ld.lld lo2.o -o a; ld lo2.o -o b; readelf -SW a b | grep ' meta'` → bald (both modes) `meta PROGBITS ... WA 0 0 1` (LLD 23.1.1: `WAL 1`; GNU ld 2.42: `WAL 1`)
+-- [ ] F1800: For a mixed-target link-order output section keep SHF_LINK_ORDER and set sh_link to the linked output section the reference picks (LLD: first piece's; GNU: as BFD's `elf_linked_to_section` of the output) instead of clearing both.
++- [x] F1800: For a mixed-target link-order output section keep SHF_LINK_ORDER and set sh_link to the linked output section the reference picks (LLD: first piece's; GNU: as BFD's `elf_linked_to_section` of the output) instead of clearing both.
+ 
+ ### F1801 — ld.lld x86-64 `--optimize-bb-jumps`: after deleting a basic-block section's trailing fall-through `jmp`, bald pads the alignment gap to the next block with `int3` (0xCC), so execution falls into a trap; LLD 23 fills such gaps with multi-byte NOPs and the program runs (confirmed crash)
+ With `-fbasic-block-sections=all` the compiler ends each block section with an explicit `jmp` to the next block; `--optimize-bb-jumps` deletes that `jmp` when the target is the next section, turning it into a real fall-through. Basic-block sections are often 16-byte aligned, so a gap remains between the shrunken section and its successor. LLD marks such sections `nopFiller` and writes `nopInstrFill` padding there; bald keeps using LLD's normal x86 trap filler (0xCC) for every executable gap, so the fall-through executes `int3` and the process dies with SIGTRAP. Any clang Propeller/bb-sections build linked with `-Wl,--optimize-bb-jumps` is broken.
+ - `crates/bald-elf-code-fill/src/lib.rs:22-26` (`code_fill_for` fills every ld.lld-mode x86 gap with 0xCC, with no NOP case for sections whose fall-through jump was deleted by `relax_basic_blocks`, `crates/bald-layout/src/lib.rs:293`)
+ - Repro: `printf '__attribute__((noinline)) int f(int x){int s=0;for(int i=0;i<x;i++){if(i%%3)s+=i;else s-=i*2;}return s;}\nint main(int c,char**v){return f(c+5);}\n' > bj.c; clang -O2 -fbasic-block-sections=all bj.c --ld-path=<bald>/ld.lld -Wl,--optimize-bb-jumps -o x; ./x; echo $?` → bald `Trace/breakpoint trap`, exit 133; disassembly of `f.__part.2` ends `pxor %xmm6,%xmm6` followed by 13× `int3` before `f.__part.3` (LLD 23.1.1: exit 6; gap is `nopw 0x0(%rax,%rax,1); nopl 0x0(%rax)`)
+-- [ ] F1801: when `--optimize-bb-jumps` deletes a fall-through jump (or, as LLD does, for sections flagged `nopFiller`), fill the following alignment padding with x86 multi-byte NOPs instead of trap bytes.
++- [x] F1801: when `--optimize-bb-jumps` deletes a fall-through jump (or, as LLD does, for sections flagged `nopFiller`), fill the following alignment padding with x86 multi-byte NOPs instead of trap bytes.
+ 
+ ### F1802 — GNU mode with an `INSERT AFTER/BEFORE` script: the default layout's `.text` sub-ordering is dropped, so `.text.unlikely*`/`.text.hot*` (and the other GNU groups) stay in input order; GNU ld 2.42 still applies its default script's `.text` statement (unlikely, exit, startup, hot, sorted, rest) (confirmed wrong output; incomplete repair of F1107)
+ An INSERT script augments GNU's built-in script rather than replacing it, so `.text` is still filled by the default `*(.text.unlikely …) *(.text.exit …) *(.text.startup …) *(.text.hot …) *(SORT(.text.sorted.*)) *(.text .stub .text.*)` statement. bald applies the F1107 grouping only when the link is not "scripted", and an INSERT-only `-T` file (e.g. `SECTIONS { .foo : { *(.foo) } } INSERT AFTER .data;`, the common way to add a table to a default link) counts as scripted, so every function address in `.text` changes as soon as any INSERT script is added. Found by the structured script fuzzer (INSERT fragments around the default layout).
+ - `crates/bald-layout-bin/src/lib.rs:147-161` (`(!scripted || … DEFERRED …)` gate skips `ordering::gnu_text::sort` for INSERT-only scripts, which still use the built-in `.text` statement)
+ - Repro: `printf '.globl _start\n_start: ret\n.section .text.unlikely.f,"ax"\nf: nop\n.section .text.hot.h,"ax"\nh: int3\n.section .foo,"aw"\n.quad 1\n.data\n.quad 2\n' > u.s; as u.s -o u.o; echo 'SECTIONS { .foo : { *(.foo) } } INSERT AFTER .data;' > i.ld; ld u.o -T i.ld -o o; nm -n o` → bald `_start 0x401000, f 0x401001, h 0x401002` (GNU ld 2.42: `f 0x401000, h 0x401001, _start 0x401002`, the same as both linkers without the INSERT script)
+-- [ ] F1802: treat INSERT-only scripts like the built-in layout for the F1107 `.text` grouping (the default `.text` statement still governs `.text`).
++- [x] F1802: treat INSERT-only scripts like the built-in layout for the F1107 `.text` grouping (the default `.text` statement still governs `.text`).
++
++F1796–F1802 validation: all seven dedicated regressions and 24 focused ELF tests pass. [Correctness and performance qualification](perf/results/correctness-f1796-f1802-2026-10-31/README.md) records matched-output benchmarks, instruction counts, and the separate marker failure also present on the baseline.
+ 
+ ### F1803 — GNU and ld.lld modes `-pie`/`-shared`: in a description that collects a linker-made table, a `. = ALIGN(n)` or data command before the pattern (`.rela.dyn ALIGN(16) : { . = ALIGN(16); *(.rela.*) }`, `.rela.dyn : { QUAD(0) *(.rela.*) }`, `.dynsym : { . = ALIGN(16); *(.dynsym) }`) is not laid out in front of the table: the table is written at the section start and the padding is appended after it, so the section is 8 bytes too long and DT_RELASZ (128 for 5 records) is not a multiple of DT_RELAENT; GNU ld 2.42 and LLD 23.1.1 give DT_RELASZ 120 (confirmed wrong output, runtime)
+ When the description's address is already 16-aligned, `. = ALIGN(16)` is a no-op for GNU and LLD (section 0x78 bytes, DT_RELASZ 120). bald makes the section 0x80 bytes and sets DT_RELASZ to 128, so a loader walking `[DT_RELA, DT_RELA+DT_RELASZ)` (glibc's `_dl_relocate_static_pie`/`elf_dynamic_do_Rela`, or any self-relocating firmware such as the fuzzer's harness, which crashed) reads a sixth, partial record whose `r_info`/`r_addend` come from the next section. When the address is not aligned (`.rela.dyn 0x18 : { . = ALIGN(16); *(.rela.*) }`), LLD pads first and points DT_RELA at the records (0x20, size 0x80); bald drops the padding (DT_RELA 0x18, size 0x78) so every later section moves. With `QUAD(0)` before the pattern LLD gives DT_RELA = section+8 and DT_RELASZ 48 for two records; bald gives DT_RELA = section start (the zero quad) and DT_RELASZ 56. `.dynsym ALIGN(16) : { . = ALIGN(16); *(.dynsym) }` likewise grows from 0x18 to 0x20 bytes in both modes. The common cause is that the linker-generated contents of a claimed table are placed at output offset 0 regardless of the body statements that precede the pattern, and the evaluated `.` movement is added to the size instead. Found by the structured script fuzzer (static-PIE program self-relocating from PT_DYNAMIC segfaulted with bald only).
+diff --git a/Cargo.lock b/Cargo.lock
+index c4657e7ffe..ccc679cf8a 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4513,6 +4513,7 @@ dependencies = [
+  "bald-input-types",
+  "bald-layout-assign-sections",
+  "bald-layout-assign-state",
++ "bald-layout-bin-order",
+  "bald-layout-bin-ordering",
+  "bald-layout-bin-types",
+  "bald-layout-dyn",
+@@ -14379,6 +14380,7 @@ dependencies = [
+  "bald-input-types",
+  "bald-parallel-write",
+  "bald-script-name",
++ "rustc-hash",
+ ]
+ 
+ [[package]]
+diff --git a/crates/bald-args-script/src/lib.rs b/crates/bald-args-script/src/lib.rs
+index b1665ca2f7..2b6feeecfe 100644
+--- a/crates/bald-args-script/src/lib.rs
++++ b/crates/bald-args-script/src/lib.rs
+@@ -132,9 +132,7 @@ pub struct ScriptInputMode {
+     /// as in lld.
+     pub lazy: bool,
+ }
+-/// Read a `-T` linker script and apply all of it: the SECTIONS command and
+-/// ENTRY/SEARCH_DIR here, its INPUT/GROUP entries into the input list at the
+-/// position the option appeared.
++/// Apply `-T` layout and directives, inserting INPUT/GROUP at the option position.
+ pub fn apply_linker_script(
+     path: &str,
+     mut state: LinkerScriptState<'_, '_>,
+diff --git a/crates/bald-layout-assign-link-order/Cargo.toml b/crates/bald-layout-assign-link-order/Cargo.toml
+index 9fc8410b2b..e2d29b3c9e 100644
+--- a/crates/bald-layout-assign-link-order/Cargo.toml
++++ b/crates/bald-layout-assign-link-order/Cargo.toml
+@@ -7,6 +7,7 @@ license-file.workspace = true
+ description.workspace = true
+ edition.workspace = true
+ [dependencies]
++bald-layout-bin-order = { path = "../bald-layout-bin-order" }
+ anyhow.workspace = true
+ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+ bald-input-types = { path = "../bald-input-types" }
+diff --git a/crates/bald-layout-assign-link-order/src/lib.rs b/crates/bald-layout-assign-link-order/src/lib.rs
+index 9078c27675..46c496ea1f 100644
+--- a/crates/bald-layout-assign-link-order/src/lib.rs
++++ b/crates/bald-layout-assign-link-order/src/lib.rs
+@@ -2,7 +2,7 @@
+ use anyhow::Result;
+ use bald_args_diagnostics::Diagnostics;
+ use bald_input_storage::LinkStorage;
+-use bald_input_types::FileRef;
++use bald_input_types::{FileRef, InputSectionId};
+ use bald_layout_assign_sections::{SectionOptions, prepare as prepare_once};
+ use bald_layout_assign_state::Prepared;
+ use bald_layout_bin_types::Bin;
+@@ -20,7 +20,48 @@ pub fn prepare<'link>(
+     options: SectionOptions<'_>,
+     (deletions, folded): (&Deletions, &bald_folded_sections::FoldedSections),
+ ) -> Result<Prepared<'link>> {
+-    let mixed = bin.link_order_targets.iter().any(|t| t.section == t.target);
++    // Pending outputs carry adjacent marker/header records; a real self-link
++    // has only its header record and must retain the ordinary fast path.
++    let mixed = bin
++        .link_order_targets
++        .windows(2)
++        .any(|pair| pair[0].section == pair[0].target && pair[0].section == pair[1].section);
++    if mixed && let Some((inputs, outputs)) = fixed_inputs(files, &bin, &shape, options, deletions)
++    {
++        // Whole aligned slots can move without changing any section geometry.
++        bin.link_order_targets
++            .retain(|target| !outputs[target.section.index()]);
++        let mut prepared = prepare_once(
++            (reuse, diagnostics),
++            files,
++            resolution,
++            bin,
++            shape,
++            options,
++            (deletions, folded),
++        )?;
++        let sections = &mut prepared.layout.sections;
++        let mut ranks: Vec<_> = sections
++            .outsecs
++            .iter()
++            .map(|section| section.addr)
++            .collect();
++        for (rank, section) in sections.order.iter().enumerate() {
++            ranks[section.index()] = rank as u64;
++        }
++        let targets = bald_layout_bin_ordering::apply_link_order(
++            diagnostics,
++            files,
++            deletions,
++            (&inputs, &mut []),
++            &mut sections.outsecs,
++            &mut sections.placements,
++            (options.incremental, true, false),
++            Some(&ranks),
++        );
++        sections.link_order_targets.extend(targets);
++        return Ok(prepared);
++    }
+     let mut staged = None;
+     if mixed {
+         bin.link_order_targets.retain(|t| t.section != t.target);
+@@ -65,9 +106,9 @@ pub fn prepare<'link>(
+                 files,
+                 deletions,
+                 (&inputs, &mut bin.script_plans),
+-                &mut bin.outsecs,
++                &mut bin.outsecs.secs,
+                 &mut bin.placements,
+-                (options.incremental, options.lld),
++                (options.incremental, options.lld, false),
+                 Some(&addresses),
+             );
+             if before.iter().zip(&bin.placements).all(|(a, b)| {
+@@ -100,3 +141,106 @@ pub fn prepare<'link>(
+         )
+     }
+ }
++
++/// Only independent, input-only outputs made of whole aligned slots qualify.
++fn fixed_inputs(
++    files: &[FileRef<'_>],
++    bin: &Bin<'_>,
++    shape: &DynShape,
++    options: SectionOptions<'_>,
++    deletions: &Deletions,
++) -> Option<(Vec<InputSectionId>, Vec<bool>)> {
++    if !options.lld
++        || options.script.is_some()
++        || options.arch.is_arm()
++        || !bin.script_plans.is_empty()
++        || shape
++            .dyn_info
++            .as_ref()
++            .is_some_and(|dynamic| dynamic.layout.relr_dyn_sec.is_some())
++    {
++        return None;
++    }
++    let mut outputs = vec![false; bin.outsecs.secs.len()];
++    for pair in bin.link_order_targets.windows(2) {
++        if pair[0].section == pair[0].target && pair[0].section == pair[1].section {
++            outputs[pair[0].section.index()] = true;
++        }
++    }
++    if bin.hosted.iter().any(|host| outputs[host.section.index()]) {
++        return None;
++    }
++    for (index, output) in bin.outsecs.secs.iter().enumerate() {
++        if !outputs[index] {
++            continue;
++        }
++        if output.backend_metadata.produced() || output.inputs.merged() {
++            return None;
++        }
++        if let Some(dynamic) = &shape.dyn_info
++            && dynamic.metadata.copies.iter().any(|copy| {
++                output.name.as_ref()
++                    == if copy.readonly {
++                        b".data.rel.ro".as_slice()
++                    } else {
++                        b".bss".as_slice()
++                    }
++            })
++        {
++            return None;
++        }
++    }
++    let mut totals = vec![0u64; outputs.len()];
++    let mut inputs = Vec::new();
++    for (fi, rows) in bin.placements.iter().enumerate() {
++        let file = files[fi];
++        for (si, placement) in rows.iter().enumerate() {
++            let Some(output) = placement.out_sec.output_section() else {
++                continue;
++            };
++            if !outputs[output.index()] {
++                continue;
++            }
++            let header = file.sections.get(si)?;
++            let id = InputSectionId::from_usize_unchecked(fi, si);
++            let size = file
++                .section_geometry(si)
++                .0
++                .checked_sub(deletions.total(id))?;
++            let output_section = &bin.outsecs.secs[output];
++            let advance = if options.incremental {
++                bald_layout_bin_order::slot_advance(
++                    header.sh_type,
++                    header.sh_flags,
++                    &output_section.name,
++                    size,
++                )
++            } else {
++                size
++            };
++            if advance % output_section.align.max(1) != 0 {
++                return None;
++            }
++            totals[output.index()] = totals[output.index()].checked_add(advance)?;
++            if header.sh_flags & bald_elf_types::SHF_LINK_ORDER == 0 {
++                continue;
++            }
++            let target = header.sh_link as usize;
++            if file.sections.get(target)?.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
++                || rows
++                    .get(target)?
++                    .out_sec
++                    .output_section()
++                    .is_some_and(|section| outputs[section.index()])
++            {
++                return None;
++            }
++            inputs.push(id);
++        }
++    }
++    outputs
++        .iter()
++        .enumerate()
++        .all(|(i, &mixed)| !mixed || totals[i] == bin.outsecs.secs[i].size)
++        .then_some((inputs, outputs))
++}
+diff --git a/crates/bald-layout-bin-ordering/src/lib.rs b/crates/bald-layout-bin-ordering/src/lib.rs
+index 5f2fedf143..61ba667de2 100644
+--- a/crates/bald-layout-bin-ordering/src/lib.rs
++++ b/crates/bald-layout-bin-ordering/src/lib.rs
+@@ -12,7 +12,7 @@ use bald_layout_bin_order::{
+     collect_call_graph, lay_out, place_first, slot_advance, write_symbol_order,
+ };
+ use bald_layout_bin_script::splitmix64;
+-use bald_layout_merge_types::{LinkOrderTarget, OutputSectionId};
++use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
+ use bald_layout_placement::{Deletions, Placement};
+ use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
+ use bald_resolve_types::{Definition, Resolution};
+@@ -551,9 +551,9 @@ pub fn apply_link_order(
+     files: &[FileRef],
+     deletions: &Deletions,
+     (link_order_inputs, plans): (&[InputSectionId], &mut [ScriptSecPlan]),
+-    outsecs: &mut OutSecs,
++    outsecs: &mut [OutputSection],
+     placements: &mut [&mut [Placement]],
+-    (incremental, lld): (bool, bool),
++    (incremental, lld, defer_mixed): (bool, bool, bool),
+     addresses: Option<&[u64]>,
+ ) -> Vec<LinkOrderTarget> {
+     // SHF_LINK_ORDER: the flag says this section's place in the output
+@@ -594,7 +594,7 @@ pub fn apply_link_order(
+         // parallel, into a dense slot per watched output section.
+         let mut outs: Vec<OutputSectionId> = by_out.keys().copied().collect();
+         outs.sort_unstable();
+-        let mut slot = vec![u32::MAX; outsecs.secs.len()];
++        let mut slot = vec![u32::MAX; outsecs.len()];
+         for (i, out) in outs.iter().enumerate() {
+             slot[out.index()] = i as u32;
+         }
+@@ -661,6 +661,37 @@ pub fn apply_link_order(
+                 let offset = planned.get(&target).copied().unwrap_or(p.offset);
+                 p.out_sec.output_section().map(|section| (section, offset))
+             };
++            // Probe mixed tables before allocating and sorting their keys.
++            if lld
++                && defer_mixed
++                && addresses.is_none()
++                && outsecs[out_idx].sh_type != 0x7000_0001
++                && contribs.len() > 1
++            {
++                let mut first = None;
++                let mut mixed = false;
++                let n = contribs.len();
++                for index in [0, 1, n / 3, n / 2, n / 3 * 2, n - 2, n - 1] {
++                    if let Some((target, _)) = target_of(contribs[index]) {
++                        if let Some(first) = first {
++                            mixed |= target != first;
++                        } else {
++                            first = Some(target);
++                        }
++                    }
++                }
++                if mixed {
++                    link_order_targets.push(LinkOrderTarget {
++                        section: out_idx,
++                        target: out_idx,
++                    });
++                    link_order_targets.push(LinkOrderTarget {
++                        section: out_idx,
++                        target: first.unwrap(),
++                    });
++                    continue;
++                }
++            }
+             // Keys are unique (the section is last), so an unstable parallel
+             // sort of precomputed keys gives the same order.
+             let mut keyed: Vec<_> = contribs
+@@ -683,7 +714,7 @@ pub fn apply_link_order(
+             // known (`bald_arm_exidx`), whatever its name: describing code
+             // in several output sections, it names the first, as lld does.
+             const SHT_ARM_EXIDX: u32 = 0x7000_0001;
+-            let exidx = outsecs.secs[out_idx].sh_type == SHT_ARM_EXIDX;
++            let exidx = outsecs[out_idx].sh_type == SHT_ARM_EXIDX;
+             if mixed && !exidx && addresses.is_none() {
+                 link_order_targets.push(LinkOrderTarget {
+                     section: out_idx,
+@@ -697,7 +728,7 @@ pub fn apply_link_order(
+                         || {
+                             if mixed && !lld && plans.is_empty() {
+                                 (u64::from({
+-                                    let s = &outsecs.secs[target.0];
++                                    let s = &outsecs[target.0];
+                                     bald_layout_script_order::rank::section_rank(
+                                         &s.name, s.flags, s.sh_type,
+                                     )
+@@ -749,7 +780,7 @@ pub fn apply_link_order(
+                 }
+             }
+             // `lay_out`, with each section's (cold) header read in parallel.
+-            let output_name = &outsecs.secs[out_idx].name;
++            let output_name = &outsecs[out_idx].name;
+             let geometry: Vec<(u64, u64)> = keyed
+                 .par_iter()
+                 .map(|&(_, _, section)| {
+@@ -771,7 +802,7 @@ pub fn apply_link_order(
+                 placements[section.file().index()][section.section().index()].offset = size;
+                 size += sec_size;
+             }
+-            outsecs.secs[out_idx].size = size;
++            outsecs[out_idx].size = size;
+         }
+     }
+     link_order_targets
+diff --git a/crates/bald-layout-bin/src/lib.rs b/crates/bald-layout-bin/src/lib.rs
+index bd009deb87..bc77a25a18 100644
+--- a/crates/bald-layout-bin/src/lib.rs
++++ b/crates/bald-layout-bin/src/lib.rs
+@@ -269,9 +269,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) ->
+         files,
+         deletions,
+         (&link_order_inputs, &mut script_plans),
+-        &mut outsecs,
++        &mut outsecs.secs,
+         &mut placements,
+-        (incremental, opts.lld),
++        (incremental, opts.lld, opts.script.is_none()),
+         None,
+     );
+     bald_arm_purecode::merge(files, &placements, &mut outsecs.secs);
+diff --git a/crates/bald-resolve-extract-types/Cargo.toml b/crates/bald-resolve-extract-types/Cargo.toml
+index c7568a0b86..8763231906 100644
+--- a/crates/bald-resolve-extract-types/Cargo.toml
++++ b/crates/bald-resolve-extract-types/Cargo.toml
+@@ -8,6 +8,7 @@ version = "1.0.0"
+ edition.workspace = true
+ 
+ [dependencies]
++rustc-hash.workspace = true
+ bald-input-script = { path = "../bald-input-script" }
+ bald-script-name = { path = "../bald-script-name" }
+ bald-parallel-write = { path = "../bald-parallel-write" }
+diff --git a/crates/bald-resolve-extract-types/src/wrap.rs b/crates/bald-resolve-extract-types/src/wrap.rs
+index 370dfdb837..c89671d5a8 100644
+--- a/crates/bald-resolve-extract-types/src/wrap.rs
++++ b/crates/bald-resolve-extract-types/src/wrap.rs
+@@ -22,47 +22,120 @@ pub fn roots<'link, T: ExtractionInput<'link>>(
+             roots.push(root.clone());
+         }
+     }
++    let batch = (wrap.len() >= 4).then(|| bindings(files, wrap));
+     for name in wrap {
+-        if forces_wrapper(
+-            files,
+-            name.as_bytes(),
+-            lazy(name.as_bytes()),
+-            undefined
+-                .iter()
+-                .any(|root| root.as_bytes() == name.as_bytes()),
+-        ) {
++        let forced = undefined
++            .iter()
++            .any(|root| root.as_bytes() == name.as_bytes());
++        let lazy = lazy(name.as_bytes());
++        let force = if let Some(batch) = &batch {
++            batch[name.as_bytes()].forces(lazy, forced)
++        } else {
++            forces_wrapper(files, name.as_bytes(), lazy, forced)
++        };
++        if force {
+             roots.push(format!("__wrap_{name}").into());
+         }
+     }
+     roots
+ }
+ 
++#[derive(Default)]
++struct BindingStats {
++    definition: Option<bool>,
++    dso: Option<bool>,
++    strong: bool,
++    weak: bool,
++}
++impl BindingStats {
++    fn note(&mut self, definition: bool, strong: bool) {
++        if definition {
++            self.definition = Some(self.definition.unwrap_or(false) || strong);
++        } else {
++            self.strong |= strong;
++            self.weak |= !strong;
++        }
++    }
++    fn forces(&self, lazy: bool, forced: bool) -> bool {
++        self.definition
++            .or(self.dso)
++            .unwrap_or(self.strong || forced || lazy && !self.weak)
++    }
++}
++/// Batch the same eager binding observations used by `forces_wrapper`.
++fn bindings<'a, 'link, T: ExtractionInput<'link>>(
++    files: &[T],
++    names: &'a [String],
++) -> rustc_hash::FxHashMap<&'a [u8], BindingStats> {
++    let mut result: rustc_hash::FxHashMap<_, _> = names
++        .iter()
++        .map(|name| (name.as_bytes(), BindingStats::default()))
++        .collect();
++    for file in files {
++        match file.extraction_view() {
++            ExtractionView::Object(object) => {
++                for symbol in &object.symbols[object.first_global..] {
++                    if let Some(binding) = result.get_mut(object.sym_name(symbol)) {
++                        binding.note(!symbol.is_undef(), symbol.binding() != 2);
++                    }
++                }
++            }
++            ExtractionView::Summary {
++                syms, lazy: false, ..
++            } => {
++                for symbol in syms {
++                    let (name, definition, strong) = match symbol {
++                        LazySym::Def(name) => (*name, true, false),
++                        LazySym::StrongDef(name) | LazySym::Common(name) => (*name, true, true),
++                        LazySym::StrongUndef(name) => (*name, false, true),
++                        LazySym::WeakUndef(name) => (*name, false, false),
++                    };
++                    if let Some(binding) = result.get_mut(name) {
++                        binding.note(definition, strong);
++                    }
++                }
++            }
++            ExtractionView::Dso(library) => {
++                for (&name, binding) in &mut result {
++                    if let Some(symbol) = library.definition(name) {
++                        binding.dso = Some(!symbol.weak);
++                    }
++                }
++                for reference in &library.refs {
++                    if let Some(binding) = result.get_mut(reference.name) {
++                        binding.strong |= reference.kind == bald_dynamic::DsoRefKind::Strong;
++                        binding.weak |= reference.kind == bald_dynamic::DsoRefKind::Weak;
++                    }
++                }
++            }
++            ExtractionView::Summary { lazy: true, .. } => {}
++        }
++    }
++    result
++}
++
+ pub fn forces_wrapper<'link, T: ExtractionInput<'link>>(
+     files: &[T],
+     name: &[u8],
+     lazy: bool,
+     forced: bool,
+ ) -> bool {
+-    let (definition, strong, weak) = binding(files, name, None);
++    let (definition, strong, weak) = binding(files, name);
+     definition.unwrap_or(strong || forced || lazy && !weak)
+ }
+ 
+ /// A forced real-name alias does not strengthen an unextracted weak Lazy.
+ pub fn real_root<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> bool {
+-    let (definition, strong, weak) = binding(files, name, None);
++    let (definition, strong, weak) = binding(files, name);
+     definition.is_some() || strong || !weak
+ }
+ fn binding<'link, T: ExtractionInput<'link>>(
+     files: &[T],
+     name: &[u8],
+-    live: Option<&[bool]>,
+ ) -> (Option<bool>, bool, bool) {
+     let (mut definition, mut strong_reference, mut weak_reference, mut dso) =
+         (None, false, false, None);
+-    for (index, file) in files.iter().enumerate() {
+-        if live.is_some_and(|live| !live[index]) {
+-            continue;
+-        }
++    for file in files {
+         match file.extraction_view() {
+             ExtractionView::Object(object) => {
+                 for symbol in &object.symbols[object.first_global..] {
+@@ -78,7 +151,9 @@ fn binding<'link, T: ExtractionInput<'link>>(
+                     }
+                 }
+             }
+-            ExtractionView::Summary { syms, lazy, .. } if !lazy || live.is_some() => {
++            ExtractionView::Summary {
++                syms, lazy: false, ..
++            } => {
+                 for symbol in syms {
+                     match symbol {
+                         LazySym::Def(original) if *original == name => {
+@@ -114,24 +189,131 @@ fn binding<'link, T: ExtractionInput<'link>>(
+                     .iter()
+                     .any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
+             }
+-            ExtractionView::Summary { .. } => {}
++            ExtractionView::Summary { lazy: true, .. } => {}
+         }
+     }
+     (definition.or(dso), strong_reference, weak_reference)
+ }
+ 
++/// Each deferred name is demanded once, even when an input's versioned
++/// spelling differs from the symbol-table alias that satisfied it.
++#[derive(Default)]
++pub struct RealRoots {
++    seeded: rustc_hash::FxHashSet<bald_script_name::Name>,
++}
++impl RealRoots {
++    pub fn demand<'link, T: ExtractionInput<'link>>(
++        &mut self,
++        files: &[T],
++        live: &[bool],
++        wrap: &[String],
++    ) -> Vec<bald_script_name::Name> {
++        let mut roots = late_roots(files, live, wrap);
++        roots.retain(|name| self.seeded.insert(name.clone()));
++        roots
++    }
++}
++
+ /// Strong real-name demands are applied after the original input scan.
+ pub fn late_roots<'link, T: ExtractionInput<'link>>(
+     files: &[T],
+     live: &[bool],
+     wrap: &[String],
+ ) -> Vec<bald_script_name::Name> {
++    if wrap.is_empty() {
++        return Vec::new();
++    }
++    let originals: rustc_hash::FxHashMap<_, _> = wrap
++        .iter()
++        .enumerate()
++        .map(|(i, name)| (name.as_bytes(), i))
++        .collect();
++    let mut demanded = vec![false; wrap.len()];
++    // Most wrapped links have no strong real-name reads. Do not inspect
++    // providers or allocate real-name strings on that path.
++    for (index, file) in files.iter().enumerate() {
++        if !live[index] {
++            continue;
++        }
++        let mut demand = |name: &[u8]| {
++            if let Some(name) = name.strip_prefix(b"__real_")
++                && let Some(&index) = originals.get(name)
++            {
++                demanded[index] = true;
++            }
++        };
++        match file.extraction_view() {
++            ExtractionView::Object(object) => {
++                for symbol in &object.symbols[object.first_global..] {
++                    if symbol.is_undef() && symbol.binding() != 2 {
++                        demand(object.sym_name(symbol));
++                    }
++                }
++            }
++            ExtractionView::Summary { syms, .. } => {
++                for symbol in syms {
++                    if let LazySym::StrongUndef(name) = symbol {
++                        demand(name);
++                    }
++                }
++            }
++            ExtractionView::Dso(library) => {
++                for reference in &library.refs {
++                    if reference.kind == bald_dynamic::DsoRefKind::Strong {
++                        demand(reference.name);
++                    }
++                }
++            }
++        }
++    }
++    let mut remaining = demanded.iter().filter(|&&needed| needed).count();
++    if remaining == 0 {
++        return Vec::new();
++    }
++    for (index, file) in files.iter().enumerate() {
++        if !live[index] {
++            continue;
++        }
++        let mut define = |name: &[u8]| {
++            if let Some(&index) = originals.get(name)
++                && demanded[index]
++            {
++                demanded[index] = false;
++                remaining -= 1;
++            }
++        };
++        match file.extraction_view() {
++            ExtractionView::Object(object) => {
++                for symbol in &object.symbols[object.first_global..] {
++                    if !symbol.is_undef() {
++                        define(object.sym_name(symbol));
++                    }
++                }
++            }
++            ExtractionView::Summary { syms, .. } => {
++                for symbol in syms {
++                    match symbol {
++                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
++                            define(name)
++                        }
++                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => {}
++                    }
++                }
++            }
++            ExtractionView::Dso(library) => {
++                for name in originals.keys() {
++                    if library.definition(name).is_some() {
++                        define(name);
++                    }
++                }
++            }
++        }
++        if remaining == 0 {
++            return Vec::new();
++        }
++    }
+     wrap.iter()
+-        .filter_map(|name| {
+-            let real = format!("__real_{name}");
+-            let (_, strong, _) = binding(files, real.as_bytes(), Some(live));
+-            let (definition, _, _) = binding(files, name.as_bytes(), Some(live));
+-            (strong && definition.is_none()).then(|| name.as_str().into())
+-        })
++        .enumerate()
++        .filter_map(|(i, name)| demanded[i].then(|| name.as_str().into()))
+         .collect()
+ }
+diff --git a/crates/bald-resolve-extract-types/tests/wrap_binding.rs b/crates/bald-resolve-extract-types/tests/wrap_binding.rs
+index b473ce600d..794a4e4559 100644
+--- a/crates/bald-resolve-extract-types/tests/wrap_binding.rs
++++ b/crates/bald-resolve-extract-types/tests/wrap_binding.rs
+@@ -74,3 +74,96 @@ fn real_demand_waits_for_original_definitions_and_stops_after_extraction() {
+     let weak = [LazySym::WeakUndef(b"__real_foo")];
+     assert!(late_roots(&[Input(&weak)], &[true], &wrap).is_empty());
+ }
++
++#[test]
++fn batched_roots_match_individual_weak_common_and_forced_bindings() {
++    use bald_resolve_extract_types::wrap::roots;
++    let first = [
++        LazySym::StrongUndef(b"a"),
++        LazySym::WeakUndef(b"b"),
++        LazySym::StrongDef(b"c"),
++        LazySym::Def(b"d"),
++        LazySym::Def(b"g"),
++        LazySym::Def(b"h"),
++        LazySym::Common(b"common"),
++    ];
++    let second = [LazySym::StrongUndef(b"g"), LazySym::StrongDef(b"h")];
++    let files = [Input(&first), Input(&second)];
++    let wrap: Vec<String> = ["a", "b", "c", "d", "e", "f", "g", "h", "common", "a"]
++        .into_iter()
++        .map(str::to_owned)
++        .collect();
++    let undefined = vec!["b".into(), "plain".into()];
++    let lazy = |name: &[u8]| name == b"e" || name == b"g";
++    let mut expected = undefined.clone();
++    for name in &wrap {
++        if forces_wrapper(&files, name.as_bytes(), lazy(name.as_bytes()), name == "b") {
++            expected.push(format!("__wrap_{name}").into());
++        }
++    }
++    assert_eq!(roots(&files, &undefined, &wrap, lazy), expected);
++}
++
++#[test]
++fn batched_roots_differential_binding_matrix() {
++    use bald_resolve_extract_types::wrap::roots;
++    let names: [&[u8]; 8] = [b"a", b"b", b"c", b"d", b"e", b"f", b"g", b"h"];
++    let wrap: Vec<String> = names
++        .iter()
++        .map(|name| std::str::from_utf8(name).unwrap().to_owned())
++        .collect();
++    let mut seed = 1796u64;
++    let mut next = || {
++        seed ^= seed << 13;
++        seed ^= seed >> 7;
++        seed ^= seed << 17;
++        seed
++    };
++    for _ in 0..512 {
++        let mut rows: [Vec<LazySym<'_>>; 3] = std::array::from_fn(|_| Vec::new());
++        for row in &mut rows {
++            for &name in &names {
++                let symbol = match next() % 6 {
++                    0 => None,
++                    1 => Some(LazySym::StrongUndef(name)),
++                    2 => Some(LazySym::WeakUndef(name)),
++                    3 => Some(LazySym::StrongDef(name)),
++                    4 => Some(LazySym::Def(name)),
++                    _ => Some(LazySym::Common(name)),
++                };
++                row.extend(symbol);
++            }
++        }
++        let files: Vec<_> = rows.iter().map(|row| Input(row)).collect();
++        let forced: Vec<_> = names.iter().map(|_| next() & 1 != 0).collect();
++        let lazy: Vec<_> = names.iter().map(|_| next() & 1 != 0).collect();
++        let undefined: Vec<_> = names
++            .iter()
++            .zip(&forced)
++            .filter(|(_, forced)| **forced)
++            .map(|(name, _)| (*name).into())
++            .collect();
++        let mut expected = undefined.clone();
++        for (i, name) in wrap.iter().enumerate() {
++            if forces_wrapper(&files, name.as_bytes(), lazy[i], forced[i]) {
++                expected.push(format!("__wrap_{name}").into());
++            }
++        }
++        let actual = roots(&files, &undefined, &wrap, |name| {
++            lazy[names.iter().position(|&n| n == name).unwrap()]
++        });
++        assert_eq!(actual, expected);
++    }
++}
++
++#[test]
++fn a_satisfied_version_alias_is_not_demanded_repeatedly() {
++    use bald_resolve_extract_types::wrap::RealRoots;
++    let reference = [LazySym::StrongUndef(b"__real_foo")];
++    let provider = [LazySym::StrongDef(b"foo@@V")];
++    let files = [LazyInput(&reference), LazyInput(&provider)];
++    let mut roots = RealRoots::default();
++    let wrap = ["foo".to_owned()];
++    assert_eq!(roots.demand(&files, &[true, true], &wrap).len(), 1);
++    assert!(roots.demand(&files, &[true, true], &wrap).is_empty());
++}
+diff --git a/crates/bald-resolve-extract/src/engine.rs b/crates/bald-resolve-extract/src/engine.rs
+index 2a733485c5..a87ac51e6d 100644
+--- a/crates/bald-resolve-extract/src/engine.rs
++++ b/crates/bald-resolve-extract/src/engine.rs
+@@ -466,8 +466,7 @@ struct Link<'a, 'link, 'table, T, R> {
+     archive_bytes: usize,
+     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+ }
+-/// Select the live members from the eager inputs' references, choosing
+-/// providers as `chosen` says.
++/// Select members from eager references using `chosen` providers.
+ fn extract<'link, 'table, T, R>(
+     link: &Link<'_, 'link, 'table, T, R>,
+     lazy: &'table LazyTable,
+@@ -606,6 +605,7 @@ where
+         }
+     }
+     let mut codegen_pending = !codegen.queue.is_empty();
++    let mut real_roots = bald_resolve_extract_types::wrap::RealRoots::default();
+     loop {
+         drain_with_pipeline(
+             storage,
+@@ -662,7 +662,7 @@ where
+             continue;
+         }
+         if !chosen.needs_restart() && !released && !wrap.is_empty() {
+-            let roots = bald_resolve_extract_types::wrap::late_roots(files, &worklist.live, wrap);
++            let roots = real_roots.demand(files, &worklist.live, wrap);
+             seed_command_line(
+                 storage,
+                 name_hash_keys,
+diff --git a/scripts/test-correctness-f1796-f1802.py b/scripts/test-correctness-f1796-f1802.py
+index 77e4bfa8cf..60037b03d7 100755
+--- a/scripts/test-correctness-f1796-f1802.py
++++ b/scripts/test-correctness-f1796-f1802.py
+@@ -23,7 +23,8 @@ with tempfile.TemporaryDirectory(prefix='bald-f1796-') as directory:
+         write(name+'.s', text)
+         run('as', name+'.s', '-o', name+'.o')
+     def link(mode, output, *args):
+-        run(root / mode, '--no-fork', '--threads=1', *args, '-o', output)
++        extra = ['--wrap=unused1', '--wrap=unused2', '--wrap=unused3'] if mode == 'ld.lld' and '--wrap=f0' in args else []
++        run(root / mode, '--no-fork', '--threads=1', *args, *extra, '-o', output)
+     def status(name, expected):
+         result = sp.run([str(root/name)], cwd=root, env=env, timeout=10)
+         assert result.returncode == expected, (name, result.returncode, expected)
+@@ -39,13 +40,22 @@ with tempfile.TemporaryDirectory(prefix='bald-f1796-') as directory:
+     run('ld', '-shared', 'shared.o', '-o', 'liblater.so')
+     link('ld.lld', 'dso', 'm.o', 'liba.a', 'liblater.so', '--wrap=f0', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', str(root))
+     status('dso', 10)
++    asm('versioned', '.text\n.globl impl\nimpl: mov $37,%eax\nret\n.symver impl,f0@@V\n')
++    run('ar', 'rcs', 'libversioned.a', 'versioned.o')
++    link('ld.lld', 'versioned', 'm.o', 'libversioned.a', '--wrap=f0')
++    # Guard link termination for a default-version alias. Its separate
++    # pre-existing runtime wrap/alias defect is outside this regression.
+     print('F1796 passed')
+     asm('entry', '.text\n.globl _start\n_start: call alias\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+     asm('wrapper', '.text\n.globl __wrap_f0\n__wrap_f0: mov $__real_f0,%eax\ntest %eax,%eax\njz 1f\ncall __real_f0\nadd $100,%eax\nret\n1: mov $99,%eax\nret\n.weak __real_f0\n')
++    run('ar', 'rcs', 'libwrap.a', 'wrapper.o')
+     write('alias.ld', 'alias = f0;')
+     for option in ['--defsym=alias=f0', 'alias.ld']:
+-        link('ld.lld', 'alias', 'entry.o', 'wrapper.o', 'liba.a', '--wrap=f0', option)
++        link('ld.lld', 'alias', 'entry.o', 'libwrap.a' if option == 'alias.ld' else 'wrapper.o', 'liba.a', '--wrap=f0', option)
+         status('alias', 124)
++    asm('batch', '.text\n.globl _start\n_start: call f0\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
++    link('ld.lld', 'batch', 'batch.o', 'libwrap.a', 'liblater.so', '--wrap=f0', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', str(root))
++    status('batch', 110)
+     print('F1798 passed')
+     asm('meta', '.section .data.x,"aw",@progbits\n.quad 0\n.section .rodata.y,"a",@progbits\n.quad 0\n.text\n.globl _start\n_start: ret\n.section .meta,"ao",@progbits,.data.x\n.byte 1\n.section .meta,"ao",@progbits,.rodata.y\n.byte 2\n.section .meta,"ao",@progbits,.text\n.byte 3\n')
+     for mode in ['ld', 'ld.lld']:
+@@ -67,6 +77,60 @@ with tempfile.TemporaryDirectory(prefix='bald-f1796-') as directory:
+                 index = int(row.split()[-3])
+                 return next(line.split(']')[1].split()[0] for line in headers.splitlines() if line.strip().startswith('['+str(index)+']') or line.strip().startswith('[ '+str(index)+']'))
+             assert linked_name(header, row) == linked_name(reference, refrow)
++    pointer_program = """
++.text
++.globl _start
++_start:
++lea __start_metas(%rip),%rdi
++lea __stop_metas(%rip),%rax
++sub %rdi,%rax
++cmp $24,%rax
++jne fail
++lea rv(%rip),%rax
++cmp %rax,(%rdi)
++jne fail
++lea dv(%rip),%rax
++cmp %rax,8(%rdi)
++jne fail
++lea bv(%rip),%rax
++cmp %rax,16(%rdi)
++jne fail
++xor %edi,%edi
++jmp done
++fail: mov $1,%edi
++done: mov $60,%eax
++syscall
++.section .data.dv,"aw",@progbits
++.globl dv
++dv: .quad 0
++.section .rodata.rv,"a",@progbits
++.globl rv
++rv: .quad 0
++.section .bss.bv,"aw",@nobits
++.globl bv
++bv: .zero 8
++.section .data.self,"awo",@progbits,.data.dv
++.p2align 3
++.quad dv
++.section metas,"awo",@progbits,.data.dv
++.p2align 3
++.quad dv
++.section metas,"awo",@progbits,.rodata.rv
++.p2align ROALIGN
++.quad rv
++.section metas,"awo",@progbits,.bss.bv
++.p2align 3
++.quad bv
++"""
++    for roalign in ['3', '4']:
++        asm('pointers', pointer_program.replace('ROALIGN', roalign))
++        for packed in [[], ['--pack-dyn-relocs=relr']]:
++            link('ld.lld', 'pointers', 'pointers.o', '-pie', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', *packed)
++            status('pointers', 0)
++            headers = run('readelf', '-SW', 'pointers').stdout.decode()
++            row = next(line for line in headers.splitlines() if ' .data ' in line)
++            index = int(row.split('[')[1].split(']')[0])
++            assert 'L' in row.split()[-4] and int(row.split()[-3]) == index, row
+     print('F1799/F1800 passed')
+     asm('bb', '.section .text.a,"ax"\n.globl _start\n_start: nop\n.byte 0xe9\n.long next - . - 4\n.section .text.b,"ax"\n.p2align 4\nnext: mov $60,%eax\nxor %edi,%edi\nsyscall\n')
+     link('ld.lld', 'blocks', 'bb.o', '--optimize-bb-jumps')

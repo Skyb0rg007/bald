@@ -74,3 +74,96 @@ fn real_demand_waits_for_original_definitions_and_stops_after_extraction() {
     let weak = [LazySym::WeakUndef(b"__real_foo")];
     assert!(late_roots(&[Input(&weak)], &[true], &wrap).is_empty());
 }
+
+#[test]
+fn batched_roots_match_individual_weak_common_and_forced_bindings() {
+    use bald_resolve_extract_types::wrap::roots;
+    let first = [
+        LazySym::StrongUndef(b"a"),
+        LazySym::WeakUndef(b"b"),
+        LazySym::StrongDef(b"c"),
+        LazySym::Def(b"d"),
+        LazySym::Def(b"g"),
+        LazySym::Def(b"h"),
+        LazySym::Common(b"common"),
+    ];
+    let second = [LazySym::StrongUndef(b"g"), LazySym::StrongDef(b"h")];
+    let files = [Input(&first), Input(&second)];
+    let wrap: Vec<String> = ["a", "b", "c", "d", "e", "f", "g", "h", "common", "a"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let undefined = vec!["b".into(), "plain".into()];
+    let lazy = |name: &[u8]| name == b"e" || name == b"g";
+    let mut expected = undefined.clone();
+    for name in &wrap {
+        if forces_wrapper(&files, name.as_bytes(), lazy(name.as_bytes()), name == "b") {
+            expected.push(format!("__wrap_{name}").into());
+        }
+    }
+    assert_eq!(roots(&files, &undefined, &wrap, lazy), expected);
+}
+
+#[test]
+fn batched_roots_differential_binding_matrix() {
+    use bald_resolve_extract_types::wrap::roots;
+    let names: [&[u8]; 8] = [b"a", b"b", b"c", b"d", b"e", b"f", b"g", b"h"];
+    let wrap: Vec<String> = names
+        .iter()
+        .map(|name| std::str::from_utf8(name).unwrap().to_owned())
+        .collect();
+    let mut seed = 1796u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..512 {
+        let mut rows: [Vec<LazySym<'_>>; 3] = std::array::from_fn(|_| Vec::new());
+        for row in &mut rows {
+            for &name in &names {
+                let symbol = match next() % 6 {
+                    0 => None,
+                    1 => Some(LazySym::StrongUndef(name)),
+                    2 => Some(LazySym::WeakUndef(name)),
+                    3 => Some(LazySym::StrongDef(name)),
+                    4 => Some(LazySym::Def(name)),
+                    _ => Some(LazySym::Common(name)),
+                };
+                row.extend(symbol);
+            }
+        }
+        let files: Vec<_> = rows.iter().map(|row| Input(row)).collect();
+        let forced: Vec<_> = names.iter().map(|_| next() & 1 != 0).collect();
+        let lazy: Vec<_> = names.iter().map(|_| next() & 1 != 0).collect();
+        let undefined: Vec<_> = names
+            .iter()
+            .zip(&forced)
+            .filter(|(_, forced)| **forced)
+            .map(|(name, _)| (*name).into())
+            .collect();
+        let mut expected = undefined.clone();
+        for (i, name) in wrap.iter().enumerate() {
+            if forces_wrapper(&files, name.as_bytes(), lazy[i], forced[i]) {
+                expected.push(format!("__wrap_{name}").into());
+            }
+        }
+        let actual = roots(&files, &undefined, &wrap, |name| {
+            lazy[names.iter().position(|&n| n == name).unwrap()]
+        });
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn a_satisfied_version_alias_is_not_demanded_repeatedly() {
+    use bald_resolve_extract_types::wrap::RealRoots;
+    let reference = [LazySym::StrongUndef(b"__real_foo")];
+    let provider = [LazySym::StrongDef(b"foo@@V")];
+    let files = [LazyInput(&reference), LazyInput(&provider)];
+    let mut roots = RealRoots::default();
+    let wrap = ["foo".to_owned()];
+    assert_eq!(roots.demand(&files, &[true, true], &wrap).len(), 1);
+    assert!(roots.demand(&files, &[true, true], &wrap).is_empty());
+}

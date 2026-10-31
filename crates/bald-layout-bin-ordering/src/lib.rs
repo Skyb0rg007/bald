@@ -12,7 +12,7 @@ use bald_layout_bin_order::{
     collect_call_graph, lay_out, place_first, slot_advance, write_symbol_order,
 };
 use bald_layout_bin_script::splitmix64;
-use bald_layout_merge_types::{LinkOrderTarget, OutputSectionId};
+use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
 use bald_resolve_types::{Definition, Resolution};
@@ -551,9 +551,9 @@ pub fn apply_link_order(
     files: &[FileRef],
     deletions: &Deletions,
     (link_order_inputs, plans): (&[InputSectionId], &mut [ScriptSecPlan]),
-    outsecs: &mut OutSecs,
+    outsecs: &mut [OutputSection],
     placements: &mut [&mut [Placement]],
-    (incremental, lld): (bool, bool),
+    (incremental, lld, defer_mixed): (bool, bool, bool),
     addresses: Option<&[u64]>,
 ) -> Vec<LinkOrderTarget> {
     // SHF_LINK_ORDER: the flag says this section's place in the output
@@ -594,7 +594,7 @@ pub fn apply_link_order(
         // parallel, into a dense slot per watched output section.
         let mut outs: Vec<OutputSectionId> = by_out.keys().copied().collect();
         outs.sort_unstable();
-        let mut slot = vec![u32::MAX; outsecs.secs.len()];
+        let mut slot = vec![u32::MAX; outsecs.len()];
         for (i, out) in outs.iter().enumerate() {
             slot[out.index()] = i as u32;
         }
@@ -661,6 +661,37 @@ pub fn apply_link_order(
                 let offset = planned.get(&target).copied().unwrap_or(p.offset);
                 p.out_sec.output_section().map(|section| (section, offset))
             };
+            // Probe mixed tables before allocating and sorting their keys.
+            if lld
+                && defer_mixed
+                && addresses.is_none()
+                && outsecs[out_idx].sh_type != 0x7000_0001
+                && contribs.len() > 1
+            {
+                let mut first = None;
+                let mut mixed = false;
+                let n = contribs.len();
+                for index in [0, 1, n / 3, n / 2, n / 3 * 2, n - 2, n - 1] {
+                    if let Some((target, _)) = target_of(contribs[index]) {
+                        if let Some(first) = first {
+                            mixed |= target != first;
+                        } else {
+                            first = Some(target);
+                        }
+                    }
+                }
+                if mixed {
+                    link_order_targets.push(LinkOrderTarget {
+                        section: out_idx,
+                        target: out_idx,
+                    });
+                    link_order_targets.push(LinkOrderTarget {
+                        section: out_idx,
+                        target: first.unwrap(),
+                    });
+                    continue;
+                }
+            }
             // Keys are unique (the section is last), so an unstable parallel
             // sort of precomputed keys gives the same order.
             let mut keyed: Vec<_> = contribs
@@ -683,7 +714,7 @@ pub fn apply_link_order(
             // known (`bald_arm_exidx`), whatever its name: describing code
             // in several output sections, it names the first, as lld does.
             const SHT_ARM_EXIDX: u32 = 0x7000_0001;
-            let exidx = outsecs.secs[out_idx].sh_type == SHT_ARM_EXIDX;
+            let exidx = outsecs[out_idx].sh_type == SHT_ARM_EXIDX;
             if mixed && !exidx && addresses.is_none() {
                 link_order_targets.push(LinkOrderTarget {
                     section: out_idx,
@@ -697,7 +728,7 @@ pub fn apply_link_order(
                         || {
                             if mixed && !lld && plans.is_empty() {
                                 (u64::from({
-                                    let s = &outsecs.secs[target.0];
+                                    let s = &outsecs[target.0];
                                     bald_layout_script_order::rank::section_rank(
                                         &s.name, s.flags, s.sh_type,
                                     )
@@ -749,7 +780,7 @@ pub fn apply_link_order(
                 }
             }
             // `lay_out`, with each section's (cold) header read in parallel.
-            let output_name = &outsecs.secs[out_idx].name;
+            let output_name = &outsecs[out_idx].name;
             let geometry: Vec<(u64, u64)> = keyed
                 .par_iter()
                 .map(|&(_, _, section)| {
@@ -771,7 +802,7 @@ pub fn apply_link_order(
                 placements[section.file().index()][section.section().index()].offset = size;
                 size += sec_size;
             }
-            outsecs.secs[out_idx].size = size;
+            outsecs[out_idx].size = size;
         }
     }
     link_order_targets

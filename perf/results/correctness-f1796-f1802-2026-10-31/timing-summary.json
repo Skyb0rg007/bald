@@ -1,0 +1,58 @@
+{
+  "small/ld/ordinary": {
+    "median_paired_ratio": 0.9745381468340165,
+    "bootstrap_95_percent_interval": [
+      0.9535323897550377,
+      0.9916122714970741
+    ]
+  },
+  "small/ld/wrapped_archive": {
+    "median_paired_ratio": 1.034767252353993,
+    "bootstrap_95_percent_interval": [
+      0.9932116631587824,
+      1.0650514900694517
+    ]
+  },
+  "small/ld.lld/ordinary": {
+    "median_paired_ratio": 0.9606331163764499,
+    "bootstrap_95_percent_interval": [
+      0.9334895578516561,
+      0.978717061880329
+    ]
+  },
+  "small/ld.lld/wrapped_archive": {
+    "median_paired_ratio": 0.5492018485149498,
+    "bootstrap_95_percent_interval": [
+      0.5386693465982716,
+      0.5652832094867379
+    ]
+  },
+  "large/ld/ordinary": {
+    "median_paired_ratio": 0.9962619365705926,
+    "bootstrap_95_percent_interval": [
+      0.9724587156733944,
+      1.0143393559737948
+    ]
+  },
+  "large/ld/wrapped_archive": {
+    "median_paired_ratio": 0.9901021201994886,
+    "bootstrap_95_percent_interval": [
+      0.978561420356998,
+      1.0087352268420817
+    ]
+  },
+  "large/ld.lld/ordinary": {
+    "median_paired_ratio": 0.9991771503804877,
+    "bootstrap_95_percent_interval": [
+      0.9880548924957796,
+      1.0115680106569847
+    ]
+  },
+  "large/ld.lld/wrapped_archive": {
+    "median_paired_ratio": 0.46016153392653614,
+    "bootstrap_95_percent_interval": [
+      0.4568130648574875,
+      0.4686689782178154
+    ]
+  }
+}

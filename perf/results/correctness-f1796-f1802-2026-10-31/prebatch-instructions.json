@@ -1,0 +1,37 @@
+{
+  "ld/ordinary": {
+    "instructions": {
+      "baseline": 51745347,
+      "candidate": 51893944
+    },
+    "candidate_over_baseline": 1.0028716978166172
+  },
+  "ld/wrapped_archive": {
+    "instructions": {
+      "baseline": 75047925,
+      "candidate": 75181156
+    },
+    "candidate_over_baseline": 1.001775278930097
+  },
+  "ld.lld/ordinary": {
+    "instructions": {
+      "baseline": 52513030,
+      "candidate": 52661879
+    },
+    "candidate_over_baseline": 1.0028345155478555
+  },
+  "ld.lld/wrapped_archive": {
+    "instructions": {
+      "baseline": 173488748,
+      "candidate": 174223287
+    },
+    "candidate_over_baseline": 1.004233928761766
+  },
+  "provenance": {
+    "valgrind": "valgrind-3.24.0",
+    "binaries": {
+      "baseline": "fde759e47a53b5fe836e70d12668c121f15bb1e473bb5c844495d56b13876ac8",
+      "candidate": "38a00b1c11da6bde9645d794ab5f0925472579d21ac7eeb8d81a788c76726100"
+    }
+  }
+}

@@ -23,7 +23,8 @@ with tempfile.TemporaryDirectory(prefix='bald-f1796-') as directory:
         write(name+'.s', text)
         run('as', name+'.s', '-o', name+'.o')
     def link(mode, output, *args):
-        run(root / mode, '--no-fork', '--threads=1', *args, '-o', output)
+        extra = ['--wrap=unused1', '--wrap=unused2', '--wrap=unused3'] if mode == 'ld.lld' and '--wrap=f0' in args else []
+        run(root / mode, '--no-fork', '--threads=1', *args, *extra, '-o', output)
     def status(name, expected):
         result = sp.run([str(root/name)], cwd=root, env=env, timeout=10)
         assert result.returncode == expected, (name, result.returncode, expected)
@@ -39,13 +40,22 @@ with tempfile.TemporaryDirectory(prefix='bald-f1796-') as directory:
     run('ld', '-shared', 'shared.o', '-o', 'liblater.so')
     link('ld.lld', 'dso', 'm.o', 'liba.a', 'liblater.so', '--wrap=f0', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', str(root))
     status('dso', 10)
+    asm('versioned', '.text\n.globl impl\nimpl: mov $37,%eax\nret\n.symver impl,f0@@V\n')
+    run('ar', 'rcs', 'libversioned.a', 'versioned.o')
+    link('ld.lld', 'versioned', 'm.o', 'libversioned.a', '--wrap=f0')
+    # Guard link termination for a default-version alias. Its separate
+    # pre-existing runtime wrap/alias defect is outside this regression.
     print('F1796 passed')
     asm('entry', '.text\n.globl _start\n_start: call alias\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
     asm('wrapper', '.text\n.globl __wrap_f0\n__wrap_f0: mov $__real_f0,%eax\ntest %eax,%eax\njz 1f\ncall __real_f0\nadd $100,%eax\nret\n1: mov $99,%eax\nret\n.weak __real_f0\n')
+    run('ar', 'rcs', 'libwrap.a', 'wrapper.o')
     write('alias.ld', 'alias = f0;')
     for option in ['--defsym=alias=f0', 'alias.ld']:
-        link('ld.lld', 'alias', 'entry.o', 'wrapper.o', 'liba.a', '--wrap=f0', option)
+        link('ld.lld', 'alias', 'entry.o', 'libwrap.a' if option == 'alias.ld' else 'wrapper.o', 'liba.a', '--wrap=f0', option)
         status('alias', 124)
+    asm('batch', '.text\n.globl _start\n_start: call f0\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+    link('ld.lld', 'batch', 'batch.o', 'libwrap.a', 'liblater.so', '--wrap=f0', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', str(root))
+    status('batch', 110)
     print('F1798 passed')
     asm('meta', '.section .data.x,"aw",@progbits\n.quad 0\n.section .rodata.y,"a",@progbits\n.quad 0\n.text\n.globl _start\n_start: ret\n.section .meta,"ao",@progbits,.data.x\n.byte 1\n.section .meta,"ao",@progbits,.rodata.y\n.byte 2\n.section .meta,"ao",@progbits,.text\n.byte 3\n')
     for mode in ['ld', 'ld.lld']:
@@ -67,6 +77,60 @@ with tempfile.TemporaryDirectory(prefix='bald-f1796-') as directory:
                 index = int(row.split()[-3])
                 return next(line.split(']')[1].split()[0] for line in headers.splitlines() if line.strip().startswith('['+str(index)+']') or line.strip().startswith('[ '+str(index)+']'))
             assert linked_name(header, row) == linked_name(reference, refrow)
+    pointer_program = """
+.text
+.globl _start
+_start:
+lea __start_metas(%rip),%rdi
+lea __stop_metas(%rip),%rax
+sub %rdi,%rax
+cmp $24,%rax
+jne fail
+lea rv(%rip),%rax
+cmp %rax,(%rdi)
+jne fail
+lea dv(%rip),%rax
+cmp %rax,8(%rdi)
+jne fail
+lea bv(%rip),%rax
+cmp %rax,16(%rdi)
+jne fail
+xor %edi,%edi
+jmp done
+fail: mov $1,%edi
+done: mov $60,%eax
+syscall
+.section .data.dv,"aw",@progbits
+.globl dv
+dv: .quad 0
+.section .rodata.rv,"a",@progbits
+.globl rv
+rv: .quad 0
+.section .bss.bv,"aw",@nobits
+.globl bv
+bv: .zero 8
+.section .data.self,"awo",@progbits,.data.dv
+.p2align 3
+.quad dv
+.section metas,"awo",@progbits,.data.dv
+.p2align 3
+.quad dv
+.section metas,"awo",@progbits,.rodata.rv
+.p2align ROALIGN
+.quad rv
+.section metas,"awo",@progbits,.bss.bv
+.p2align 3
+.quad bv
+"""
+    for roalign in ['3', '4']:
+        asm('pointers', pointer_program.replace('ROALIGN', roalign))
+        for packed in [[], ['--pack-dyn-relocs=relr']]:
+            link('ld.lld', 'pointers', 'pointers.o', '-pie', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', *packed)
+            status('pointers', 0)
+            headers = run('readelf', '-SW', 'pointers').stdout.decode()
+            row = next(line for line in headers.splitlines() if ' .data ' in line)
+            index = int(row.split('[')[1].split(']')[0])
+            assert 'L' in row.split()[-4] and int(row.split()[-3]) == index, row
     print('F1799/F1800 passed')
     asm('bb', '.section .text.a,"ax"\n.globl _start\n_start: nop\n.byte 0xe9\n.long next - . - 4\n.section .text.b,"ax"\n.p2align 4\nnext: mov $60,%eax\nxor %edi,%edi\nsyscall\n')
     link('ld.lld', 'blocks', 'bb.o', '--optimize-bb-jumps')

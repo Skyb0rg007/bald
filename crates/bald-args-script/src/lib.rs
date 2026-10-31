@@ -132,9 +132,7 @@ pub struct ScriptInputMode {
     /// as in lld.
     pub lazy: bool,
 }
-/// Read a `-T` linker script and apply all of it: the SECTIONS command and
-/// ENTRY/SEARCH_DIR here, its INPUT/GROUP entries into the input list at the
-/// position the option appeared.
+/// Apply `-T` layout and directives, inserting INPUT/GROUP at the option position.
 pub fn apply_linker_script(
     path: &str,
     mut state: LinkerScriptState<'_, '_>,

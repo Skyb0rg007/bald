@@ -4513,6 +4513,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign-sections",
  "bald-layout-assign-state",
+ "bald-layout-bin-order",
  "bald-layout-bin-ordering",
  "bald-layout-bin-types",
  "bald-layout-dyn",
@@ -14379,6 +14380,7 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-script-name",
+ "rustc-hash",
 ]
 
 [[package]]

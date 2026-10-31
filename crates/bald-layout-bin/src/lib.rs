@@ -269,9 +269,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         files,
         deletions,
         (&link_order_inputs, &mut script_plans),
-        &mut outsecs,
+        &mut outsecs.secs,
         &mut placements,
-        (incremental, opts.lld),
+        (incremental, opts.lld, opts.script.is_none()),
         None,
     );
     bald_arm_purecode::merge(files, &placements, &mut outsecs.secs);

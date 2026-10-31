@@ -466,8 +466,7 @@ struct Link<'a, 'link, 'table, T, R> {
     archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
 }
-/// Select the live members from the eager inputs' references, choosing
-/// providers as `chosen` says.
+/// Select members from eager references using `chosen` providers.
 fn extract<'link, 'table, T, R>(
     link: &Link<'_, 'link, 'table, T, R>,
     lazy: &'table LazyTable,
@@ -606,6 +605,7 @@ where
         }
     }
     let mut codegen_pending = !codegen.queue.is_empty();
+    let mut real_roots = bald_resolve_extract_types::wrap::RealRoots::default();
     loop {
         drain_with_pipeline(
             storage,
@@ -662,7 +662,7 @@ where
             continue;
         }
         if !chosen.needs_restart() && !released && !wrap.is_empty() {
-            let roots = bald_resolve_extract_types::wrap::late_roots(files, &worklist.live, wrap);
+            let roots = real_roots.demand(files, &worklist.live, wrap);
             seed_command_line(
                 storage,
                 name_hash_keys,
