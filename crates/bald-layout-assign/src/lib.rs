@@ -213,6 +213,8 @@ pub fn assign_addresses<'link>(
                 layout.image.relro_addr,
                 layout.image.relro_addr + layout.image.relro_size,
             ),
+            empty_data_cursor: bald_layout_user_placement::empty_data::Cursor::new(options.sections.arch, options.sections.magic,
+                options.sections.control, options.sections.page_size, options.sections.common_page_size),
             empty_data_skew: options.sections.magic == Default::default()
                 && options
                     .sections
@@ -366,8 +368,7 @@ pub fn assign_addresses<'link>(
         } else {
             1
         };
-    // ICF-folded sections' symbols stay out of `.symtab` unless
-    // --emit-relocs needs every record a relocation might name.
+    // ICF-folded sections stay out of `.symtab` unless --emit-relocs needs them.
     let folded =
         (prep.emit_symtab && !options.emit_relocs && !icf_folded.is_empty()).then_some(&icf_folded);
     // Records are dropped as each global resolves (see `defined_in_folded`).

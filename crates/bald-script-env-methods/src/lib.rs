@@ -173,14 +173,16 @@ pub enum Hook {
     NoteRelroEnd,
     NoteDataSegment,
     NoteAssert,
+NoteHeadersRead,
 }
 
 impl Hook {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::EffectCheckpoint,
         Self::NoteRelroEnd,
         Self::NoteDataSegment,
         Self::NoteAssert,
+        Self::NoteHeadersRead,
     ];
 
     pub const fn member(self) -> &'static str {
@@ -189,6 +191,7 @@ impl Hook {
             Self::NoteRelroEnd => "note_relro_end",
             Self::NoteDataSegment => "note_data_segment",
             Self::NoteAssert => "note_assert",
+            Self::NoteHeadersRead => "note_headers_read",
         }
     }
 }

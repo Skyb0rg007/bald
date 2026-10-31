@@ -34,6 +34,7 @@ fn dso_definition_has_presence_without_numeric_value() {
         objsyms: &objects,
         relro_end: &Cell::new(None),
         dataseg: &Cell::new(None),
+        headers_used: &std::cell::Cell::new(false),
         prev_relro_len: None,
         headers_size: 0,
         page: 4096,

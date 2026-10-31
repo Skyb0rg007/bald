@@ -47,6 +47,7 @@ fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignmen
         objsyms: &objects,
         relro_end: &Cell::new(None),
         dataseg: &Cell::new(None),
+        headers_used: &std::cell::Cell::new(false),
         prev_relro_len: None,
         headers_size: 0,
         page: 4096,

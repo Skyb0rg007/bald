@@ -47,6 +47,7 @@ pub fn load_addresses(
         objsyms: objects,
         relro_end: &Cell::new(None),
         dataseg: &Cell::new(None),
+        headers_used: &std::cell::Cell::new(false),
         prev_relro_len: None,
         headers_size,
         page,

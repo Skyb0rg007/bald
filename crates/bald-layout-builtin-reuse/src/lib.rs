@@ -21,7 +21,7 @@ fn segment(s: &Segment) -> [u64; 10] {
 }
 fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-builtin-addresses-v2");
+    k.bytes(b"elf-builtin-addresses-v3");
     if let Some(addresses) = i.script_addresses {
         k.bytes(b"insert-address-reflow");
         for address in addresses {

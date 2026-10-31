@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-memory = { path = "../bald-script-memory" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-script-empty = { path = "../bald-layout-script-empty" }
 bald-script-type-choices = { path = "../bald-script-type-choices" }

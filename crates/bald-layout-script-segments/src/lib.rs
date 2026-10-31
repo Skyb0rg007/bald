@@ -566,6 +566,7 @@ pub fn finish(
     regions: &[bald_script_symbol_types::snapshots::Region],
     assigned_regions: &[Option<usize>],
     relro: RelroInput,
+    headers_used: bool,
     symbols: bald_layout_script_state::ScriptSymbols<'_>,
     arch: bald_elf_types::Arch,
 ) -> Result<Laid> {
@@ -602,7 +603,7 @@ pub fn finish(
             headerless: inputs.layout.headerless,
             page: inputs.layout.page,
             rules: inputs.layout.segments,
-            load_headers: inputs.layout.load_headers,
+            load_headers: inputs.layout.load_headers|| headers_used,
             script: inputs.layout.sections,
             regions,
             assigned_regions,

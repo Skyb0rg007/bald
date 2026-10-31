@@ -40,6 +40,7 @@ pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
         && (now || !section.inputs.lazy_binding_slots())
         && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (is_relro(&section.name, section.flags, now)
+            || !lld && section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots()
             || lld
                 && (matches!(
                     section.sh_type,
@@ -396,6 +397,7 @@ pub fn layout_reusing(
                     offset
                 } else if magic != Magic::Normal {
                     *off
+                + (addr.wrapping_sub(*off) & (page - 1))
                 } else if placed_first && !headerless && in_page >= *off {
                     in_page
                 } else {
@@ -478,7 +480,8 @@ pub fn layout_reusing(
                     );
                     *off = seg_off + (*vaddr - seg_vaddr);
                 }
-                if address_first
+                if (address_first
+                    || !control.ld_lld && magic != Magic::Normal)
                     && position > seg.first
                     && let Some(address) = section_start.iter().find_map(|(name, address)| {
                         (name.as_bytes() == outsecs[sec].name.as_ref()).then_some(*address)
@@ -497,6 +500,7 @@ pub fn layout_reusing(
                         })?;
                     }
                     *vaddr = address;
+                    wrote_writable |= outsecs[sec].flags & SHF_WRITE != 0;
                 }
                 if relative(&outsecs[sec])
                     && let Some(address) =
@@ -575,8 +579,7 @@ pub fn layout_reusing(
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
                         section: &mut *section,
-                        // LLD -n has permission boundaries but no GNU
-                        // writable-page boundary within a segment.
+                        // LLD -n has permission boundaries but no GNU writable-page boundary within a segment.
                         magic: if raw_lld || control.ld_lld && magic == Magic::NMagic {
                             Magic::OMagic
                         } else {
@@ -639,8 +642,7 @@ pub fn layout_reusing(
             align: 0,
         });
     }
-    // A later explicitly placed section may reuse an earlier file page.
-    // Preserve the extent of every segment when the cursor moves backward.
+    // A later explicitly placed section may reuse an earlier file page. Preserve the extent of every segment when the cursor moves backward.
     *off = (*off).max(
         segments
             .iter()
@@ -648,8 +650,7 @@ pub fn layout_reusing(
             .max()
             .unwrap_or(0),
     );
-    // The loader wants the LOADs in ascending address order, which an
-    // orphan placed below the image breaks in layout order.
+    // The loader wants the LOADs in ascending address order, which an orphan placed below the image breaks in layout order.
     segments.sort_by_key(|seg| {
         (
             address_first && headers_apart && seg.first <= seg.last,
@@ -702,8 +703,7 @@ pub fn headers_apart(
         return false;
     }
     if section_start.is_empty() {
-        // lld maps the headers with its first segment, the R+X one under
-        // `--no-rosegment`, whatever `-z separate-code` says.
+        // lld maps the headers with its first segment, the R+X one under `--no-rosegment`, whatever `-z separate-code` says.
         return (rosegment
             || !control.ld_lld
             || control.xosegment && segments.first().is_some_and(|s| s.flags == PF_X))

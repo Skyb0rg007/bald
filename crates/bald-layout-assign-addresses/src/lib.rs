@@ -1,5 +1,6 @@
 //! Built-in and scripted output address assignment.
 mod insert;
+mod unpaged;
 use anyhow::Result;
 use bald_address_domains::FileOffset;
 use bald_args_elf::Magic;
@@ -130,6 +131,7 @@ pub fn assign_addresses(
     let mut block_bases = Default::default();
     let mut replay_objects = None;
     let mut empty = bald_layout_script_empty::EmptySections::default();
+    let mut adjusted_phnum = None;
     let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
         prepared_script.type_choices = plan.replayed.type_choices;
         empty = plan.replayed.empty;
@@ -147,39 +149,89 @@ pub fn assign_addresses(
         block_bases = plan.replayed.bases;
         (plan.symbols, plan.symbol_sections)
     } else {
-        bald_layout_builtin_reuse::layout(
-            BuiltinLayout {
-                outsecs,
-                order,
-                segments: &mut segments,
-                section_start,
-                control,
-                magic,
-                now,
-                script_addresses: None,
-                scriptless: script.is_none_or(|sc| sc.insert().is_some()),
-                gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
-                base: &mut base,
-                page,
-                bss_word: if control.ld_lld || script.is_some_and(|s| s.insert().is_none()) {
-                    0
-                } else if arch.is_32bit() {
-                    4
-                } else {
-                    8
+        let regroup = !control.ld_lld
+            && script.is_none()
+            && !headerless
+            && magic != Magic::Normal
+            && !section_start.is_empty();
+        let original = regroup.then(|| {
+            segments
+                .iter()
+                .map(|s| (s.first, s.last, s.flags))
+                .collect::<Vec<_>>()
+        });
+        let original_count = segments.len();
+        let mut current_headers = headers_size;
+        if regroup {
+            current_headers -=
+                original_count.saturating_sub(1) as u64 * bald_layout_placement::phdr_size(arch);
+            vaddr = base
+                .checked_add(current_headers)
+                .ok_or_else(|| anyhow::anyhow!("unpaged headers overflow"))?;
+            off = current_headers;
+        }
+        for attempt in 0..original_count.saturating_add(2) {
+            bald_layout_builtin_reuse::layout(
+                BuiltinLayout {
+                    outsecs,
+                    order,
+                    segments: &mut segments,
+                    section_start,
+                    control,
+                    magic,
+                    now,
+                    script_addresses: None,
+                    scriptless: script.is_none_or(|sc| sc.insert().is_some()),
+                    gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
+                    base: &mut base,
+                    page,
+                    bss_word: if control.ld_lld || script.is_some_and(|s| s.insert().is_none()) {
+                        0
+                    } else if arch.is_32bit() {
+                        4
+                    } else {
+                        8
+                    },
+                    relro_enabled,
+                    headerless,
+                    separate,
+                    headers_apart,
+                    ld_relro,
+                    vaddr: &mut vaddr,
+                    off: &mut off,
+                    relro_start: &mut relro_start,
+                    relro_end: &mut relro_end,
                 },
-                relro_enabled,
-                headerless,
-                separate,
-                headers_apart,
-                ld_relro,
-                vaddr: &mut vaddr,
-                off: &mut off,
-                relro_start: &mut relro_start,
-                relro_end: &mut relro_end,
-            },
-            reuse,
-        )?;
+                reuse,
+            )?;
+            let Some(original) = &original else {
+                break;
+            };
+            let next = unpaged::groups(original, outsecs, order, page, section_start);
+            let count = (headers_size - bald_layout_placement::ehdr_size(arch))
+                / bald_layout_placement::phdr_size(arch)
+                - original_count as u64
+                + next.len() as u64;
+            let planned_headers = bald_layout_placement::ehdr_size(arch)
+                + count * bald_layout_placement::phdr_size(arch);
+            adjusted_phnum = Some(count);
+            if unpaged::same(&segments, &next) && current_headers == planned_headers {
+                break;
+            }
+            anyhow::ensure!(
+                attempt <= original_count,
+                "unpaged LOAD grouping did not converge"
+            );
+            current_headers = planned_headers;
+            segments = next;
+            base = inputs_base;
+            vaddr = base
+                .checked_add(planned_headers)
+                .ok_or_else(|| anyhow::anyhow!("unpaged headers overflow"))?;
+            off = planned_headers;
+            relro_start = None;
+            relro_end = 0;
+        }
         match script {
             Some(sc) => {
                 bald_layout_default_queries::finish_empty(
@@ -270,7 +322,7 @@ pub fn assign_addresses(
     bald_layout_bin_names::refresh_metadata_offsets(script_plans, outsecs);
     Ok(AssignedAddresses {
         headers_addr: (base != inputs_base).then_some(base),
-        adjusted_phnum: None,
+        adjusted_phnum,
         segments,
         vaddr,
         file_data_end: off,

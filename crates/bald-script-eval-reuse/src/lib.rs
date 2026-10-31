@@ -18,6 +18,7 @@ struct Read {
 }
 #[derive(Serialize, Deserialize)]
 enum Effect {
+    Headers,
     Relro(u64, u64, u64),
     Data(u64, u64),
 }
@@ -232,6 +233,10 @@ impl Env for Trace<'_> {
             .borrow_mut()
             .push(Effect::Relro(raw, rounded, prefix_end));
     }
+    fn note_headers_read(&self) {
+        self.env.note_headers_read();
+        self.effects.borrow_mut().push(Effect::Headers);
+    }
     fn note_data_segment(&self, address: u64, page: u64) {
         self.env.note_data_segment(address, page);
         self.effects.borrow_mut().push(Effect::Data(address, page));
@@ -267,7 +272,7 @@ pub fn eval_in_section(
         return bald_script_expr::eval::eval_in_section(expression, env, section);
     };
     let mut key = Key::default();
-    key.bytes(b"script-expression-v13");
+    key.bytes(b"script-expression-v14");
     key.bytes(format!("{expression:?}").as_bytes());
     key.bytes(format!("{section:?}").as_bytes());
     key.word(env.dot());
@@ -310,6 +315,7 @@ pub fn eval_in_section(
 
 fn apply(effect: &Effect, env: &dyn Env) {
     match *effect {
+        Effect::Headers => env.note_headers_read(),
         Effect::Relro(raw, rounded, prefix_end) => env.note_relro_end(raw, rounded, prefix_end),
         Effect::Data(address, page) => env.note_data_segment(address, page),
     }

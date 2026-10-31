@@ -302,3 +302,15 @@ fn literal_field_query_does_not_evaluate_other_dynamic_fields() {
         None
     );
 }
+
+#[test]
+fn headers_are_observed_only_in_selected_memory_operands() {
+    for gate in [false, true] {
+        let expression = Expr::Cond(Box::new(Expr::Defined("headers".into())), Box::new(Expr::SizeOfHeaders), Box::new(Expr::Num(4096)));
+        let sections = script(vec![region(b"RAM", expression, Expr::Num(8192))], vec![]);
+        let used = std::cell::Cell::new(false);
+        let values = bald_script_memory::evaluate_defined_observed(&sections, 4096, &|_| None, &|_| gate, &used).unwrap();
+        assert_eq!(used.get(), gate);
+        assert_eq!(values, vec![(if gate { 0 } else { 4096 }, 8192)]);
+    }
+}

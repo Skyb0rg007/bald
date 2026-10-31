@@ -72,6 +72,7 @@ fn forward_zero_defers_but_settled_zero_remains_an_error() {
         objsyms: &objects,
         relro_end: &relro,
         dataseg: &data,
+        headers_used: &std::cell::Cell::new(false),
         prev_relro_len: None,
         headers_size: 64,
         page: 4096,

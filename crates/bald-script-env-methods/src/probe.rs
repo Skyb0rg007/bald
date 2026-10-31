@@ -53,12 +53,17 @@ impl Distinct {
                 wrapper.note_data_segment(4, 5);
                 true
             }
+            Hook::NoteHeadersRead => {
+                wrapper.note_headers_read();
+                true
+            }
             Hook::NoteAssert => !wrapper.note_assert(NAME),
         };
         let expected = match hook {
             Hook::EffectCheckpoint => "effect_checkpoint restored".to_owned(),
             Hook::NoteRelroEnd => "note_relro_end 1 2 3".to_owned(),
             Hook::NoteDataSegment => "note_data_segment 4 5".to_owned(),
+            Hook::NoteHeadersRead => "note_headers_read".to_owned(),
             Hook::NoteAssert => "note_assert probe".to_owned(),
         };
         result && *self.log.borrow() == [expected]
@@ -137,6 +142,9 @@ impl Env for Distinct {
         self.log
             .borrow_mut()
             .push(format!("note_relro_end {raw} {rounded} {prefix_end}"));
+    }
+    fn note_headers_read(&self) {
+        self.log.borrow_mut().push("note_headers_read".to_owned());
     }
     fn note_data_segment(&self, address: u64, page: u64) {
         self.log

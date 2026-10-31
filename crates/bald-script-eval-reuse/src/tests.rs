@@ -600,7 +600,7 @@ fn every_env_hook_has_an_explicit_trace_decision() {
         match hook {
             // The trace's caller owns the transaction around recorded effects.
             Hook::EffectCheckpoint => assert!(!forwarded),
-            Hook::NoteRelroEnd | Hook::NoteDataSegment => {
+            Hook::NoteRelroEnd | Hook::NoteDataSegment | Hook::NoteHeadersRead => {
                 assert!(forwarded, "{hook:?}");
                 assert_eq!(trace.effects.borrow().len(), 1, "{hook:?} is recorded");
             }

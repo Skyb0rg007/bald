@@ -82,6 +82,7 @@ pub trait Env {
     /// Record the raw and rounded ends of the RELRO prefix.
     fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64);
     /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
+    fn note_headers_read(&self);
     fn note_data_segment(&self, addr: u64, max_page: u64);
     fn data_segment_page_size(&self) -> u64;
     /// Previous-pass placement adjustment for the RELRO prefix.
@@ -183,6 +184,7 @@ pub trait BaseEnv {
     /// Record the raw and rounded ends of the RELRO prefix.
     fn note_relro_end(&self, _raw: u64, _rounded: u64, _prefix_end: u64) {}
     /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
+    fn note_headers_read(&self) {}
     fn note_data_segment(&self, _addr: u64, _max_page: u64) {}
     fn data_segment_page_size(&self) -> u64 {
         BaseEnv::max_page_size(self)
@@ -304,6 +306,9 @@ impl<T: BaseEnv> Env for T {
         BaseEnv::note_relro_end(self, raw, rounded, prefix_end)
     }
     #[inline]
+    fn note_headers_read(&self) {
+        BaseEnv::note_headers_read(self)
+    }
     fn note_data_segment(&self, addr: u64, max_page: u64) {
         BaseEnv::note_data_segment(self, addr, max_page)
     }
@@ -347,4 +352,12 @@ impl<T: BaseEnv> Env for T {
     fn section_align(&self, name: &[u8]) -> Option<u64> {
         BaseEnv::section_align(self, name)
     }
+}
+
+/// Snapshot three independent cells for speculative environment observations.
+pub fn cell_checkpoint<'a, A: Copy + 'a, B: Copy + 'a, C: Copy + 'a>(
+    a: &'a std::cell::Cell<A>, b: &'a std::cell::Cell<B>, c: &'a std::cell::Cell<C>,
+) -> Box<dyn FnOnce() + 'a> {
+    let (av, bv, cv) = (a.get(), b.get(), c.get());
+    Box::new(move || { a.set(av); b.set(bv); c.set(cv); })
 }

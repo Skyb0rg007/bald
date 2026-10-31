@@ -357,6 +357,7 @@ impl Env for Phase<'_> {
         false
     }
     fn note_relro_end(&self, _raw: u64, _rounded: u64, _prefix_end: u64) {}
+    fn note_headers_read(&self) {}
     fn note_data_segment(&self, _addr: u64, _max_page: u64) {}
     fn data_segment_page_size(&self) -> u64 {
         self.max_page_size()

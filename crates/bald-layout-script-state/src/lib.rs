@@ -33,6 +33,7 @@ pub struct LayoutEnv<'a> {
     pub relro_end: &'a std::cell::Cell<Option<(u64, u64, u64)>>,
     pub dataseg: &'a std::cell::Cell<Option<(u64, u64)>>,
     pub prev_relro_len: Option<bald_script_relro_types::RelroAdjustment>,
+    pub headers_used: &'a std::cell::Cell<bool>,
     pub headers_size: u64,
     pub page: u64,
     pub empty: &'a EmptySections,
@@ -281,11 +282,7 @@ impl BaseEnv for LayoutEnv<'_> {
         self.sc.lld
     }
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
-        let (relro, data) = (self.relro_end.get(), self.dataseg.get());
-        Some(Box::new(move || {
-            self.relro_end.set(relro);
-            self.dataseg.set(data);
-        }))
+        Some(bald_script_env::cell_checkpoint(self.relro_end, self.dataseg, self.headers_used))
     }
     fn dot(&self) -> u64 {
         self.dot
@@ -576,7 +573,9 @@ impl BaseEnv for LayoutEnv<'_> {
             .map(|o| bald_layout_script_bounds::alignment(o, made, defaults))
             .or_else(|| self.empty.alignments.get(name).copied())
             .or(made)
-            .or_else(|| bald_script_empty_policy::forward_alignment(self.sc, name, self, self.outsecs.iter().filter_map(|o| o.script_index())))
+            .or_else(|| {
+                bald_script_empty_policy::forward_alignment(self.sc, name, self, self.outsecs.iter().filter_map(|o| o.script_index()),
+                )})
             // Listed but not reached yet: the next pass has it.
             .or_else(|| {
                 self.sc
@@ -585,6 +584,7 @@ impl BaseEnv for LayoutEnv<'_> {
                     .then_some(u64::from(self.sc.lld))
             })
     }
+    fn note_headers_read(&self) { self.headers_used.set(true); }
     fn headers_size(&self) -> u64 {
         self.headers_size
     }

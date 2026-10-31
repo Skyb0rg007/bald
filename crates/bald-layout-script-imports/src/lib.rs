@@ -155,51 +155,12 @@ pub fn provided(
     result
 }
 
-/// Only evaluated GNU assignments can request loaded ELF headers.
+/// LLD's static header policy. GNU tracks header reads as evaluation effects.
 pub fn reads_headers(
     sc: &Sections,
-    resolution: &Resolution,
-    outputs: &[bald_layout_merge_types::OutputSection],
-    facts: Option<&Vec<bald_script_early::Defined>>,
+    _resolution: &Resolution,
+    _outputs: &[bald_layout_merge_types::OutputSection],
+    _facts: Option<&Vec<bald_script_early::Defined>>,
 ) -> bool {
-    if sc.lld {
-        return sc.reads_headers_size();
-    }
-    if sc.default_precedes {
-        return true;
-    }
-    if !sc.reads_headers_size() {
-        return false;
-    }
-    let provided = provided(sc, resolution, facts);
-    let live: FxHashSet<_> = outputs.iter().filter_map(|o| o.script_index()).collect();
-    let assignment = |a: &bald_script_expr::Assign| {
-        (!a.provide || provided.contains(&a.id)) && a.expr.reads_headers_size()
-    };
-    sc.phdrs().iter().any(|p| {
-        p.at.iter()
-            .chain(&p.flags)
-            .any(bald_script_expr::Expr::reads_headers_size)
-    }) || sc
-        .regions()
-        .iter()
-        .any(|r| r.origin.reads_headers_size() || r.length.reads_headers_size())
-        || sc.commands().iter().enumerate().any(|(index, c)| match c {
-            bald_script_sections::Command::Assign(a) => assignment(a),
-            bald_script_sections::Command::Assert(e, _) => e.reads_headers_size(),
-            bald_script_sections::Command::Output(o) => {
-                o.addr
-                    .iter()
-                    .chain(&o.align)
-                    .chain(o.at.iter().filter(|_| live.contains(&index)))
-                    .any(bald_script_expr::Expr::reads_headers_size)
-                    || o.body.iter().any(|c| match c {
-                        bald_script_sections::SecCommand::Assign(a) => assignment(a),
-                        bald_script_sections::SecCommand::Data(d) => d.expr.reads_headers_size(),
-                        bald_script_sections::SecCommand::Input(_)
-                        | bald_script_sections::SecCommand::Fill(_) => false,
-                    })
-            }
-            bald_script_sections::Command::Discard(_) => false,
-        })
+    sc.default_precedes || sc.lld && sc.reads_headers_size()
 }

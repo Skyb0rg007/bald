@@ -69,6 +69,7 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
                         objsyms: &Default::default(),
                         relro_end: &Cell::new(None),
                         dataseg: &Cell::new(None),
+                        headers_used: &std::cell::Cell::new(false),
                         prev_relro_len: None,
                         headers_size: 0,
                         page: 4096,

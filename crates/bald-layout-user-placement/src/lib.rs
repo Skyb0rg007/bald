@@ -3,6 +3,7 @@
 //! LOAD segments, `-Trodata-segment` and `-Tldata-segment`, and
 //! `--physical-image-base`.
 
+pub mod empty_data;
 pub mod order;
 
 use bald_address_domains::Lma;

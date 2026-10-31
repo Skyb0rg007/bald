@@ -75,6 +75,7 @@ fn live_fields_use_current_cursor_and_final_fields_use_precomputed_values() {
             objsyms: &objects,
             relro_end: &Cell::new(None),
             dataseg: &Cell::new(None),
+            headers_used: &std::cell::Cell::new(false),
             prev_relro_len: None,
             headers_size: 0,
             page: 4096,

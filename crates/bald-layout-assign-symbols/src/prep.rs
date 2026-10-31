@@ -218,6 +218,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub lld: bool,
     pub ldata_segment: Option<u64>,
     pub bss_placed: bool,
+    pub empty_data_cursor: bald_layout_user_placement::empty_data::Cursor,
     pub empty_data_alignment: u64,
     pub empty_data_skew: bool,
     pub relro_range: (u64, u64),
@@ -250,6 +251,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         lld,
         ldata_segment,
         bss_placed,
+        empty_data_cursor,
         empty_data_alignment,
         empty_data_skew,
         relro_range,
@@ -308,13 +310,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .iter()
             .any(|s| s.flags & bald_elf_types::SHF_WRITE != 0)
     {
-        file_backed_end.next_multiple_of(empty_data_alignment.max(1))
-            + if empty_data_skew {
-                file_backed_end % empty_data_alignment.max(1)
+        empty_data_cursor.at(file_backed_end, file.map_or(0, |s| s.perm_for(false))
+            )
             } else {
-                0
-            }
-    } else {
         file_backed_end
     };
     let mut bss_start = if !lld && arch.is_riscv() {
@@ -378,9 +376,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .map(end_of)
             .fold(address, u64::max);
     }
-    let insert_bounds = (!lld).then(|| bald_layout_insert_contract::bounds::evaluate(
+    let insert_bounds = (!lld).then(|| {
+            bald_layout_insert_contract::bounds::evaluate(
         script, outsecs, order, arch, (base, empty_data_alignment, empty_data_skew),
-    )).flatten();
+    )}).flatten();
     if let Some(bounds) = &insert_bounds {
         file_backed_end = bounds.file;
         bss_start = bounds.bss;

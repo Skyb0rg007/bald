@@ -16,6 +16,7 @@ enum Node<'a> {
 struct MemoryEnv<'a> {
     sections: &'a Sections,
     constants: ConstEnv,
+    headers_used: &'a Cell<bool>,
     symbols: &'a dyn Fn(&[u8]) -> Option<u64>,
     definitions: &'a dyn Fn(&[u8]) -> bool,
     assignments: FxHashMap<&'a [u8], (usize, &'a Expr)>,
@@ -169,6 +170,7 @@ impl BaseEnv for MemoryEnv<'_> {
     fn lld(&self) -> bool {
         self.sections.lld
     }
+    fn note_headers_read(&self) { self.headers_used.set(true); }
     fn headers_size(&self) -> u64 {
         0
     }
@@ -284,6 +286,19 @@ pub fn evaluate_defined_at(
     symbols: &dyn Fn(&[u8]) -> Option<u64>,
     definitions: &dyn Fn(&[u8]) -> bool,
 ) -> Result<Vec<(u64, u64)>> {
+    evaluate_observed(sections, page, cursor, symbols, definitions, &Cell::new(false))
+}
+/// Evaluate MEMORY while retaining actually executed header-size reads.
+pub fn evaluate_defined_observed(
+    sections: &Sections, page: u64, symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool, headers_used: &Cell<bool>,
+) -> Result<Vec<(u64, u64)>> {
+    evaluate_observed(sections, page, 0, symbols, definitions, headers_used)
+}
+fn evaluate_observed(
+    sections: &Sections, page: u64, cursor: u64, symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool, headers_used: &Cell<bool>,
+) -> Result<Vec<(u64, u64)>> {
     if sections.regions().is_empty() {
         return Ok(Vec::new());
     }
@@ -323,6 +338,7 @@ pub fn evaluate_defined_at(
     }
     let environment = MemoryEnv {
         sections,
+        headers_used,
         constants: ConstEnv {
             lld: sections.lld,
             max_page_size: page,

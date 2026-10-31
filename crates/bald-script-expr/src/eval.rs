@@ -422,7 +422,7 @@ impl<'a> Evaluator<'a> {
                 self.plain(size)
             }
             Expr::AlignOf(name) => self.plain(env.section_align(name).unwrap_or(0)),
-            Expr::SizeOfHeaders => self.plain(env.headers_size()),
+            Expr::SizeOfHeaders => { env.note_headers_read(); self.plain(env.headers_size()) },
             Expr::Defined(name) => self.plain(env.defined(name).into()),
             Expr::Constant(ConstantKind::MaxPageSize) => self.plain(env.max_page_size()),
             Expr::Constant(ConstantKind::CommonPageSize) => self.plain(env.common_page_size()),

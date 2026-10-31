@@ -88,6 +88,9 @@ impl Env for Partial<'_> {
     fn note_relro_end(&self, raw: u64, rounded: u64, prefix: u64) {
         self.0.note_relro_end(raw, rounded, prefix);
     }
+    fn note_headers_read(&self) {
+        self.0.note_headers_read();
+    }
     fn note_data_segment(&self, address: u64, page: u64) {
         self.0.note_data_segment(address, page);
     }

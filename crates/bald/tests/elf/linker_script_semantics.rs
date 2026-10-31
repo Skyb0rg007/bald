@@ -9383,19 +9383,19 @@ mod correctness_batch;
 
 #[test]
 fn low_data_does_not_rewind_readonly_layout() {
-    if !x86_64_host() {
-        return;
-    }
-    let mut t = TestDir::new();
-    t.compile("low-data.s", OBJECT, &[]);
-    for address in ["0x10", "0x100", "0x800"] {
-        let (exe, result) = t.link(&["-Ttext=0x400000", &format!("-Tdata={address}")]);
-        assert_success(&result);
-        let sections = section_table(&exe);
-        assert_eq!(
-            sections.iter().find(|s| s.0 == ".rodata").unwrap().1,
-            0x401000
-        );
+    if !x86_64_host() { return; }
+    for elf32 in [false, true] {
+        let mut t = TestDir::new();
+        t.compile("low-data.s", OBJECT, if elf32 { &["-m32"] } else { &[] });
+        for address in ["0x10", "0x100", "0x800"] {
+            let placement = format!("-Tdata={address}");
+            let mut args = vec!["-Ttext=0x400000", placement.as_str()];
+            if elf32 { args.extend(["-m", "elf_i386"]); }
+            let (exe, result) = t.link(&args);
+            assert_success(&result);
+            let sections = section_table(&exe);
+            assert_eq!(sections.iter().find(|s| s.0 == ".rodata").unwrap().1, 0x401000);
+        }
     }
 }
 
@@ -9511,4 +9511,202 @@ fn inserted_nobits_before_data_keeps_relro() {
         );
         assert!(readelf_ok(&["-lW"], &exe).contains("GNU_RELRO"));
     }
+}
+
+#[test]
+fn evaluated_header_size_arms_control_header_mapping() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("headers.s", OBJECT, &[]);
+    for (expr, loaded) in [
+        ("1 ? 1 : SIZEOF_HEADERS", false),
+        ("0 ? SIZEOF_HEADERS : 1", false),
+        ("DEFINED(load_headers) ? SIZEOF_HEADERS : 0", false),
+        ("1 ? SIZEOF_HEADERS : 0", true),
+    ] {
+        let exe = link_ok(
+            &t,
+            "headers",
+            &format!(
+                "SECTIONS {{ . = 0x1000000; .text : {{ *(.text) }} .rodata : {{ *(.rodata) }} .data : {{ *(.data) }} .bss : {{ *(.bss) }} x = {expr}; }}"
+            ),
+            &[],
+        );
+        assert_eq!(
+            readelf_ok(&["-lW"], &exe).contains("0x0000000000fff000"),
+            loaded,
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn unpaged_explicit_sections_keep_kernel_mappings_and_sparse_gaps() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("unpaged.s", ".globl _start\n_start: mov value(%rip),%edi\nmov $60,%eax\nsyscall\n.data\nvalue: .long 7\n.bss\n.zero 8\n", &[]);
+    for magic in ["-n", "-N"] {
+        for placement in [
+            "-Tdata=0x401100",
+            "-Tbss=0x401100",
+            "-Tdata=0x800000",
+            "-Tdata=0x400088",
+        ] {
+            let (exe, result) = t.link(&[magic, placement]);
+            assert_success(&result);
+            assert_eq!(
+                std::process::Command::new(&exe).status().unwrap().code(),
+                Some(7)
+            );
+            assert!(std::fs::metadata(exe).unwrap().len() < 0x10000);
+        }
+        let (_, result) = t.link(&[magic, "-Tdata=0x10"]);
+        assert_success(&result);
+    }
+}
+
+#[test]
+fn gc_empty_x86_data_uses_the_default_script_cursor() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let object = t.compile("empty.s", ".globl _start\n_start: lea k(%rip),%rax\nret\n.section .rodata.z,\"a\"\nk: .quad 2\n.section .data.x,\"aw\"\n.quad 1\n.section .bss.y,\"aw\",@nobits\n.zero 64\n", &[]);
+    for mode in [
+        vec![],
+        vec!["-n"],
+        vec!["-N"],
+        vec!["-z", "noseparate-code"],
+        vec!["-z", "max-page-size=0x4000"],
+        vec!["-z", "norelro", "-z", "noseparate-code"],
+    ] {
+        let mut args = vec!["--gc-sections"];
+        args.extend(mode);
+        let (exe, result) = t.link(&args);
+        assert_success(&result);
+        let reference = t.path("reference");
+        assert_success(
+            &std::process::Command::new(ld)
+                .args(&args)
+                .arg(&object)
+                .arg("-o")
+                .arg(&reference)
+                .output()
+                .unwrap(),
+        );
+        for name in ["_edata", "__bss_start", "_end"] {
+            assert_eq!(sym(&exe, name), sym(&reference, name), "{args:?} {name}");
+        }
+    }
+}
+
+#[test]
+fn gc_empty_cross_target_data_uses_its_emulation_cursor() {
+    let clang = std::env::var("BALD_TEST_CLANG").unwrap_or_else(|_| "clang".into());
+    if !std::process::Command::new(&clang)
+        .arg("--version")
+        .output()
+        .is_ok_and(|r| r.status.success())
+    {
+        return;
+    }
+    for (target, emulation, instruction, nmagic, separate) in [
+        (
+            "aarch64-linux-gnu",
+            "aarch64linux",
+            "adrp x0,k",
+            0x410088,
+            0x430008,
+        ),
+        (
+            "riscv64-linux-gnu",
+            "elf64lriscv",
+            "lui a0,%hi(k)",
+            0x110c0,
+            0x13008,
+        ),
+    ] {
+        let mut t = TestDir::new();
+        let option = if target.starts_with("riscv") { ".option norvc\n" } else { "" };
+        let source = write_file(
+            &t,
+            "cross.s",
+            format!(
+                "{option}.globl _start\n_start: {instruction}\nret\n.section .rodata.z,\"a\"\nk: .quad 2\n.section .data.x,\"aw\"\n.quad 1\n.section .bss.y,\"aw\",@nobits\n.zero 64\n"
+            ),
+        );
+        let object = t.path("cross.o");
+        assert_success(
+            &std::process::Command::new(&clang)
+                .args(["-target", target, "-c"])
+                .arg(source)
+                .arg("-o")
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        t.objects.push(object);
+        for (mode, expected) in [
+            (vec!["-n"], nmagic),
+            (vec!["-z", "separate-code"], separate),
+        ] {
+            let mut args = vec!["-m", emulation, "--gc-sections"];
+            args.extend(mode);
+            let (exe, result) = t.link(&args);
+            assert_success(&result);
+            for name in ["_edata", "__bss_start", "_end"] {
+                assert_eq!(sym(&exe, name), expected, "{target} {args:?} {name}");
+            }
+        }
+        if target.starts_with("aarch64") {
+            let (exe, result) = t.link(&["-m", emulation, "--gc-sections", "-pie"]);
+            assert_success(&result);
+            assert_eq!(sym(&exe, "_end"), 0x20000);
+        }
+    }
+}
+
+#[test]
+fn byte_commands_only_load_headers_for_evaluated_size_operands() {
+    if !x86_64_host() { return; }
+    let mut t = TestDir::new();
+    t.compile("header-data.s", OBJECT, &[]);
+    for (expr, loaded) in [("0 ? SIZEOF_HEADERS : 1", false), ("1 ? SIZEOF_HEADERS : 0", true)] {
+        let exe = link_ok(&t, "header-data", &format!("SECTIONS {{ . = 0x1000000; .text : {{ *(.text) }} .rodata : {{ *(.rodata) }} .data : {{ QUAD({expr}) *(.data) }} .bss : {{ *(.bss) }} }}"), &[]);
+        assert_eq!(readelf_ok(&["-lW"], &exe).contains("0x0000000000fff000"), loaded);
+    }
+}
+
+#[test]
+fn real_plt_slots_remain_writable_for_lazy_binding() {
+    if !x86_64_host() { return; }
+    let mut t = TestDir::new();
+    let obj = t.compile("lazy.c", "#include <stdio.h>\nint main(void) { puts(\"lazy\"); puts(\"lazy\"); return 0; }\n", &[]);
+    let exe = t.path("lazy");
+    assert_success(&driver(&t, "cc").arg(obj).arg("-Wl,-z,lazy").arg("-o").arg(&exe).output().unwrap());
+    let result = std::process::Command::new(exe).output().unwrap();
+    assert_success(&result);
+    assert_eq!(result.stdout, b"lazy\nlazy\n");
+}
+
+#[test]
+fn large_code_empty_bss_bounds_run_in_both_personalities() {
+    if !x86_64_host() { return; }
+    let mut t = TestDir::new();
+    let object = t.compile("large-clear.s", ".globl _start\n_start: lea __bss_start(%rip),%rdi\nlea _end(%rip),%rcx\nsub %rdi,%rcx\nxor %eax,%eax\nrep stosb\nmov $60,%eax\nxor %edi,%edi\nsyscall\n.section .ltext,\"axl\",@progbits\nret\n", &[]);
+    let (gnu, result) = t.link(&[]);
+    assert_success(&result);
+    assert!(std::process::Command::new(gnu).status().unwrap().success());
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+    let image = t.path("large-lld");
+    assert_success(&std::process::Command::new(lld).arg(object).arg("-o").arg(&image).output().unwrap());
+    assert!(std::process::Command::new(image).status().unwrap().success());
 }

@@ -82,7 +82,7 @@ pub fn build_load_segments(
                     && !outsecs[i].is_nobits()
                     && !(gnu_insert.is_some()
                         && (outsecs[i].script_index().is_some() || prev.script_index().is_some())
-                        && (prev.addr + prev.size) / page.max(1) == outsecs[i].addr / page.max(1)
+                        && (prev.addr + prev.size.saturating_sub(1)) / page.max(1) == outsecs[i].addr / page.max(1)
                         && gnu_insert.is_some_and(|script| {
                             let rank = |s: &OutputSection| {
                                 bald_layout_builtin_segments::insert_position(script, s, outsecs).0
