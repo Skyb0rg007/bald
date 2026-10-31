@@ -16,7 +16,6 @@ impl Bounds {
     pub fn owner(&self, name: &[u8]) -> Option<OutputSectionId> {
         self.owners[match name {
             b"_edata" | b"edata" => 0,
-            b"__bss_start" => 1,
             b"_end" | b"end" | b"__BSS_END__" | b"__end__" => 2,
             b"__SDATA_BEGIN__" => 3,
             b"__bss_end__" | b"_bss_end__" => 4,
