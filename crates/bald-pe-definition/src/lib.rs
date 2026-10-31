@@ -1,3 +1,4 @@
+//! Windows module-definition parser retaining byte-string export identities.
 use anyhow::{Context, Result, bail, ensure};
 use bald_pe_definition_types::{DefImport, ModuleDefinition};
 use bald_pe_export_request::ExportRequest;
@@ -344,10 +345,7 @@ fn gnu_ordinal(word: &[u8]) -> bool {
     word.strip_prefix(b"@")
         .is_some_and(|rest| rest.is_empty() || rest.first().is_some_and(u8::is_ascii_digit))
 }
-/// GNU ld's reading of a number: its lexer's digits (hex digits and `x`)
-/// through `strtoul(digits, 0, 0)`, so `0x10` is 16 and `010` is 8, and
-/// reading stops at the first character the base has no digit for.
-/// `None` for a word with other characters, or past `u64`.
+/// GNU ld's strtoul-style reading of hex, octal and decimal numbers.
 fn gnu_number(text: &[u8]) -> Option<u64> {
     let text = std::str::from_utf8(text).ok()?;
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_hexdigit() || b == b'x') {
@@ -638,7 +636,7 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
 /// `gnu`: read export attributes as GNU ld does rather than lld-link.
 pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<ModuleDefinition> {
     let normalized;
-    let data = if gnu && data.iter().any(|b| matches!(b, b'"' | b'\'')) {
+    let data = if gnu && data.contains(&b'.') {
         normalized = dotted::normalize(data);
         normalized.as_slice()
     } else {

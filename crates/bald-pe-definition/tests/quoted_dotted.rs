@@ -4,6 +4,9 @@ use bald_pe_definition::parse_module_definition;
 fn gnu_quoted_dotted_imports_and_forwarders() {
     for target in [
         "kernel32.\"Sleep\"",
+        "kernel32 . \"Sleep\"",
+        "\"kernel32\" . Sleep",
+        "kernel32 . Sleep",
         "\"kernel32\".Sleep",
         "\"kernel32\".\"Sleep\"",
     ] {

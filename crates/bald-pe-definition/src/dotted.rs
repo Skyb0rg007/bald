@@ -42,10 +42,13 @@ pub(super) fn normalize(data: &[u8]) -> Vec<u8> {
                 }
                 parts.push(&data[begin..at]);
             }
-            if data.get(at) != Some(&b'.') {
-                break;
-            }
-            at += 1;
+            let mut dot = at;
+            while data.get(dot).is_some_and(|b| matches!(b, b' ' | b'\t')) { dot += 1; }
+            if data.get(dot) != Some(&b'.') { break; }
+            if dot != at && !quoted && matches!(parts[0], b"SECTIONS" | b"EXPORTS" | b"IMPORTS" | b"NAME" | b"LIBRARY") { break; }
+            quoted |= dot != at;
+            at = dot + 1;
+            while data.get(at).is_some_and(|b| matches!(b, b' ' | b'\t')) { quoted = true; at += 1; }
             if at == data.len() {
                 parts.push(b"");
                 break;
