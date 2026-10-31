@@ -5745,6 +5745,7 @@ dependencies = [
  "bald-input-origin",
  "bald-input-types",
  "bald-layout-dyn-common",
+ "bald-layout-types",
  "bald-performance-policy",
  "bald-rayon",
  "bald-reloc-scan",

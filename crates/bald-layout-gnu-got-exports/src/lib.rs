@@ -3,6 +3,7 @@ use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_layout_dyn_common::export_versions::exported_spelling;
 use bald_layout_dyn_common::split_symver;
+use bald_layout_types::GlobalSet;
 use bald_reloc_scan::ScanResult;
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
@@ -110,6 +111,7 @@ pub fn drop_unneeded_exports(
     used_dsos: &FxHashSet<DsoId>,
     (exports, library_exports): (&mut Vec<GlobalId>, usize),
     explicit_ver: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
+    bindings: (&mut GlobalSet, &mut [u8], &mut Vec<GlobalId>),
 ) {
     if lld_exports
         || shared
@@ -117,6 +119,7 @@ pub fn drop_unneeded_exports(
     {
         return;
     }
+    let export_count = exports.len();
     let kept = bald_layout_dyn_common::needed::kept_by_selection(dsos, used_dsos, needed);
     if let Some(kept) = &kept {
         let wanted: FxHashSet<GlobalId> = (kept.libraries(dsos, needed).into_iter())
@@ -150,4 +153,35 @@ pub fn drop_unneeded_exports(
             explicit_ver,
         );
     }
+    if exports.len() != export_count
+        && files
+            .iter()
+            .any(|file| file.e_machine == bald_elf_types::EM_X86_64)
+    {
+        localize_dropped_tls(exports, resolution.globals.len(), bindings);
+    }
+}
+
+/// DSO selection can remove an executable TLS export's only nominator.
+fn localize_dropped_tls(
+    exports: &[GlobalId],
+    globals: usize,
+    (preemptible, flags, imports): (&mut GlobalSet, &mut [u8], &mut Vec<GlobalId>),
+) {
+    let exported = GlobalSet::from_slice(exports, globals);
+    let mut localized = FxHashSet::default();
+    let retained = preemptible
+        .iter()
+        .filter(|id| {
+            if exported.contains(id) {
+                return true;
+            }
+            localized.insert(*id);
+            flags[id.index()] = (flags[id.index()] & !bald_reloc_scan::GF_INTERPOSABLE)
+                | bald_reloc_scan::GF_RELAXABLE;
+            false
+        })
+        .collect();
+    *preemptible = GlobalSet::from_indices(retained, globals);
+    imports.retain(|id| !localized.contains(id));
 }

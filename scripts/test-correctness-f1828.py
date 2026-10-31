@@ -32,5 +32,6 @@ with tempfile.TemporaryDirectory() as tmp:
         run('g++','-B'+tmp+'/',pie,'m.o','-Wl,--as-needed','-L.','-ll','-o','out')
         run('./out')
         assert 'libl.so' not in run('readelf','-dW','out')
+        assert 'tl0' not in run('readelf','--dyn-syms','--wide','out')
         assert not any('TPOFF64' in x and 'tl0' in x for x in run('readelf','-rW','out').splitlines())
 print('F1828 passed')

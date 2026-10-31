@@ -67,7 +67,6 @@ pub struct ScanOptions<'a> {
     pub x86_far_got: Option<&'a rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
     pub prepare: ScanPrepareOptions<'a>,
 }
-
 pub struct ScanPrepare {
     exports: Vec<GlobalId>,
     dso_name_globals: Vec<Option<GlobalId>>,
@@ -80,7 +79,6 @@ pub struct ScanPrepare {
     has_absolute: bool,
     has_ifuncs: bool,
 }
-
 mod collected;
 pub fn drop_unneeded_exports(
     files: &[FileRef],
@@ -90,6 +88,7 @@ pub fn drop_unneeded_exports(
     used_dsos: &FxHashSet<DsoId>,
     (exports, library_exports): (&mut Vec<GlobalId>, usize),
     explicit_ver: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
+    bindings: (&mut GlobalSet, &mut [u8], &mut Vec<GlobalId>),
 ) {
     bald_layout_gnu_got_exports::drop_unneeded_exports(
         files,
@@ -99,6 +98,7 @@ pub fn drop_unneeded_exports(
         used_dsos,
         (exports, library_exports),
         explicit_ver,
+        bindings,
     );
 }
 
