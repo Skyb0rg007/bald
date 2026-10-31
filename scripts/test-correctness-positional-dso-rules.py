@@ -59,7 +59,13 @@ class Rules(Audit):
         start = self.obj('start', '.globl _start\n_start: call foo\n')
         lib = self.shared('foo', '.globl foo\nfoo: ret\n')
         for visibility in ['hidden', 'protected', 'internal']:
-            strong = self.obj('strong', '.globl foo\n.' + visibility + ' foo\nfoo: ret\n')
+            strong = self.obj('strong', '.globl foo\n.' + visibility + ' foo\nfoo: ret\n.globl extra\nextra: ret\n')
+            archive = self.root / 'late.a'
+            # The late definition can arrive through archive extraction too.
+            self.checked(['ar', 'rcs', archive, strong])
+            extra = self.obj('extra-ref', 'call extra\n')
+            path = self.linked([start, extra, '--as-needed', lib, archive])
+            self.assertIn(b'libfoo.so', self.needed(path))
             for before in [False, True]:
                 inputs = [start, strong, '--as-needed', lib] if before else [start, '--as-needed', lib, strong]
                 path = self.linked(inputs)

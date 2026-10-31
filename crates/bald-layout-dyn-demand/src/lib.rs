@@ -27,7 +27,7 @@ pub struct DemandState<'link> {
     pub direct_identities: Option<FxHashSet<DsoId>>,
     pub available_dsos: FxHashSet<DsoId>,
     pub unresolved: FxHashMap<&'link [u8], Demand>,
-    pub strong_regular_defs: FxHashSet<&'link [u8]>,
+    pub strong_regular_defs: Option<FxHashSet<&'link [u8]>>,
     pub available_regular_defs: FxHashSet<&'link [u8]>,
     pub archive_order: Option<Vec<DsoId>>,
 }
@@ -40,6 +40,14 @@ pub struct RegularSchedule<'link> {
 }
 
 impl<'link> DemandState<'link> {
+    pub fn define_regular(&mut self, name: &'link [u8], strong: bool) {
+        self.available_regular_defs.insert(name);
+        if strong && let Some(definitions) = &mut self.strong_regular_defs {
+            definitions.insert(name);
+        }
+        self.unresolved.remove(name);
+    }
+
     pub fn forgive_dso_demands(&mut self, names: impl Iterator<Item = &'link [u8]>) {
         for name in names {
             if let Some(demand) = self.unresolved.get_mut(name) {

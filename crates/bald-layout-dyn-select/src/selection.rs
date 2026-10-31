@@ -63,6 +63,9 @@ pub fn select_needed<'link>(
         && (resolution.has_common || !resolution.positional_history.is_empty())
     {
         collect_history_events(files, dsos, resolution, options.order, &mut schedule);
+        if resolution.has_common {
+            state.strong_regular_defs = Some(FxHashSet::default());
+        }
     } else if !options.lld && !options.order.positional && resolution.has_common {
         bald_dso_selection_policy::collect_nonpositional_common(dsos, resolution, &mut state);
     }
@@ -517,14 +520,14 @@ fn apply_regular_event<'link>(
             }
         }
         RegularEvent::Definition(name) | RegularEvent::WeakDefinition(name) => {
-            state.available_regular_defs.insert(name);
-            if matches!(event, RegularEvent::Definition(_)) {
-                state.strong_regular_defs.insert(name);
-            }
-            state.unresolved.remove(name);
+            state.define_regular(name, matches!(event, RegularEvent::Definition(_)));
         }
         RegularEvent::CommonDefinition(name) => {
-            if state.strong_regular_defs.contains(name) {
+            if state
+                .strong_regular_defs
+                .as_ref()
+                .is_some_and(|definitions| definitions.contains(name))
+            {
                 return;
             }
             state.available_regular_defs.insert(name);
