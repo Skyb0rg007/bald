@@ -144,3 +144,18 @@ pub fn fill(
     }
     Ok(())
 }
+
+/// GNU partial links retain explicitly requested section VMAs.
+pub fn addresses(bin: &mut Bin<'_>, starts: &[(String, u64)], lld: bool) {
+    if lld || starts.is_empty() {
+        return;
+    }
+    for section in &mut bin.outsecs.secs {
+        if let Some((_, address)) = starts
+            .iter()
+            .find(|(name, _)| name.as_bytes() == section.name.as_ref())
+        {
+            section.addr = *address;
+        }
+    }
+}

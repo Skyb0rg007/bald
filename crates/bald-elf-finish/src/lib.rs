@@ -6,8 +6,7 @@ use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
 use bald_elf_memory::{
-    build_primed_route_pool, live_file_section_bytes, live_output_bytes,
-    live_unmerged_section_bytes,
+    build_primed_route_pool, live_file_section_bytes, live_output_bytes, live_unmerged_section_bytes,
 };
 use bald_elf_post::post_process_debug;
 use bald_error::implementation::integer_context as int_context;
@@ -515,6 +514,7 @@ pub fn finish_link_expanded<'link>(
             )?),
             None => None,
         };
+        bald_elf_partial_align::addresses(&mut bin, &args.elf.layout.section_start, args.elf.linking.ld_lld);
         if let Some(symbols) = &script_symbols {
             symbols.apply_types(script, &files, &mut resolution);
             for message in &symbols.warnings {
