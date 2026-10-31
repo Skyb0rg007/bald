@@ -57,7 +57,7 @@ fn gnu_provide_observes_statement_and_input_order() {
     let script = write_file(
         &t,
         "s.ld",
-        "SECTIONS { . = 0x400000; .text : { *(.text) } PROVIDE(q = 16); x = q; q = 5; PROVIDE(p = 16); y = p; PROVIDE(p = 32); .data : { *(.data) QUAD(p) } }",
+        "SECTIONS { . = 0x400000; .text : { *(.text) } PROVIDE(q = 16); observed = DEFINED(q); x = q; q = 5; PROVIDE(p = 16); y = p; PROVIDE(p = 32); .data : { *(.data) QUAD(p) } .tab : { tab_start = .; PROVIDE(r = 1); QUAD(r) PROVIDE(r = 2); } }",
     );
     for before in [false, true] {
         let image = t.path("image");
@@ -71,7 +71,9 @@ fn gnu_provide_observes_statement_and_input_order() {
         }
         assert_success(&cmd.arg("-o").arg(&image).output().unwrap());
         assert_eq!(sym(&image, "x"), if before { 16 } else { 5 });
+        assert_eq!(sym(&image, "observed"), u64::from(before));
         assert_eq!((sym(&image, "p"), sym(&image, "y")), (32, 32));
+        assert_eq!(sym(&image, "r"), sym(&image, "tab_start") + 2);
     }
 }
 

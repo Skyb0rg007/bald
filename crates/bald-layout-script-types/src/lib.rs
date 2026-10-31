@@ -575,7 +575,6 @@ pub struct EhFrames {
     pub generated: Option<Box<bald_plt_unwind_types::Plan>>,
     pub input: bald_eh_frame_policy::Input,
 }
-
 // Larger inline metadata multiplies stack frames through layout's value copies.
 const _: () = assert!(core::mem::size_of::<EhFrames>() <= 96);
 impl EhFrames {
@@ -609,7 +608,6 @@ impl EhFrames {
         })
     }
 }
-
 /// Script input-spec identity to output-description identity.
 #[derive(Default)]
 pub struct ScriptBindings(Vec<usize>);
@@ -644,7 +642,6 @@ impl ScriptBindings {
             .filter(|&command| command != usize::MAX)
     }
 }
-
 /// The description belonging to this actual output section.
 pub fn output_description<'a>(
     script: &'a bald_script_sections::Sections,
@@ -659,11 +656,9 @@ pub fn output_description<'a>(
         _ => None,
     }
 }
-
 pub fn region_slot(region: Option<usize>) -> usize {
     region.map_or(0, |index| index + 1)
 }
-
 /// Metadata writers can emit their rebuilt payload at a script-selected offset.
 pub fn metadata_name(name: &[u8]) -> bool {
     name.starts_with(b".note")
@@ -679,7 +674,6 @@ pub fn header_align(natural: u64, subalign: Option<u64>, lld: bool) -> u64 {
         .unwrap_or(natural)
         .max(if lld { 1 } else { natural.max(1) })
 }
-
 /// Attributes become allocated when script commands add actual storage.
 #[cold]
 pub fn update_attribute_flags(
@@ -763,7 +757,6 @@ pub fn update_attribute_flags(
     }
     true
 }
-
 /// Set replayed storage and section type after the counter has settled.
 pub fn update_output_size(
     plan: &ScriptSecPlan,
@@ -874,7 +867,6 @@ pub fn update_output_size(
         bald_elf_types::SHT_NOBITS
     };
 }
-
 /// Partial script-only notes keep their name-derived type, including NOLOAD.
 #[cold]
 pub fn restore_script_only_note_type(
@@ -892,7 +884,6 @@ pub fn restore_script_only_note_type(
     }
     false
 }
-
 /// INFO-like descriptions use the default type implied by the output name.
 pub fn nonallocated_output_type(name: &[u8]) -> u32 {
     array_type(
@@ -908,7 +899,6 @@ pub fn nonallocated_output_type(name: &[u8]) -> u32 {
         },
     )
 }
-
 /// Rebuilt attributes have no allocation flags of their own; scripts add storage.
 pub fn backend_flags(name: &[u8], flags: u64) -> u64 {
     if matches!(
