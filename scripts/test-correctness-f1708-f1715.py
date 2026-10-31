@@ -65,7 +65,9 @@ with tempfile.TemporaryDirectory() as tmp:
                        if x.endswith(" ifn"))
             assert "FUNC" in row and "IFUNC" not in row, row
             if target.startswith("i386") and kind == "-pie":
-                assert "IRELATIVE" in run(["readelf", "-rW", "out"]) # resolver slot
+                relocations = run(["readelf", "-rW", "out"])
+                assert "IRELATIVE" in relocations and "R_386_RELATIVE" in relocations, relocations
+                assert words(".data", 4)[0] == int(row.split()[1], 16), row
                 link("ld", "-m", "elf_i386", obj, kind, "-o", "gnu-out", ok=False)
 
     calls = asm("calls", ".text\nres: ret\n.globl ifn\n.type ifn,@gnu_indirect_function\n.set ifn,res\n.globl _start\n_start: bl ifn\n", "aarch64-linux-gnu")
