@@ -59,10 +59,8 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         }
     }
 
-    /// Whether the dynamic writer gives the address slot of `target` a
-    /// record — GLOB_DAT for an import, else RELATIVE for a base-relative
-    /// target of a PIE or library unless RELR takes it — that the loader
-    /// fills without reading the slot.
+    /// True for GLOB_DAT, or an unapplied base-relative slot not packed in RELR.
+    /// The loader supplies the slot without reading its current contents.
     fn loader_fills(&self, imports: &GlobalSet, target: GotTarget) -> bool {
         let Some(unapplied) = self.unapplied else {
             return false;
@@ -140,8 +138,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     if section_end > output.len() {
         bail!("GOT output range exceeds the image");
     }
-    // Shared interposable globals use GLOB_DAT, whose applied addend is zero.
-    // Keep the dense all-import case out of per-slot membership lookups.
+    // Shared all-import GOTs use GLOB_DAT and avoid per-slot membership lookups.
     if layout.arch == Arch::X86_64
         && layout.shared
         && layout.got.entries.len() >= 64
@@ -275,8 +272,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     .tpoff_entry(entry)
                     .context("missing GOT TP-relative target")?;
                 if !(layout.shared || loader_bound(target)) {
-                    // A weak thread-local with no definition has TP offset
-                    // zero, including when an unrelaxed access uses a slot.
+                    // Undefined weak TLS slots have TP offset zero, even unrelaxed.
                     let value = if weak_undefined(target) {
                         0
                     } else {
@@ -303,8 +299,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     let value = dtp_value(target)?;
                     put(output, output_offset() + word, value);
                 }
-                // A static image has no loader to fill the module id: the
-                // executable is module 1, including targets that keep GD.
+                // Static executables are module 1, even when GD slots remain.
                 if layout.no_loader {
                     put(output, output_offset(), 1);
                 }
