@@ -187,3 +187,13 @@ mod tests {
         assert!((0..4).all(|command| !retention.keeps(&script, command)));
     }
 }
+
+/// GNU creates descriptions with body statements or address references before layout.
+pub fn forward_alignment(sc: &Sections, name: &[u8], env: &dyn bald_script_env::Env, kept: impl Iterator<Item = usize>) -> Option<u64> {
+    if sc.lld { return None; }
+    let output = sc.output(name)?;
+    let retention = Retention::default();
+    let index = sc.commands().iter().position(|c| c.output().is_some_and(|o| o.name.as_bytes() == name))?;
+    if !retention.has_statements(output) && !retention.address_referenced(sc, index, kept) { return None; }
+    Some(output.align.as_ref().and_then(|e| bald_script_expr::eval(e, env).ok()).unwrap_or(1))
+}

@@ -7,7 +7,6 @@ use bald_script_parse_policy::{is_sort_keyword, section_flag, unescape};
 use bald_script_parse_state::{Parser, Result, expression_char};
 use bald_script_sections::{DataCommand, Fill, InputSpec, InputSpecId, SecCommand};
 use bald_script_sort_kind::{FileSort, SortKind};
-use bald_symbol_pattern::Pattern;
 pub const MAX_EXPR_DEPTH: u32 = 256;
 pub enum AssignmentOrName {
     Assign(Assign),
@@ -53,22 +52,12 @@ pub trait ExprParser {
 }
 impl<'a> ExprParser for Parser<'a> {
     fn lld_assignment(&mut self) -> Result<Option<Assign>> {
-        if !self.st.lld { return Ok(None); }
-        let save = self.pos;
-        if let Some(name) = self.optional_statement_name()? {
-            if name == "ASSERT" || !bald_script_parse_selectors::assignment_boundaries(self) { self.pos = save; return Ok(None); }
-            if let Some(a) = self.assign_rest(name, false, false)? {
-                self.assignment_end()?;
-                return Ok(Some(a));
-            }
-        }
-        self.pos = save;
-        Ok(None)
+        let Some(name) = bald_script_parse_selectors::assignment_name(self)? else { return Ok(None); };
+        let assignment = self.assign_rest(name, false, false)?;
+        self.assignment_end()?;
+        Ok(assignment)
     }
     fn section_body_command(&mut self) -> Result<SecCommand> {
-        if !self.src[self.pos..].starts_with(b"ASSERT") {
-            if let Some(a) = self.lld_assignment()? { return Ok(SecCommand::Assign(a)); }
-        }
         let save = self.pos;
         let raw = self.wild_slice()?;
         let w = std::str::from_utf8(raw).unwrap_or("");
@@ -363,7 +352,7 @@ impl<'a> ExprParser for Parser<'a> {
             }
             if self.peek() == Some(b'"') {
                 let bytes = self.quoted_bytes()?;
-                let pattern = Pattern::parse_section_bytes(bytes, self.st.lld)?;
+                let pattern = bald_symbol_pattern::Pattern::parse_section_bytes(bytes, self.st.lld)?;
                 spec.add_pattern(
                     pattern,
                     bald_script_parse_selectors::take_exclusions(&mut exclusions, self.st.lld),
@@ -417,7 +406,7 @@ impl<'a> ExprParser for Parser<'a> {
                             spec.add_common(exclusions);
                         } else {
                             spec.add_pattern(
-                                Pattern::parse_section_bytes(&name, self.st.lld)?,
+                                bald_symbol_pattern::Pattern::parse_section_bytes(&name, self.st.lld)?,
                                 exclusions,
                             );
                             *spec.pattern_sorts.last_mut().unwrap() =
@@ -442,7 +431,7 @@ impl<'a> ExprParser for Parser<'a> {
                 }
                 _ => {
                     spec.add_pattern(
-                        Pattern::parse_section_bytes(w.as_bytes(), self.st.lld)?,
+                        bald_symbol_pattern::Pattern::parse_section_bytes(w.as_bytes(), self.st.lld)?,
                         bald_script_parse_selectors::take_exclusions(&mut exclusions, self.st.lld),
                     );
                     pending_exclusion = false;

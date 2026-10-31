@@ -15041,6 +15041,7 @@ dependencies = [
 name = "bald-script-empty-policy"
 version = "1.0.0"
 dependencies = [
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",

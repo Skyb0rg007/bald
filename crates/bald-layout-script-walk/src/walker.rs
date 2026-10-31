@@ -5,7 +5,6 @@ use bald_elf_types::SHF_ALLOC;
 use bald_error::invalid_invocation as invalid;
 use bald_layout_bin_script::output_alignment;
 use bald_layout_placement::Placement;
-use bald_layout_script_body_index::data::needs_capture;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_empty::EmptySections;
 use bald_layout_script_order::events::{events, section_events};
@@ -704,7 +703,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .map(|_| data_site);
                 if let Some(index) = site {
                     data_site += 1;
-                    if !needs_capture(&data.expr, inputs.lld, self.outsecs[section].is_nobits()) {
+                    if !bald_layout_script_body_index::data::needs_capture(&data.expr, inputs.lld, self.outsecs[section].is_nobits()) {
                         continue;
                     }
                     let value = self
