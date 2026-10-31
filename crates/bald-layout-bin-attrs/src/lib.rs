@@ -622,14 +622,15 @@ pub fn is_or_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
         || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
         // The two below the x86 AND range are binutils 2.29-2.31's ISA_1_USED
-        // and ISA_1_NEEDED (now COMPAT_ISA_1_*), which GNU ld still ORs.
-        || (GNU_PROPERTY_X86_AND_LO..GNU_PROPERTY_X86_FEATURE_1_AND).contains(&pr_type)
+        // and ISA_1_NEEDED; only NEEDED is a plain OR, USED is OR_AND.
+        || (GNU_PROPERTY_X86_AND_LO + 1..GNU_PROPERTY_X86_FEATURE_1_AND).contains(&pr_type)
 }
 
 /// OR_AND-merged properties (x86 ISA/feature used): the values accumulate,
 /// but, as GNU ld does, the property survives only if every input has it.
 pub fn is_or_and_property(pr_type: u32) -> bool {
-    (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
+    pr_type == GNU_PROPERTY_X86_AND_LO
+        || (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
 }
 
 /// GNU ld raises the stack property when it already has a property note.

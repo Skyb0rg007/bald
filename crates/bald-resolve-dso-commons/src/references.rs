@@ -99,8 +99,7 @@ pub fn after_gc(
             continue;
         };
         if !dsos[provider.index()]
-            .defs
-            .get(symbol.name)
+            .definition(symbol.name)
             .is_some_and(|definition| definition.weak)
         {
             continue;

@@ -404,10 +404,22 @@ pub fn file_calls(
                             let global = resolution.file_globals[file_idx][sym - obj.first_global];
                             resolution.globals[global.index()].is_unbound_weak()
                         });
-                    let Some(target) =
-                        thunk_target(arm, rela.rtype(), value, rela.r_addend, place, undef_weak)
-                    else {
+                    let Some(target) = thunk_target(
+                        arm,
+                        rela.rtype(),
+                        value,
+                        rela.r_addend,
+                        place,
+                        undef_weak,
+                    ) else {
                         continue;
+                    };
+                    // Direct untyped branches retain the caller's state. A range
+                    // thunk in LLD uses the symbol VA's state instead.
+                    let target = if layout.lld && place.is_some() {
+                        (target & !1) | (value & 1)
+                    } else {
+                        target
                     };
                     let wide = matches!(
                         rela.rtype(),

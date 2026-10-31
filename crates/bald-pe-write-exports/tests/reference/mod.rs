@@ -534,9 +534,7 @@ fn decorate_targets(
             .flatten();
         if let Some(mangled) = mangled {
             request.target = BString::from(mangled);
-            if stdcall.msvc {
-                request.renames.get_or_insert_default().mangled_from = Some(symbol);
-            }
+            request.renames.get_or_insert_default().mangled_from = Some(symbol);
         } else if i386 {
             // Undefined, or a symbol only the image defines (`___ImageBase`).
             request.target = symbol;

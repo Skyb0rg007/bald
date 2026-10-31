@@ -569,8 +569,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 && !self.shared_before(library).any(|(index, earlier)| {
                     self.kept(index, earlier)
                         && earlier
-                            .defs
-                            .get(*name)
+                            .definition(*name)
                             .is_some_and(|symbol| earlier.displaces_common(symbol))
                 });
             reference || common
@@ -615,8 +614,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         });
         definitions.contains(name)
             || dso
-                .defs
-                .get(name)
+                .definition(name)
                 .is_none_or(|symbol| !dso.displaces_common(symbol))
     }
 

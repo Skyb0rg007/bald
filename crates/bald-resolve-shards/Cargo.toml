@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-wrap-metadata = { path = "../bald-resolve-wrap-metadata" }
+rustc-hash.workspace = true
 bald-error = { path = "../bald-error" }
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 bald-resolve-shard-state = { path = "../bald-resolve-shard-state" }

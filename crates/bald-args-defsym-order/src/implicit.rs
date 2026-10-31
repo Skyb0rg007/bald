@@ -524,6 +524,14 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
             .into_iter()
             .filter(|(name, _)| sections.default_overrides(name.as_bytes())),
     );
+    if elf.linking.ld_lld {
+        bald_script_wrap::roots::original_reads(
+            Some(sections),
+            &[],
+            &elf.dynamic.wrap,
+            &mut elf.dynamic.undefined,
+        );
+    }
     bald_script_wrap::rename_references(Some(sections), &mut [], &elf.dynamic.wrap);
     if let order @ (bald_args_elf::SectionOrder::SortByName
     | bald_args_elf::SectionOrder::SortByAlignment) = &elf.layout.section_order
