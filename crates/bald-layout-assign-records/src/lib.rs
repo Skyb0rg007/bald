@@ -288,21 +288,43 @@ pub fn imported_version_names<'link>(
     if metadata.lld || metadata.verneeds.is_empty() {
         return;
     }
-    let count = metadata
-        .verneeds
-        .iter()
-        .flat_map(|need| &need.auxes)
-        .map(|aux| usize::from(aux.index) + 1)
-        .max()
-        .unwrap_or(0);
+    match records {
+        GlobalRecords::General(records) => {
+            version_names_for(records, metadata, storage, |record| &mut record.name)
+        }
+        GlobalRecords::Fast(records) => {
+            version_names_for(records, metadata, storage, |record| &mut record.name)
+        }
+    }
+}
+
+fn version_names_for<'link, T>(
+    records: &mut [Option<T>],
+    metadata: &bald_layout_types::DynamicMetadata,
+    storage: &'link bald_input_storage::LinkStorage,
+    mut record_name: impl for<'r> FnMut(&'r mut T) -> &'r mut &'link [u8],
+) {
+    if records.is_empty() {
+        return;
+    }
+    // Version builders assign dense indices; resizing also covers sparse
+    // indices without a separate maximum-index walk on the common path.
+    let count = metadata.verdefs.len()
+        + metadata
+            .verneeds
+            .iter()
+            .map(|need| need.auxes.len())
+            .sum::<usize>()
+        + 2;
     let mut versions = vec![None; count];
     for auxiliary in metadata.verneeds.iter().flat_map(|need| &need.auxes) {
         let tail = &metadata.dynstr[auxiliary.name.index()..];
-        let size = tail
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(tail.len());
-        versions[usize::from(auxiliary.index)] = Some(&tail[..size]);
+        let size = bald_byte_search::find(0, tail).unwrap_or(tail.len());
+        let index = usize::from(auxiliary.index);
+        if index >= versions.len() {
+            versions.resize(index + 1, None);
+        }
+        versions[index] = Some(&tail[..size]);
     }
     let suffix_bytes: usize = metadata
         .versym
@@ -319,35 +341,56 @@ pub fn imported_version_names<'link>(
         // Every bare base spelling is already present in dynstr. Packing
         // suffixes here avoids a separate arena reservation for each name.
         let mut remaining = arena.alloc(metadata.dynstr.len() + suffix_bytes);
-        for (index, global) in metadata.dynsyms.iter().enumerate() {
-            let version = metadata.versym.get(index + 1).copied().unwrap_or(0) & 0x7fff;
+        for (global, &version) in metadata.dynsyms.iter().zip(metadata.versym.iter().skip(1)) {
+            let version = version & 0x7fff;
             let Some(Some(version)) = versions.get(usize::from(version)) else {
                 continue;
             };
-            let name = match records {
-                GlobalRecords::General(records) => records
-                    .get_mut(global.index())
-                    .and_then(Option::as_mut)
-                    .map(|record| &mut record.name),
-                GlobalRecords::Fast(records) => records
-                    .get_mut(global.index())
-                    .and_then(Option::as_mut)
-                    .map(|record| &mut record.name),
-            };
-            let Some(name) = name.filter(|name| !name.contains(&b'@')) else {
+            let name = records
+                .get_mut(global.index())
+                .and_then(Option::as_mut)
+                .map(&mut record_name);
+            let Some(name) = name.filter(|name| bald_byte_search::find(b'@', name).is_none())
+            else {
                 continue;
             };
-            let length = name.len() + 1 + version.len();
+            let length = name
+                .len()
+                .checked_add(1)
+                .and_then(|length| length.checked_add(version.len()))
+                .expect("symbol spelling exceeds address space");
             let (bytes, rest) = remaining.split_at_mut(length);
             remaining = rest;
             *name = {
-                bytes[..name.len()].copy_from_slice(name);
-                bytes[name.len()] = b'@';
-                bytes[name.len() + 1..].copy_from_slice(version);
+                let (base, suffix) = bytes.split_at_mut(name.len());
+                copy_spelling(base, name);
+                let (separator, suffix) = suffix
+                    .split_first_mut()
+                    .expect("symbol version has a separator");
+                *separator = b'@';
+                copy_spelling(suffix, version);
                 &*bytes
             };
         }
     });
+}
+
+// Tiny symbol/version identifiers need no out-of-line dynamic-length memcpy.
+#[inline]
+fn copy_spelling(destination: &mut [u8], source: &[u8]) {
+    let length = source.len();
+    assert_eq!(destination.len(), length);
+    if length > 8 {
+        destination.copy_from_slice(source);
+    } else if length >= 4 {
+        destination[..4].copy_from_slice(&source[..4]);
+        destination[length - 4..].copy_from_slice(&source[length - 4..]);
+    } else if length >= 2 {
+        destination[..2].copy_from_slice(&source[..2]);
+        destination[length - 2..].copy_from_slice(&source[length - 2..]);
+    } else if length == 1 {
+        destination[0] = source[0];
+    }
 }
 
 /// Finalize the symbol records while assignment still owns the prepared layout.

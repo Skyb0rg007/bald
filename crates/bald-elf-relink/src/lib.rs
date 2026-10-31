@@ -182,7 +182,10 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
             &args.common.inputs,
             FastRelinkMiss::OrderingInputsChanged,
         )
-    } else if args.elf.diagnostics.debug_names {
+    } else if args.elf.diagnostics.debug_names || args.elf.dynamic.version_exports_section.is_some()
+    {
+        // An edit to a discarded .exports section changes symbol visibility
+        // and version metadata even though no output section bytes changed.
         cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::PatchProofFailed)
     } else {
         cached_fast_relink_with_routes(

@@ -17,8 +17,7 @@ struct NamedRow {
     relocations: Vec<RelocationInfo>,
 }
 struct NamedLink {
-    cie: std::ops::Range<usize>,
-    fde: std::ops::Range<usize>,
+    span: std::ops::Range<usize>,
     next: usize,
 }
 impl NamedEdges {
@@ -29,10 +28,7 @@ impl NamedEdges {
         let mut head = row.heads[atom.section().index()];
         while head != 0 {
             let link = &row.links[head - 1];
-            for relocation in row.relocations[link.cie.clone()]
-                .iter()
-                .chain(&row.relocations[link.fde.clone()])
-            {
+            for relocation in &row.relocations[link.span.clone()] {
                 take(relocation);
             }
             head = link.next;
@@ -140,6 +136,7 @@ fn index_eh_frame(
     // across the section instead of allocating and freeing it for every FDE.
     let mut references = Vec::new();
     let mut cies = std::collections::BTreeMap::new();
+    let mut last_cie = None;
     for entry in bald_eh_frame_read::records(bytes) {
         let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
             break;
@@ -159,29 +156,47 @@ fn index_eh_frame(
                 named
                     .relocations
                     .extend(relocs.iter().copied().filter(|r| r.r_type() != subtractor));
-                cies.insert(record.offset(), begin..named.relocations.len());
+                let span = begin..named.relocations.len();
+                cies.insert(record.offset(), span.clone());
+                last_cie = Some((record.offset(), span));
             }
             continue;
         }
         if record.is_fde() && !relocs.is_empty() {
             frame_references(object, relocs, subtractor, &mut references);
             if let Some(&(_, function)) = references.first() {
-                if let Some(cie) = record
-                    .id_offset()
-                    .checked_sub(record.id() as usize)
-                    .and_then(|offset| cies.get(&offset))
-                {
+                let cie_offset = record.id_offset().checked_sub(record.id() as usize);
+                let cie = match &last_cie {
+                    Some((offset, span)) if Some(*offset) == cie_offset => Some(span.clone()),
+                    _ => cie_offset.and_then(|offset| cies.get(&offset).cloned()),
+                };
+                if let Some(cie) = cie {
                     let named = named.as_mut().expect("indexed CIE has a row");
                     let begin = named.relocations.len();
-                    named
-                        .relocations
-                        .extend(relocs.iter().copied().filter(|r| r.r_type() != subtractor));
-                    named.links.push(NamedLink {
-                        cie: cie.clone(),
-                        fde: begin..named.relocations.len(),
-                        next: named.heads[function.index()],
-                    });
-                    named.heads[function.index()] = named.links.len();
+                    // The initial-location field names this already-live
+                    // function; keep the other FDE references, including LSDAs.
+                    let initial_location = record.id_offset() + 4;
+                    named.relocations.extend(relocs.iter().copied().filter(|r| {
+                        r.r_type() != subtractor && r.r_address as usize != initial_location
+                    }));
+                    let old_head = named.heads[function.index()];
+                    if begin != named.relocations.len() {
+                        named.links.push(NamedLink {
+                            span: begin..named.relocations.len(),
+                            next: old_head,
+                        });
+                        named.heads[function.index()] = named.links.len();
+                    }
+                    if begin != named.relocations.len()
+                        || old_head == 0
+                        || named.links[old_head - 1].span != cie
+                    {
+                        named.links.push(NamedLink {
+                            span: cie,
+                            next: named.heads[function.index()],
+                        });
+                        named.heads[function.index()] = named.links.len();
+                    }
                 }
                 for &(_, other) in &references[1..] {
                     if object

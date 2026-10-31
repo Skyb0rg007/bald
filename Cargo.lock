@@ -4543,6 +4543,7 @@ dependencies = [
 name = "bald-layout-assign-records"
 version = "1.0.0"
 dependencies = [
+ "bald-byte-search",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-got-types",

@@ -110,6 +110,28 @@ class Remaining(Audit):
             dyn=self.checked(['readelf','--dyn-syms','-W',image]).decode()
             self.assertIn('foo@@VX',dyn);self.assertNotIn(' baz',dyn)
 
+    def test_f1617_exports_section_edits(self):
+        obj=self.obj('exports-edit','.section .text.foo,"ax",@progbits\n.globl foo\nfoo: ret\n.section .text.baz,"ax",@progbits\n.globl baz\nbaz: ret\n.section .exports,"",@progbits\n.asciz "foo"\n')
+        flags=['-shared','--version-exports-section=VX']
+        if os.environ.get('BALD_REFERENCES_ONLY'):
+            image=self.image('bald',[obj],flags,True)
+            self.assertIn('foo@@VX',self.checked(['readelf','--dyn-syms','-W',image]).decode());return
+        self.compare('bald',[obj],flags)
+        section=elf(obj)['sections']['.exports'][0]
+        data=bytearray(obj.read_bytes());data[section[4]:section[4]+4]=b'baz'+bytes([0]);obj.write_bytes(data)
+        image,_=self.compare('bald',[obj],flags)
+        symbols=self.checked(['readelf','--dyn-syms','-W',image]).decode()
+        self.assertIn('baz@@VX',symbols);self.assertNotIn('foo@@VX',symbols)
+        image,_=self.compare('bald',[obj],['-shared','--version-exports-section=VY'])
+        self.assertIn('baz@@VY',self.checked(['readelf','--dyn-syms','-W',image]).decode())
+
+    def test_f1617_exports_section_collection(self):
+        obj=self.obj('exports-gc','.section .text.foo,"ax",@progbits\n.globl foo\nfoo: ret\n.section .text.baz,"ax",@progbits\n.globl baz\nbaz: ret\n.section .exports,"",@progbits\n.asciz "foo"\n')
+        for reference in REFERENCES:
+            image=self.image('bald',[obj],['-shared','--gc-sections','--version-exports-section=VX'],reference)
+            symbols=elf_symbols(elf(image));self.assertNotIn('baz',symbols)
+            self.assertIn('foo',symbols)
+
     def test_f1618_ifunc_retained_relocations(self):
         obj=self.obj('ifunc','.text\n.globl _start\n_start: movq ifn@GOTPCREL(%rip),%rax\ncall *%rax\ncall *ifn@GOTPCREL(%rip)\nmov $60,%eax\nxor %edi,%edi\nsyscall\n.type ifn,@gnu_indirect_function\nifn: lea impl(%rip),%rax\nret\nimpl: ret\n')
         for reference in REFERENCES:
@@ -143,6 +165,19 @@ class Remaining(Audit):
             image=self.image('bald',[obj,shared],reference=reference)
             symbols=elf_symbols(elf(image))
             self.assertIn('foo@VA',symbols);self.assertIn('dv@VA',symbols)
+
+    def test_f1619_version_spelling_boundaries(self):
+        names=['a','bc','def','ghij','klmno','pqrstu','vwxyzab','cdefghij','longer_than_eight']
+        versions=['V'+str(index)+'x'*index for index in range(len(names))]
+        lib=self.obj('spelling-lib','.text\n'+''.join(f'.globl {name}\n.type {name},@function\n{name}: ret\n' for name in names))
+        mapping=self.root/'spelling.map';mapping.write_text(''.join(version+' { global: '+name+'; '+('local: *; ' if index==len(names)-1 else '')+'};\n' for index,(name,version) in enumerate(zip(names,versions))))
+        shared=self.image('bald',[lib],['-shared','--version-script='+str(mapping)],True)
+        provider=self.root/'spelling.so';provider.write_bytes(shared.read_bytes())
+        obj=self.obj('spelling-use','.text\n.globl _start\n_start:\n'+''.join(f'call {name}@PLT\n' for name in names)+'ret\n')
+        for reference in REFERENCES:
+            image=self.image('bald',[obj,provider],reference=reference)
+            symbols=elf_symbols(elf(image))
+            for name,version in zip(names,versions):self.assertIn(name+'@'+version,symbols)
 
     def test_f1620_unused_root_dynsym(self):
         obj=self.obj('root','.text\n.globl f\nf: ret\n')
