@@ -156,6 +156,14 @@ pub fn classify(
                         | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
                     },
                 };
+            if policy.shared
+                && !policy.lld
+                && !is_import
+                && global.visibility() == 3
+                && symbol_type == STT_OBJECT
+            {
+                flags.0 &= !RefFlags::GOT;
+            }
             if flags.tls() {
                 return Ok(Outcome::Skip);
             }

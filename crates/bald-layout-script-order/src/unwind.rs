@@ -36,7 +36,8 @@ pub fn input_types(
             | ScriptItem::Symbol { .. }
             | ScriptItem::Fill { .. }
             | ScriptItem::Commons { .. }
-            | ScriptItem::RelocationSlot { .. } => None,
+            | ScriptItem::RelocationSlot { .. }
+            | ScriptItem::ClassSlot { .. } => None,
         });
         types.retain(|(section, _)| *section != plan.out_sec);
         if let Some(Some(kind)) = first {

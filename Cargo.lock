@@ -1813,6 +1813,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-eh-frame-policy",
  "bald-elf-common-policy",
  "bald-elf-cross-refs",
  "bald-elf-diagnostics",
@@ -2565,6 +2566,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-index"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-inputs"
 version = "1.0.0"
 dependencies = [
@@ -2572,6 +2583,7 @@ dependencies = [
  "bald-elf-archive-units",
  "bald-elf-replace",
  "bald-elf-replace-elf",
+ "bald-elf-replace-index",
  "bald-elf-replace-old",
  "bald-elf-replace-state",
  "bald-elf-types",
@@ -4376,6 +4388,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-finish",
+ "bald-layout-assign-link-order",
  "bald-layout-assign-locals",
  "bald-layout-assign-records",
  "bald-layout-assign-relocs",
@@ -4468,6 +4481,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-assign-link-order"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-elf-types",
+ "bald-folded-sections",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-assign-sections",
+ "bald-layout-assign-state",
+ "bald-layout-bin-ordering",
+ "bald-layout-bin-types",
+ "bald-layout-dyn",
+ "bald-layout-placement",
+ "bald-relink-reuse",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-layout-assign-locals"
 version = "1.0.0"
 dependencies = [
@@ -4513,6 +4546,7 @@ dependencies = [
  "bald-eh-frame-policy",
  "bald-elf-abi",
  "bald-elf-ppc32",
+ "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-folded-sections",
  "bald-input-storage",
@@ -4962,6 +4996,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-order",
  "bald-layout-script-types",
  "bald-output-io",
  "bald-rayon",
@@ -6096,11 +6131,13 @@ dependencies = [
  "bald-layout-script-order",
  "bald-layout-script-phdr",
  "bald-layout-script-phdr-members",
+ "bald-layout-script-regions",
  "bald-layout-script-replay",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-script-walk",
  "bald-relink-reuse",
+ "bald-script-class-spill",
  "bald-script-early",
  "bald-script-expr",
  "bald-script-inserts",
@@ -14744,6 +14781,16 @@ version = "1.0.0"
 dependencies = [
  "bald-script-expr",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-class-spill"
+version = "1.0.0"
+dependencies = [
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "bald-script-sections",
 ]
 
 [[package]]

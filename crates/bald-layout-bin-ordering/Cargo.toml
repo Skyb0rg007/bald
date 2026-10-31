@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-order = { path = "../bald-layout-script-order" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-elf-types = { path = "../bald-elf-types" }
 rayon.workspace = true

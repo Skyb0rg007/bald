@@ -20,7 +20,7 @@ fn classes_select_at_definition_position_and_emit_inputs_at_first_reference() {
             );
         }
         assert!(sections.output(b".again").unwrap().class_reference);
-        assert!(sections.output(b".again").unwrap().body.is_empty());
+        assert_eq!(sections.output(b".again").unwrap().body.len(), 2);
     }
 }
 
@@ -73,7 +73,7 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
         definitions.classes.as_deref(),
     );
     assert!(references.classes.as_ref().unwrap()[b"c".as_slice()].used);
-    assert!(references.output(b".again").unwrap().body.is_empty());
+    assert_eq!(references.output(b".again").unwrap().body.len(), 1);
     assert!(
         matches!(references.place("a.o", b".text.a", 6), Some(Place::Into { name, .. }) if name == b".text")
     );

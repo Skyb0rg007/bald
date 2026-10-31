@@ -120,6 +120,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
         .filter_map(Command::output)
         .any(|output| output.class_reference);
     let mut idx = SpecIndex::default();
+    let mut unconditional = rustc_hash::FxHashSet::default();
     let mut sensitive = false;
     let mut common = false;
     for (ci, cmd) in commands.iter().enumerate() {
@@ -142,6 +143,8 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
             Command::Output(os) => {
                 for (ii, c) in os.body.iter().enumerate() {
                     if let SecCommand::Input(spec) = c {
+                        // Later class references share the first unconditional selector in each override tier.
+                        if classes && os.only_if_write.is_none() && !unconditional.insert((os.overwrite, spec.rank)) { continue; }
                         sensitive |= spec.file_sensitive();
                         common |= spec.common;
                         idx.add(

@@ -379,6 +379,7 @@ pub fn scan_prepare(
     }
     // rtld initializes gp before IFUNCs and constructors from this export.
     if !shared
+        && !pie
         && !lld_exports
         && let Some(id) = resolution.lookup_idx(b"__global_pointer$")
         && files

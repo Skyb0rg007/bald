@@ -2,9 +2,6 @@
 //!
 //! Each relocation patches either raw data (ABS/PREL) or an instruction's
 //! immediate field. The instruction encodings follow the AArch64 ELF ABI:
-//! ADRP/ADR split their 21-bit immediate across `immlo` (bits 30:29) and
-//! `immhi` (bits 23:5); ADD/LDST carry a 12-bit immediate at bits 21:10;
-//! B/BL a 26-bit word offset at bits 25:0.
 //!
 //! Instructions are little-endian in aarch64_be too; only the data
 //! relocations' fields follow the target's byte order (`BE`).
@@ -86,13 +83,11 @@ pub fn short_branch(
     Ok(())
 }
 
-/// A checked signed MOVW field: a MOVZ (or MOVN) is made MOVZ for a
-/// non-negative value and MOVN of its complement for a negative one. A MOVK
-/// keeps its opcode and takes the bits as they are.
-fn signed_movw(insn: u32, v: i64, shift: u32) -> u32 {
+/// Select MOVZ or MOVN for a signed slice; MOVK retains its opcode.
+fn signed_movw(insn: u32, v: i64, shift: u32, negative: bool) -> u32 {
     if insn & (3 << 29) == 3 << 29 {
         patch(insn, 5, 16, (v >> shift) as u32)
-    } else if v < 0 {
+    } else if negative {
         patch(insn & !(1 << 30), 5, 16, (!v >> shift) as u32)
     } else {
         patch(insn | (1 << 30), 5, 16, (v >> shift) as u32)
@@ -101,13 +96,21 @@ fn signed_movw(insn: u32, v: i64, shift: u32) -> u32 {
 
 /// Write bits `shift..shift + 16` of `v` into the MOVZ, MOVN or MOVK at
 /// `off`. A checked form (`bits`) refuses a value outside ±2^`bits` and is
-/// signed (`signed_movw`; 64 checks nothing); an unchecked one takes the
-/// bits as they are.
-fn movw(dst: &mut [u8], off: usize, v: i64, shift: u32, bits: Option<u32>) -> Option<()> {
+/// signed (`signed_movw`; 64 checks nothing). GNU unchecked forms copy bits;
+/// LLVM selects MOVN using bit 16 of the shifted value, even for _NC forms.
+fn movw(
+    dst: &mut [u8],
+    off: usize,
+    v: i64,
+    shift: u32,
+    bits: Option<u32>,
+    lld: bool,
+) -> Option<()> {
     let insn = read32(dst, off);
     let insn = match bits {
         Some(bits) if bits < 64 && !(-(1i64 << bits)..(1i64 << bits)).contains(&v) => return None,
-        Some(_) => signed_movw(insn, v, shift),
+        _ if lld => signed_movw(insn, v, shift, (v >> shift) & 0x10000 != 0),
+        Some(_) => signed_movw(insn, v, shift, v < 0),
         None => patch(insn, 5, 16, (v >> shift) as u32),
     };
     write32(dst, off, insn);
@@ -348,7 +351,7 @@ pub fn apply_with_mode<const BE: bool>(
             } else {
                 (0, None)
             };
-            movw(dst, off, v, shift, bits)
+            movw(dst, off, v, shift, bits, false)
                 .ok_or_else(|| err("GOT offset out of range for MOVW"))?;
         }
         // TLS local-exec: TPREL(x) = x - TP is a link-time constant patched
@@ -380,7 +383,7 @@ pub fn apply_with_mode<const BE: bool>(
                 R_AARCH64_TLSLE_MOVW_TPREL_G0 => (0, Some(16)),
                 _ => (0, None),
             };
-            movw(dst, off, sa.wrapping_sub(tp), shift, bits)
+            movw(dst, off, sa.wrapping_sub(tp), shift, bits, lld)
                 .ok_or_else(|| err("TLS offset out of range for MOVW"))?;
         }
         // And into a load/store's scaled 12-bit offset. The checked forms
@@ -554,9 +557,10 @@ pub fn apply_with_mode<const BE: bool>(
                 R_AARCH64_MOVW_PREL_G1_NC => (sa.wrapping_sub(p), (16, None)),
                 R_AARCH64_MOVW_PREL_G2 => (sa.wrapping_sub(p), (32, Some(48))),
                 R_AARCH64_MOVW_PREL_G2_NC => (sa.wrapping_sub(p), (32, None)),
-                _ => (sa.wrapping_sub(p), (48, Some(64))),
+                _ => (sa.wrapping_sub(p), (48, if lld { None } else { Some(64) })),
             };
-            movw(dst, off, v, shift, bits).ok_or_else(|| err("out of range for MOVW"))?;
+            movw(dst, off, v, shift, bits, lld && shift != 48)
+                .ok_or_else(|| err("out of range for MOVW"))?;
         }
         other => {
             return Err(bald_error::unsupported(format!(

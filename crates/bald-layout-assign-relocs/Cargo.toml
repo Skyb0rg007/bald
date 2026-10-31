@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-layout-assign-state = { path = "../bald-layout-assign-state" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }

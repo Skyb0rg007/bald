@@ -1,0 +1,25 @@
+[package]
+name = "bald-layout-assign-link-order"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+[dependencies]
+anyhow.workspace = true
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
+bald-layout-assign-state = { path = "../bald-layout-assign-state" }
+bald-layout-bin-types = { path = "../bald-layout-bin-types" }
+bald-layout-dyn = { path = "../bald-layout-dyn" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-folded-sections = { path = "../bald-folded-sections" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-bin-ordering = { path = "../bald-layout-bin-ordering" }
+[lints]
+workspace = true

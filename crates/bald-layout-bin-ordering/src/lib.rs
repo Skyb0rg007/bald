@@ -80,7 +80,8 @@ pub fn sort_init_priority(
                     file.section_name(&file.sections[section.section().index()])
                 };
                 contribs.sort_by(|&(a, pa), &(b, pb)| {
-                    pa.cmp(&pb)
+                    pa.gnu_compare(pb)
+                        .unwrap_or_else(|| name(a).cmp(name(b)))
                         .then_with(|| {
                             if !sort_names
                                 && pa == init_priority(b".init_array", b".init_array", false)
@@ -544,6 +545,7 @@ pub fn apply_section_order(
 }
 
 #[expect(clippy::wildcard_enum_match_arm)]
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 pub fn apply_link_order(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
@@ -552,6 +554,7 @@ pub fn apply_link_order(
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
     (incremental, lld): (bool, bool),
+    addresses: Option<&[u64]>,
 ) -> Vec<LinkOrderTarget> {
     // SHF_LINK_ORDER: the flag says this section's place in the output
     // must follow the place of the section its sh_link names. That is how
@@ -682,7 +685,14 @@ pub fn apply_link_order(
             // in several output sections, it names the first, as lld does.
             const SHT_ARM_EXIDX: u32 = 0x7000_0001;
             let exidx = outsecs.secs[out_idx].sh_type == SHT_ARM_EXIDX;
-            if mixed && !exidx {
+            if mixed && !exidx && !lld {
+                // A self-target marks the rare mixed-output case for final
+                // address assignment. It is removed before header emission.
+                link_order_targets.push(LinkOrderTarget {
+                    section: out_idx,
+                    target: out_idx,
+                });
+            } else if mixed && !exidx {
                 diagnostics.warn(format_args!(
                     "{name}: its SHF_LINK_ORDER sections point into several output sections"
                 ));
@@ -693,7 +703,27 @@ pub fn apply_link_order(
                 });
             }
             keyed.par_sort_unstable_by_key(|&(unlinked, target, section)| {
-                (if lld { unlinked } else { !unlinked }, target, section)
+                (
+                    if lld { unlinked } else { !unlinked },
+                    addresses.map_or_else(
+                        || {
+                            if mixed && !lld && plans.is_empty() {
+                                (u64::from({
+                                    let s = &outsecs.secs[target.0];
+                                    bald_layout_script_order::rank::section_rank(
+                                        &s.name, s.flags, s.sh_type,
+                                    )
+                                }) << 32)
+                                    | u64::from(target.0.get())
+                            } else {
+                                u64::from(target.0.get())
+                            }
+                        },
+                        |a| a[target.0.index()],
+                    ),
+                    target.1,
+                    section,
+                )
             });
             // Replay must see the same order within every script wildcard.
             if let Some(plan) = plans.iter_mut().find(|p| p.out_sec == out_idx) {

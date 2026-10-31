@@ -18,12 +18,10 @@ use relocations::{
 use sections::{
     DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs,
 };
-/// Everything phase 2 decides.
 #[derive(Clone)]
 pub struct DynShape {
     pub got: GotTable,
     pub iplt: IpltTable,
-    /// Per-file (section, relocation) abs64 sites, reused by emitters instead of re-streaming relocations.
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
     pub auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,
     pub global_flags: Vec<u8>,
@@ -35,7 +33,6 @@ pub struct DynShape {
     pub got_sec: Option<OutputSectionId>,
 }
 impl DynShape {
-    /// Rebuild a reused shape only when deletions change its RELR partition.
     pub fn can_rebin(&self, files: &[FileRef], deletions: &Deletions, word: u64) -> Result<bool> {
         if self
             .dyn_info
@@ -51,7 +48,6 @@ impl DynShape {
             word,
         )?)
     }
-    /// Copy the shape for another address assignment.
     pub fn duplicate(&self) -> Self {
         use rayon::prelude::*;
         let (abs64_sites, frags) = rayon::join(
@@ -464,6 +460,7 @@ pub fn build_dynamic_shape(
             matches!(
                 i,
                 bald_layout_script_types::ScriptItem::RelocationSlot { .. }
+                    | bald_layout_script_types::ScriptItem::ClassSlot { .. }
             )
         })
     });

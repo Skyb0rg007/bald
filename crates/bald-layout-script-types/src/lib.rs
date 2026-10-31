@@ -9,12 +9,8 @@ use bald_layout_section_init::{compatible, empty_section, same_class};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
 bald_id::define_u32_id! {
-    /// Index of one rebuilt CIE/FDE record in `EhFrames::frags`.
     pub struct EhFrameFragmentId;
 }
-/// A run of bytes a linker script contributes to an output section: the
-/// value of a `BYTE`/`LONG`/`QUAD` command, or the fill pattern padding is
-/// made of. Everything else in an output section comes from an input file.
 #[derive(Clone, Debug)]
 pub struct ScriptWrite {
     pub out_sec: OutputSectionId,
@@ -88,6 +84,11 @@ const _: [(); std::mem::size_of::<(String, u64, u64, u64)>()] =
 /// known until layout hands one out.
 #[derive(Clone, Debug)]
 pub enum ScriptItem {
+    /// Position of a section-class input selector, including empty later references.
+    ClassSlot {
+        rank: bald_script_sections::InputSpecId,
+        end: bool,
+    },
     /// An input section: `advance` is its size plus any --incremental slack.
     Input {
         section: InputSectionId,
@@ -200,6 +201,7 @@ impl ScriptItem {
                 | Self::Symbol { .. }
                 | Self::Fill { .. }
                 | Self::RelocationSlot { .. }
+                | Self::ClassSlot { .. }
         )
     }
 }
@@ -286,7 +288,7 @@ impl ScriptSecPlan {
                 | ScriptItem::Data { .. }
                 | ScriptItem::Symbol { .. }
                 | ScriptItem::Fill { .. } => 1,
-                ScriptItem::RelocationSlot { .. } => 1,
+                ScriptItem::RelocationSlot { .. } | ScriptItem::ClassSlot { .. } => 1,
             })
             .max()
             .unwrap_or(1)
@@ -634,7 +636,7 @@ impl ScriptBindings {
                     if let bald_script_sections::SecCommand::Input(spec) = item {
                         let index = spec.rank.get() as usize;
                         bindings.resize(bindings.len().max(index + 1), usize::MAX);
-                        bindings[index] = command;
+                        if bindings[index] == usize::MAX { bindings[index] = command; }
                     }
                 }
             }
@@ -740,7 +742,8 @@ pub fn update_attribute_flags(
             | ScriptItem::Data { .. }
             | ScriptItem::Symbol { .. }
             | ScriptItem::Fill { .. }
-            | ScriptItem::RelocationSlot { .. } => {}
+            | ScriptItem::RelocationSlot { .. }
+            | ScriptItem::ClassSlot { .. } => {}
         }
     }
     let Some(attribute_type) = attribute_type else {

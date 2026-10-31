@@ -100,7 +100,10 @@ fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymb
 
     let mut out = Vec::new();
     for symbol in symbols {
-        if symbol.is_undef() || symbol.binding() == STB_LOCAL {
+        if symbol.is_undef()
+            || symbol.binding() == STB_LOCAL
+            || !lld && symbol.sym_type() == bald_elf_types::STT_TLS
+        {
             continue;
         }
         let tail = strtab

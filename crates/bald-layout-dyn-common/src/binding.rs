@@ -15,7 +15,6 @@ pub struct BindingPolicy<'a> {
     pub dynamic_data: bool,
     pub version_script: Option<&'a VersionScript>,
     pub exclude_libs: &'a [String],
-    /// ld.lld matches `--exclude-libs` names exactly.
     pub lld: bool,
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
 }
@@ -36,7 +35,6 @@ impl<'a> BindingPolicy<'a> {
             excluded_lto_symbols,
         }
     }
-    /// Final script metadata may change binding or require TLS/IFUNC scanning.
     #[cold]
     pub fn script_types_change_scan(
         &self,
@@ -123,14 +121,16 @@ impl<'a> BindingPolicy<'a> {
         });
         if !self.lld
             && global.visibility() == 3
-            && sym_type == Some(STT_FUNC)
+            && matches!(sym_type, Some(STT_FUNC | STT_OBJECT))
             && self.bsymbolic == Bsymbolic::Off
             && !self.dynamic_list_symbolic
         {
             return true;
         }
         // Protected function addresses may follow an executable's canonical PLT.
-        if global.visibility() == 3 && (self.lld || sym_type != Some(STT_FUNC)) {
+        if global.visibility() == 3
+            && (self.lld || !matches!(sym_type, Some(STT_FUNC | STT_OBJECT)))
+        {
             return false;
         }
         if self.lld && self.dynamic_list_symbolic {

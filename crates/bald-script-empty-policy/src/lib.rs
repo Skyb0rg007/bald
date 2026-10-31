@@ -4,8 +4,26 @@ use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashSet;
 
 #[derive(Default)]
-pub struct Retention(std::cell::OnceCell<Vec<bool>>);
+pub struct Retention(
+    std::cell::OnceCell<Vec<bool>>,
+    std::cell::OnceCell<Vec<bool>>,
+);
 impl Retention {
+    pub fn address_referenced(&self, script: &Sections, command: usize) -> bool {
+        self.1
+            .get_or_init(|| {
+                let names: FxHashSet<_> = script.refs(section_refs).into_iter().collect();
+                script
+                    .commands()
+                    .iter()
+                    .map(|c| matches!(c, Command::Output(o) if names.contains(o.name.as_bytes())))
+                    .collect()
+            })
+            .get(command)
+            .copied()
+            .unwrap_or(false)
+    }
+
     pub fn keeps(&self, script: &Sections, command: usize) -> bool {
         self.0
             .get_or_init(|| retained(script))

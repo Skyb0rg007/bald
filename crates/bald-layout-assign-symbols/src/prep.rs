@@ -281,7 +281,17 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let bss = by_name
         .get(b".bss".as_slice())
         .map(|section| &outsecs[*section]);
-    let bss_start = bss.map_or(file_backed_end, |section| section.addr);
+    let bss_start = if !lld && arch.is_riscv() {
+        by_name
+            .get(b".sbss".as_slice())
+            .map(|id| outsecs[*id].addr)
+            .into_iter()
+            .chain(bss.map(|section| section.addr))
+            .min()
+            .unwrap_or(file_backed_end)
+    } else {
+        bss.map_or(file_backed_end, |section| section.addr)
+    };
     // Empty data descriptions still establish the cursor. An INSERT inside
     // the data statements, including BEFORE .data1, precedes edata too.
     let empty_data = file.is_none_or(|section| section.flags & bald_elf_types::SHF_WRITE == 0)
@@ -379,12 +389,19 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // does define the register's contents.
     // A script's own value is the one the startup code loads into `gp`.
     let gp_anchor = script_gp.unwrap_or_else(|| {
-        by_name
-            .get(b".sdata".as_slice())
-            .or_else(|| by_name.get(b".data".as_slice()))
-            .map(|section| outsecs[*section].addr)
-            .unwrap_or(bss_start)
-            .wrapping_add(0x800)
+        let sdata = by_name.get(b".sdata".as_slice()).map(|id| &outsecs[*id]);
+        if lld {
+            return sdata
+                .map_or(base, |section| section.addr)
+                .wrapping_add(0x800);
+        }
+        let data = by_name.get(b".data".as_slice()).map(|id| &outsecs[*id]);
+        let data_begin = data.map_or(bss_start, |section| section.addr);
+        let sdata_begin = sdata.map_or_else(
+            || data.map_or(bss_start, |section| section.addr + section.size),
+            |section| section.addr,
+        );
+        (sdata_begin + 0x800).min((data_begin + 0x800).max(image_end.saturating_sub(0x800)))
     });
     // Only when something referenced the name, because that reference is
     // what puts the value in `gp` at runtime: the startup code's

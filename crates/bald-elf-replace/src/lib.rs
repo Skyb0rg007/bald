@@ -15,7 +15,6 @@ use bald_elf_replace_plan::{Areas, Cursor, Old};
 use bald_elf_replace_state::{Area, State};
 use bald_elf_types::EM_X86_64;
 
-/// A changed object, and where it is in the image now.
 pub struct Changed<'a> {
     pub key: String,
     pub hash: u64,
@@ -27,12 +26,9 @@ pub struct Options {
     pub gc: bool,
     pub relax: bool,
     pub lld: bool,
-    /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: rustc_hash::FxHashSet<Vec<u8>>,
 }
 
-/// What a patch writes, and the file's new length. A build ID's descriptor,
-/// if the image has one, is to be filled in once these are written.
 pub struct Patched {
     pub writes: Writes,
     pub length: u64,
@@ -47,7 +43,6 @@ fn cursor(area: Area) -> Cursor {
     }
 }
 
-/// Patch `data`, the image, for `changed`.
 pub fn patch(
     data: &[u8],
     state: Option<State>,
@@ -104,8 +99,14 @@ pub fn patch(
         &applied,
         &mut writes,
     )?;
-    let debug =
-        bald_elf_replace_debug::rewrite::rewrite(&image, &mut state, &objects, &plan, &mut writes)?;
+    let debug = bald_elf_replace_debug::rewrite::rewrite(
+        &image,
+        &mut state,
+        &objects,
+        &plan,
+        &mut writes,
+        options.lld,
+    )?;
     let symbols = symtab::rewrite(&image, &state, &objects, &plan, &tables)?;
     let headers = headers::rewrite(&image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {

@@ -74,7 +74,7 @@ fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> Optio
     Some(if lld && name == b".debug_names" {
         u64::MAX
     } else {
-        u64::from(matches!(name, b".debug_ranges" | b".debug_loc"))
+        u64::from(name == b".debug_ranges" || lld && name == b".debug_loc")
     })
 }
 

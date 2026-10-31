@@ -272,6 +272,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut outsecs,
         &mut placements,
         (incremental, opts.lld),
+        None,
     );
     bald_arm_purecode::merge(files, &placements, &mut outsecs.secs);
     if !relocatable {
