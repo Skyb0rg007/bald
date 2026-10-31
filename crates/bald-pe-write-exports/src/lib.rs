@@ -587,6 +587,7 @@ fn decorate_targets(
                     aliases.iter().find(|(from, _)| *from == symbol.as_bytes())
                 && find_mangle(&symbol, i386, true, std::iter::once(*target)).is_some()
             {
+                request.renames.get_or_insert_default().mangled_from = Some(symbol);
                 request.target = BString::from(*target);
                 continue;
             }
@@ -598,9 +599,7 @@ fn decorate_targets(
             .flatten();
         if let Some(mangled) = mangled {
             request.target = BString::from(mangled);
-            if stdcall.msvc {
-                request.renames.get_or_insert_default().mangled_from = Some(symbol);
-            }
+            request.renames.get_or_insert_default().mangled_from = Some(symbol);
         } else if i386 {
             // Undefined, or a symbol only the image defines (`___ImageBase`).
             request.target = symbol;
@@ -661,7 +660,14 @@ fn stdcall_names(
     }
     if stdcall.kill_at {
         for request in requests.values_mut() {
-            if !request.forwarder && export_rename(&request.target, stdcall).is_some() {
+            if !request.forwarder
+                && export_rename(&request.target, stdcall).is_some()
+                && (stdcall.msvc
+                    || request
+                        .renames
+                        .as_ref()
+                        .is_none_or(|r| r.mangled_from.is_none()))
+            {
                 request.renames.get_or_insert_default().killed = true;
             }
         }
