@@ -46,8 +46,10 @@ pub fn gnu_ifuncs_last(
 }
 pub fn iplt(iplt: &mut bald_layout_types::IpltTable, ranks: &[usize]) {
     iplt.keys.sort_by_key(|target| match target {
-        bald_got_types::GotTarget::Global(id) => (1, ranks[id.index()], 0),
-        bald_got_types::GotTarget::Local(..) => (0, 0, 0),
+        bald_got_types::GotTarget::Global(id) => {
+            (0, ranks.get(id.index()).copied().unwrap_or(usize::MAX), 0)
+        }
+        bald_got_types::GotTarget::Local(file, sym) => (1, file.index(), sym.index()),
     });
     for (index, target) in iplt.keys.iter().enumerate() {
         iplt.slots.insert(
