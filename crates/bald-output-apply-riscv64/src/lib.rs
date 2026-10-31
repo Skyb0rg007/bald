@@ -44,8 +44,6 @@ use bald_riscv_encoding::{
     set_rvc_jump,
 };
 use rustc_hash::FxHashMap;
-// Most function sections contain one PC-relative pair. Keep that index inline;
-// larger sections allocate their complete index once, without repeated growth.
 #[derive(Default)]
 enum HighParts {
     #[default]
@@ -98,23 +96,14 @@ impl HighParts {
         }
     }
 }
-/// What a TLS descriptor sequence becomes, keyed by its auipc's address.
 #[derive(Clone, Copy)]
 enum TlsDescForm {
-    /// Shared library: the descriptor stays; the PC-relative offset of its
-    /// 16-byte GOT slot from the auipc.
     Descriptor(i64),
-    /// Executable, imported or preemptible: initial-exec through the
-    /// TP-offset GOT slot at this address.
     InitialExec(i64),
-    /// Executable, local: the TP-relative offset itself.
     LocalExec(i64),
 }
 const NOP: u32 = 0x0000_0013;
-/// c.lui's 6-bit high part; not in bald-elf-types.
 const R_RISCV_RVC_LUI: u32 = 46;
-// Keep recovery for unusual record order out of the relocation loop's
-// register allocation. Ordinary ordered sequences use their existing cache.
 #[cold]
 #[inline(never)]
 fn recover_tlsdesc_bases(
@@ -142,9 +131,6 @@ fn read16(b: &[u8], o: usize) -> u32 {
 fn write16(b: &mut [u8], o: usize, v: u32) {
     b[o..o + 2].copy_from_slice(&(v as u16).to_le_bytes());
 }
-/// Bytes a relocation's field takes at its offset, for the bounds check.
-/// A high part whose instruction relaxation deleted writes nothing; a call
-/// whose `jalr` it deleted writes only the `jal` in the `auipc`'s place.
 #[cold]
 fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {
     match rtype {
@@ -158,7 +144,6 @@ fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {
         _ => 4,
     }
 }
-/// Apply every relocation of one input section.
 pub fn apply_section<'link, const BE: bool>(
     job: &Job,
     dst: &mut [u8],
@@ -173,16 +158,9 @@ pub fn apply_section<'link, const BE: bool>(
     let relas = obj.relas_for(shndx)?;
     let values = &layout.values[job.section.file().index()];
     let tp = layout.tp_addr as i64;
-    // With relaxation, `dst` holds the compacted image and a relocation's
-    // input offset maps to a shifted output offset (identity when unrelaxed).
-    // Resolve this section's deletions once and walk them with the relocation
-    // stream. The remapper falls back to a search if an offset moves backward.
     let sec_dels = layout.deletions.section(job.section);
-    // This section's deletion plan already validated its padding.
     let padding_checked = sec_dels.is_some();
     let mut remapper = sec_dels.map(|sd| sd.remapper());
-    // Relaxation may have removed the high part of an address computation
-    // and pointed what remains at `gp` or `tp`. Both questions — was this
     // instruction deleted, and does this one read from a new base register —
     // are answered from the same per-section record.
     let gp = layout.gp_addr.unwrap_or(0) as i64;
