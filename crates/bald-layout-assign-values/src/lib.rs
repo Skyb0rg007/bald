@@ -9,18 +9,16 @@ use bald_folded_sections::FoldedSections;
 use bald_got_types::GotTarget;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
 use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
-use bald_layout_assign_symbols::prep::GlobalPrep;
-use bald_layout_assign_symbols::prep::missing_section;
+use bald_layout_assign_symbols::prep::{GlobalPrep, missing_section};
 use bald_layout_assign_symbols::{PrefetchStage, discarded_special, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
 use bald_layout_symbol_range::array_fallback;
 use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_defsym::check_undefined_alias_target;
-use bald_resolve_types::LostCopy;
-use bald_resolve_types::TLS_COMMON;
-use bald_resolve_types::start_stop_section_name;
-use bald_resolve_types::{Definition, Global, Resolution, StrongReference};
+use bald_resolve_types::{
+    Definition, Global, LostCopy, Resolution, StrongReference, TLS_COMMON, start_stop_section_name,
+};
 use bald_script_env::SectionRef;
 use bald_script_expr::eval::SymbolSection;
 use rustc_hash::{FxHashMap, FxHashSet};

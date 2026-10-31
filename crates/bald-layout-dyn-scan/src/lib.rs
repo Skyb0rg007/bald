@@ -660,9 +660,6 @@ pub fn scan_pre(
                 obj,
                 {
                     let (addr, len) = placements[file_idx];
-                    // SAFETY: the caller guarantees the slices stay alive for
-                    // the call and that any concurrent mutation touches only
-                    // the `offset` field (the scan reads only `out_sec`).
                     unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
                 },
             )?;
@@ -699,7 +696,6 @@ pub fn scan_pre(
                 .filter(|id| !local.contains(id))
                 .collect();
             for id in local {
-                // IFUNC + INTERPOSABLE: local GOT loads, symbolic data words.
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
                     | if opts.arch == Arch::X86_64 {
                         GF_INTERPOSABLE
