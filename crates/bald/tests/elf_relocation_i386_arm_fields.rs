@@ -289,6 +289,71 @@ fn i386_executable_pc32_words_the_loader_fills() {
     assert_eq!(records(&image, "R_386_32").len(), 1);
 }
 
+#[test]
+fn i386_pie_non_pic_import_calls_stay_symbolic() {
+    let t = TestDir::new();
+    let library = i386_library(
+        &t,
+        "calls",
+        ".text\n.globl f\n.type f,@function\nf: mov $42,%eax\nret\n",
+    );
+    let object = i386_object(
+        &t,
+        "call.s",
+        ".globl _start\n_start: call f\nmov %eax,%ebx\nmov $1,%eax\nint $0x80\n",
+    );
+    let image = t.path("image");
+    for lld in [false, true] {
+        for text in ["notext", "text"] {
+            let out = link_as(
+                &t,
+                lld,
+                &image,
+                &[&object, &library],
+                &["-m", "elf_i386", "-pie", "-z", text],
+            );
+            if text == "text" {
+                assert!(!out.status.success());
+            } else {
+                success(out);
+                assert_eq!(records(&image, "R_386_PC32").len(), 1);
+                assert!(readelf_stdout(&["-dW"], &image).contains("TEXTREL"));
+                if i386_ready() {
+                    assert_eq!(
+                        i386_run(&t, lld, &[&object, &library], &["-pie", "-z", text]),
+                        42
+                    );
+                }
+            }
+        }
+        for relocation in ["R_386_PC16", "R_386_PC8", "R_386_GOTOFF"] {
+            let narrow = i386_object(
+                &t,
+                "narrow.s",
+                &format!(".text\n.reloc ., {relocation}, f\n.long 0\n"),
+            );
+            assert!(
+                !link_as(
+                    &t,
+                    lld,
+                    &image,
+                    &[&object, &narrow, &library],
+                    &["-m", "elf_i386", "-pie", "-z", "notext"]
+                )
+                .status
+                .success()
+            );
+        }
+    }
+    success(link_as(
+        &t,
+        false,
+        &image,
+        &[&object, &library],
+        &["-m", "elf_i386", "-pie"],
+    ));
+}
+
 /// R_386_TLS_LDO_32 against another module's thread-local has no value: GNU
 /// ld refuses it ("unresolvable"), and so does bald (Y30-6).
 #[test]

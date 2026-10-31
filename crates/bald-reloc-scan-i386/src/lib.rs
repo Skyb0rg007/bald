@@ -202,8 +202,12 @@ impl RelocScan for I386 {
                         || *writable && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0) =>
             {
                 out.loader_word(s, g);
-                // Preserve a PC-relative weak word through PIE settlement.
-                out.import(g, ImportKind::Direct);
+                // Only unresolved weak words need the direct-zero settlement
+                // policy. A DSO function stays symbolic: asking for its
+                // canonical address would select an unusable EBX-based PLT.
+                if s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0 {
+                    out.import(g, ImportKind::Direct);
+                }
             }
             // A shared library's R_386_PC32 to a symbol the loader may bind
             // elsewhere: the loader fills it (a dynamic R_386_PC32), as GNU

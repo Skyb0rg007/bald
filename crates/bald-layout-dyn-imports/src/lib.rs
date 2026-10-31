@@ -225,9 +225,9 @@ pub fn classify(
                     policy,
                 )?;
                 match slot {
-                    // An i386 PIE's PLT entries jump through %ebx, which only
-                    // PIC callers set up: non-PIC code's call there (or
-                    // address built from it) crashes. lld refuses it too.
+                    // An i386 PIE's PLT entries require %ebx. The scanner
+                    // leaves PC32 imports to the loader; remaining direct
+                    // demands (PC16/PC8/GOTOFF) cannot use that path or PLT.
                     Slot::Plt { .. }
                         if policy.pie && policy.arch == Arch::X86 && flags.direct() =>
                     {
