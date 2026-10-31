@@ -672,13 +672,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         && global.strong_ref == Some(StrongReference::Forced))
                         || dynamic.metadata.dynsym_map.get(global_id).is_some()
                         || self.relocation_needed.get(global_index).copied() == Some(true);
-                    let calls_only = weak
-                        && !dynamic.metadata.shared
-                        && matches!(dynamic.metadata.arch, Arch::X86_64 | Arch::X86)
-                        && !dynamic.metadata.canonical_plts.contains(&global_id);
-                    if let Some(address) =
-                        (dynamic.plt_addr(outsecs, global_id)).filter(|_| !calls_only)
-                    {
+                    // Keep relocation values independent of the zero value
+                    // published for noncanonical imports in .dynsym.
+                    if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
                         canonical = !dynamic.metadata.shared
                             && dynamic.metadata.canonical_plts.contains(&global_id);
                         if canonical

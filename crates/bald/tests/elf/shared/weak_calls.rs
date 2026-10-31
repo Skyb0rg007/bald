@@ -141,3 +141,61 @@ fn weak_references_to_an_unneeded_library_stay_unbound() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn weak_call_only_import_debug_words_keep_plt_address() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut lib = TestDir::new();
+    lib.compile(
+        "lib.s",
+        ".globl dfun\n.type dfun,@function\ndfun: ret\n",
+        &[],
+    );
+    let library = lib.link_ok(&["-shared"]);
+    let mut t = TestDir::new();
+    t.compile("main.s", ".globl _start\n.weak dfun\n_start: call dfun@PLT\n.section .debug_info,\"\",@progbits\n.quad dfun\n.long dfun\n.quad dfun+8\n", &[]);
+    for pie in [false, true] {
+        let exe = t.link_ok(&[
+            if pie { "-pie" } else { "-no-pie" },
+            library.to_str().unwrap(),
+        ]);
+        let sections = readelf_stdout(&["-SW"], &exe);
+        let words: Vec<_> = sections
+            .lines()
+            .find(|l| l.contains(" .plt "))
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let name = words.iter().position(|w| *w == ".plt").unwrap();
+        let plt = u64::from_str_radix(words[name + 2], 16).unwrap() + 16;
+        let debug = sections
+            .lines()
+            .find(|l| l.contains(" .debug_info "))
+            .unwrap();
+        let words: Vec<_> = debug.split_whitespace().collect();
+        let name = words.iter().position(|w| *w == ".debug_info").unwrap();
+        let offset = usize::from_str_radix(words[name + 3], 16).unwrap();
+        let bytes = std::fs::read(&exe).unwrap();
+        assert_eq!(
+            u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()),
+            plt
+        );
+        assert_eq!(
+            u32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap()),
+            plt as u32
+        );
+        assert_eq!(
+            u64::from_le_bytes(bytes[offset + 12..offset + 20].try_into().unwrap()),
+            plt + 8
+        );
+        let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+        assert!(
+            dynsym
+                .lines()
+                .any(|l| l.contains("0000000000000000") && l.ends_with(" dfun")),
+            "{dynsym}"
+        );
+    }
+}
