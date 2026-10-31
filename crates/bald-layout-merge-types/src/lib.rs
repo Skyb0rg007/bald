@@ -974,3 +974,12 @@ fn no_frag(in_off: u64) -> anyhow::Error {
 
 #[cfg(target_pointer_width = "64")]
 const _: [(); 88] = [(); std::mem::size_of::<OutputSection>()];
+
+/// Give backend payloads the addresses of their shared output-section span.
+pub fn place_combined(outsecs: &mut [OutputSection]) {
+    for index in 0..outsecs.len() { if let Some(host) = outsecs[index].combined_host() {
+        let within = if outsecs[index].inputs.combined_tail() { outsecs[host].size - outsecs[index].size } else { 0 };
+        outsecs[index].addr = outsecs[host].addr + within; outsecs[index].lma = outsecs[host].lma + within;
+        outsecs[index].offset = outsecs[host].offset + within;
+    }}
+}

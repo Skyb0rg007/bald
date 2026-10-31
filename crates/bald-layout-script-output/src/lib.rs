@@ -349,13 +349,8 @@ pub fn place_absorbed(
         synthetic.lma = lma + offset;
         synthetic.offset = file + offset;
     }
-    for index in 0..outsecs.len() { if let Some(host) = outsecs[index].combined_host() {
-            let within = if outsecs[index].inputs.combined_tail() { outsecs[host].size - outsecs[index].size } else { 0 };
-            outsecs[index].addr = outsecs[host].addr + within; outsecs[index].lma = outsecs[host].lma + within;
-            outsecs[index].offset = outsecs[host].offset + within;
-    }}
+    bald_layout_merge_types::place_combined(outsecs);
 }
-
 #[inline]
 pub fn advance_cursor(
     overlay: &mut bald_script_symbol_types::snapshots::Overlay,
