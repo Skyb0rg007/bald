@@ -1,5 +1,4 @@
 //! Archive definition index with stable command order inside hash shards.
-
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::prefetch_read;
@@ -14,11 +13,9 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-
 #[cfg(test)]
 const NO_DEF: u8 = 0;
 const BLOOM_WORDS: usize = 1 << 13;
-
 #[inline]
 pub fn raise_definition_state(target: &AtomicU8, state: u8) {
     let current = target.load(Ordering::Relaxed);
@@ -26,17 +23,13 @@ pub fn raise_definition_state(target: &AtomicU8, state: u8) {
         target.store(state, Ordering::Relaxed);
     }
 }
-
 struct LazyEntry {
     confirm: u64,
     ordinal: NameOrdinal,
     name_len: u32,
 }
-
 const _: [(); 24] = [(); std::mem::size_of::<LazyEntry>()];
-
 type ProviderShard = FxHashMap<(u64, u32), Vec<Provider>>;
-
 /// A resolved name ordinal. The lifetime keeps handles inside the table's
 /// immutable phase; state and provider access explicitly receives that table.
 #[repr(transparent)]
@@ -45,7 +38,6 @@ pub struct EntryRef<'table> {
     ordinal: NameOrdinal,
     marker: PhantomData<&'table LazyTable>,
 }
-
 impl<'table> EntryRef<'table> {
     fn new(entry: &'table LazyEntry) -> Self {
         Self {
@@ -56,6 +48,17 @@ impl<'table> EntryRef<'table> {
     #[inline]
     pub fn state(self, table: &'table LazyTable) -> &'table AtomicU8 {
         &table.slots.state(self.ordinal.index()).regular
+    }
+    pub fn default_plain(self, table: &'table LazyTable) -> Option<Self> {
+        table.default_plain.get(&self.key()).map(|&ordinal| Self { ordinal, marker: PhantomData })
+    }
+    /// Settle both lookup spellings of a default-version definition.
+    #[inline]
+    pub fn raise_definition(self, table: &'table LazyTable, state: u8) {
+        raise_definition_state(self.state(table), state);
+        if let Some(ordinal) = table.default_plain.get(&self.key()) {
+            raise_definition_state(&table.slots.state(ordinal.index()).regular, state);
+        }
     }
     #[inline]
     pub fn shared_state(self, table: &'table LazyTable) -> &'table AtomicU8 {
@@ -109,16 +112,14 @@ impl<'table> EntryRef<'table> {
         }
     }
 }
-
 const _: [(); 8] = [(); std::mem::size_of::<Option<EntryRef<'_>>>()];
-
 #[derive(Clone, Copy)]
 pub struct LazyMatch<'table> {
     pub state: &'table AtomicU8,
     pub member: MemberIndex,
 }
-
 pub struct LazyTable {
+    default_plain: FxHashMap<usize, NameOrdinal>,
     queries: Option<NameQueries>,
     slots: Slots<ProviderMetadata>,
     shards: Vec<hashbrown::HashTable<LazyEntry>>,
@@ -128,64 +129,53 @@ pub struct LazyTable {
     providers: FxHashMap<usize, Box<[Provider]>>,
     order: ScanOrder,
 }
-
 impl LazyTable {
     /// Exclusive bound for immutable name keys, including version aliases.
     pub fn name_key_bound(&self) -> usize {
         self.slots.key_bound()
     }
-
     pub fn filters_definitions(&self) -> bool {
         self.queries.is_some()
     }
-
     /// Whether this literal spelling may be queried. Definition aliases still
     /// require `definition_is_unused`, which keeps default-version providers.
     #[inline]
     pub fn may_query(&self, confirm: u64) -> bool {
         self.queries.as_ref().is_none_or(|q| q.may_contain(confirm))
     }
-
     pub fn has_common_queries(&self) -> bool {
         self.queries.as_ref().is_none_or(NameQueries::has_commons)
     }
-
     #[inline]
     pub fn may_query_common(&self, confirm: u64) -> bool {
         self.queries
             .as_ref()
             .is_none_or(|q| q.may_contain_common(confirm))
     }
-
     #[inline]
     pub fn definition_is_unused(&self, meta: &GsymMeta) -> bool {
         self.queries.as_ref().is_some_and(|q| !q.relevant(meta))
     }
-
     #[inline]
     fn bloom_slot(hash: u64) -> (usize, u64) {
         let bit = (hash >> 45) as usize;
         (bit >> 6, 1u64 << (bit & 63))
     }
-
     #[inline]
     fn probe(&self, hash: u64, confirm: u64, name_len: usize) -> Option<&LazyEntry> {
         self.shards[(hash as usize) & self.shard_mask].find(confirm, |entry| {
             same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
         })
     }
-
     #[inline]
     pub fn may_contain(&self, hash: u64) -> bool {
         let (word, mask) = Self::bloom_slot(hash);
         self.bloom[word] & mask != 0
     }
-
     /// Whether the namespace already uses the parallel partitioned path.
     pub fn is_partitioned(&self) -> bool {
         self.shard_mask != 0
     }
-
     #[inline]
     pub fn find(&self, hash: u64, confirm: u64, name_len: usize) -> Option<LazyMatch<'_>> {
         if !self.may_contain(hash) {
@@ -194,7 +184,6 @@ impl LazyTable {
         self.probe(hash, confirm, name_len)
             .map(|entry| EntryRef::new(entry).as_match(self))
     }
-
     #[inline]
     pub fn entry(&self, hash: u64, confirm: u64, name_len: usize) -> Option<EntryRef<'_>> {
         if !self.may_contain(hash) {
@@ -202,13 +191,11 @@ impl LazyTable {
         }
         self.probe(hash, confirm, name_len).map(EntryRef::new)
     }
-
     #[inline]
     pub fn find_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<LazyMatch<'_>> {
         self.entry_by_name(keys, name)
             .map(|entry| entry.as_match(self))
     }
-
     #[inline]
     pub fn entry_by_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<EntryRef<'_>> {
         let hash = name_hash(name);
@@ -219,24 +206,19 @@ impl LazyTable {
         self.probe(hash, name_confirm(keys, name), name.len())
             .map(EntryRef::new)
     }
-
     pub fn skip_backward(&mut self) {
         self.order.skip_backward();
     }
-
     pub fn skip_backward_from_dsos(&mut self) {
         self.order.skip_backward_from_dsos();
     }
-
     pub fn order(&self) -> &ScanOrder {
         &self.order
     }
-
     /// Pick providers as lld does: the first on the command line.
     pub fn choose_as_lld(&mut self) {
         self.order.choose_as_lld();
     }
-
     /// Let no archive member upgrade a common symbol.
     pub fn keep_commons(&mut self) {
         self.order.keep_commons();
@@ -595,7 +577,8 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                 })
         })
         .collect();
-    LazyTable {
+    let mut table = LazyTable {
+        default_plain: FxHashMap::default(),
         queries,
         slots,
         shard_mask: shards.len() - 1,
@@ -603,7 +586,26 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         bloom: bloom.into_iter().map(|word| word.into_inner()).collect(),
         providers,
         order,
+    };
+    for &(file_index, index, _) in &versioned {
+        let ExtractionView::Summary { syms, .. } = files[file_index].extraction_view() else {
+            continue;
+        };
+        let (LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name)) = syms[index]
+        else {
+            continue;
+        };
+        let Some(at) = name.windows(2).position(|p| p == b"@@") else {
+            continue;
+        };
+        if let (Some(version), Some(plain)) = (
+            table.entry_by_name(keys, name),
+            table.entry_by_name(keys, &name[..at]),
+        ) {
+            table.default_plain.insert(version.key(), plain.ordinal);
+        }
     }
+    table
 }
 
 /// Record a provider of `entry`'s name in another archive than the ones

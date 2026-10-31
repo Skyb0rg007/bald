@@ -5,7 +5,7 @@ use bald_input_types::{FileId, GsymMeta, LazySym};
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
 use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_table::{EntryRef, LazyTable, raise_definition_state};
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
 
 /// Raise every definition state a member contributes.
 pub fn raise_definitions(lazy: &LazyTable, symbols: MemberSymbols<'_, '_, '_>) -> Result<()> {
@@ -52,8 +52,9 @@ fn raise_with<'table>(
             }
             return Err(missing_lazy_definition());
         };
-        raise_definition_state(entry.state(lazy), state);
+        entry.raise_definition(lazy, state);
         observe(entry, state);
+        if let Some(plain) = entry.default_plain(lazy) { observe(plain, state); }
     }
     Ok(())
 }
@@ -98,10 +99,9 @@ where
                 {
                     continue;
                 }
-                raise_definition_state(
-                    entry.ok_or_else(missing_lazy_definition)?.state(lazy),
-                    state,
-                );
+                entry
+                    .ok_or_else(missing_lazy_definition)?
+                    .raise_definition(lazy, state);
             }
         }
         match *symbol {

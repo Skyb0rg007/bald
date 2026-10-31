@@ -1,15 +1,12 @@
 //! Archive provider choices and where GNU scan order may choose another.
-
 pub mod reasons;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_queue::{NO_DEF, QueueEntry};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
-
 /// How a name more than one archive provides got its provider in `Chosen`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Claim {
@@ -23,11 +20,9 @@ enum Claim {
     /// that reference took a provider only GNU ld's scan order picks.
     Scan,
 }
-
 /// Immutable claim classification shared by every definition of one member.
 #[derive(Clone, Copy)]
 pub struct OrderedClaim(Claim);
-
 /// The provider chosen for each name more than one archive provides, by
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
@@ -102,12 +97,10 @@ pub struct Chosen<'link> {
     /// archive provides, strongly after its first provider, by entry key.
     strong_definers: FxHashMap<usize, usize>,
 }
-
 /// A member GNU ld's scan must extract for the drain's choice to stand,
 /// and the name and referrer for which it need not where no member after
 /// the referrer in its archive provides the name.
 type Unproved = (usize, Option<(usize, usize)>);
-
 /// Members of one archive that `settle_in_scan_order` extracts in the first
 /// sweep of the archive's only visit, as far as the queue shows. A member
 /// is when an input read before the archive refers to a name that it
@@ -122,7 +115,6 @@ struct FirstSweep {
     archive: usize,
     first: Vec<bool>,
 }
-
 impl FirstSweep {
     #[cold]
     #[inline(never)]
@@ -745,6 +737,10 @@ impl<'tracking> Chosen<'tracking> {
             .iter()
             .zip(resolved)
             .enumerate()
+            .flat_map(move |(index, (symbol, entry))| {
+                [*entry, entry.and_then(|entry| entry.default_plain(lazy))].into_iter()
+                    .map(move |entry| (index, (symbol, entry)))
+            })
             .filter_map(move |(index, (symbol, entry))| match (symbol, entry) {
                 (LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_), Some(entry))
                     if entry.multi() || (entry.dup() && matches!(symbol, LazySym::Def(_))) =>

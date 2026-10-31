@@ -95,11 +95,14 @@ impl DynamicList {
     pub fn matches(&self, name: &[u8], is_data: bool) -> bool {
         (self.all_data && is_data)
             || self.exact.contains(if self.lld {
-                name.split(|&byte| byte == b'@').next().unwrap_or(name)
+                name.windows(2)
+                    .position(|pair| pair == b"@@")
+                    .map_or(name, |at| &name[..at])
             } else {
                 name
             })
-            || self.globs.iter().any(|g| g.matches(name))
+            || (!(self.lld && name.windows(2).any(|pair| pair == b"@@"))
+                && self.globs.iter().any(|g| g.matches(name)))
             || (!self.cpp.is_empty()
                 && bald_version_script_quoted::matches_cpp(&self.cpp, name, self.lld))
     }
@@ -492,7 +495,10 @@ impl VersionScript {
     /// LLD's matching script exports override archive exclusion.
     /// Unmatched symbols and GNU scripts retain ordinary exclusion policy.
     pub fn overrides_archive_exclusion(&self, name: &[u8]) -> bool {
-        let base = name.split(|&byte| byte == b'@').next().unwrap_or(name);
+        let base = name
+            .windows(2)
+            .position(|pair| pair == b"@@")
+            .map_or(name, |at| &name[..at]);
         self.lld && matches!(self.classify(base), Some(ExportVersion::Node(_)))
     }
     /// Resolve a defined global's fate: `Some` if the symbol is exported,

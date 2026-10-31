@@ -15,7 +15,6 @@ use bald_output_io::OutputTransaction;
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use std::path::Path;
-
 /// Flush the effective script's lazy diagnostics before the ELF driver's
 /// existing cache-note collection and the runtime's fatal-warning check.
 pub struct ScriptWarningFlush<'a> {
@@ -50,14 +49,12 @@ impl Drop for ScriptWarningFlush<'_> {
         self.flush();
     }
 }
-
 #[derive(Clone, Copy)]
 pub struct SymbolUseOptions<'a> {
     pub trace: &'a [String],
     pub cross_reference: bool,
     pub demangle: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct ExecStackOptions<'a> {
     pub requested: Option<bool>,
@@ -67,14 +64,12 @@ pub struct ExecStackOptions<'a> {
     pub warn: bool,
     pub error: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct RwxSegmentOptions<'a> {
     pub warn: bool,
     pub error: bool,
     pub output: &'a Path,
 }
-
 #[derive(Clone, Copy)]
 pub struct SharedObjectOptions<'a> {
     pub check_undefined: bool,
@@ -118,7 +113,6 @@ impl<'a> SharedObjectOptions<'a> {
         }
     }
 }
-
 #[derive(Clone, Copy)]
 pub struct MapOptions<'a> {
     pub path: Option<&'a Path>,
@@ -126,7 +120,6 @@ pub struct MapOptions<'a> {
     /// GNU ld's opening section: archive members and their references.
     pub archive_members: &'a [u8],
 }
-
 #[derive(Clone, Copy)]
 pub struct PostLayoutOptions<'a> {
     pub symbol_uses: SymbolUseOptions<'a>,
@@ -140,7 +133,6 @@ pub struct PostLayoutOptions<'a> {
     pub map: MapOptions<'a>,
     pub warning_entry: &'a [u8],
 }
-
 pub struct PostLayoutChecks<'a, 'link> {
     pub diagnostics: &'a Diagnostics,
     pub output_transaction: &'a OutputTransaction,
@@ -721,7 +713,13 @@ fn check_non_exported(
     dynamic: &DynInfo,
     warn: bool,
 ) -> Result<()> {
-    let exports: rustc_hash::FxHashSet<_> = dynamic.metadata.exports.iter().copied().collect();
+    let exports: rustc_hash::FxHashSet<_> = dynamic
+        .metadata
+        .exports
+        .iter()
+        .copied()
+        .map(|id| bald_layout_dyn_common::export_versions::exported_spelling(files, resolution, id))
+        .collect();
     let mut found = Vec::new();
     for dso in checked {
         for reference in &dso.refs {
@@ -736,7 +734,9 @@ fn check_non_exported(
             let Some(gidx) = resolution.lookup_idx(reference.name) else {
                 continue;
             };
-            if exports.contains(&gidx) {
+            if exports.contains(&bald_layout_dyn_common::export_versions::exported_spelling(
+                files, resolution, gidx,
+            )) {
                 continue;
             }
             let Some(file) = bald_layout_dyn_common::definition_file(files, resolution, gidx)

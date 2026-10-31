@@ -233,12 +233,13 @@ impl<'a> BindingPolicy<'a> {
         }
         if let Definition::Section(reference) = global.def {
             let object = &files[reference.file.index()];
-            if archive_member_is_excluded(
-                object.name,
-                object.origin.archive_name_len(),
-                self.exclude_libs,
-                self.lld,
-            ) || self.excluded_lto_symbols.contains(global.name)
+            if !(self.lld && resolution.is_defsym_alias(GlobalId::from_usize_unchecked(id)))
+                && (archive_member_is_excluded(
+                    object.name,
+                    object.origin.archive_name_len(),
+                    self.exclude_libs,
+                    self.lld,
+                ) || self.excluded_lto_symbols.contains(global.name))
             {
                 return false;
             }

@@ -181,12 +181,11 @@ pub fn scan_prepare(
             match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
-                    if archive_member_is_excluded(
-                        obj.name,
-                        obj.origin.archive_name_len(),
-                        exclude_libs,
-                        lld_exports,
-                    ) || (has_excluded_lto && excluded_lto_symbols.contains(g.name))
+                    if (archive_member_is_excluded(
+                        obj.name, obj.origin.archive_name_len(), exclude_libs, lld_exports,
+                    ) || (has_excluded_lto && excluded_lto_symbols.contains(g.name)))
+                        && !(lld_exports && resolution.lookup_idx(g.name)
+                            .is_some_and(|id| resolution.is_defsym_alias(id)))
                     {
                         return false;
                     }
@@ -286,7 +285,7 @@ pub fn scan_prepare(
                 } else if !lld_exports && symver.is_some() && shared && export_dynamic {
                     bald_version_script::ExportVersion::Base
                 } else if !lld_exports && symver.is_some() && !shared {
-                    vs.classify(split_symver(g.name).0)?
+                    vs.classify(g.name)?
                 } else {
                     vs.classify_global(&resolution.globals, gidx, g.name, false)?
                 };
@@ -409,12 +408,10 @@ pub fn scan_prepare(
                     let obj = &files[r.file.index()];
                     // After LTO the names recorded at claim time say what
                     // --exclude-libs hides, as in the export scan above.
-                    !archive_member_is_excluded(
-                        obj.name,
-                        obj.origin.archive_name_len(),
-                        exclude_libs,
-                        lld_exports,
-                    ) && !(has_excluded_lto && excluded_lto_symbols.contains(g.name))
+                    (lld_exports && resolution.is_defsym_alias(gidx)
+                        || !archive_member_is_excluded(
+                            obj.name, obj.origin.archive_name_len(), exclude_libs, lld_exports,
+                        ) && !(has_excluded_lto && excluded_lto_symbols.contains(g.name)))
                         && matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
@@ -476,7 +473,6 @@ pub fn scan_prepare(
         }
         dso_name_globals = found;
     }
-
     let binding = bald_layout_dyn_common::binding::BindingPolicy {
         shared,
         bsymbolic,
@@ -509,7 +505,6 @@ pub fn scan_prepare(
     } else {
         GlobalSet::default()
     };
-
     let has_ifuncs = files.par_iter().any(|obj| obj.symbol_features.has_ifunc());
     let loader_present = shared
         || !dsos.is_empty()
@@ -573,7 +568,6 @@ pub fn scan_prepare(
         has_ifuncs,
     })
 }
-
 pub fn scan_pre(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -681,7 +675,6 @@ pub fn scan_pre(
             }
             Ok(result)
         }))?;
-
     if has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports {
         let local = ifunc_binding::local_ifuncs(
             files,
@@ -727,7 +720,6 @@ pub fn scan_pre(
             );
         }
     }
-
     if bald_layout_gnu_got_exports::enabled(
         opts.arch,
         opts.prepare.shared || opts.prepare.export_dynamic || opts.prepare.lld_exports,
