@@ -100,6 +100,7 @@ pub fn run<'a>(
             .map(|o| vec![false; o.sections.len()])
             .collect();
         let mut synthetic_claimed = [false; 3];
+        let mut cursors = FxHashMap::default();
         for command in script.commands() {
             let env = Environment {
                 defined: &defined,
@@ -152,7 +153,10 @@ pub fn run<'a>(
                         continue;
                     }
                     let section = &p.outsecs[id.index()];
-                    let address = if script.inserts.is_empty() {
+                    let repeated = cursors.contains_key(&id);
+                    let address = if repeated {
+                        opts.image_base + section.rva
+                    } else if script.inserts.is_empty() {
                         let value = output
                             .addr
                             .as_ref()
@@ -165,13 +169,13 @@ pub fn run<'a>(
                     } else {
                         opts.image_base + section.rva
                     };
-                    if script.inserts.is_empty() {
+                    if script.inserts.is_empty() && !repeated {
                         program
                             .starts
                             .push((String::from_utf8(output.name.as_bytes().to_vec())?, address));
                     }
                     let start = opts.image_base + section.rva;
-                    let mut cursor = 0;
+                    let mut cursor = cursors.get(&id).copied().unwrap_or(0);
                     let mut fill = output.fill.as_ref().map_or_else(
                         || {
                             if section.chars & 0x20 != 0 {
@@ -314,7 +318,12 @@ pub fn run<'a>(
                             }
                         }
                     }
-                    dot = address + section.size;
+                    cursors.insert(id, cursor);
+                    dot = if repeated {
+                        dot.max(address + section.size)
+                    } else {
+                        address + section.size
+                    };
                     current = Some(id);
                 }
             }
