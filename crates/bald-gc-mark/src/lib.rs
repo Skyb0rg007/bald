@@ -874,14 +874,6 @@ pub fn gc_finish<'link>(
             changed = true;
         }
     }
-    if !lld {
-        for section in bald_gc_state::kept_metadata_targets(&live, files, resolution, discarded) {
-            if live.mark(section) {
-                worklist.push(section);
-                changed = true;
-            }
-        }
-    }
     if changed {
         let graph = GcGraphView::new(&pre, &targets, &rings, files);
         drain_pre(graph, &live, &mut worklist);
