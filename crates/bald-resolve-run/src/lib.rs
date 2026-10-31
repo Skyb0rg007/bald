@@ -22,6 +22,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
     pub files: &'a [FileRef<'link>],
+    pub discarded: &'a [Option<Vec<bool>>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub dynamic: bool,
@@ -331,6 +332,7 @@ pub fn resolve_finish<'link>(
     let ResolveInputs {
         storage,
         files,
+        discarded,
         dsos,
         shared,
         dynamic,
@@ -554,6 +556,7 @@ pub fn resolve_finish<'link>(
             script_layout,
             script_symbols,
             files,
+            discarded,
             dsos,
             shared,
             dynamic,

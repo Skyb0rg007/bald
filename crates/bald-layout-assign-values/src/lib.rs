@@ -91,7 +91,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .map(|(o, section)| (o.addr, o.addr + o.size, prep.sec_shndx[section.index()]))
             .collect();
         by_addr.sort_unstable();
-        // Unused PROVIDEs need no fallback metadata or names index.
         let absolute_syms = policy
             .script
             .filter(|_| !symbols.script_syms.is_empty())
@@ -203,7 +202,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         STT_NOTYPE
     }
-    /// Linker values follow script assignments and `--defsym` aliases.
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         if let Some(at) = name.iter().position(|&byte| byte == b'@') {
             name = &name[..at];
@@ -980,7 +978,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         })
     }
 }
-/// The section `symbol` is defined in, for `.symtab` filtering.
 fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId> {
     let Definition::Section(origin) = global.def else {
         return None;
@@ -989,7 +986,6 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
     let section = object.sym_real_section(origin.sym.index())?;
     Some(InputSectionId::new(origin.file, section))
 }
-/// Omit ICF-folded records immediately after resolution, while definitions are cached.
 #[inline]
 pub fn defined_in_folded(
     files: &[FileRef],

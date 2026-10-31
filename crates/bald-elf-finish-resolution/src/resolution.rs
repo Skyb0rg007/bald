@@ -181,6 +181,7 @@ pub fn run<'link>(
             bald_resolve_run::ResolveInputs {
                 storage: input_context.storage(),
                 files,
+                discarded: &discarded,
                 dsos,
                 shared: resolve.shared,
                 dynamic: resolve.synthetic.is_dynamic(),

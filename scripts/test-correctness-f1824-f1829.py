@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
     body = '.section .text.G,"axG",@progbits,G,comdat\n.globl G\nG: ret\n.section .data.G,"awG",@progbits,G,comdat\n.weak wextra\nwextra: .long 2\n'
     b = asm('b', body + '.globl extra\nextra: .long 1\n.globl usym\n.type usym,@gnu_unique_object\nusym: .long 3\n')
     cw = asm('cw', '.text\n.weak extra\n.globl getx\ngetx: movq extra@GOTPCREL(%rip),%rax\nret\n')
+    selfref = asm('selfref', body+'.globl extra\nextra: .quad extra\n.globl usym\n.type usym,@gnu_unique_object\nusym: .quad usym\n')
     for lld in [False, True]:
         link(lld, '-shared', a,b)
         syms = run('readelf','--dyn-syms','--wide','out').stdout
@@ -33,6 +34,13 @@ with tempfile.TemporaryDirectory() as tmp:
             link(lld, '--no-gnu-unique', '-shared', a,b)
             syms=run('readelf','-sW','out').stdout
             assert all('GLOBAL' in x for x in syms.splitlines() if x.endswith(' usym')), syms
+        link(lld, '-shared', a,selfref)
+        syms=run('readelf','--dyn-syms','--wide','out').stdout
+        assert any(x.endswith(' extra') for x in syms.splitlines()) == lld, syms
+        assert any(x.endswith(' usym') for x in syms.splitlines()) == lld, syms
+        link(lld, '-shared', cw,a,selfref)
+        syms=run('readelf','--dyn-syms','--wide','out').stdout
+        assert any(x.endswith(' extra') for x in syms.splitlines()) == lld, syms
         link(lld, '-shared', cw,a,b)
         syms=run('readelf','--dyn-syms','--wide','out').stdout
         assert any(x.endswith(' extra') for x in syms.splitlines()) == lld, syms

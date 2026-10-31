@@ -15,6 +15,7 @@ pub struct Inputs<'a, 'link> {
     pub script_layout: Option<&'a bald_script_sections::Sections>,
     pub script_symbols: &'a [(&'a [u8], bool, bool)],
     pub files: &'a [FileRef<'link>],
+    pub discarded: &'a [Option<Vec<bool>>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub dynamic: bool,
@@ -99,7 +100,13 @@ pub fn classify<'link, const HEADER_START: bool>(
             }),
     };
     if !inputs.symbols.ld_lld {
-        reference_lost_strong(globals, &undefined, inputs.files);
+        reference_lost_strong(
+            globals,
+            &undefined,
+            inputs.files,
+            inputs.discarded,
+            inputs.relocatable,
+        );
     }
     for index in undefined {
         let global = &mut globals[index];
@@ -240,6 +247,8 @@ fn reference_lost_strong<'link>(
     globals: &mut [Global<'link>],
     undefined: &[usize],
     files: &[FileRef<'link>],
+    discarded: &[Option<Vec<bool>>],
+    relocatable: bool,
 ) {
     let wanted: rustc_hash::FxHashMap<&'link [u8], usize> = undefined
         .iter()
@@ -266,7 +275,13 @@ fn reference_lost_strong<'link>(
             continue;
         }
         for (section, header) in obj.sections.iter().enumerate() {
-            if header.sh_flags & bald_elf_types::SHF_ALLOC == 0 {
+            if header.sh_flags & bald_elf_types::SHF_ALLOC == 0
+                || !relocatable && header.sh_flags & bald_elf_types::SHF_EXCLUDE != 0
+                || discarded
+                    .get(file)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|mask| mask[section])
+            {
                 continue;
             }
             let Ok(relas) = obj.relas_for(section) else {

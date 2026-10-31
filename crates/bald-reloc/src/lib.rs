@@ -970,7 +970,6 @@ pub fn got_target_dynsym(
     loader_bound.then(|| dynsym_map.index(global_index))
 }
 
-/// A GOT slot target's link-time value.
 pub fn got_target_value(
     target: GotTarget,
     resolution: &Resolution,
