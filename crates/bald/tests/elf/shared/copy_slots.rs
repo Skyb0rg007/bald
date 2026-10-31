@@ -3,10 +3,9 @@
 use super::*;
 use bald_test_support_dynamic::driver::with_bald_in_dir;
 
-/// A library's array and its first element share an address. Whichever
-/// name the executable copies first, the slot holds the whole array and
-/// the COPY record names it, as GNU ld sizes the copy: the library, reading
-/// the array through its GOT, sees the executable's writes.
+/// LLD groups strong aliases by address and copies their largest extent.
+/// GNU gives distinct strong names separate COPY slots (F1691). In either
+/// mode the library's GOT must see the executable's writes to the array.
 #[test]
 fn a_copy_slot_holds_the_largest_object_at_its_address() {
     if !elf_x86_64_host() {
@@ -41,21 +40,36 @@ fn a_copy_slot_holds_the_largest_object_at_its_address() {
     .unwrap();
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "d.s", "-o", "libd.so"]);
     // `first` is copied before `arr`, and in m2 `arr` is only its alias.
-    for (exe, sources, expected) in [
-        ("m", &["f.c", "m.c"][..], "1 2 40 42\n"),
-        ("m2", &["m2.c"], "1 6\n"),
-    ] {
-        let mut args = vec!["-O1", "-fno-pie", "-no-pie"];
-        args.extend(sources);
-        args.extend(["-L.", "-ld", "-o", exe]);
-        with_bald_in_dir(&t, "gcc", &args);
-        let out = run_with_library_path(&t.path(exe), t.dir.path().to_str().unwrap());
-        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{out:?}");
-        let records = readelf_stdout(&["-rW"], &t.path(exe));
-        let copies: Vec<&str> = (records.lines())
-            .filter(|l| l.contains("_COPY"))
-            .filter_map(|l| l.split_whitespace().nth(4))
-            .collect();
-        assert_eq!(copies, ["arr"], "{records}");
+    for lld in [false, true] {
+        for (exe, sources, expected) in [
+            ("m", &["f.c", "m.c"][..], "1 2 40 42\n"),
+            ("m2", &["m2.c"], "1 6\n"),
+        ] {
+            let mut args = vec!["-O1", "-fno-pie", "-no-pie"];
+            args.extend(sources);
+            args.extend(["-L.", "-ld", "-o", exe]);
+            output_ok(
+                personality_driver(&t, "gcc", lld)
+                    .args(&args)
+                    .current_dir(t.dir.path()),
+                "link copy aliases",
+            );
+            let out = run_with_library_path(&t.path(exe), t.dir.path().to_str().unwrap());
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{out:?}");
+            let records = readelf_stdout(&["-rW"], &t.path(exe));
+            let mut copies: Vec<&str> = (records.lines())
+                .filter(|l| l.contains("_COPY"))
+                .filter_map(|l| l.split_whitespace().nth(4))
+                .collect();
+            copies.sort_unstable();
+            let expected = if lld {
+                vec!["arr"]
+            } else if exe == "m" {
+                vec!["arr", "first"]
+            } else {
+                vec!["first"]
+            };
+            assert_eq!(copies, expected, "{records}");
+        }
     }
 }
