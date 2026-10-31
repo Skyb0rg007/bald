@@ -213,8 +213,7 @@ pub fn diagnose_shared_tls(
                     continue;
                 }
                 if other
-                    .defs
-                    .get(name)
+                    .definition(name)
                     .is_some_and(|symbol| symbol.sym_type != STT_TLS)
                 {
                     conflicts

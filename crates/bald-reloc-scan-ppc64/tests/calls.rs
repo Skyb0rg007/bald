@@ -141,3 +141,13 @@ fn target_bits_do_not_change_thunk_kind() {
         }
     }
 }
+
+#[test]
+fn power10_bound_survives_preceding_island_growth() {
+    for planned in (0x1000..0x1040).step_by(4) {
+        let bound = thunk_slots_bound(planned, 0x9001);
+        for grown in (planned..planned + 64).step_by(4) {
+            assert!(bound >= thunk_slots(grown, 0x9001));
+        }
+    }
+}

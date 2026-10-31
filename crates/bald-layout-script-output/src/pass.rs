@@ -61,6 +61,7 @@ pub fn absent_overlay_member(
             })
         });
         *overlay = Overlay {
+            explicit_lma: at.is_some(),
             interrupted: false,
             group: Some(group),
             vma: address,
@@ -168,13 +169,26 @@ pub fn load_address(
         (padding, section.align.max(1))
     };
     if partial && (lld || at.is_none() && lma_region.is_none())
-        || in_overlay && !lld && overlay.interrupted
+        || in_overlay
+            && !lld
+            && (overlay.interrupted
+                || !overlay.explicit_lma && vma_region.is_some()
+                    && at.is_none()
+                    && output.is_none_or(|o| o.lma_region.is_none()))
     {
         address
     } else if in_overlay {
         overlay.continuation_lma(address, partial && !lld)
     } else if let Some(value) = at_value {
         value
+    } else if lld
+        && overlay.group.is_some()
+        && !overlay.interrupted
+        && overlay.explicit_lma
+        && allocated
+        && output.is_none_or(|o| o.lma_region.is_none())
+    {
+        align_up(overlay.lma, align)
     } else if let Some(index) = lma_region {
         let cursor = regions[index].cursor;
         if lld && Some(index) == vma_region {

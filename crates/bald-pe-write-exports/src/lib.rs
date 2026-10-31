@@ -94,6 +94,23 @@ pub fn collect(
             opts.stdcall,
         )?;
     }
+    if !i386 && !opts.stdcall.msvc {
+        // Extraction already chose the fixup target; retain it for the import library.
+        for object in objects
+            .iter()
+            .filter(|object| object.name == "<stdcall-fixup>")
+        {
+            for (from, target) in bald_coff::alternate_names(std::slice::from_ref(object))? {
+                if kill_at(target) == Some(from) {
+                    for request in &mut requests {
+                        if !request.forwarder && request.target == from {
+                            request.target = target.into();
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok(requests)
 }
 
@@ -113,6 +130,13 @@ pub fn plan(
         warnings.push("literal .edata sections override exports".to_owned());
     }
     let directives = requests.len().saturating_sub(opts.requests.len());
+    let mut replace_directives = rustc_hash::FxHashSet::default();
+    if opts.all_symbols && opts.filter.lld && !input_edata {
+        replace_directives.extend(requests[..directives].iter().map(|r| r.name.clone()));
+        for request in &opts.requests[..] {
+            replace_directives.remove(&request.name);
+        }
+    }
     let mut dropped = Vec::new();
     let mut requests = if opts.stdcall.msvc {
         merge_requests(requests, directives, &mut warnings, &mut dropped)?
@@ -128,9 +152,10 @@ pub fn plan(
             commons,
             opts.filter,
             i386,
+            &mut replace_directives,
         );
     }
-    if i386 {
+    if i386 || !opts.stdcall.msvc {
         stdcall_names(&mut requests, opts.stdcall);
     }
     let requests = assign_ordinals(requests, !opts.stdcall.msvc)?;
@@ -335,6 +360,7 @@ fn add_all_symbols(
     commons: &FxHashMap<&[u8], u64>,
     filter: bald_pe_auto_export::filter::AutoExportFilter<'_>,
     i386: bool,
+    replace_directives: &mut rustc_hash::FxHashSet<BString>,
 ) {
     // A symbol an import library defines comes with its `__imp_` pointer:
     // it is the DLL's import, not its export.
@@ -390,6 +416,9 @@ fn add_all_symbols(
             let c_name = c_name(symbol_name, i386);
             let target = BString::from(symbol_name);
             let name = BString::from(c_name);
+            if replace_directives.remove(&name) {
+                requests.remove(&name);
+            }
             requests
                 .entry(name.clone())
                 .or_insert_with(|| ExportRequest {
@@ -558,6 +587,7 @@ fn decorate_targets(
                     aliases.iter().find(|(from, _)| *from == symbol.as_bytes())
                 && find_mangle(&symbol, i386, true, std::iter::once(*target)).is_some()
             {
+                request.renames.get_or_insert_default().mangled_from = Some(symbol);
                 request.target = BString::from(*target);
                 continue;
             }
@@ -569,9 +599,7 @@ fn decorate_targets(
             .flatten();
         if let Some(mangled) = mangled {
             request.target = BString::from(mangled);
-            if stdcall.msvc {
-                request.renames.get_or_insert_default().mangled_from = Some(symbol);
-            }
+            request.renames.get_or_insert_default().mangled_from = Some(symbol);
         } else if i386 {
             // Undefined, or a symbol only the image defines (`___ImageBase`).
             request.target = symbol;
@@ -583,6 +611,19 @@ fn decorate_targets(
 /// `--kill-at` exports each `name@N` (or fastcall `@name@N`) as `name`;
 /// `--add-stdcall-alias` exports it as both. Whether `--kill-at` renamed
 /// any.
+fn export_rename(name: &[u8], stdcall: StdcallExports) -> Option<&[u8]> {
+    if stdcall.msvc {
+        return kill_at(name);
+    }
+    let name = name.strip_prefix(b"@").unwrap_or(name);
+    let at = if stdcall.kill_at {
+        name.iter().rposition(|&b| b == b'@')
+    } else {
+        name.iter().position(|&b| b == b'@')
+    }?;
+    Some(&name[..at])
+}
+
 fn stdcall_names(
     requests: &mut FxHashMap<BString, ExportRequest>,
     stdcall: StdcallExports,
@@ -594,11 +635,11 @@ fn stdcall_names(
     // `other`.
     let decorated: Vec<BString> = requests
         .keys()
-        .filter(|name| kill_at(name).is_some())
+        .filter(|name| export_rename(name, stdcall).is_some())
         .cloned()
         .collect();
     for name in &decorated {
-        let plain = BString::from(kill_at(name).expect("listed above"));
+        let plain = BString::from(export_rename(name, stdcall).expect("listed above"));
         let request = if stdcall.kill_at {
             requests.remove(name).expect("listed above")
         } else {
@@ -619,7 +660,14 @@ fn stdcall_names(
     }
     if stdcall.kill_at {
         for request in requests.values_mut() {
-            if !request.forwarder && kill_at(&request.target).is_some() {
+            if !request.forwarder
+                && export_rename(&request.target, stdcall).is_some()
+                && (stdcall.msvc
+                    || request
+                        .renames
+                        .as_ref()
+                        .is_none_or(|r| r.mangled_from.is_none()))
+            {
                 request.renames.get_or_insert_default().killed = true;
             }
         }

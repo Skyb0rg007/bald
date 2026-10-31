@@ -2293,10 +2293,8 @@ fn branch_displacements_preserve_halfword_alignment() {
 
 #[test]
 fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
-    // A %hi/%lo pair, an auipc pair or a 32-bit word holds a signed 32-bit
-    // value on RV64 (a word may also be unsigned); writing the low bits of
-    // anything wider sends the program somewhere else. GNU ld and ld.lld
-    // refuse it, and so does bald.
+    // Instruction fields must reach their targets. R_RISCV_32 data words
+    // deliberately truncate in both GNU ld and LLD (F1486).
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -2320,7 +2318,6 @@ fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
     for (name, body, rtype) in [
         ("call.s", " call farf", 19),
         ("lla.s", " lla t0, farv", 23),
-        ("word.s", " .data\n .word farv", 1),
         ("pcrel.s", " .reloc ., R_RISCV_32_PCREL, farv\n .word 0", 57),
     ] {
         let object = far(name, body);
@@ -2333,6 +2330,25 @@ fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
             "{name}: {stderr}"
         );
         t.link_ok(&format!("{name}.near"), "_start", &[&object], &near);
+    }
+
+    let object = far("word.s", " .data\n .globl word\nword: .word farv");
+    let lld = t.path("ld.lld");
+    make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    for (name, mut linker) in [
+        ("gnu", Command::new(env!("CARGO_BIN_EXE_bald"))),
+        ("lld", Command::new(&lld)),
+        ("reference", reference_lld(Flavor::LdLld)),
+    ] {
+        let image = t.path(&format!("word-{name}"));
+        output_ok(
+            linker.args(place).arg(&object).arg("-o").arg(&image),
+            "link truncating R_RISCV_32",
+        );
+        assert_eq!(
+            read_at_va(&image, sym_addr(&image, "word"), 4),
+            (sym_addr(&image, "farv") as u32).to_le_bytes()
+        );
     }
 
     // Debug data keeps truncating, as GNU ld, lld and mold do: a DWARF32
@@ -2432,12 +2448,6 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
             "-pie",
             "R_RISCV_PCREL_HI20 cannot refer to absolute symbol `abs1`",
         ),
-        (
-            "preempt.s",
-            " lla a0, var\n ret\n .data\n .globl var\nvar: .long 0\n",
-            "-shared",
-            "R_RISCV_PCREL_HI20 against `var` cannot bind to a preemptible symbol",
-        ),
     ] {
         let src = format!(".option norelax\n .text\n .globl f\nf:\n{src}");
         let object = t.cc(name, &src, "medany");
@@ -2449,6 +2459,29 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
         );
         t.link_ok(&format!("{name}.exe"), "f", &[&object, &ext], &[]);
     }
+
+    // GNU binds this direct PC-relative reference locally (F1608);
+    // LLD still requires a non-preemptible definition.
+    let object = t.cc(
+        "preempt.s",
+        ".option norelax\n.text\n.globl f\nf: lla a0,var\nret\n.data\n.globl var\nvar: .long 0\n",
+        "medany",
+    );
+    t.bald_ok("preempt-gnu.so", &["-shared"], &[&object]);
+    let lld = t.path("ld.lld");
+    make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    let output = Command::new(&lld)
+        .arg("-shared")
+        .arg(&object)
+        .arg("-o")
+        .arg(t.path("preempt-lld.so"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("cannot bind to a preemptible symbol"),
+        "{output:?}"
+    );
 
     // What a PIC image can carry out: a fixed value in a 32-bit word or
     // through the GOT, and auipc to a symbol the library binds itself.
@@ -2751,4 +2784,42 @@ fn default_separate_code_follows_gnu_ld_per_target() {
         assert_eq!(load_flags(&t, "bald"), want, "bald {extra:?}");
         t.expect("bald", "ro 42\n");
     }
+}
+
+#[test]
+fn numeric_defsym_does_not_freeze_relaxed_alias() {
+    if !tools() {
+        return;
+    }
+    let t = R::new();
+    let object = t.cc("alias.s", ".text\n.globl _start,w_target\n_start: call foo\ncall foo\ncall ds_fn\nli a7,93\necall\nfoo: ret\nw_target: li a0,42\nret\n", "medany");
+    let image = t.link_ok(
+        "alias",
+        "_start",
+        &[&object],
+        &["--defsym=ds_abs=0x1234", "--defsym=ds_fn=w_target"],
+    );
+    assert_eq!(sym_addr(&image, "ds_fn"), sym_addr(&image, "w_target"));
+}
+
+#[test]
+fn gnu_symbolic_functions_binds_got_only_ifunc() {
+    if !tools() {
+        return;
+    }
+    let t = R::new();
+    let object = t.clang("ifunc_got.s", ".text\n.globl get,ifn\n.type ifn,@gnu_indirect_function\nifn: ret\nget: auipc a0,%got_pcrel_hi(ifn)\nld a0,%pcrel_lo(get)(a0)\nret\n", &["-fPIC"]);
+    let image = t.bald_ok(
+        "ifunc_got.so",
+        &["-shared", "-Bsymbolic-functions"],
+        &[&object],
+    );
+    let relocs = readelf_stdout(&["-rW"], &image);
+    assert!(relocs.contains("R_RISCV_IRELATIVE"), "{relocs}");
+    assert!(
+        !relocs
+            .lines()
+            .any(|line| line.contains("R_RISCV_64") && line.contains("ifn")),
+        "{relocs}"
+    );
 }

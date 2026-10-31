@@ -4,12 +4,14 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_sections::Sections;
 use rustc_hash::{FxHashMap, FxHashSet};
-
 /// The global an executable exports for `gidx`: a plain name `foo@@V`
 /// answers is only that definition's lookup alias, and the versioned global
 /// is the one to export.
 #[inline]
 pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: GlobalId) -> GlobalId {
+    if resolution.is_defsym_alias(gidx) {
+        return gidx;
+    }
     if let Definition::Section(r) = resolution.globals[gidx.index()].def
         && (resolution.globals[gidx.index()].version_alias
             || files[r.file.index()].versioned_globals)
@@ -21,13 +23,12 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
     }
     gidx
 }
-
 /// DSO-only PROVIDE demand does not turn a versioned definition into a
 /// base-name override. Actual regular declarations and forced references do.
 fn versioned_only(dsos: &[&SharedObject<'_>], name: &[u8]) -> bool {
     let mut versioned = false;
     for dso in dsos {
-        if let Some(symbol) = dso.defs.get(name) {
+        if let Some(symbol) = dso.definition(name) {
             if symbol.version.is_none() {
                 return false;
             }
@@ -43,7 +44,6 @@ fn versioned_only(dsos: &[&SharedObject<'_>], name: &[u8]) -> bool {
     }
     versioned
 }
-
 pub fn finish(
     dsos: &[&SharedObject<'_>],
     resolution: &Resolution<'_>,
@@ -51,6 +51,23 @@ pub fn finish(
     (exports, library_exports): (&mut Vec<GlobalId>, usize),
     versions: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
 ) {
+    if !resolution.original_script_defs.is_empty() {
+        let mut index = 0;
+        exports.retain(|id| {
+            let implicit = index >= library_exports;
+            index += 1;
+            let remove = implicit
+                && matches!(
+                    resolution.original_script_defs.get(id),
+                    Some(Definition::Dynamic { .. })
+                )
+                && versioned_only(dsos, resolution.globals[id.index()].name);
+            if remove {
+                versions.remove(id);
+            }
+            !remove
+        });
+    }
     if let Some(script) = script {
         let provides: FxHashSet<_> = script
             .symbols()
@@ -96,7 +113,7 @@ pub fn finish(
             let name = resolution.globals[id.index()].name;
             if let Some(version) = dsos
                 .iter()
-                .find_map(|dso| dso.defs.get(name))
+                .find_map(|dso| dso.definition(name))
                 .and_then(|sym| sym.version)
             {
                 versions.insert(id, (version.to_vec(), true));

@@ -189,6 +189,9 @@ fn data_writes_for(
                 site.size
             )));
         }
+        if sc.lld && section.is_nobits() {
+            continue;
+        }
         let env = LayoutEnv {
             relocatable,
             assignment: None,
@@ -196,7 +199,6 @@ fn data_writes_for(
             dot_section: Some(section_index),
             sc,
             body: &FxHashMap::default(),
-            // spot.
             asserts: None,
             dot: section.addr.checked_add(site.offset).ok_or_else(|| {
                 bald_error::internal("internal error: script data-site address overflows")
@@ -236,8 +238,6 @@ fn data_writes_for(
     Ok(out)
 }
 
-/// The smallest file offset that is at least `min` and congruent to `addr`
-/// modulo the page size — the condition the loader places on every mapping.
 pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {
     let want = addr & (page - 1);
     let floor = min & !(page - 1);
@@ -245,11 +245,6 @@ pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {
     if cand >= min { cand } else { cand + page }
 }
 
-/// A script's `BYTE`-family data and `=fill`/`FILL` padding, which GNU ld
-/// writes into a relocatable output as it does into an executable. The
-/// values use the script walk's final symbols and input-section offsets.
-/// `starts` holds each output section's file offset; `target` is the page
-/// size, whether the target is big-endian, and the captured raw script cursor.
 pub fn write_relocatable_bytes(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -269,7 +264,6 @@ pub fn write_relocatable_bytes(
     apply_relocatable_bytes(outsecs, (&data, fills), starts, big_endian, out)
 }
 
-/// Resolve partial-link data before opening or mutating the destination file.
 pub fn relocatable_data_writes(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -299,7 +293,6 @@ pub fn relocatable_data_writes(
     )
 }
 
-/// Apply prepared partial-link data and fills without reevaluating expressions.
 pub fn apply_relocatable_bytes(
     outsecs: &[OutputSection],
     (data, fills): (&[ScriptWrite], &[ScriptWrite]),
@@ -323,9 +316,6 @@ pub fn apply_relocatable_bytes(
             .ok_or_else(|| {
                 bald_error::implementation::missing("script data exceeds the relocatable output")
             })?;
-        // A data command's value is stored little-endian, and a big-endian
-        // target writes it reversed. A fill pattern is already its bytes,
-        // most significant first on every target, as GNU ld and lld write it.
         let mut bytes = write.pattern.clone();
         let pattern = bytes.as_mut_slice();
         if big_endian && value {
@@ -338,7 +328,6 @@ pub fn apply_relocatable_bytes(
     Ok(())
 }
 
-/// Place synthetic sections inside the output section that absorbed them.
 pub fn place_absorbed(
     outsecs: &mut [OutputSection],
     absorbed: impl IntoIterator<Item = (OutputSectionId, usize, u64)>,
@@ -360,9 +349,8 @@ pub fn place_absorbed(
         synthetic.lma = lma + offset;
         synthetic.offset = file + offset;
     }
+    bald_layout_merge_types::place_combined(outsecs);
 }
-
-/// Advance an output's VMA cursor while keeping overlay members at one base.
 #[inline]
 pub fn advance_cursor(
     overlay: &mut bald_script_symbol_types::snapshots::Overlay,
@@ -394,7 +382,10 @@ pub fn advance_cursor(
     }
 }
 
-/// `.tbss` occupies no address space in the image, so it does not advance `.`.
 pub fn is_tbss(section: &OutputSection) -> bool {
     section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS
+}
+/// Only real GNU TLS inputs suppress process-image cursor advancement.
+pub fn cursor_tbss(section: &OutputSection, lld: bool) -> bool {
+    is_tbss(section) && (lld || section.inputs.any())
 }

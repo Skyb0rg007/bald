@@ -65,6 +65,7 @@ pub fn configure_ifunc_sections(
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
     let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+    outsecs.secs[iplt_section].flags |= SHF_ALLOC | SHF_EXECINSTR;
 
     // ppc64 has an address stub and two call stubs per IFUNC.
     outsecs.secs[iplt_section].size = match arch {
@@ -121,12 +122,13 @@ pub fn configure_got_section(
     resolution: &Resolution,
     dynamic: bool,
     toc_base: bool,
+    force: bool,
 ) -> Option<OutputSectionId> {
     // ppc64 code names `.TOC.` (`.got` + 0x8000) wherever it sets up r2, and
     // TOC-relative references reach from there, so a link with either has a
     // GOT, writable to sit with `.toc`.
     let toc = toc_base || resolution.lookup(b".TOC.").is_some();
-    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc {
+    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc && !force {
         return None;
     }
     let flags = if dynamic || toc {

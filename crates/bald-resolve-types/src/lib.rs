@@ -1,13 +1,11 @@
 //! Sharded global symbol resolution in deterministic input order.
 //! Per-file dense maps let relocations reference globals without hashing names.
-
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::{STB_GLOBAL, STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
 
-/// Power-of-two shards route every occurrence of a name to the same worker.
 pub const NSHARDS: usize = bald_input_types::NAME_SHARDS;
 
 /// A compact confirmation/length/index entry; `Global` owns the name slice.
@@ -156,7 +154,6 @@ impl DynamicSource {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<DynamicSource>()];
-
 pub struct Global<'link> {
     pub name: &'link [u8],
     pub def: Definition,
@@ -342,10 +339,10 @@ impl<'link> Global<'link> {
     /// `--defsym` alias of a weak definition, the one strong global a weak
     /// symbol defines, is GLOBAL, as in GNU ld and lld.
     pub fn defined_info(&self, st_info: u8) -> u8 {
-        if self.rank == RANK_STRONG && st_info >> 4 == STB_WEAK {
-            (STB_GLOBAL << 4) | (st_info & 0xf)
-        } else {
-            st_info
+        match (self.rank, st_info >> 4) {
+            (RANK_WEAK, STB_GLOBAL) => (STB_WEAK << 4) | (st_info & 0xf),
+            (RANK_STRONG, STB_WEAK) => (STB_GLOBAL << 4) | (st_info & 0xf),
+            _ => st_info,
         }
     }
 }

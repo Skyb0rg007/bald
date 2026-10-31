@@ -377,13 +377,7 @@ pub(super) fn assign(
                 });
             let mut off = laid.file_end;
             bald_layout_unloaded::lay_out(outputs, input.order, &mut off);
-            if input
-                .script_plans
-                .first()
-                .is_some_and(|plan| plan.metadata_input_available())
-            {
-                bald_layout_bin_names::refresh_metadata_offsets(input.script_plans, outputs);
-            }
+            bald_layout_bin_names::refresh_metadata_offsets(input.script_plans, outputs);
             return Ok(AssignedAddresses {
                 headers_addr: (base != input.base).then_some(base),
                 adjusted_phnum: Some(phnum),

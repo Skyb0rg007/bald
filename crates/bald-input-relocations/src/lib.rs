@@ -249,6 +249,18 @@ fn parse_impl<'link, const LLD: bool>(
                 )));
             }
             if shdr.sh_type == SHT_REL {
+                if storage.lld_input_validation()
+                    && data.get(18..20) == Some(&[62, 0])
+                    && target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE
+                {
+                    let rows = decoded::implicit_x86(storage, data, shdr, target_header, nsyms)?;
+                    if graph_source {
+                        alloc_rela_count += rows.len();
+                    }
+                    allocated_ordered = false;
+                    tables.install(slots, target, rows);
+                    continue;
+                }
                 // LLVM profiles use raw symbol pairs, decoded by the ordering
                 // reader rather than applied to section contents.
                 if target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE

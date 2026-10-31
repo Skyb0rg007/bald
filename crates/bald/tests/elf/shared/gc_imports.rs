@@ -22,18 +22,29 @@ fn imports_only_collected_code_used_leave_the_dynamic_symbol_table() {
     )
     .unwrap();
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "lib.c", "-o", "liblf.so"]);
-    for (gc, kept) in [(true, false), (false, true)] {
-        let mut args = vec!["-O1", "-ffunction-sections", "m.c", "-o", "m"];
-        if gc {
-            args.push("-Wl,--gc-sections");
+    for lld in [false, true] {
+        for (gc, kept) in [(true, false), (false, true)] {
+            let mut args = vec!["-O1", "-ffunction-sections", "m.c", "-o", "m"];
+            if gc {
+                args.push("-Wl,--gc-sections");
+            }
+            args.extend(["-Wl,--as-needed", "-L.", "-llf"]);
+            output_ok(
+                personality_driver(&t, "gcc", lld)
+                    .args(&args)
+                    .current_dir(t.dir.path()),
+                "link GC imports",
+            );
+            let out = run_with_library_path(&t.path("m"), t.dir.path().to_str().unwrap());
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "ok\n");
+            let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path("m"));
+            let dynamic = readelf_stdout(&["-dW"], &t.path("m"));
+            assert_eq!(dynsym.contains(" libfn"), kept, "gc={gc}: {dynsym}");
+            assert_eq!(
+                dynamic.contains("[liblf.so]"),
+                !lld || kept,
+                "gc={gc}: {dynamic}"
+            );
         }
-        args.extend(["-Wl,--as-needed", "-L.", "-llf"]);
-        with_bald_in_dir(&t, "gcc", &args);
-        let out = run_with_library_path(&t.path("m"), t.dir.path().to_str().unwrap());
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "ok\n");
-        let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path("m"));
-        let dynamic = readelf_stdout(&["-dW"], &t.path("m"));
-        assert_eq!(dynsym.contains(" libfn"), kept, "gc={gc}: {dynsym}");
-        assert_eq!(dynamic.contains("[liblf.so]"), kept, "gc={gc}: {dynamic}");
     }
 }

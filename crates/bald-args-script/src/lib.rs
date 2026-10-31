@@ -42,7 +42,6 @@ fn find_command_file(
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(found.as_bytes());
     found
 }
-
 pub fn check_default_path(
     root: Option<&Path>,
     path: &str,
@@ -54,8 +53,6 @@ pub fn check_default_path(
         .map_err(|error| io_context_message(error, format!("cannot find linker script {path}")))?;
     Ok(())
 }
-/// `-R PATH` names a symbol donor if it is a file, otherwise an rpath.
-/// Hash that stat result so creating or removing a file invalidates reuse.
 pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool {
     let file = chroot(root, path).is_file();
     *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
@@ -93,9 +90,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub insert_text: &'a mut bald_script_text::replay::InsertScripts,
     pub entry: &'a mut Option<bald_script_name::Name>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
-    /// The scripts' `SEARCH_DIR`s, which GNU ld searches for DT_NEEDED
-    /// entries too, and whether a script took the default script's place
-    /// (and its directories with it): any but one that INSERTs.
+    /// Script `SEARCH_DIR`s (also used for DT_NEEDED) and whether a non-INSERT script replaced the default script and its directories.
     pub search_dirs: &'a mut (Vec<PathBuf>, bool),
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
@@ -700,7 +695,10 @@ pub fn apply_implicit_scripts(
             literal_bindings = Some(bindings);
         }
         bald_args_implicit_directives::apply(common, elf, &mut script, &mut format_selected)?;
-        bald_script_wrap::rename_implicit(&mut script, &wrap);
+        if elf.linking.ld_lld {
+            bald_script_wrap::roots::original_implicit(&script, &wrap, &mut elf.dynamic.undefined);
+        }
+        bald_script_wrap::rename_implicit_for(&mut script, &wrap, elf.linking.ld_lld);
         if !elf.linking.ld_lld {
             bald_input_script::opening::record(&mut elf.script.cli_script_order, &script);
         }
@@ -786,6 +784,12 @@ pub fn apply_implicit_scripts(
     append_assignments(&mut sections, aliases);
     if let Some(layout) = sections.as_mut() {
         layout.lld = elf.linking.ld_lld;
+        if layout.lld && elf.script.defsyms_only {
+            let end = layout.commands().len();
+            for insert in layout.inserts.iter_mut().filter(|insert| insert.section.is_empty()) {
+                insert.end = end;
+            }
+        }
         layout.default_bounds_provided = elf.output_kind.is_shared();
         // Assignments-only positional scripts precede the built-in definitions.
         layout.default_precedes |= elf.script.defsyms_only && !layout.lld;
@@ -886,7 +890,6 @@ fn replace_layout(
     elf.script.script_sections = Some(std::sync::Arc::new(layout));
     Ok(())
 }
-
 /// Load the files the `-T` script's input descriptions name literally.
 pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> Result<()> {
     if state.common.lld {
@@ -914,7 +917,6 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> R
         &mut state.common.aux_hash,
     )
 }
-
 /// The whole command line's addresses, for the script it ended with.
 pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
     if let Some(sections) = state.script.script_sections.as_mut() {
@@ -937,7 +939,6 @@ pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
         set_address_overrides(sections, starts, state.common.image_base, control);
     }
 }
-
 /// `-Ttext=` and its kin place their section in a script's layout too, as
 /// ld's address statements do, and name a segment `SEGMENT_START` reads;
 /// `-Ttext-segment=` is that segment for "text-segment", and
@@ -963,7 +964,6 @@ pub fn set_address_overrides(
         segments,
     });
 }
-
 pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
     for input in inputs {
         if let InputKind::File(path) = &mut input.kind
@@ -985,7 +985,6 @@ pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
         }
     }
 }
-
 /// Class definitions may be referenced by a later explicit script.
 pub fn validate_classes(sections: Option<&Sections>) -> Result<()> {
     if let Some(classes) = sections.and_then(|s| s.classes.as_deref())

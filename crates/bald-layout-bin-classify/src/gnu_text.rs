@@ -5,17 +5,17 @@ use bald_layout_bin_script::ContribRank;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_script_sections::{Command, InputSpecId, Sections};
 
-/// Assignment-only augmentation keeps GNU's built-in section descriptions.
+/// INSERT augmentation keeps GNU's built-in text description unless replaced.
 pub const DEFERRED: u8 = 1 << 5;
 pub fn assignment_layout(script: Option<&Sections>) -> bool {
     script.is_some_and(|script| {
         script.insert().is_some()
             && script.regions().is_empty()
             && script.phdrs().is_empty()
-            && script
-                .commands()
-                .iter()
-                .all(|command| matches!(command, Command::Assign(_)))
+            && script.commands().iter().all(|command| match command {
+                Command::Output(output) => output.name.as_bytes() != b".text",
+                Command::Assign(_) | Command::Assert(..) | Command::Discard(_) => true,
+            })
     })
 }
 

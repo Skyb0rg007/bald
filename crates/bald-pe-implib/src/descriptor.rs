@@ -31,14 +31,22 @@ pub(crate) struct Section<'a> {
 type Symbol<'a> = (&'a [u8], i16, u8);
 
 /// The three members and the symbols each defines, in archive order.
-pub(crate) fn members(machine: u16, dll_name: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     // llvm's sys::path::stem: `nd.dll` is `nd`.
     let library = dll_name
         .rfind_byte(b'.')
         .map_or(dll_name, |at| &dll_name[..at]);
-    let descriptor = bstr::concat([b"__IMPORT_DESCRIPTOR_".as_slice(), library]);
-    let null_descriptor = b"__NULL_IMPORT_DESCRIPTOR".to_vec();
-    let null_thunk = bstr::concat([b"\x7f".as_slice(), library, b"_NULL_THUNK_DATA".as_slice()]);
+    let descriptor = descriptor_name(library, gnu);
+    let null_descriptor = if gnu {
+        b"_head_bald_null_iname".to_vec()
+    } else {
+        b"__NULL_IMPORT_DESCRIPTOR".to_vec()
+    };
+    let null_thunk = if gnu {
+        bstr::concat([library, b"_iname".as_slice()])
+    } else {
+        bstr::concat([b"\x7f".as_slice(), library, b"_NULL_THUNK_DATA".as_slice()])
+    };
     let wide = matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64);
     let rva = match machine {
         IMAGE_FILE_MACHINE_AMD64 => IMAGE_REL_AMD64_ADDR32NB,
@@ -119,12 +127,14 @@ pub(crate) fn object(
         placed.push((offset, relocations));
         offset = relocations + 10 * section.relocations.len();
     }
-    let mut out = Vec::with_capacity(offset + 18 * symbols.len() + 64);
+    let safe_seh = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    let symbol_count = symbols.len() + usize::from(safe_seh);
+    let mut out = Vec::with_capacity(offset + 18 * symbol_count + 64);
     out.extend_from_slice(&machine.to_le_bytes());
     out.extend_from_slice(&u16::try_from(sections.len())?.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&u32_of(offset)?.to_le_bytes());
-    out.extend_from_slice(&u32_of(symbols.len())?.to_le_bytes());
+    out.extend_from_slice(&u32_of(symbol_count)?.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     // LARGE_ADDRESS_AWARE for 64-bit machines, 32BIT_MACHINE otherwise.
     out.extend_from_slice(&(if wide { 0x20u16 } else { 0x100 }).to_le_bytes());
@@ -169,7 +179,31 @@ pub(crate) fn object(
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&[class, 0]);
     }
+    if safe_seh {
+        // Descriptors and import jumps cannot register exception handlers.
+        out.extend_from_slice(b"@feat.00");
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&(-1i16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&[3, 0]); // static absolute symbol
+    }
     out.extend_from_slice(&u32_of(4 + strings.len())?.to_le_bytes());
     out.extend_from_slice(&strings);
     Ok(out)
+}
+
+pub(crate) fn descriptor_name(library: &[u8], gnu: bool) -> Vec<u8> {
+    bstr::concat([
+        if gnu {
+            b"_head_".as_slice()
+        } else {
+            b"__IMPORT_DESCRIPTOR_".as_slice()
+        },
+        library,
+        if gnu {
+            b"_iname".as_slice()
+        } else {
+            b"".as_slice()
+        },
+    ])
 }

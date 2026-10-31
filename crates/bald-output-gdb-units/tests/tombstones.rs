@@ -97,3 +97,88 @@ fn dead_dwarf4_base_is_skipped_until_a_live_base_selection() {
     }
     assert!(read_ranges(&malformed, 0, u64::MAX - 4, 8, Endian::Little).is_err());
 }
+
+#[test]
+fn configured_legacy_tombstones_do_not_change_the_base_or_add_ranges() {
+    for width in [4, 8] {
+        for endian in [Endian::Little, Endian::Big] {
+            for dead in [u64::MAX, 0x1000] {
+                let mut ranges = Vec::new();
+                for (start, end) in [
+                    (dead, dead),
+                    (0x2000, 0x2010),
+                    (
+                        if width == 8 {
+                            u64::MAX
+                        } else {
+                            u64::from(u32::MAX)
+                        },
+                        0x3000,
+                    ),
+                    (0, 16),
+                    (0, 0),
+                ] {
+                    address(&mut ranges, start, width, endian);
+                    address(&mut ranges, end, width, endian);
+                }
+                // Root DIE: DW_AT_ranges, DW_FORM_sec_offset.
+                let info = [1, 0, 0, 0, 0];
+                let abbrev = [1, 0x11, 0, 0x55, 0x17, 0, 0, 0];
+                let sections = DebugSections {
+                    endian,
+                    info: &info,
+                    abbrev: &abbrev,
+                    ranges: &ranges,
+                    range_tombstone: Some(dead),
+                    ..DebugSections::default()
+                };
+                let unit = Unit {
+                    offset: 0,
+                    end_offset: 5,
+                    die_offset: 0,
+                    abbrev_offset: 0,
+                    version: 4,
+                    addr_size: width,
+                    offset_size: 4,
+                    length: 5,
+                    type_signature: None,
+                    type_offset: 0,
+                };
+                assert_eq!(
+                    unit_ranges(&sections, &unit).unwrap(),
+                    [(0x2000, 0x2010), (0x3000, 0x3010)]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn custom_dead_base_does_not_create_ranges_before_the_next_live_base() {
+    let info = [1, 0, 0, 0, 0];
+    let abbrev = [1, 0x11, 0, 0x55, 0x17, 0, 0, 0];
+    let mut ranges = Vec::new();
+    for value in [u64::MAX, 0x1000, 0, 16, u64::MAX, 0x3000, 0, 16, 0, 0] {
+        address(&mut ranges, value, 8, Endian::Little);
+    }
+    let sections = DebugSections {
+        info: &info,
+        abbrev: &abbrev,
+        ranges: &ranges,
+        range_tombstone: Some(0x1000),
+        ..DebugSections::default()
+    };
+    let unit = Unit {
+        offset: 0,
+        end_offset: 5,
+        die_offset: 0,
+        abbrev_offset: 0,
+        version: 4,
+        addr_size: 8,
+        offset_size: 4,
+        length: 5,
+        type_signature: None,
+        type_offset: 0,
+    };
+    assert_eq!(unit_ranges(&sections, &unit).unwrap(), [(0x3000, 0x3010)]);
+}

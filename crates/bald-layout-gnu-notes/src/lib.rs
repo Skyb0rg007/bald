@@ -74,7 +74,7 @@ pub fn place(outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>, shared
             && !bald_layout_section_init::default_statement(&s.name)
             && s.flags & SHF_ALLOC != 0
             && s.rank != HAND_PLACED
-            && s.script_command.is_none()
+            && s.script_index().is_none()
     };
     if !order.iter().any(|id| is_note(&outsecs[*id])) {
         return;

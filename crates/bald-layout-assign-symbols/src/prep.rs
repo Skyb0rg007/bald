@@ -64,6 +64,15 @@ pub struct GlobalPrep {
 }
 
 impl GlobalPrep {
+    /// LLD's RISC-V BSS boundary includes small zero-initialized data.
+    pub fn bss_section(&self, names: &SectionNames) -> &[u8] {
+        if self.arch.is_riscv() && names.contains_key(b".sbss".as_slice()) {
+            b".sbss"
+        } else {
+            b".bss"
+        }
+    }
+
     #[inline]
     pub fn note_merge_section(
         &self,
@@ -208,6 +217,8 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub pac_iplt: bool,
     pub lld: bool,
     pub ldata_segment: Option<u64>,
+    pub bss_placed: bool,
+    pub empty_data_alignment: u64,
 }
 
 pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
@@ -236,6 +247,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         pac_iplt,
         lld,
         ldata_segment,
+        bss_placed,
+        empty_data_alignment,
     } = request;
     // The traditional end symbols mark positions in the section order, as
     // GNU ld's default script and lld define them, not address maxima: a
@@ -281,16 +294,26 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let bss = by_name
         .get(b".bss".as_slice())
         .map(|section| &outsecs[*section]);
-    let bss_start = if !lld && arch.is_riscv() {
+    let missing_data_cursor = if !lld
+        && script.is_none_or(|s| s.insert().is_some())
+        && !image
+            .iter()
+            .any(|s| s.flags & bald_elf_types::SHF_WRITE != 0)
+    {
+        file_backed_end.next_multiple_of(empty_data_alignment.max(1))
+    } else {
+        file_backed_end
+    };
+    let mut bss_start = if !lld && arch.is_riscv() {
         by_name
             .get(b".sbss".as_slice())
             .map(|id| outsecs[*id].addr)
             .into_iter()
             .chain(bss.map(|section| section.addr))
             .min()
-            .unwrap_or(file_backed_end)
+            .unwrap_or(missing_data_cursor)
     } else {
-        bss.map_or(file_backed_end, |section| section.addr)
+        bss.map_or(missing_data_cursor, |section| section.addr)
     };
     // Empty data descriptions still establish the cursor. An INSERT inside
     // the data statements, including BEFORE .data1, precedes edata too.
@@ -312,6 +335,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 section.addr + section.size
             });
     }
+    if !lld && bss_placed && script.is_none_or(|s| s.insert().is_some()) {
+        bss_start = file_backed_end;
+    }
     // The default end assignment follows even an empty BSS description.
     // Explicit statements after BSS keep their own cursor, including low VMAs.
     let before_bss = |section: &&&OutputSection| {
@@ -321,8 +347,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             ordinary(section) && bss.is_some_and(|bss| section.rank < bss.rank)
         }
     };
-    let empty_bss = bss.is_some_and(|bss| bss.size == 0);
-    let end_at_bss = empty_bss && image.last().is_none_or(|section| before_bss(&section));
+    let empty_bss = bss.is_some_and(|bss| bss.size == 0) || bss.is_none() && empty_data && !lld;
+    let end_at_bss =
+        empty_bss && (bss.is_none() || image.last().is_none_or(|section| before_bss(&section)));
     if end_at_bss {
         image_end = bss_start;
     }

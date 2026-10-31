@@ -21,7 +21,7 @@ fn copy_gap(output: &mut [u8], input: &[u8]) {
 pub fn copy_window(output: &mut [u8], patch: &ValidatedWindowPatch<'_>) {
     assert_eq!(output.len(), patch.output().len());
     let mut at = 0;
-    for window in patch.relative_windows() {
+    for window in patch.relative_windows().iter() {
         let end = window.start;
         if at < end {
             copy_gap(&mut output[at..end], &patch.input()[at..end]);

@@ -41,8 +41,7 @@ pub fn needed(dsos: &[SharedObject], dependencies: &[SharedObject], state: &Reso
         && dsos.iter().chain(dependencies).any(|dso| {
             dso.has_version_definitions
                 && state.start_stop_defined.iter().any(|id| {
-                    dso.defs
-                        .get(state.globals[id.index()].name)
+                    dso.definition(state.globals[id.index()].name)
                         .is_some_and(|sym| sym.version.is_some())
                 })
         })
