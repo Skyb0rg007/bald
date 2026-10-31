@@ -1,0 +1,119 @@
+{
+  "counter": "Callgrind Ir",
+  "cache": "off except warm-* controls",
+  "workers": 1,
+  "RAYON_NUM_THREADS": "1",
+  "build_profile": "release",
+  "limit_percent": 1,
+  "binaries": {
+    "baseline": "e888fd159be3c417ba0e21f8ec9511f08169d6e3fe8a2122d94ac2b217db4049",
+    "candidate": "9b01ef221cf4be4691f74b0e4a0e9d479f912341d7da9e81b0b6039cb2bf2f5c"
+  },
+  "cases": {
+    "small-gnu": {
+      "baseline": [
+        1865656,
+        1893792,
+        1893790
+      ],
+      "candidate": [
+        1887436,
+        1887436,
+        1887437
+      ],
+      "change_percent": -0.33551766563346686,
+      "passed": true,
+      "cache": "off"
+    },
+    "merge-gnu": {
+      "baseline": [
+        5770817,
+        5770805,
+        5770813
+      ],
+      "candidate": [
+        5764766,
+        5764768,
+        5764773
+      ],
+      "change_percent": -0.1047512716145893,
+      "passed": true,
+      "cache": "off"
+    },
+    "merge-lld": {
+      "baseline": [
+        5775610,
+        5775604,
+        5775617
+      ],
+      "candidate": [
+        5776143,
+        5776149,
+        5776144
+      ],
+      "change_percent": 0.009245776636590541,
+      "passed": true,
+      "cache": "off"
+    },
+    "exe-dso-wide": {
+      "baseline": [
+        2874137,
+        2874161,
+        2874134
+      ],
+      "candidate": [
+        2867801,
+        2867775,
+        2867799
+      ],
+      "change_percent": -0.2205183677743916,
+      "passed": true,
+      "cache": "off"
+    },
+    "fresh-alias-gnu": {
+      "baseline": [
+        1903987,
+        1903985,
+        1903985
+      ],
+      "candidate": [
+        1897852,
+        1897852,
+        1897852
+      ],
+      "change_percent": -0.3221138821997038,
+      "passed": true,
+      "cache": "off"
+    },
+    "fresh-alias-lld": {
+      "baseline": [
+        1881677,
+        1881670,
+        1881675
+      ],
+      "candidate": [
+        1881922,
+        1881917,
+        1881917
+      ],
+      "change_percent": 0.012860881927001522,
+      "passed": true,
+      "cache": "off"
+    },
+    "script-assignment-gnu": {
+      "baseline": [
+        2026564,
+        2026557,
+        2026556
+      ],
+      "candidate": [
+        2020383,
+        2020384,
+        2020384
+      ],
+      "change_percent": -0.3046052985432923,
+      "passed": true,
+      "cache": "off"
+    }
+  }
+}

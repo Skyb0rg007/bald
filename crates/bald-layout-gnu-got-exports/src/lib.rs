@@ -134,7 +134,10 @@ pub fn drop_unneeded_exports(
             keep
         });
     }
-    if script.is_some() || !resolution.start_stop_defined.is_empty() {
+    if script.is_some()
+        || !resolution.start_stop_defined.is_empty()
+        || !resolution.original_script_defs.is_empty()
+    {
         let libraries = kept.map_or_else(
             || dsos.iter().chain(&needed.libraries).collect(),
             |kept| kept.libraries(dsos, needed),

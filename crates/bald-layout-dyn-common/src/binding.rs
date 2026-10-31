@@ -1,4 +1,3 @@
-//! Symbolic binding shared by relocation scanning and identical-code folding.
 use bald_args_elf::Bsymbolic;
 use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
 use bald_input_origin::archive_member_is_excluded;
@@ -71,7 +70,6 @@ impl<'a> BindingPolicy<'a> {
         *before = std::mem::replace(&mut resolution.script_symbols, current);
         affects_binding
     }
-    /// Whether any export can remain interposable under this policy.
     pub fn may_preempt(&self) -> bool {
         self.shared
             && (!(self.bsymbolic != Bsymbolic::Off || self.dynamic_list_symbolic)
@@ -79,7 +77,7 @@ impl<'a> BindingPolicy<'a> {
                 || self.dynamic_data
                 || matches!(
                     self.bsymbolic,
-                    Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
+                    Bsymbolic::Functions | Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
                 ))
     }
     pub fn may_preempt_any(&self, files: &[FileRef]) -> bool {
@@ -186,7 +184,9 @@ impl<'a> BindingPolicy<'a> {
                 self.bsymbolic,
                 Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
             )
-            && sym_type != Some(bald_elf_types::STT_FUNC)
+            && (matches!(global.def, Definition::LinkerDefined)
+                || resolution.defsym_aliases.binary_search(&id).is_ok()
+                || sym_type != Some(bald_elf_types::STT_FUNC))
         {
             return true;
         }

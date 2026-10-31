@@ -1,5 +1,6 @@
 use bald_input_cache_patch::{PatchFile, PatchMode, PatchPlan, PatchSec};
 use bald_input_patch_spans::PatchWindow;
+use bald_input_patch_spans::union::{RegularWindows, WindowUnion};
 use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 use bald_output_patch_windows::{copy_window, parallel_windows};
 use bald_test_support_base::bytes::write_word;
@@ -71,7 +72,8 @@ fn fixture() -> (Vec<u8>, PatchPlan, Vec<u8>) {
                             start: SIZE - 8,
                             end: SIZE,
                         },
-                    ],
+                    ]
+                    .into(),
                     zero_to: 0,
                 },
                 sechash_field_off: None,
@@ -175,7 +177,7 @@ fn overlaps_short_outputs_mixed_programs_and_slack_fills_abstain_without_mutatio
 #[test]
 fn small_unaligned_gaps_match_the_whole_image_oracle_in_serial_and_parallel() {
     let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
-    for gap in 0..=17 {
+    for (gap, compact) in (0..=17).flat_map(|gap| [(gap, false), (gap, true)]) {
         let (image, mut plan, _) = fixture();
         let len = plan.files[0].secs[0].size as usize;
         let mut protected = vec![false; len];
@@ -198,7 +200,11 @@ fn small_unaligned_gaps_match_the_whole_image_oracle_in_serial_and_parallel() {
                 }
             }
             file.secs[0].mode = PatchMode::Window {
-                windows: windows.clone(),
+                windows: if compact {
+                    WindowUnion::Regular(RegularWindows::new(3, 8 + gap, 32, len).unwrap())
+                } else {
+                    windows.clone().into()
+                },
                 zero_to: 0,
             };
         }

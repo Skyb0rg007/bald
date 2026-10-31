@@ -287,7 +287,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .eval_in((&assignment.expr, Some(assignment)), self.dot, None)
                     .with_context(|| format!("the assignment to `{}`", assignment.name))?;
                 if assignment.is_dot() {
-                    self.dot_sections.prefer_next = result.0 != self.dot;
+                    self.dot_sections.prefer_next = !self.inputs.lld || result.0 != self.dot;
                     self.dot = result.0;
                 } else {
                     self.define(&assignment.name, result, None);
@@ -419,7 +419,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.write_body_symbols(section, self.outsecs[section].script_index())?;
         self.place_lma(section, None, self.outsecs[section].align.max(1), None, 0)?;
         self.loads.record(section, None, &self.outsecs[section]);
-        if !is_tbss(&self.outsecs[section]) {
+        if !bald_layout_script_output::cursor_tbss(&self.outsecs[section], self.inputs.lld) {
             self.dot = address + size;
         }
         Ok(())
@@ -675,8 +675,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        let tails = self.inputs.injected_tails;
-        let tail = tails.get(section).copied().unwrap_or(0);
+        let tail = self.inputs.injected_tails.get(section).copied().unwrap_or(0);
         self.inputs
             .update_output_size(plan, self.outsecs, &output, tail);
         self.absorbed.extend(
@@ -856,12 +855,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             script.lld,
             overlay_group.is_some(),
         )?;
+        if overlay_group.is_some() && !in_overlay { self.overlay.explicit_lma = at_value.is_some() || output.is_some_and(|o| o.lma_region.is_some()); }
         bald_layout_script_output::advance_cursor(
             &mut self.overlay,
             &mut self.dot,
             overlay_group,
             (address, lma, size),
-            !is_tbss(&self.outsecs[section]),
+            !bald_layout_script_output::cursor_tbss(&self.outsecs[section], self.inputs.lld),
         );
         Ok(())
     }

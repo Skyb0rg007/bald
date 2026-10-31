@@ -165,6 +165,28 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.common.output = output;
         state.common.output_explicit = true;
     }
+    if !state.common.lld
+        && !state.common.relocatable
+        && state.optimization.arm.bare_metal
+        && state.script.script_sections.is_none()
+        && state.optimization.emulation.is_some_and(|a| a.is_aarch64())
+    {
+        if !state.elf_link.z.relro_explicit {
+            state.elf_link.z.relro = false;
+        }
+        if !state
+            .elf_layout
+            .section_start
+            .iter()
+            .any(|(name, _)| name == ".stack")
+        {
+            state
+                .elf_layout
+                .section_start
+                .push((".stack".into(), 0x80000));
+        }
+        state.elf_dynamic.defsyms.push(("_stack".into(), 0x80000));
+    }
     let dynamic = &mut state.elf_dynamic;
     bald_args_defsym_order::implicit::snapshot(&state.script.script_sections, dynamic);
     let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(
@@ -184,6 +206,17 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     let mut sections = state.script.script_sections.as_mut();
     if let Some(script) = sections.as_deref_mut() {
         script.lld = state.common.lld;
+    }
+    if state.common.lld {
+        bald_script_wrap::roots::original_reads(
+            sections.as_deref(), &dynamic.defsym_aliases, &dynamic.wrap, &mut dynamic.undefined,
+        );
+        bald_script_wrap::rename_value_names(&mut dynamic.defsyms, &dynamic.wrap);
+        bald_script_wrap::rename_assignments(
+            sections.as_deref_mut(),
+            &mut dynamic.defsym_aliases,
+            &dynamic.wrap,
+        );
     }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
     if let (Some(size), Some(sections)) = (
@@ -241,12 +274,11 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.elf_layout.dynamic_linker_given = false;
         state.elf_layout.eh_frame_hdr = false;
     }
-    if state.common.relocatable
-        && !state.common.lld
+    if !state.common.lld
         && state.optimization.oformat.is_none()
         && let Some(format) = &state.common.information.output_format
     {
-        // GNU's CLI target replaces the script target; retain it for -r validation.
+        // GNU's CLI target replaces the script target for every ELF link.
         state.script.script_targets.clear();
         state.script.script_targets.push(format.clone());
     }
@@ -572,7 +604,7 @@ fn finish_parse<'arg>(
     if elf.linking.in_implib.is_some() && !elf.linking.cmse_implib {
         bail!("--in-implib may not be used without --cmse-implib");
     }
-    if elf.linking.cmse_implib {
+    if elf.linking.cmse_implib || !elf.linking.ld_lld {
         elf.linking.out_implib = pe.out_implib.clone();
     }
     Ok(Args {

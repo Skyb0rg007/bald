@@ -61,15 +61,36 @@ fn dso_handle_fallback_is_local_and_does_not_override_crt() {
     }
     let mut t = TestDir::new();
     t.compile("handle.c", "extern char __dso_handle __attribute__((visibility(\"hidden\"))); void *handle(void) { return &__dso_handle; }", &["-fPIC"]);
-    let exe = t.link_ok(&[
-        "-shared",
-        "-z",
-        "defs",
-        "-z",
-        "combreloc",
-        "-z",
-        "nocopyreloc",
-    ]);
+    let output = t.path("handle.so");
+    let gnu = Command::new(personality_linker(&t, false))
+        .args(["-shared", "-z", "defs"])
+        .args(&t.objects)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!gnu.status.success());
+    assert!(
+        String::from_utf8_lossy(&gnu.stderr).contains("__dso_handle"),
+        "{gnu:?}"
+    );
+    output_ok(
+        Command::new(personality_linker(&t, true))
+            .args([
+                "-shared",
+                "-z",
+                "defs",
+                "-z",
+                "combreloc",
+                "-z",
+                "nocopyreloc",
+            ])
+            .args(&t.objects)
+            .arg("-o")
+            .arg(&output),
+        "LLD handle fallback",
+    );
+    let exe = output;
     let symbols = readelf_ok(&["-sW"], &exe);
     assert!(
         symbols

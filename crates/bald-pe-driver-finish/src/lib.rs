@@ -434,6 +434,7 @@ pub fn finish<'link>(
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),
         gnu_symbols: !pe_args.lld_link && !ld_lld,
+        gnu_dll: pe_args.gnu_dll,
         gnu_ld: !pe_args.lld_link && !ld_lld,
         leading_underscore: pe_args.leading_underscore,
         mingw_driver: !pe_args.lld_link,

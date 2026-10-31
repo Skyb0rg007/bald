@@ -212,7 +212,26 @@ fn relocate(
     let name = object.section_name_at(si);
     let unwind = bald_pe_incr_refs::unwind(name);
     for r in object.relocs(si) {
-        let target = resolve(state, object, layout, r.symbol.index(), unwind)?;
+        let mut target = resolve(state, object, layout, r.symbol.index(), unwind)?;
+        // i386 gas names the section for same-object function addresses.
+        // Preserve the public entry even when its body moved behind a thunk.
+        if state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+            && r.rtype == 6
+            && !layout.thunks.is_empty()
+            && !unwind
+            && object.symbols[r.symbol.index()].storage_class
+                != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+        {
+            let at = r.virtual_address as usize;
+            if let Some(field) = bytes.get(at..at + 4) {
+                let addend = u32::from_le_bytes(field.try_into().unwrap()) as u64;
+                let address = target.rva.wrapping_add(addend);
+                if let Some(&(public, _)) = layout.thunks.iter().find(|&&(_, body)| body == address)
+                {
+                    target.rva = public.wrapping_sub(addend);
+                }
+            }
+        }
         if bald_pe_incr_refs::is_address(state.machine, r.rtype) {
             let index = r.symbol.index();
             let own = layout.actual[index] != NO_RVA;

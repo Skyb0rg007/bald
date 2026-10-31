@@ -46,9 +46,8 @@ int main(void) {
     );
 }
 
-/// A word in a PIE's data naming an undefined weak symbol is a symbolic
-/// relocation the loader fills, as lld writes it: a definition supplied at
-/// run time is what the word holds.
+/// LLD leaves a weak data word for the loader. GNU resolves it to zero
+/// unless dynamic weak binding is explicitly requested.
 #[test]
 fn weak_undefined_words_bind_at_run_time_in_a_pie() {
     if !elf_x86_64_host() {
@@ -64,23 +63,29 @@ fn weak_undefined_words_bind_at_run_time_in_a_pie() {
             .arg(&hook),
         "cc -shared",
     );
-    let program = link_via_gcc(
-        &t,
-        "main.c",
-        "#include <stdio.h>\nextern int hook __attribute__((weak));\nint *p = &hook;\n\
-         int main(void) { if (p) printf(\"hook=%d\\n\", *p); else puts(\"no hook\"); return 0; }\n",
-        &["-O1", "-fPIE", "-pie"],
-    );
-    assert_eq!(String::from_utf8_lossy(&run(&program).stdout), "no hook\n");
-    let output = Command::new(&program)
-        .env("LD_PRELOAD", &library)
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "hook=42\n",
-        "{output:?}"
-    );
+    let source = t.path("main.c");
+    std::fs::write(&source, "#include <stdio.h>\nextern int hook __attribute__((weak));\nint *p = &hook;\nint main(void) { if (p) printf(\"hook=%d\\n\", *p); else puts(\"no hook\"); return 0; }\n").unwrap();
+    for lld in [false, true] {
+        let program = t.path("word-pie");
+        output_ok(
+            personality_driver(&t, "gcc", lld)
+                .args(["-O1", "-fPIE", "-pie"])
+                .arg(&source)
+                .arg("-o")
+                .arg(&program),
+            "link weak data word",
+        );
+        assert_eq!(String::from_utf8_lossy(&run(&program).stdout), "no hook\n");
+        let output = Command::new(&program)
+            .env("LD_PRELOAD", &library)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            if lld { "hook=42\n" } else { "no hook\n" },
+            "{output:?}"
+        );
+    }
 }
 
 /// Only weak references to what an --as-needed library defines leave it

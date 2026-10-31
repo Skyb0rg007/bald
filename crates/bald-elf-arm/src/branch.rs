@@ -47,7 +47,7 @@ impl ThunkStyle {
         const V6_M: u64 = 11;
         const V6S_M: u64 = 12;
         match cpu_arch {
-            V6_M | V6S_M => Self::ThumbV6m { pic },
+            V6_M | V6S_M if m_profile => Self::ThumbV6m { pic },
             _ if m_profile => Self::ThumbMovw { pic },
             arch if arch < V7 => Self::PreV7,
             _ => Self::Interworking,

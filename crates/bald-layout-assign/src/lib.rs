@@ -205,6 +205,16 @@ pub fn assign_addresses<'link>(
             .is_some_and(|sections| sections.pac),
         lld: options.sections.lld,
         ldata_segment: options.sections.control.ldata_segment,
+        bss_placed: options
+            .sections
+            .section_start
+            .iter()
+            .any(|(name, _)| name == ".bss"),
+        empty_data_alignment: if options.sections.magic == Default::default() {
+            options.sections.common_page_size
+        } else {
+            1
+        },
     });
     let bulk_copies = layout.synthetic.dyn_info.as_mut().and_then(|dynamic| {
         bald_performance_policy::symbols::PRODUCTION
@@ -280,7 +290,6 @@ pub fn assign_addresses<'link>(
             resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None
         });
     let relocation_needed = if gc_undefined || all_relocation_needed {
-        // preserve the full walk for them and for relocation-retention modes.
         let candidates =
             (!all_relocation_needed && resolution.undefined_assigned.is_empty()).then(|| {
                 gc_relocation_candidates(
@@ -330,8 +339,6 @@ pub fn assign_addresses<'link>(
     if !resolution.linker_aliases.is_empty() {
         resolve_context.settle_alias_targets(resolution, bulk_copies.as_deref())?;
     }
-    // Reuse the compact record path during repeated RISC-V and LoongArch
-    // assignment too. Its ordinary-section fast path applies the shared
     // relaxation remapper; special definitions retain the general resolver.
     // Other architectures keep their established giant-table gate and
     // non-relaxed specialization.
@@ -589,7 +596,7 @@ pub fn assign_addresses<'link>(
     if let Some(copies) = bulk_copies {
         assign_bulk_copies(&mut layout, resolution, copies);
     }
-    alias_records(&mut global_records, &resolution.defsym_aliases);
+    alias_records(&mut global_records, resolution, options.sections.lld);
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
     let retain_set: Option<FxHashSet<&[u8]>> = options
         .retain_symbols
@@ -876,7 +883,6 @@ fn assign_bulk_copies(
     copies: Vec<CopyRelocation>,
 ) {
     let dynamic = layout.synthetic.dyn_info.as_mut().unwrap();
-    // Reverse traversal preserves find()'s first-match behavior for duplicates.
     for copy in copies.iter().rev() {
         if let Some(global) = resolution.globals.get_mut(copy.global.index())
             && matches!(global.def, Definition::Dynamic { .. })
@@ -889,9 +895,6 @@ fn assign_bulk_copies(
     }
     dynamic.metadata.copies = copies;
 }
-/// Symbols of a description dropped for holding only assignments name a
-/// section that was never made: give them the neighbour ld gives them, not
-/// the absolute section their value would otherwise fall back to.
 fn moved_from_removed_sections(
     symbols: &mut bald_layout_assign_state::PreparedSymbols,
     sections: &bald_layout_assign_state::PreparedSections<'_>,

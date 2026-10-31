@@ -25,3 +25,21 @@ fn gc_roots_apply_lld_wrapping_without_changing_gnu_names() {
     );
     assert_eq!(bytes(wrap_roots(roots.clone(), &wrap, false)), bytes(roots));
 }
+
+#[test]
+fn original_script_reads_are_preserved_before_lld_wrap_redirection() {
+    let script =
+        bald_script::parse("a = foo; b = __real_foo; c = DEFINED(foo); PROVIDE(unused = foo);")
+            .unwrap();
+    let mut roots = Vec::new();
+    bald_script_wrap::roots::original_reads(
+        script.sections.as_ref(),
+        &[("alias".into(), "foo".into())],
+        &["foo".into()],
+        &mut roots,
+    );
+    assert_eq!(
+        roots.iter().map(|n| n.as_bytes()).collect::<Vec<_>>(),
+        [b"foo", b"foo"]
+    );
+}

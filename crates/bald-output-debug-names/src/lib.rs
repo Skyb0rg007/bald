@@ -38,7 +38,7 @@ struct Index<'a> {
 }
 
 /// One merged DWARF32 index, in the target byte order. As in LLD, DWARF64
-/// indexes are refused; local and foreign type-unit indexes are not supported.
+/// indexes are refused; type-unit entries are skipped with a warning.
 pub fn merge(names: &[u8], strings: &[u8], endian: Endian) -> Result<Vec<u8>> {
     let mut index = Index::default();
     let mut position = 0;
