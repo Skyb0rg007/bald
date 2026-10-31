@@ -20,3 +20,45 @@ pub fn files<'a>(
     }
     map
 }
+
+/// Script assignments settle after positional DSO selection in GNU mode.
+pub fn script_demands<'a, 'link>(
+    resolution: &'a Resolution<'link>,
+    positions: &'a [usize],
+) -> impl Iterator<Item = (usize, &'link [u8])> + 'a {
+    resolution
+        .original_script_defs
+        .keys()
+        .filter_map(move |id| {
+            let global = &resolution.globals[id.index()];
+            let Some(StrongReference::File(file)) = global.strong_reference() else {
+                return None;
+            };
+            Some((
+                positions.get(file.index()).copied().unwrap_or(0),
+                global.name,
+            ))
+        })
+}
+
+pub fn archive_demands<'link>(
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
+    order: crate::order::InputOrder<'_>,
+    state: &mut bald_layout_dyn_demand::DemandState<'link>,
+) {
+    for (index, dso) in dsos
+        .iter()
+        .enumerate()
+        .filter(|(_, dso)| dso.archive_mode.is_some())
+    {
+        for &name in dso.defs.keys() {
+            if resolution
+                .lookup(name)
+                .is_some_and(|global| crate::forced_archive_root(global, order, index))
+            {
+                state.unresolved.entry(name).or_default().archive = true;
+            }
+        }
+    }
+}

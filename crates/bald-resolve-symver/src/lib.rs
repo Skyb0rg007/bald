@@ -290,6 +290,24 @@ pub fn fold_versions<'link>(
                 globals[canonical.index()].visibility = STV_HIDDEN;
                 continue;
             }
+            // GNU installs a later default version independently when the
+            // earlier regular name belongs to another script scope.
+            if !lld_duplicates
+                && alias.len() == at
+                && let Some(index) = plain
+                && matches!(globals[index.index()].def, Definition::Section(_))
+                && !same_symbol(globals[index.index()].def, def)
+                && order(globals[index.index()].def) < order(def)
+                && version_script.is_some_and(|script| match script.classify(alias) {
+                    None => true,
+                    Some(bald_version_script::ExportVersion::Node(node)) => {
+                        script.nodes[node].name() != Some((&name[at + 2..]).into())
+                    }
+                    Some(bald_version_script::ExportVersion::Base) => false,
+                })
+            {
+                continue;
+            }
             let found = if alias.len() == at { plain } else { explicit };
             // No object names plain foo, but a shared library may: let foo
             // find foo@@V, as in GNU ld and lld.

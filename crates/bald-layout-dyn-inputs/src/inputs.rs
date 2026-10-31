@@ -270,6 +270,15 @@ pub fn collect(
             .filter(|gidx| !import_flags.contains_key(gidx))
             .collect(),
     };
+    if scan_options.prepare.gc_sections && !scan_options.prepare.lld_exports {
+        let mut seen: rustc_hash::FxHashSet<_> = naked_dynamic_imports.iter().copied().collect();
+        naked_dynamic_imports.extend(resolution.strong_dynamic_references.iter().copied().filter(|id| {
+            let global = &resolution.globals[id.index()];
+            global.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+                && matches!(global.def, Definition::Dynamic { source, .. } if source.dso().is_some())
+                && !import_flags.contains_key(id) && seen.insert(*id)
+        }));
+    }
     if !scan_options.prepare.lld_exports && scan_options.prepare.shared {
         let forced: rustc_hash::FxHashSet<_> = naked_dynamic_imports
             .iter()
@@ -311,7 +320,6 @@ pub fn collect(
             )
         });
     }
-
     if matches!(
         scan_options.arch,
         bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
@@ -349,7 +357,6 @@ pub fn collect(
         toc_base,
     })
 }
-
 fn set_kind(flags: &mut RefFlags, kind: ImportKind) {
     flags.set(bit(kind));
 }

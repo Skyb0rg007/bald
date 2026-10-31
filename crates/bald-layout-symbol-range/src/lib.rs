@@ -92,7 +92,19 @@ pub fn end_value(value: u64, word: u64, gnu: bool) -> u64 {
 /// Alignment outside an output section keeps the preceding section's identity.
 #[inline]
 pub fn lookup_address(name: &[u8], value: u64, image_end: u64, word: u64, gnu: bool) -> u64 {
-    if gnu && matches!(name, b"_end" | b"end") && value == end_value(image_end, word, gnu) {
+    if gnu
+        && matches!(
+            name,
+            b"_end"
+                | b"end"
+                | b"__bss_start"
+                | b"__bss_end__"
+                | b"_bss_end__"
+                | b"__end__"
+                | b"__BSS_END__"
+        )
+        && value == end_value(image_end, word, gnu)
+    {
         image_end
     } else {
         value

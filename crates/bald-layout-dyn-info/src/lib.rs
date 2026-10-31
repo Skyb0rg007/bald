@@ -206,7 +206,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     let defined = imports
         .copies
         .len()
-        .checked_add(definitions.exports.len())
+        .checked_add(definitions.exports.len() - symbols.unhashed_exports)
         .and_then(|count| count.checked_add(symbols.canonical_dynsyms as usize))
         .ok_or_else(|| missing("defined dynamic-symbol count overflows usize"))?;
     let gnu_hash_nexports = defined

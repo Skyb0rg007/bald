@@ -4,7 +4,6 @@ use bald_elf_types::SHN_XINDEX;
 use bald_folded_sections::FoldedSections;
 use bald_input_types::{FileId, InputSectionId, ObjectFile, SectionRelocationId};
 use bald_layout_placement::{DROPPED, Placement};
-
 /// Sites come from a successful relocation scan; their tables and indices are valid.
 pub fn retain_local_targets(
     object: &ObjectFile<'_>,

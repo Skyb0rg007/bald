@@ -194,7 +194,6 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     }
     Ok(counts)
 }
-
 /// Refuse a dynamic relocation aimed at read-only bytes, as `-z text` (the
 /// default) asks. The wording follows ld.lld's.
 pub fn refuse_textrel(
@@ -233,7 +232,6 @@ pub fn refuse_textrel(
         String::from_utf8_lossy(object.section_name(section)),
     )
 }
-
 pub fn count_got_relative_relocations(
     files: &[FileRef],
     glob_dat: Option<&[GlobalId]>,
@@ -244,7 +242,6 @@ pub fn count_got_relative_relocations(
     if !pic {
         return 0;
     }
-
     // Build membership once: large DSOs can have an import for every GOT slot.
     let loader_slots = GlobalSet::from_slice(glob_dat.unwrap_or(&[]), global_flags.len());
     got.entries
@@ -266,7 +263,6 @@ pub fn count_got_relative_relocations(
         })
         .count() as u64
 }
-
 /// Recount LLD's inspection image after it discards forbidden text relocations.
 #[expect(clippy::too_many_arguments)]
 pub fn without_textrel(

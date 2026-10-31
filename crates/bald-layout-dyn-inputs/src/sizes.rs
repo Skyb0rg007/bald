@@ -5,7 +5,6 @@ use bald_input_types::{FileRef, GlobalId, SectionRelocationId};
 use bald_layout_dyn_select::{DynamicSelection, ImportFlags};
 use bald_reloc_scan::GF_STATIC_SIZE;
 use bald_resolve_types::Resolution;
-
 pub fn settle(
     arch: Arch,
     files: &[FileRef],
@@ -55,7 +54,6 @@ pub fn settle(
     }
     Ok(())
 }
-
 /// An executable's COPY or canonical PLT fixes the symbol's size locally.
 pub fn local_definitions(
     arch: Arch,

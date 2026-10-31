@@ -24,7 +24,12 @@ pub fn loader_scope(
 ) -> LoaderScope {
     let retained_dsos = retained_direct(dsos, used_dsos, identities);
     let participating_naked = if shared {
-        naked_dynamic_imports.to_vec()
+        naked_dynamic_imports.iter().copied().filter(|id| {
+            let global = &resolution.globals[id.index()];
+            global.strong_ref != Some(bald_resolve_types::StrongReference::Forced)
+                || !matches!(global.def, bald_resolve_types::Definition::Dynamic { source, .. } if source.dso().is_some())
+                || defined_by(dsos, &retained_dsos, global.name)
+        }).collect()
     } else if naked_dynamic_imports.is_empty() {
         Vec::new()
     } else {

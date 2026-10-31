@@ -1,6 +1,5 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_args_elf::HashStyle;
-use bald_error::implementation::integer_context as int_context;
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
 use bald_layout_types::{CopyRelocation, DynStringOffset, DynamicSymbolHash, DynsymMap, GlobalSet};
@@ -15,6 +14,7 @@ pub(super) struct BuiltSymbols {
     pub dynstr: Vec<u8>,
     pub name_offsets: Vec<DynStringOffset>,
     pub canonical_dynsyms: u32,
+    pub unhashed_exports: usize,
     pub cached_hashes: bool,
 }
 #[derive(Clone, Copy)]
@@ -38,8 +38,9 @@ pub(super) fn build(
     policy: DynsymPolicy,
     inputs: DynsymInputs<'_>,
 ) -> Result<BuiltSymbols> {
+    let exports = inputs.exports;
     let copy_set: FxHashSet<GlobalId> = inputs.copies.iter().map(|copy| copy.global).collect();
-    let export_set = GlobalSet::from_slice(inputs.exports, resolution.globals.len());
+    let export_set = GlobalSet::from_slice(exports, resolution.globals.len());
     let mut undefined_imports = Vec::new();
     let mut canonical_imports = Vec::new();
     for &global in inputs.import_order {
@@ -52,23 +53,35 @@ pub(super) fn build(
             undefined_imports.push(global);
         }
     }
-    let final_symbol_count = undefined_imports
-        .len()
-        .checked_add(canonical_imports.len())
-        .and_then(|count| count.checked_add(inputs.copies.len()))
-        .and_then(|count| count.checked_add(inputs.exports.len()))
-        .and_then(|count| count.checked_add(inputs.participating_naked.len()))
-        .and_then(|count| count.checked_add(1))
-        .context("dynamic-symbol count overflows usize")?;
-    u32::try_from(final_symbol_count)
-        .map_err(|e| int_context(e, "dynamic-symbol count exceeds u32"))?;
+    bald_dso_selection_policy::symbol_count(&[
+        undefined_imports.len(),
+        canonical_imports.len(),
+        inputs.copies.len(),
+        exports.len(),
+        inputs.participating_naked.len(),
+    ])?;
+    let undefined_tls =
+        |id: &GlobalId| bald_dso_selection_policy::unhashed_tls(&resolution.globals[id.index()]);
+    let unhashed_exports = if policy.shared || policy.lld {
+        0
+    } else {
+        exports.iter().filter(|id| undefined_tls(id)).count()
+    };
+    let hashed = |id: &GlobalId| unhashed_exports == 0 || !undefined_tls(id);
     let canonical_dynsyms = canonical_imports.len() as u32;
+    let tls_exports = inputs
+        .exports
+        .iter()
+        .copied()
+        .filter(undefined_tls)
+        .take(unhashed_exports);
     let mut order: Vec<GlobalId> = undefined_imports
         .iter()
         .copied()
+        .chain(tls_exports)
         .chain(canonical_imports)
         .chain(inputs.copies.iter().map(|copy| copy.global))
-        .chain(inputs.exports.iter().copied())
+        .chain(exports.iter().copied().filter(hashed))
         .collect();
     let sysv_order = policy.lld && matches!(policy.hash_style, HashStyle::Sysv);
     let participating = if sysv_order {
@@ -100,7 +113,7 @@ pub(super) fn build(
         }
     }
     let cached_hashes = bald_performance_policy::symbols::PRODUCTION
-        .cache_dynsym_hashes(inputs.copies.len(), inputs.exports.len());
+        .cache_dynsym_hashes(inputs.copies.len(), exports.len());
     let mut symbols = BuiltSymbols {
         dynsyms: Vec::new(),
         hashes: Vec::new(),
@@ -108,6 +121,7 @@ pub(super) fn build(
         dynstr,
         name_offsets: Vec::new(),
         canonical_dynsyms,
+        unhashed_exports,
         cached_hashes,
     };
     if cached_hashes {
@@ -116,7 +130,11 @@ pub(super) fn build(
             resolution,
             policy,
             inputs.explicit_versions,
-            if policy.lld { 0 } else { inputs.exports.len() },
+            if policy.lld {
+                0
+            } else {
+                exports.len() - unhashed_exports
+            },
             participating,
             order,
         )?;
@@ -196,8 +214,7 @@ fn build_large(
                 if let Some(ahead) = names.get(index + AHEAD) {
                     prefetch_read(*ahead);
                 }
-                // SAFETY: the prefix sum assigned each name a distinct range
-                // inside the reserved capacity, and runs partition the hash slots.
+                // SAFETY: prefix sums give distinct reserved ranges; runs partition hash slots.
                 unsafe {
                     let destination = (base as *mut u8).add(offset.index());
                     std::ptr::copy_nonoverlapping(name.as_ptr(), destination, name.len());

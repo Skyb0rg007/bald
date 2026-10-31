@@ -5451,6 +5451,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-bumpalloc",
+ "bald-dso-selection-policy",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",

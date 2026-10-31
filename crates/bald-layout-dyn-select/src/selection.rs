@@ -69,18 +69,15 @@ pub fn select_needed<'link>(
     } else if !options.lld && !options.order.positional && resolution.has_common {
         bald_dso_selection_policy::collect_nonpositional_common(dsos, resolution, &mut state);
     }
-    for (index, dso) in dsos
-        .iter()
-        .enumerate()
-        .filter(|(_, dso)| dso.archive_mode.is_some())
-    {
-        for &name in dso.defs.keys() {
-            if resolution.lookup(name).is_some_and(|global| {
-                bald_dso_selection_policy::forced_archive_root(global, options.order, index)
-            }) {
-                state.unresolved.entry(name).or_default().archive = true;
-            }
-        }
+    bald_dso_selection_policy::forced::archive_demands(dsos, resolution, options.order, &mut state);
+    if !options.lld {
+        schedule.events.extend(
+            bald_dso_selection_policy::forced::script_demands(
+                resolution,
+                options.order.file_positions,
+            )
+            .map(|(at, name)| (at, RegularEvent::Demand(name, false))),
+        );
     }
     schedule.events.sort_unstable_by_key(|event| event.0);
     walk_occurrences(
@@ -662,7 +659,8 @@ fn regular_definition_available<'link>(
         return false;
     };
     let global = &resolution.globals[global_index.index()];
-    match global.def {
+    let original = resolution.original_script_defs.get(&global_index);
+    match original.copied().unwrap_or(global.def) {
         Definition::Section(definition) => {
             if state.available_regular_defs.contains(name) {
                 return true;

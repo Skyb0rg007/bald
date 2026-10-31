@@ -185,10 +185,18 @@ pub fn build_requirements<'link>(
 ) -> Result<Requirements> {
     const RELR_VERSION: &[u8] = b"GLIBC_ABI_DT_RELR";
 
+    let alias_versions: Vec<_> = inputs
+        .alias_versions
+        .into_iter()
+        .map(|version| version.filter(|(dso, _)| inputs.lld || !dsos[dso.index()].indirect))
+        .collect();
     // The version a dynamic symbol's providing DSO defines it under.
     let provider_version = |global_index: GlobalId| {
         let metadata = dynamic_metadata(global_index, resolution, effective)?;
         let dso = metadata.source.dso()?;
+        if !inputs.lld && dsos[dso.index()].indirect {
+            return None;
+        }
         dsos[dso.index()]
             .definition(resolution.globals[global_index.index()].name)
             .and_then(|symbol| symbol.version)
@@ -208,7 +216,7 @@ pub fn build_requirements<'link>(
         .iter()
         .filter_map(|provided| provided.ok())
         .collect();
-    unique_requirements.extend(inputs.alias_versions.iter().flatten().copied());
+    unique_requirements.extend(alias_versions.iter().flatten().copied());
     // GNU ld and lld mark only a libc the output already requires a
     // GLIBC_2.* version of: one dropped by --as-needed, or needed without
     // versioned references, gets no bare requirement.
@@ -282,7 +290,7 @@ pub fn build_requirements<'link>(
         };
         versym.push(version);
     }
-    for version in inputs.alias_versions {
+    for version in alias_versions {
         versym.push(match version {
             Some((dso, name)) => intern_requirement(
                 dynstr,

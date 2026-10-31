@@ -241,3 +241,18 @@ pub fn collect_nonpositional_common<'link>(
         }
     }
 }
+
+/// Undefined TLS definitions must never satisfy a loader hash lookup.
+pub fn unhashed_tls(global: &bald_resolve_types::Global<'_>) -> bool {
+    global.is_undefined_weak() && global.tls & bald_resolve_types::TLS_REFERENCE != 0
+}
+
+/// Check the representable dynamic-symbol count before allocating the tables.
+pub fn symbol_count(counts: &[usize]) -> anyhow::Result<()> {
+    let count = counts
+        .iter()
+        .try_fold(1usize, |sum, count| sum.checked_add(*count))
+        .ok_or_else(|| anyhow::anyhow!("dynamic-symbol count overflows usize"))?;
+    u32::try_from(count).map_err(|_| anyhow::anyhow!("dynamic-symbol count exceeds u32"))?;
+    Ok(())
+}

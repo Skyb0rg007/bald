@@ -395,7 +395,7 @@ pub fn scan_prepare(
     }
     let library_exports = exports.len();
     // Export DSO-referenced definitions, filtering GNU versions after selection.
-    if !shared && !export_dynamic && !dsos.is_empty() {
+    if !shared && !dsos.is_empty() {
         let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
         let mut consider = |gidx: GlobalId| {
             let gidx = exported_spelling(files, resolution, gidx);
