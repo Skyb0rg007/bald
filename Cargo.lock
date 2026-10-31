@@ -9495,6 +9495,7 @@ dependencies = [
  "bald-output-debug-relocs",
  "bald-ragged-table",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "bald-riscv-encoding",
  "rustc-hash",

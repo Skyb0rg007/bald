@@ -337,7 +337,6 @@ pub fn got_addr_offset(
     let got_target = bald_reloc::got_target(obj, resolution, target)?;
     layout.got.offset_of(GotEntry::Addr(got_target))
 }
-
 /// LLD leaves an invalid direct import's field untouched under force output.
 /// Called only on the existing zero-valued target path, after classification
 /// already diagnosed the invalid direct reference and withheld its PLT/copy.

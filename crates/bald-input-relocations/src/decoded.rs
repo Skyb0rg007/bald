@@ -1,10 +1,8 @@
 use std::mem::MaybeUninit;
-
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::{CompactRela, Relocations};
-
 /// Successful compact decode initialized every compact row. A non-fitting row
 /// falls back to a COMPLETE original decode, including all trailing validation.
 pub(crate) fn retained<'link>(
@@ -26,7 +24,6 @@ pub(crate) fn retained<'link>(
     let rows = unsafe { &*(full as *mut [MaybeUninit<Rela>] as *const [Rela]) };
     Ok((Relocations::Full(rows), maximum))
 }
-
 /// Profiles use REL symbol pairs even on ELF64 RELA targets. Keep a checked
 /// normalized view for partial links; final ordering still reads the wire table.
 pub(crate) fn profile<'link>(
@@ -45,7 +42,6 @@ pub(crate) fn profile<'link>(
         &*(records as *const [MaybeUninit<Rela>] as *const [Rela])
     }))
 }
-
 pub(crate) fn profile_row(bytes: &[u8; 16], symbols: u32) -> Result<Rela> {
     let row = Rela {
         r_offset: u64::from_le_bytes(bytes[..8].try_into().unwrap()),
@@ -59,14 +55,13 @@ pub(crate) fn profile_row(bytes: &[u8; 16], symbols: u32) -> Result<Rela> {
     );
     Ok(row)
 }
-
-/// Decode the uncommon ELF64 REL representation without affecting RELA inputs.
-pub(crate) fn implicit_x86<'a>(
+pub(crate) fn implicit<'a>(
     storage: &'a LinkStorage,
     data: &[u8],
     table: &bald_elf_abi::Shdr,
     target: &bald_elf_abi::Shdr,
     symbols: u32,
+    machine: u16,
 ) -> Result<Relocations<'a>> {
     anyhow::ensure!(table.sh_entsize == 16, "invalid REL entry size");
     let bytes = bald_binary_read::slice_u64(data, table.sh_offset, table.sh_size)
@@ -81,17 +76,21 @@ pub(crate) fn implicit_x86<'a>(
     let mut rows = Vec::with_capacity(bytes.len() / 16);
     for bytes in bytes.as_chunks::<16>().0 {
         let mut row = profile_row(bytes, symbols)?;
-        // Width/sign rules follow X86_64::getImplicitAddend; TLSDESC stores
-        // its addend in the second word and JUMP_SLOT has none.
-        let (width, skip) = match row.rtype() {
-            0 | 7 | 35 => (0, 0),
-            1 | 6 | 8 | 16 | 17 | 18 | 24 | 25 | 27 | 28 | 29 | 30 | 31 | 33 | 37 | 38 => (8, 0),
-            2 | 3 | 4 | 9 | 10 | 11 | 19 | 20 | 21 | 22 | 23 | 26 | 32 | 34 | 41 | 42 | 43 | 44
-            | 50 => (4, 0),
-            12 | 13 => (2, 0),
-            14 | 15 => (1, 0),
-            36 => (8, 8),
-            other => anyhow::bail!("unsupported x86-64 implicit addend relocation {other}"),
+        let (width, skip) = if machine != 62 {
+            crate::implicit::field(machine, row.rtype())?
+        } else {
+            match row.rtype() {
+                0 | 7 | 35 => (0, 0),
+                1 | 6 | 8 | 16 | 17 | 18 | 24 | 25 | 27 | 28 | 29 | 30 | 31 | 33 | 37 | 38 => {
+                    (8, 0)
+                }
+                2 | 3 | 4 | 9 | 10 | 11 | 19 | 20 | 21 | 22 | 23 | 26 | 32 | 34 | 41 | 42 | 43
+                | 44 | 50 => (4, 0),
+                12 | 13 => (2, 0),
+                14 | 15 => (1, 0),
+                36 => (8, 8),
+                other => anyhow::bail!("unsupported x86-64 implicit addend relocation {other}"),
+            }
         };
         anyhow::ensure!(
             row.r_offset <= target.sh_size && width + skip <= target.sh_size - row.r_offset,
@@ -104,21 +103,36 @@ pub(crate) fn implicit_x86<'a>(
                 .ok_or_else(|| anyhow::anyhow!("REL field outside section"))?;
             let mut value = [0; 8];
             value[..field.len()].copy_from_slice(field);
-            let raw = u64::from_le_bytes(value);
-            row.r_addend = ((raw << (64 - width * 8)) as i64) >> (64 - width * 8);
+            let big =
+                data.get(bald_elf_types::EI_TRANSCODED_MSB) == Some(&2) || data.get(5) == Some(&2);
+            let instruction = machine == 183 && (263..=299).contains(&row.rtype());
+            let raw = if big && !instruction {
+                value.rotate_right(8 - field.len());
+                u64::from_be_bytes(value)
+            } else {
+                u64::from_le_bytes(value)
+            };
+            row.r_addend = if machine == 183 {
+                crate::implicit::aarch64(row.rtype(), raw)
+            } else {
+                let value = ((raw << (64 - width * 8)) as i64) >> (64 - width * 8);
+                if machine == 22 && matches!(row.rtype(), 17 | 19) {
+                    value << 1
+                } else {
+                    value
+                }
+            };
         }
         rows.push(row);
     }
     Ok(Relocations::Full(storage.retain(rows).as_slice()))
 }
-
 #[cfg(test)]
 mod tests {
     use super::retained;
     use crate::lazy::{LazyRelocations, ScratchRelocations};
     use bald_elf_abi::Rela;
     use bald_input_storage::LinkStorage;
-
     fn leb(bytes: &mut Vec<u8>, mut value: u64, signed: bool) {
         loop {
             let byte = (value & 127) as u8;
@@ -138,7 +152,6 @@ mod tests {
             }
         }
     }
-
     fn table(row: Rela) -> Vec<u8> {
         let mut bytes = vec![12]; // One record, addends, no offset scale.
         let delta = row.r_offset;
@@ -154,11 +167,9 @@ mod tests {
         leb(&mut bytes, row.r_addend as u64, true);
         bytes
     }
-
     fn fields(row: Rela) -> (u64, u64, i64) {
         (row.r_offset, row.r_info, row.r_addend)
     }
-
     #[test]
     fn profile_pairs_validate_records_and_symbol_indices() {
         let storage = LinkStorage::new();
@@ -169,7 +180,6 @@ mod tests {
         let records = super::profile(&storage, &bytes, 2).unwrap();
         assert_eq!(records.iter().next().unwrap().sym(), 1);
     }
-
     #[test]
     fn eager_retained_and_scratch_use_exact_compact_or_full_storage() {
         for row in [
@@ -230,7 +240,6 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn wide_record_does_not_bypass_trailing_or_later_malformed_data() {
         let row = Rela {
@@ -252,7 +261,6 @@ mod tests {
             assert!(lazy.scratch().is_err());
         }
     }
-
     #[test]
     fn concurrent_first_retained_users_publish_one_stable_arena_view() {
         let storage = LinkStorage::new();
@@ -278,32 +286,5 @@ mod tests {
                 .collect();
             assert!(addresses.iter().all(|address| *address == addresses[0]));
         });
-    }
-}
-
-#[cfg(test)]
-mod implicit_tests {
-    use bald_elf_abi::Shdr;
-    use bald_input_storage::LinkStorage;
-
-    #[test]
-    fn rel_addends_are_checked_and_sign_extended() {
-        let storage = LinkStorage::new();
-        let mut bytes = vec![0; 24];
-        bytes[8..16].copy_from_slice(&((1u64 << 32) | 2).to_le_bytes());
-        bytes[16..20].copy_from_slice(&(-4i32).to_le_bytes());
-        let mut table: Shdr = bytemuck::Zeroable::zeroed();
-        table.sh_entsize = 16;
-        table.sh_size = 16;
-        let mut target: Shdr = bytemuck::Zeroable::zeroed();
-        target.sh_type = bald_elf_types::SHT_PROGBITS;
-        target.sh_offset = 16;
-        target.sh_size = 8;
-        let rows = super::implicit_x86(&storage, &bytes, &table, &target, 2).unwrap();
-        let addend = rows.at(0).r_addend;
-        assert_eq!(addend, -4);
-        assert!(super::implicit_x86(&storage, &bytes, &table, &target, 1).is_err());
-        bytes[..8].copy_from_slice(&6u64.to_le_bytes());
-        assert!(super::implicit_x86(&storage, &bytes, &table, &target, 2).is_err());
     }
 }

@@ -411,7 +411,17 @@ fn swap_tables(
             .entries()
             .filter(|plt| plt.got != plt.code)
             .map(|plt| plt.got),
-        &|b| swap_words(b, class.word),
+        &|b| {
+            let size = if arch.is_arm() {
+                let plt = sections.plt.entries().unwrap();
+                let count = (outsecs[plt.code].size + plt.entry_size - 1 - plt.header_size)
+                    / plt.entry_size;
+                ((arch.got_plt_reserved() + count) * arch.word_size()) as usize
+            } else {
+                b.len()
+            };
+            swap_words(&mut b[..size], class.word);
+        },
     );
     bytes(sections.rela_plt_sec, &|b| swap_records(b, relocation));
     if sections.android_reloc_count == 0 {

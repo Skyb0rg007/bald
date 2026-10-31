@@ -136,14 +136,12 @@ fn recover_tlsdesc_bases(
     }
     Ok(())
 }
-
 fn read16(b: &[u8], o: usize) -> u32 {
     u16::from_le_bytes([b[o], b[o + 1]]) as u32
 }
 fn write16(b: &mut [u8], o: usize, v: u32) {
     b[o..o + 2].copy_from_slice(&(v as u16).to_le_bytes());
 }
-
 /// Bytes a relocation's field takes at its offset, for the bounds check.
 /// A high part whose instruction relaxation deleted writes nothing; a call
 /// whose `jalr` it deleted writes only the `jal` in the `auipc`'s place.
@@ -160,7 +158,6 @@ fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {
         _ => 4,
     }
 }
-
 /// Apply every relocation of one input section.
 pub fn apply_section<'link, const BE: bool>(
     job: &Job,
@@ -184,7 +181,6 @@ pub fn apply_section<'link, const BE: bool>(
     // This section's deletion plan already validated its padding.
     let padding_checked = sec_dels.is_some();
     let mut remapper = sec_dels.map(|sd| sd.remapper());
-
     // Relaxation may have removed the high part of an address computation
     // and pointed what remains at `gp` or `tp`. Both questions — was this
     // instruction deleted, and does this one read from a new base register —
@@ -193,7 +189,6 @@ pub fn apply_section<'link, const BE: bool>(
     let set_rs1 = |insn: u32, reg: u8| (insn & !(0x1f << 15)) | ((reg as u32) << 15);
     // RV64 checks each 32-bit field, as GNU ld and lld do (RV32 wraps).
     let rv64 = !layout.arch.is_32bit();
-
     // GNU ld's rewrite in a position-dependent image: an `auipc` whose
     // target `t` is out of its reach from `p`, but whose absolute address a
     // `lui` reaches (an undefined weak symbol's 0, from code linked above
@@ -204,7 +199,6 @@ pub fn apply_section<'link, const BE: bool>(
             && i32::try_from(t.wrapping_sub(p).wrapping_add(0x800)).is_err()
             && i32::try_from(t.wrapping_add(0x800)).is_ok()
     };
-
     let symbol_flags = &layout.symbol_flags[job.section.file().index()];
     let unallocated = obj.sections[shndx].sh_flags & SHF_ALLOC == 0;
     // An absolute reference's TLS base, after `sym_val` checked the index.
@@ -253,7 +247,6 @@ pub fn apply_section<'link, const BE: bool>(
     };
     // S + A, wrapping as GNU ld and lld compute it; range checks come after.
     let sa = |idx: u32, addend: i64| sym_val(idx, addend).map(|v| v.wrapping_add(addend));
-
     // A call target's effective address. In a shared library a call to a
     // preemptible export routes through that symbol's PLT entry so the loader
     // can bind (and interpose) it; everything else resolves straight to the
@@ -283,7 +276,28 @@ pub fn apply_section<'link, const BE: bool>(
         }
         Ok(value)
     };
-
+    let jump_target = |idx: u32, addend: i64| -> Result<i64> {
+        if !layout.lld
+            && (layout.pie || layout.shared)
+            && let Some(i) = (idx as usize).checked_sub(obj.first_global)
+        {
+            let g = resolution.file_globals[job.section.file().index()][i];
+            if layout.global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0 {
+                if let Some(address) = layout
+                    .dynamic
+                    .as_ref()
+                    .and_then(|d| d.plt_addr(layout.outsecs, g))
+                {
+                    return Ok(address as i64);
+                }
+                bail!(
+                    "{}: jump to preemptible symbol requires a PLT entry",
+                    obj.name
+                );
+            }
+        }
+        call_target(idx, addend)
+    };
     let relative_branch = |sym: u32, addend: i64, target: i64, place: i64| -> Result<i64> {
         let value = if layout.lld
             && target.wrapping_sub(addend) == 0
@@ -300,7 +314,6 @@ pub fn apply_section<'link, const BE: bool>(
         };
         Ok(if rv64 { value } else { i64::from(value as i32) })
     };
-
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
     let tpoff = |sym: u32, addend: i64| -> Result<i64> {
         let value = sa(sym, 0)?;
@@ -332,7 +345,6 @@ pub fn apply_section<'link, const BE: bool>(
         }
         Ok(layout.got_slot(obj, resolution, id, kind)? as i64)
     };
-
     // TLS descriptor sequences, indexed by the auipc like the other pairs.
     // The map stays unallocated for the sections that have none.
     let mut descriptors: FxHashMap<u64, TlsDescForm> = FxHashMap::default();
@@ -358,7 +370,6 @@ pub fn apply_section<'link, const BE: bool>(
         };
         descriptors.insert(p as u64, form);
     }
-
     // First pass: index each high part by its original input offset. Deleted
     // instructions can collapse distinct labels onto one output address. The
     // GOT/TLS high parts address a GOT slot rather than the symbol itself.
@@ -417,7 +428,6 @@ pub fn apply_section<'link, const BE: bool>(
             (first, last, count, aligned)
         });
     }
-
     let mut uleb_set = (usize::MAX, 0);
     for rela in relas {
         let rtype = rela.rtype();
@@ -545,7 +555,6 @@ pub fn apply_section<'link, const BE: bool>(
             .map(|value| value.wrapping_add(rela.r_addend))
             .ok_or_else(|| err("has no matching PCREL_HI20"))
         };
-
         match rtype {
             R_RISCV_32 => {
                 let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(tls_base(rela.sym()));
@@ -704,7 +713,12 @@ pub fn apply_section<'link, const BE: bool>(
                 let v = relative_branch(
                     rela.sym(),
                     rela.r_addend,
-                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    if !layout.lld {
+                        sym_val(rela.sym(), rela.r_addend)?
+                    } else {
+                        call_target(rela.sym(), rela.r_addend)?
+                    }
+                    .wrapping_add(rela.r_addend),
                     p,
                 )?;
                 if !fits_branch(v, 12) {
@@ -716,7 +730,7 @@ pub fn apply_section<'link, const BE: bool>(
                 let v = relative_branch(
                     rela.sym(),
                     rela.r_addend,
-                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    jump_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
                     p,
                 )?;
                 if !fits_branch(v, 20) {
@@ -728,7 +742,12 @@ pub fn apply_section<'link, const BE: bool>(
                 let v = relative_branch(
                     rela.sym(),
                     rela.r_addend,
-                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    if !layout.lld {
+                        sym_val(rela.sym(), rela.r_addend)?
+                    } else {
+                        call_target(rela.sym(), rela.r_addend)?
+                    }
+                    .wrapping_add(rela.r_addend),
                     p,
                 )?;
                 if !fits_branch(v, 8) {
@@ -740,7 +759,7 @@ pub fn apply_section<'link, const BE: bool>(
                 let v = relative_branch(
                     rela.sym(),
                     rela.r_addend,
-                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    jump_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
                     p,
                 )?;
                 if !fits_branch(v, 11) {
@@ -938,11 +957,9 @@ pub fn apply_section<'link, const BE: bool>(
     }
     Ok(())
 }
-
 #[cfg(test)]
 mod high_part_tests {
     use super::*;
-
     #[test]
     fn dense_and_sparse_highs_preserve_full_keys_and_last_values() {
         for keys in [
@@ -980,7 +997,6 @@ mod high_part_tests {
             }
         }
     }
-
     #[test]
     fn high_parts_preserve_overwrites_before_and_after_spilling() {
         let mut index = HighParts::default();

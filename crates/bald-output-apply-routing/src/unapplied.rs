@@ -4,13 +4,6 @@ use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_SIZE32};
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
-
-/// `--no-apply-dynamic-relocs`: zero the words of this section that a RELA
-/// dynamic relocation fills, as soon as the section is written, so the
-/// build-id digest can still take it while the image is being copied.
-/// Exactly the sites `bald_output_dyn` writes a record for: base-relative
-/// ones in a PIE or library unless RELR takes them, and those bound to an
-/// interposable symbol.
 #[cold]
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn clear_dynamic_places(
@@ -27,7 +20,6 @@ pub fn clear_dynamic_places(
         _ => clear::<false, false>(job, dst, obj, resolution, layout, unapplied),
     }
 }
-
 #[cold]
 fn clear<const SPARC: bool, const M68K: bool>(
     job: &Job,
@@ -63,7 +55,17 @@ fn clear<const SPARC: bool, const M68K: bool>(
             file,
             bald_input_types::SymbolId::from_u32(rela.sym()),
         );
-        let recorded = if bald_reloc::base_relative_site(
+        let recorded = if unapplied.apply_relative {
+            bald_reloc::symbolic_word_gidx(
+                obj,
+                resolution,
+                (dynamic.preemptible, layout.global_flags),
+                section.index(),
+                target,
+                layout.pie || bald_reloc_scan::nopie_weak_words(layout.arch, layout.lld),
+            )
+            .is_some()
+        } else if bald_reloc::base_relative_site(
             obj,
             resolution,
             (layout.global_flags, Some(&layout.iplt.canonical)),
@@ -135,7 +137,12 @@ fn clear<const SPARC: bool, const M68K: bool>(
         };
         let at = offset as usize;
         if recorded && let Some(place) = dst.get_mut(at..at + width) {
-            place.fill(0);
+            if unapplied.apply_relative {
+                place.copy_from_slice(&rela.r_addend.to_le_bytes()[..width]);
+                if layout.arch.big_endian() { place.reverse(); }
+            } else {
+                place.fill(0);
+            }
         }
     }
     Ok(())

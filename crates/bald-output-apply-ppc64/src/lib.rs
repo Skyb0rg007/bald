@@ -80,7 +80,6 @@ impl Section<'_, '_> {
         range: std::ops::RangeInclusive<i64>,
     ) -> anyhow::Error {
         let (lo, hi) = (range.start() - bias, range.end() - bias);
-        // Small-model TOC accesses reach 32 KiB either side; large TOCs need -mcmodel=medium.
         let hint = if toc_relative16(rtype) {
             "; the TOC is too large for -mcmodel=small code: recompile it with \
              -mcmodel=medium"
@@ -197,7 +196,6 @@ impl Section<'_, '_> {
         };
         Ok((value as i64).wrapping_add(rela.r_addend))
     }
-    /// The address of this symbol's GOT slot of the given kind.
     fn slot(&self, sym: usize, kind: fn(GotTarget) -> GotEntry) -> Result<i64> {
         if self.layout.symbol_flags[self.job.section.file().index()][sym]
             & bald_input_types::symbol_flags::DISCARDED
@@ -252,8 +250,6 @@ impl Section<'_, '_> {
         Ok((self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64)
     }
 }
-
-/// Apply every relocation of one input section, in the link's ABI.
 pub fn apply_section<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -270,7 +266,6 @@ pub fn apply_section<'link>(
         apply_in::<V2>(job, dst, obj, resolution, layout)
     }
 }
-
 fn apply_in<'link, A: Abi>(
     job: &Job,
     dst: &mut [u8],
@@ -317,10 +312,7 @@ fn apply_in<'link, A: Abi>(
             bail!("{}: relocation references bad symbol index {sym}", obj.name);
         }
         let off = rela.r_offset as usize;
-        // Markers at an odd offset name the instruction a byte before them.
         let insn = marker_insn(rela.r_offset) as usize;
-        // The widest field is eight bytes; only a tail needs precise bounds.
-        // Plain halfwords can end a section without a whole instruction.
         if dst.len() < off.saturating_add(8)
             && bald_elf_ppc64::relocation_end(rtype, off).is_none_or(|end| end > dst.len())
             && !(halfword_field(rtype) && off.checked_add(2).is_some_and(|end| end <= dst.len()))
@@ -337,7 +329,6 @@ fn apply_in<'link, A: Abi>(
         let mut markers =
             || *has_markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
         match rtype {
-            // `R_PPC64_TOC` names `.TOC.` in an ELFv1 descriptor.
             R_PPC64_ADDR64 | R_PPC64_TOC => {
                 let v = s.value_of(rela, sym)?;
                 write64::<A>(dst, off, v);
@@ -360,7 +351,6 @@ fn apply_in<'link, A: Abi>(
                 let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 write64::<A>(dst, off, v);
             }
-            // A discarded variable's tombstone, which lld biases.
             R_PPC64_DTPREL64 if layout.shared && !layout.lld && s.interposable(sym) => {
                 write64::<A>(dst, off, 0);
             }
@@ -398,6 +388,19 @@ fn apply_in<'link, A: Abi>(
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "branch is out of range"));
                 }
+                if let Some(plan) = s.calls.plan(
+                    job.section.file().index(),
+                    obj,
+                    rela,
+                    sym,
+                    s.value_of(rela, sym)? as u64,
+                ) && plan.restore_r2
+                    && off + 8 <= dst.len()
+                {
+                    if bald_elf_ppc64::field::read32::<A>(dst, off + 4) == bald_elf_ppc64::NOP {
+                        write32::<A>(dst, off + 4, A::RESTORE_R2);
+                    }
+                }
                 branch14::<A>(
                     dst,
                     off,
@@ -430,12 +433,10 @@ fn apply_in<'link, A: Abi>(
             | R_PPC64_PLTCALL
             | R_PPC64_PLTCALL_NOTOC
             | R_PPC64_PCREL_OPT => {}
-            // 34-bit PC-relative and TP/DTP-relative forms (Power10).
             R_PPC64_PCREL34 => {
                 let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
-            // An inline PLT call a TLS rewrite replaced.
             R_PPC64_PLT16_HA
             | R_PPC64_PLT16_HI
             | R_PPC64_PLT16_LO
@@ -443,7 +444,6 @@ fn apply_in<'link, A: Abi>(
             | R_PPC64_PLT_PCREL34
             | R_PPC64_PLT_PCREL34_NOTOC
                 if relaxed_call == Some(insn as u64) => {}
-            // `sym+addend` has no slot: like GNU ld and lld, address it directly.
             R_PPC64_GOT_PCREL34
                 if rela.r_addend != 0
                     && !s.interposable(sym)
@@ -464,7 +464,6 @@ fn apply_in<'link, A: Abi>(
                 let v = s.value_of(rela, sym)?.wrapping_sub(s.dtp);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
-            // TLS: the forms the scan chose, rewritten or relocated.
             R_PPC64_GOT_TLSGD16
             | R_PPC64_GOT_TLSGD16_LO
             | R_PPC64_GOT_TLSGD16_HI
@@ -515,7 +514,6 @@ fn apply_in<'link, A: Abi>(
                 tls::initial_exec::<A>(&s, dst, rela, sym, p, form)?;
             }
             _ => {
-                // The 16-bit halves: a value, then the half the type names.
                 let v = match rtype {
                     R_PPC64_ADDR16
                     | R_PPC64_ADDR16_LO
@@ -583,8 +581,6 @@ fn apply_in<'link, A: Abi>(
                 };
                 let u = v as u64;
                 match rtype {
-                    // Unadjusted halves accept signed or unsigned full-width addresses,
-                    // matching GNU ld and lld (`.short sym`).
                     R_PPC64_ADDR16 => {
                         s.check(rtype, sym, v, -0x8000..=0xffff)?;
                         write16::<A>(dst, off, lo(u));
@@ -678,13 +674,11 @@ fn apply_in<'link, A: Abi>(
     }
     Ok(())
 }
-
 impl bald_output_apply_util::ppc64::RelocationError for Section<'_, '_> {
     fn relocation_error(&self, rtype: u32, symbol: usize, message: &str) -> anyhow::Error {
         self.err(rtype, symbol, message)
     }
 }
-
 /// A call through its local entry, descriptor, or TOC interworking stub.
 fn apply_call<A: Abi>(
     s: &Section<'_, '_>,

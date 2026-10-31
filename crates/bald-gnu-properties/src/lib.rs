@@ -281,7 +281,7 @@ pub fn merge(
         // properties present in every input object survive the AND. An
         // OR_AND property survives at zero too: every input saying it uses
         // nothing is still said (GNU ld keeps it).
-        .filter(|&(kind, (v, n, _))| n == code_files && (v != 0 || is_or_and_property(kind)))
+        .filter(|&(kind, (v, n, _))| n == code_files && (v != 0 || x86 && is_or_and_property(kind)))
         .map(|(kind, (value, ..))| (kind, value))
         .chain(or_props)
         .collect();
@@ -341,7 +341,7 @@ pub fn merge(
     }
     let mut props: Vec<GnuProperty> = props
         .into_iter()
-        .filter(|&(kind, value)| value != 0 || !aarch64 && is_or_and_property(kind))
+        .filter(|&(kind, value)| value != 0 || x86 && is_or_and_property(kind))
         .map(|(kind, value)| GnuProperty::new(kind, value))
         .collect();
     metadata.append(

@@ -281,6 +281,7 @@ impl RelocScan for I386 {
                             matches!(
                                 s.cx.common.resolution.globals[g.index()].def,
                                 bald_resolve_types::Definition::LinkerDefined
+                                    | bald_resolve_types::Definition::Absolute { .. }
                             )
                         }))
                 {

@@ -216,6 +216,24 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
         {
             addend_policy(cx, rela, self.diagnostics)?;
         }
+        if PIC && !cx.common.lld && matches!(rtype, R_RISCV_JAL | R_RISCV_RVC_JUMP) && alloc {
+            // A jump may use a PLT requested elsewhere, but never creates one.
+            // Its final binding is checked by apply after all calls are known.
+            if PIC
+                && cx.global(rela.sym() as usize).map_or_else(
+                    || cx.obj.symbols[rela.sym() as usize].is_abs(),
+                    |g| absolute_global(cx.global_flags[g.index()]),
+                )
+            {
+                return Err(absolute_pc_error(
+                    rtype_name,
+                    cx.obj,
+                    rtype,
+                    rela.sym() as usize,
+                ));
+            }
+            return Ok(None);
+        }
         let inert = match rtype {
             // Direct executable imports need a PLT or copy address too.
             // A library must still bind these fields within its own image.

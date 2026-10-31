@@ -1,4 +1,3 @@
-//! Fused relocation application, run inside each parallel copy job.
 mod arch;
 use anyhow::{Result, bail};
 use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
@@ -13,7 +12,6 @@ use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 use bald_veneer_routes::calls::{Backend, Visitor};
-/// Read relaxation operands from pristine `src`, avoiding repeated section_bytes calls.
 pub fn apply_relocations<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -33,7 +31,9 @@ pub fn apply_relocations<'link>(
     let obj = filtered.as_ref().unwrap_or(obj);
     apply_section(job, dst, obj, resolution, layout, src)?;
     match layout.unapplied {
-        Some(unapplied) if !unapplied.apply_relative => {
+        Some(unapplied)
+            if !unapplied.apply_relative || layout.arch != bald_elf_types::Arch::X86_64 =>
+        {
             bald_output_apply_routing::unapplied::clear_dynamic_places(
                 job, dst, obj, resolution, layout, unapplied,
             )
@@ -791,7 +791,6 @@ fn apply_relocations_loop<
     }
     Ok(())
 }
-/// A `-z dead-reloc-in-nonalloc` value as a 32-bit word holds it: lld
 /// writes the value truncated to the field, which a range check would
 /// otherwise refuse.
 #[cold]

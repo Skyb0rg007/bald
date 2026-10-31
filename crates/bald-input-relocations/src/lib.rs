@@ -1,8 +1,7 @@
 //! Normalize ELF relocation tables into the linker's checked RELA representation.
-
 mod decoded;
+mod implicit;
 pub mod lazy;
-
 use anyhow::{Context, Result};
 use bald_elf_abi::{Rela, Shdr};
 use bald_elf_types::{
@@ -12,7 +11,6 @@ use bald_error::implementation::message as msg;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::Relocations;
 use lazy::LazyRelocations;
-
 /// Parsed relocation tables: per-section slices, allocated/note GC capacity,
 /// and non-allocated CREL/profile REL tables left encoded
 /// (sorted by target; their `relas` slot is empty).
@@ -22,7 +20,6 @@ pub struct Parsed<'link> {
     pub lazy: &'link [LazyRelocations<'link>],
     pub allocated_ordered: bool,
 }
-
 /// Each section's decoded relocations. Most sections have none (the RELA
 /// sections themselves, groups, data), so a four-byte slot per section names
 /// one of the few tables instead of every section holding a 16-byte slice.
@@ -32,7 +29,6 @@ pub struct RelaTables<'link> {
     slots: &'link [u32],
     tables: &'link [Relocations<'link>],
 }
-
 impl<'link> RelaTables<'link> {
     pub const fn empty() -> Self {
         Self {
@@ -40,7 +36,6 @@ impl<'link> RelaTables<'link> {
             tables: &[],
         }
     }
-
     /// A cold scanner probe with the original module and exactly one relocation.
     pub fn singleton(
         storage: &'link LinkStorage,
@@ -50,7 +45,6 @@ impl<'link> RelaTables<'link> {
     ) -> Self {
         Self::section(storage, count, section, &[rela])
     }
-
     /// An arena-owned replacement for one section in a cold, temporary module view.
     pub fn section(
         storage: &'link LinkStorage,
@@ -66,7 +60,6 @@ impl<'link> RelaTables<'link> {
             Self { slots, tables }
         })
     }
-
     /// Replace a cold edited section while retaining every other table.
     pub fn replaced(
         self,
@@ -87,7 +80,6 @@ impl<'link> RelaTables<'link> {
             }
         })
     }
-
     #[inline]
     pub fn get(self, section: usize) -> &'link Relocations<'link> {
         match self.slots.get(section) {
@@ -96,14 +88,12 @@ impl<'link> RelaTables<'link> {
         }
     }
 }
-
 /// Section tables written into an arena slice bounded by the table count.
 /// Its unused tail is never touched.
 struct TableBuilder<'link> {
     buf: &'link mut [std::mem::MaybeUninit<Relocations<'link>>],
     len: usize,
 }
-
 impl<'link> TableBuilder<'link> {
     /// Set `target`'s table after proving no earlier section installed one.
     fn install(&mut self, slots: &mut [u32], target: usize, table: Relocations<'link>) {
@@ -112,7 +102,6 @@ impl<'link> TableBuilder<'link> {
         self.len += 1;
         slots[target] = self.len as u32;
     }
-
     fn finish(self) -> &'link [Relocations<'link>] {
         let written = &self.buf[..self.len];
         // SAFETY: `install` initialized every entry below `len`.
@@ -122,11 +111,9 @@ impl<'link> TableBuilder<'link> {
         }
     }
 }
-
 fn is_relocation_table(sh_type: u32) -> bool {
     matches!(sh_type, SHT_RELA | SHT_CREL | SHT_REL)
 }
-
 /// `relocation_tables` counts REL, RELA and CREL headers in the caller's
 /// validated section scan, including empty and deferred tables.
 pub fn parse<'link>(
@@ -146,7 +133,6 @@ pub fn parse<'link>(
         relocation_tables,
     )
 }
-
 pub fn parse_with_mode<'link>(
     storage: &'link LinkStorage,
     name: &str,
@@ -176,7 +162,6 @@ pub fn parse_with_mode<'link>(
         )
     }
 }
-
 fn parse_impl<'link, const LLD: bool>(
     storage: &'link LinkStorage,
     name: &str,
@@ -250,10 +235,16 @@ fn parse_impl<'link, const LLD: bool>(
             }
             if shdr.sh_type == SHT_REL {
                 if storage.lld_input_validation()
-                    && data.get(18..20) == Some(&[62, 0])
                     && target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE
                 {
-                    let rows = decoded::implicit_x86(storage, data, shdr, target_header, nsyms)?;
+                    let rows = decoded::implicit(
+                        storage,
+                        data,
+                        shdr,
+                        target_header,
+                        nsyms,
+                        u16::from_le_bytes(data[18..20].try_into().unwrap()),
+                    )?;
                     if graph_source {
                         alloc_rela_count += rows.len();
                     }

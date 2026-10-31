@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
 bald-got-types = { path = "../bald-got-types" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }
