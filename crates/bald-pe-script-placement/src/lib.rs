@@ -127,7 +127,7 @@ pub fn layout<'a>(
             changed |= prepared.placements[oi][si].off != off;
             prepared.placements[oi][si].off = off;
         }
-        for (id, size, alignment) in program.sizes {
+        for (id, (size, alignment)) in program.sizes {
             changed |= prepared.outsecs[id.index()].align != alignment;
             prepared.outsecs[id.index()].align = alignment;
             changed |= prepared.outsecs[id.index()].size != size;

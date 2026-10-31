@@ -20,7 +20,7 @@ pub struct Program<'a> {
     pub starts: Vec<(String, u64)>,
     pub tables: Vec<(usize, OutputSectionId, u64, u64)>,
     pub offsets: Vec<(usize, usize, u64)>,
-    pub sizes: Vec<(OutputSectionId, u64, u64)>,
+    pub sizes: FxHashMap<OutputSectionId, (u64, u64)>,
     pub data: Vec<(OutputSectionId, u64, Vec<u8>)>,
 }
 pub fn run<'a>(
@@ -95,7 +95,7 @@ pub fn run<'a>(
             data: Vec::new(),
             offsets: Vec::new(),
             tables: Vec::new(),
-            sizes: Vec::new(),
+            sizes: FxHashMap::default(),
         };
         let mut dot = opts.image_base + headers;
         let mut current = None;
@@ -186,13 +186,17 @@ pub fn run<'a>(
                         .as_ref()
                         .map(|e| bald_script_expr::eval(e, &env))
                         .transpose()?;
-                    let address = if repeated { opts.image_base + section.rva } else if let Some(value) = value {
+                    let address = if repeated {
+                        opts.image_base + section.rva
+                    } else if let Some(value) = value {
                         bald_pe_script_plan::environment::align(value, p.sect_align)?
                     } else {
                         bald_pe_script_plan::environment::align(dot, p.sect_align.max(alignment))?
                     };
                     if !repeated {
-                        program.starts.push((String::from_utf8(output.name.as_bytes().to_vec())?, address));
+                        program
+                            .starts
+                            .push((String::from_utf8(output.name.as_bytes().to_vec())?, address));
                     }
                     let start = opts.image_base + section.rva;
                     let mut cursor = cursors.get(&id).copied().unwrap_or(0);
@@ -386,9 +390,13 @@ pub fn run<'a>(
                         size =
                             size.max(p.common_spans.iter().map(|(o, s)| o + s).max().unwrap_or(0));
                     }
-                    program.sizes.push((id, size, alignment));
+                    program.sizes.insert(id, (size, alignment));
                     cursors.insert(id, cursor);
-                    dot = if repeated { dot.max(address + size) } else { address + size };
+                    dot = if repeated {
+                        dot.max(address + size)
+                    } else {
+                        address + size
+                    };
                     current = Some(id);
                 }
             }

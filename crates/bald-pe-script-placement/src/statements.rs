@@ -13,7 +13,10 @@ pub fn ordered<'a>(
     for command in script.commands() {
         pending.push(command);
         if let Command::Output(o) = command {
-            groups.entry(o.name.as_bytes()).or_default().append(&mut pending);
+            groups
+                .entry(o.name.as_bytes())
+                .or_default()
+                .append(&mut pending);
             last = Some(o.name.as_bytes());
         }
     }

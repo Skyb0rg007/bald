@@ -41,6 +41,16 @@ class ResolvedLayout(Audit):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sections(image)[b'.foo'][2][:4], b'\x2a\0\0\0')
 
+    def test_repeated_output(self):
+        obj = self.obj('repeat', '.text\n.globl start\nstart: ret\n', target='x86_64-w64-windows-gnu')
+        script = self.root / 'repeat.x'
+        script.write_text('SECTIONS { .text : { *(.text) } .foo : { LONG(1) } .foo : { mark = .; LONG(2) } .check : { LONG(mark - ADDR(.foo)) LONG(SIZEOF(.foo)) } }')
+        result, image = self.link('bald', [obj], ['-m', 'i386pep', '-T', script, '-e', 'start'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = sections(image)
+        self.assertEqual(rows[b'.foo'][2], struct.pack('<II', 1, 2))
+        self.assertEqual(rows[b'.check'][2], struct.pack('<II', 4, 8))
+
     def test_insert(self):
         obj = self.obj('insert', '.text\n.globl start\nstart: ret\n.section .foo,"dw"\n.long 42\n', target='x86_64-w64-windows-gnu')
         for address in ['.foo __image_base__ + 0x100000 :', '. = __image_base__ + 0x100000; .foo :']:
