@@ -296,12 +296,9 @@ pub fn ifunc_address_slot(
     layout: &RelocationLayout<'_, '_>,
     target: bald_input_types::InputSymbolId,
 ) -> anyhow::Result<Option<u64>> {
-    let Some(ifunc) = bald_reloc::irelative_site(
-        obj,
-        resolution,
-        (layout.global_flags, Some(&layout.iplt.canonical)),
-        target,
-    ) else {
+    let global = (target.sym.index() >= obj.first_global).then(||
+        resolution.file_globals[target.file.index()][target.sym.index() - obj.first_global]);
+    let Some(ifunc) = bald_reloc_scan::ifunc_target(obj, layout.global_flags, global, target) else {
         return Ok(None);
     };
     if layout.lld && layout.iplt.canonical.contains(&ifunc) {

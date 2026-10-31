@@ -5,12 +5,10 @@
 //! finds what it needs the way the loader will and reads their symbols: an
 //! executable then exports a definition such a library references, and
 //! `--no-allow-shlib-undefined` and `--exclude-libs` see their references
-//! and definitions. These libraries never bind the link's own references,
+//! and definitions. They may bind weak regular references, but
 //! extract no archive member and add no DT_NEEDED entry: GNU ld loads them
 //! after the command line's inputs, and only for this. ld.lld loads none.
-
 mod paths;
-
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_dynamic::SharedObject;
@@ -20,15 +18,11 @@ use bald_layout_dyn_common::needed::{Found, NeededLibraries};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-
-/// Where a DT_NEEDED entry came from: a library on the line or one loaded.
 #[derive(Clone, Copy)]
 enum By {
     Line(usize),
     Loaded(usize),
 }
-
-/// What opening a candidate path showed, kept so that a path is opened
 /// once however many entries and passes try it.
 enum Probe<'link> {
     Unusable,
@@ -38,14 +32,12 @@ enum Probe<'link> {
     /// pass takes it.
     Loaded(usize, bool),
 }
-
 /// A library the search found: a new one, or one loaded already, which
 /// GNU ld recognizes as the same file and does not load again.
 enum Hit<'link> {
     New(Box<SharedObject<'link>>, bool, PathBuf),
     Loaded(usize),
 }
-
 struct Search<'s, 'link> {
     input_context: &'s InputContext<'link>,
     line: &'s [&'s SharedObject<'link>],
@@ -65,7 +57,6 @@ struct Search<'s, 'link> {
     /// one is not probed again.
     dirs: FxHashMap<PathBuf, bool>,
 }
-
 /// Load what the shared libraries `dsos` need, transitively, when GNU ld
 /// would: a final link run as GNU ld (not ld.lld) that checks shared
 /// libraries' undefined references. `--allow-shlib-undefined` (a shared
@@ -80,7 +71,6 @@ pub fn load<'link>(
     }
     search(input_context, args, dsos, |_| true)
 }
-
 /// `--copy-dt-needed-entries`: what the shared libraries read under it
 /// need, transitively, found as GNU ld finds them for [`load`]. They join
 /// the link after its inputs, `--as-needed`, binding its references and
@@ -456,5 +446,46 @@ impl<'link> Search<'_, 'link> {
                     soname != name && soname.starts_with(prefix)
                 })
         })
+    }
+}
+
+/// Add weak-only indirect providers without producing direct dependencies.
+pub fn bind_weak<'link>(
+    files: &[bald_input_types::FileRef<'link>],
+    libraries: &[SharedObject<'link>],
+    dsos: &mut Vec<SharedObject<'link>>,
+    indices: &mut Vec<usize>,
+) {
+    if libraries.is_empty() {
+        return;
+    }
+    let mut weak = rustc_hash::FxHashSet::default();
+    for file in files {
+        for symbol in &file.symbols[file.first_global..] {
+            if symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK {
+                let name = file.sym_name(symbol);
+                if libraries.iter().any(|library| library.defs.contains_key(name)) {
+                    weak.insert(name);
+                }
+            }
+        }
+    }
+    if weak.is_empty() { return; }
+    for file in files {
+        for symbol in &file.symbols[file.first_global..] {
+            if symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK {
+                weak.remove(file.sym_name(symbol));
+            }
+        }
+    }
+    for library in libraries {
+        let mut provider = library.clone();
+        provider.defs.retain(|name, _| weak.contains(name));
+        if !provider.defs.is_empty() {
+            provider.indirect = true;
+            provider.as_needed = false;
+            indices.push(0);
+            dsos.push(provider);
+        }
     }
 }

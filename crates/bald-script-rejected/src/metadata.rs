@@ -33,7 +33,11 @@ pub fn redefined(
         }
     }
     for symbol in &resolution.script_symbols {
-        if let Some(value) = result.get_mut(&symbol.global) {
+        if !matches!(
+            resolution.original_script_defs.get(&symbol.global),
+            Some(Definition::Dynamic { .. })
+        ) && let Some(value) = result.get_mut(&symbol.global)
+        {
             value.0 = symbol.sym_type;
         }
     }
@@ -42,6 +46,10 @@ pub fn redefined(
     for &(alias, target) in &resolution.linker_aliases {
         if let Some(id) = resolution.lookup_idx(alias)
             && result.contains_key(&id)
+            && !matches!(
+                resolution.original_script_defs.get(&id),
+                Some(Definition::Dynamic { .. })
+            )
             && let Some(target) = resolution.lookup_idx(target)
             && let Some((kind, _)) = result
                 .get(&target)

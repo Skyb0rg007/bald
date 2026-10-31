@@ -595,7 +595,10 @@ impl Full<'_> {
 
     #[inline(always)]
     fn interposable(&self) -> Option<GlobalId> {
-        self.gidx.filter(|_| self.flags & GF_INTERPOSABLE != 0)
+        self.gidx.filter(|_| {
+            self.flags & GF_INTERPOSABLE != 0
+                && (self.flags & bald_reloc_scan::GF_IFUNC == 0 || self.rtype == R_X86_64_64)
+        })
     }
 
     #[inline(always)]
