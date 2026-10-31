@@ -1,4 +1,4 @@
-//! GNU x86-64 unwind demands, including GOT references to local symbols.
+//! x86-64 unwind demands, including GOT references to local symbols.
 use anyhow::Result;
 use bald_elf_types::{
     R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_PC16,
@@ -21,6 +21,7 @@ pub fn scan(
     let relas = cx.obj.relas_for(shndx)?;
     let mut dead = None;
     let mut relative_fields = None;
+    let mut lld_dead = None;
     let first_global = cx.obj.first_global as u32;
     for first in (0..relas.len()).step_by(16) {
         let end = (first + 16).min(relas.len());
@@ -40,6 +41,33 @@ pub fn scan(
         }
         for index in first..end {
             let rela = relas.at(index);
+            // Match the writer before checking undefined or absolute PCs.
+            // Local-only batches keep the allocation-free fast path above.
+            if cx.common.lld && rela.sym() >= first_global {
+                if lld_dead.is_none()
+                    && cx.common.eh.is_some_and(|eh| {
+                        eh.dead_target(cx.common.resolution, cx.file, rela.sym(), true)
+                    })
+                {
+                    lld_dead = Some(bald_eh_frame_live::dead_ranges(
+                        cx.obj,
+                        shndx,
+                        relas,
+                        |symbol| {
+                            cx.common.eh.is_some_and(|eh| {
+                                eh.dead_target(cx.common.resolution, cx.file, symbol as u32, true)
+                            })
+                        },
+                    ));
+                }
+                if let Some(ranges) = &lld_dead {
+                    let offset = rela.r_offset;
+                    let at = ranges.partition_point(|range| range.end <= offset);
+                    if ranges.get(at).is_some_and(|range| range.contains(&offset)) {
+                        continue;
+                    }
+                }
+            }
             if rela.rtype() == R_X86_64_GOTPCREL {
                 let dead = dead.get_or_insert_with(|| {
                     if cx.common.eh.is_none()
@@ -51,7 +79,12 @@ pub fn scan(
                     }
                     let ranges = bald_eh_frame_live::dead_ranges(cx.obj, shndx, relas, |symbol| {
                         if let Some(eh) = cx.common.eh {
-                            return eh.dead_target(cx.common.resolution, cx.file, symbol as u32);
+                            return eh.dead_target(
+                                cx.common.resolution,
+                                cx.file,
+                                symbol as u32,
+                                cx.common.lld,
+                            );
                         }
                         // Without link-wide context only a local target can be proven dead.
                         symbol < cx.obj.first_global

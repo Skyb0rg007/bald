@@ -1,4 +1,3 @@
-//! MinGW v2 runtime fixups for references initially linked to an IAT slot.
 mod record;
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
@@ -12,7 +11,6 @@ use bald_pe_write_plan::PeOptions;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use rustc_hash::{FxHashMap, FxHashSet};
-
 struct Entry<'a> {
     import: &'a [u8],
     out: OutputSectionId,
@@ -24,7 +22,6 @@ pub struct Table<'a> {
     loader: Option<Box<bald_pe_auto_import_loader::Plan<'a>>>,
     record: Option<Box<record::Recorder<'a>>>,
 }
-
 pub fn reserve<'a>(
     objects: &[CoffObject<'_>],
     prepared: &mut Prepared<'_>,
@@ -36,10 +33,13 @@ pub fn reserve<'a>(
         loader: None,
         record: (opts.auto_import && record_candidate).then(Default::default),
     };
+    if !opts.gnu_ld && (!opts.stdcall.msvc || opts.stdcall.mingw) {
+        let (out, offset) = bald_pe_write_prepare::reserve_rdata(prepared, 1)?;
+        prepared.runtime_pseudo_reloc = Some((out, offset, 0));
+    }
     if !opts.auto_import {
         return Ok(table);
     }
-    // Real definitions win over both automatically generated and user aliases.
     let placements = &prepared.placements;
     let defined: FxHashSet<_> = objects
         .iter()
@@ -71,7 +71,6 @@ pub fn reserve<'a>(
             if defined.contains(from) || imported.contains_key(from) {
                 continue;
             }
-            // Match the normal resolver's precedence for COFF weak externals.
             let to = prepared
                 .coff_weak_by_source
                 .get(from)
@@ -111,7 +110,6 @@ pub fn reserve<'a>(
                     continue;
                 };
                 let display = bstr::BStr::new(import);
-                // i386's absolute and relative words.
                 let i386 = matches!(
                     reloc.rtype,
                     bald_coff_types::IMAGE_REL_I386_DIR32 | bald_coff_types::IMAGE_REL_I386_REL32
@@ -191,6 +189,9 @@ pub fn reserve<'a>(
         loader.reserve(prepared)?;
         return Ok(table);
     }
+    if table.entries.is_empty() && !opts.gnu_ld && table.record.is_none() {
+        return Ok(table);
+    }
     let size = u64::try_from(table.entries.len())?
         .checked_add(1)
         .and_then(|count| count.checked_mul(12))
@@ -199,7 +200,6 @@ pub fn reserve<'a>(
     prepared.runtime_pseudo_reloc = Some((out, offset, size));
     Ok(table)
 }
-
 impl Table<'_> {
     pub fn loader(&self) -> bool {
         self.loader.is_some()
@@ -233,7 +233,6 @@ impl Table<'_> {
             None => Ok(None),
         }
     }
-
     pub fn write(
         &self,
         file: &mut [u8],
@@ -241,15 +240,20 @@ impl Table<'_> {
         symbols: &Symbols<'_>,
         imports: &ImportAddresses,
     ) -> Result<()> {
-        let Some((out, offset, size)) = prepared.runtime_pseudo_reloc else {
+        let Some((out, offset, size)) = prepared
+            .runtime_pseudo_reloc
+            .filter(|&(_, _, size)| size != 0)
+        else {
             return Ok(());
         };
         ensure!(
             self.entries.is_empty()
-                // i386 spells the C name with a leading underscore.
-                || [b"_pei386_runtime_relocator".as_slice(), b"__pei386_runtime_relocator"]
-                    .iter()
-                    .any(|name| symbols.definitions.contains_key(name)),
+                || [
+                    b"_pei386_runtime_relocator".as_slice(),
+                    b"__pei386_runtime_relocator"
+                ]
+                .iter()
+                .any(|name| symbols.definitions.contains_key(name)),
             "auto-import requires the MinGW runtime function `_pei386_runtime_relocator`"
         );
         let start = usize::try_from(prepared.outsecs[out.index()].file_off + offset)?;

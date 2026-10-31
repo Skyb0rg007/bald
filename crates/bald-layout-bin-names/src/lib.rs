@@ -133,7 +133,7 @@ pub fn orphan_output_name<'link>(
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
-    if lld && section_prefix(name, b".ltext") {
+    if lld && name.get(1) == Some(&b'l') && section_prefix(name, b".ltext") {
         if keep_text_prefix {
             for stem in [
                 b".ltext.hot".as_slice(),

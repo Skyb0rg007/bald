@@ -73,7 +73,31 @@ pub fn sort_init_priority(
             // SORT_BY_INIT_PRIORITY breaks those ties by the original name,
             // including old .ctors/.dtors folded into modern arrays.
             if lld {
-                contribs.sort_by_key(|&(section, prio)| (prio, section));
+                let legacy = matches!(
+                    outsecs.secs[output_section].name.as_ref(),
+                    b".ctors" | b".dtors"
+                );
+                if !legacy {
+                    contribs.sort_by_key(|&(section, prio)| (prio, section));
+                } else {
+                    contribs.sort_by_cached_key(|&(section, prio)| {
+                        let path = files[section.file().index()].name;
+                        let path = path
+                            .strip_suffix(')')
+                            .and_then(|p| p.rsplit_once('(').map(|(_, member)| member))
+                            .unwrap_or(path);
+                        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                        let legacy = name.ends_with(".o");
+                        let rank = if legacy && name.starts_with("crtbegin") {
+                            0
+                        } else if legacy && name.starts_with("crtend") {
+                            2
+                        } else {
+                            1
+                        };
+                        (rank, prio, section)
+                    });
+                }
             } else {
                 let name = |section: InputSectionId| {
                     let file = files[section.file().index()];
