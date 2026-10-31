@@ -1,5 +1,5 @@
 //! Join GNU's separately quoted dotted identifiers before the borrowed lexer.
-pub(super) fn normalize(data: &[u8]) -> Vec<u8> {
+pub fn normalize(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     let mut at = 0;
     while at < data.len() {

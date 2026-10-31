@@ -9,6 +9,7 @@ use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini, configu
 use bald_layout_dyn_options::DynamicOutputOptions;
 use bald_layout_dyn_plt::{PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
+use bald_layout_placement::Placement;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicLayout, DynamicMetadata, IpltTable};
@@ -25,7 +26,6 @@ pub(super) struct DynamicSectionPlan<'a> {
     /// Library `.interp` inputs, such as the executable glibc libc.so.6.
     pub interp_inputs: bool,
 }
-
 #[derive(Clone, Copy)]
 struct DynamicRelocationPlan {
     count: u64,
@@ -34,7 +34,6 @@ struct DynamicRelocationPlan {
     android_relr_tags: bool,
     android_packed_relocs: bool,
 }
-
 #[derive(Clone, Copy)]
 struct SymbolSections {
     dynsym: OutputSectionId,
@@ -42,20 +41,17 @@ struct SymbolSections {
     hash: Option<OutputSectionId>,
     gnu_hash: Option<OutputSectionId>,
 }
-
 #[derive(Clone, Copy, Default)]
 struct VersionSections {
     symbol_versions: Option<OutputSectionId>,
     requirements: Option<OutputSectionId>,
     definitions: Option<OutputSectionId>,
 }
-
 #[derive(Clone, Copy, Default)]
 struct RelocationSections {
     dynamic: Option<OutputSectionId>,
     relative: Option<OutputSectionId>,
 }
-
 pub(super) fn configure_dynamic_sections(
     metadata: DynamicMetadata,
     outsecs: &mut OutSecs,
@@ -67,7 +63,6 @@ pub(super) fn configure_dynamic_sections(
 ) -> DynInfo {
     let nsym = metadata.dynsym_len() as u64;
     let word = opts.arch.word_size();
-
     let interp = configure_interpreter(
         outsecs,
         (plan.has_dsos || opts.pie_loader || opts.force_dynamic)
@@ -80,7 +75,6 @@ pub(super) fn configure_dynamic_sections(
     );
     let symbols = configure_symbol_tables(&metadata, outsecs, nsym, opts);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
-
     let loader = interp.is_some() || opts.shared;
     let tls_reloc_count =
         bald_layout_dyn_got::count_tls_relocations(got, opts.shared, loader, |target| {
@@ -110,7 +104,6 @@ pub(super) fn configure_dynamic_sections(
         + relacount
         + irelative_count
         + plan.counts.symbolic;
-
     let mut relocations = configure_dynamic_relocations(
         outsecs,
         DynamicRelocationPlan {
@@ -213,7 +206,6 @@ pub(super) fn configure_dynamic_sections(
                     }
             }),
     );
-
     DynInfo {
         metadata,
         layout: DynamicLayout {
@@ -260,7 +252,6 @@ pub(super) fn configure_dynamic_sections(
         },
     }
 }
-
 fn configure_symbol_tables(
     metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,
@@ -417,11 +408,7 @@ fn configure_relative_relocations(
 }
 
 /// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
-pub(super) fn has_inputs(
-    outsecs: &OutSecs,
-    placements: &[&mut [bald_layout_placement::Placement]],
-    name: &[u8],
-) -> bool {
+pub(super) fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
     let Some(&section) = outsecs.by_name.get(name) else {
         return false;
     };

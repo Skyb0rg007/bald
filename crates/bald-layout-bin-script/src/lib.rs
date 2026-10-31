@@ -1,17 +1,26 @@
 //! Linker-script section ordering and replay.
 use anyhow::Result;
+use bald_elf_types::SHF_MERGE;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
 use bald_gnu_section_policy::name_flags;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
+use bald_layout_script_flags::addressed_outputs;
+use bald_layout_script_flags::script_only_flags;
+use bald_layout_script_input_order::own::own_contents_first;
+use bald_layout_script_input_order::sort_gnu_contributions;
+use bald_layout_script_input_order::sort_pattern_contributions;
 use bald_layout_script_input_order::{init_priority_of, tree_order};
 use bald_layout_script_replay::replay_script_section;
+use bald_layout_script_types::output_description;
 use bald_layout_script_types::{
     LinkerMade, OutSecs, ReplayOut, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan,
     SortedInputs, header_align,
 };
+use bald_script_linker_made::LINKER_MADE;
+use bald_script_relocation_inputs::pool_at_spec;
 use bald_script_sections::{Command, InputSpecId, SecCommand, Sections};
 use bald_script_sort_kind::{FileSort, SortKind};
 use bald_script_sort_policy::tie;
@@ -224,9 +233,7 @@ pub fn apply_script_order(
         ))
     })?;
     let addressed: FxHashSet<_> = if relocatable || lld {
-        bald_layout_script_flags::addressed_outputs(sc)
-            .into_iter()
-            .collect()
+        addressed_outputs(sc).into_iter().collect()
     } else {
         FxHashSet::default()
     };
@@ -357,26 +364,18 @@ pub fn apply_script_order(
                 bucket.sort_by_key(source_key);
             }
             if pattern_order {
-                bald_layout_script_input_order::sort_pattern_contributions(
-                    bucket,
-                    specs[rank].unwrap(),
-                    file_sort,
-                    |c| (files[c.section.file().index()], c.name, c.align),
-                );
+                sort_pattern_contributions(bucket, specs[rank].unwrap(), file_sort, |c| {
+                    (files[c.section.file().index()], c.name, c.align)
+                });
             } else if mixed {
-                bald_layout_script_input_order::sort_gnu_contributions(
-                    bucket,
-                    specs[rank].unwrap(),
-                    file_sort,
-                    |c| {
-                        (
-                            files[c.section.file().index()],
-                            c.name,
-                            c.align,
-                            source_key(c),
-                        )
-                    },
-                );
+                sort_gnu_contributions(bucket, specs[rank].unwrap(), file_sort, |c| {
+                    (
+                        files[c.section.file().index()],
+                        c.name,
+                        c.align,
+                        source_key(c),
+                    )
+                });
             } else {
                 tree_order(bucket, order);
             }
@@ -405,7 +404,7 @@ pub fn apply_script_order(
     // Which pattern claims each section the linker makes, if one does.
     // A description of a linker-made section's own name holds its contents
     // where its pattern for them stands, too.
-    let linker_made: Vec<(&'static [u8], InputSpecId)> = bald_script_linker_made::LINKER_MADE
+    let linker_made: Vec<(&'static [u8], InputSpecId)> = LINKER_MADE
         .iter()
         .filter_map(|&(name, flags)| match sc.claim_linker_made(name).or_else(|| {
             sc.place(sc.linker_file(), name, flags).filter(|p| {
@@ -420,7 +419,7 @@ pub fn apply_script_order(
     let mut own_orphans: Vec<&(&'static [u8], u64)> = if relocatable || sc.insert().is_some() {
         Vec::new()
     } else {
-        (bald_script_linker_made::LINKER_MADE.iter())
+        (LINKER_MADE.iter())
             .filter(|&&(name, flags)| sc.place(sc.linker_file(), name, flags).is_none())
             .collect()
     };
@@ -464,19 +463,12 @@ pub fn apply_script_order(
         let flags = if os.overwrite_orphan || lld {
             inherited_flags
         } else {
-            bald_layout_script_flags::script_only_flags(
-                os,
-                name_flags(os.name.as_bytes(), lld, x86_64),
-            )
+            script_only_flags(os, name_flags(os.name.as_bytes(), lld, x86_64))
         };
         let claims = os.body.iter().filter_map(|c| Some(c.input()?.rank));
         let claimed: Vec<&(&[u8], u64)> = claims
             .flat_map(|rank| linker_made.iter().filter(move |(_, r)| *r == rank))
-            .filter_map(|(name, _)| {
-                bald_script_linker_made::LINKER_MADE
-                    .iter()
-                    .find(|(n, _)| n == name)
-            })
+            .filter_map(|(name, _)| LINKER_MADE.iter().find(|(n, _)| n == name))
             .collect();
         let idx = match outsecs.by_command.get(&ci).copied().or_else(|| {
             outsecs
@@ -635,35 +627,27 @@ pub fn apply_script_order(
                 SecCommand::Fill(f) if !lld || os.fill.is_none() => items.push(fill_item(&f.bytes)),
                 SecCommand::Fill(_) => {}
                 SecCommand::Input(spec) => {
+                    let rank = spec.rank;
                     if let Some(name) = own.take_if(|name| {
                         name.starts_with(b".rel")
-                            && (!claims_relocations
-                                || bald_script_relocation_inputs::pool_at_spec(
-                                    sc, files, name, spec.rank,
-                                ))
+                            && (!claims_relocations || pool_at_spec(sc, files, name, rank))
                     }) {
                         items.push(ScriptItem::Synthetic { name });
                     }
                     let class = sc.classes.as_deref().and_then(|classes| {
                         classes
                             .values()
-                            .find(|c| c.inputs.iter().any(|i| i.rank == spec.rank))
+                            .find(|c| c.inputs.iter().any(|i| i.rank == rank))
                     });
                     if class.is_some() {
-                        items.push(ScriptItem::ClassSlot {
-                            rank: spec.rank,
-                            end: false,
-                        });
+                        items.push(ScriptItem::ClassSlot { rank, end: false });
                     }
-                    if class.is_some() && !emitted_classes.insert(spec.rank) {
-                        items.push(ScriptItem::ClassSlot {
-                            rank: spec.rank,
-                            end: true,
-                        });
+                    if class.is_some() && !emitted_classes.insert(rank) {
+                        items.push(ScriptItem::ClassSlot { rank, end: true });
                         continue;
                     }
                     let begin = items.len();
-                    let run = &contribs[spec_range(spec.rank)];
+                    let run = &contribs[spec_range(rank)];
                     kept_inputs |= spec.keep && !run.is_empty();
                     for c in run {
                         sec_align = sec_align.max(header_align(c.align, subalign, lld));
@@ -677,17 +661,17 @@ pub fn apply_script_order(
                                 == SHT_NOBITS,
                         });
                     }
-                    if relocation_slots.contains_key(&spec.rank) {
+                    if relocation_slots.contains_key(&rank) {
                         let at = run.iter().take_while(|c| source_key(c).0 == 0).count();
-                        let slot = ScriptItem::RelocationSlot { spec: spec.rank };
+                        let slot = ScriptItem::RelocationSlot { spec: rank };
                         items.insert(begin + at, slot);
                     }
                     // The linker's own sections this pattern claims sit where
                     // ld's internal input — the first input file — sits: after
                     // that file's sections, or by name when the run is sorted.
-                    let claimed = linker_made.iter().filter(|(_, r)| *r == spec.rank);
+                    let claimed = linker_made.iter().filter(|(_, r)| *r == rank);
                     for (inserted, &name) in claimed.map(|(n, _)| n).enumerate() {
-                        let at = match sc.sort_kind(spec.rank) {
+                        let at = match sc.sort_kind(rank) {
                             SortKind::None => {
                                 run.iter().take_while(|c| source_key(c).0 == 0).count()
                             }
@@ -695,15 +679,15 @@ pub fn apply_script_order(
                         };
                         items.insert(begin + at + inserted, ScriptItem::Synthetic { name });
                     }
-                    if Some(spec.rank) == common_rank {
+                    if Some(rank) == common_rank {
                         items.push(ScriptItem::Commons { align: 1, size: 0 });
                     }
                     if !(sc.lld && spec.sections.len() > 1)
-                        && sc.sort_kind(spec.rank) == SortKind::None
-                        && sc.file_sort(spec.rank) == FileSort::None
+                        && sc.sort_kind(rank) == SortKind::None
+                        && sc.file_sort(rank) == FileSort::None
                     {
                         order_groups.push(ScriptOrderGroup::Unsorted(begin..items.len()));
-                    } else if linker_made.iter().any(|(_, rank)| *rank == spec.rank) {
+                    } else if linker_made.iter().any(|(_, candidate)| *candidate == rank) {
                         let keys = items[begin..]
                             .iter()
                             .map(|item| match item {
@@ -716,20 +700,17 @@ pub fn apply_script_order(
                             .collect();
                         order_groups.push(ScriptOrderGroup::Sorted(Box::new(SortedInputs {
                             range: begin..items.len(),
-                            kind: sc.sort_kind(spec.rank),
+                            kind: sc.sort_kind(rank),
                             pattern_order: sc.lld,
                             patterns: (bald_script_pattern_order::mixed(spec)
                                 || sc.lld && spec.sections.len() > 1)
                                 .then(|| Box::new(spec.clone())),
-                            files: sc.file_sort(spec.rank),
+                            files: sc.file_sort(rank),
                             keys,
                         })));
                     }
                     if class.is_some() {
-                        items.push(ScriptItem::ClassSlot {
-                            rank: spec.rank,
-                            end: true,
-                        });
+                        items.push(ScriptItem::ClassSlot { rank, end: true });
                     }
                 }
             }
@@ -754,11 +735,7 @@ pub fn apply_script_order(
                 )
             })
         {
-            bald_layout_script_input_order::own::own_contents_first(
-                &mut items,
-                &mut order_groups,
-                own,
-            );
+            own_contents_first(&mut items, &mut order_groups, own);
         }
         outsecs.secs[idx].align = sec_align;
         let address_sensitive = outsecs.secs[idx].flags & SHF_ALLOC != 0
@@ -829,14 +806,14 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
     }
 }
 pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
-    let mut candidates = Vec::with_capacity(bald_script_linker_made::LINKER_MADE.len());
+    let mut candidates = Vec::with_capacity(LINKER_MADE.len());
     candidates.extend(
         outsecs
             .iter()
             .enumerate()
             .filter(|(_, section)| section.backend_metadata.produced()),
     );
-    bald_script_linker_made::LINKER_MADE
+    LINKER_MADE
         .iter()
         .filter_map(|&(name, _)| {
             let &(id, section) = candidates.iter().find(|(_, o)| o.name.as_ref() == name)?;
@@ -914,12 +891,10 @@ pub fn apply_backend_inputs(
         }
         if let Some(flags) = flags {
             outsecs[plan.out_sec].flags = flags;
-        } else if let Some(description) =
-            bald_layout_script_types::output_description(sc, &outsecs[plan.out_sec])
-        {
+        } else if let Some(description) = output_description(sc, &outsecs[plan.out_sec]) {
             let output = &mut outsecs[plan.out_sec];
             let name_flags = name_flags(&output.name, lld, false);
-            output.flags = bald_layout_script_flags::script_only_flags(description, name_flags);
+            output.flags = script_only_flags(description, name_flags);
             if relocatable
                 && output.size == 0
                 && !plan.items.iter().any(|item| {
@@ -974,11 +949,8 @@ pub fn apply_backend_inputs(
             if host.is_nobits() && input.sh_type != SHT_NOBITS && input.size != 0 {
                 host.sh_type = bald_elf_types::SHT_PROGBITS;
             }
-            if input.size != 0
-                && input.flags & bald_elf_types::SHF_MERGE == 0
-                && host.flags & bald_elf_types::SHF_MERGE != 0
-            {
-                host.flags &= !(bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS);
+            if input.size != 0 && input.flags & SHF_MERGE == 0 && host.flags & SHF_MERGE != 0 {
+                host.flags &= !(SHF_MERGE | bald_elf_types::SHF_STRINGS);
                 host.entsize = 0;
             }
             if input.name == b".note.gnu.property" && !host.inputs.any() {

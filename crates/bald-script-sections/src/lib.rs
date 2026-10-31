@@ -2,6 +2,7 @@ use bald_input_origin::Source;
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_file_match::FilePattern;
+use bald_script_linker_made::default_input;
 use bald_script_name::Name;
 use bald_script_spec_index::{SpecAt, SpecIndex, name_bit, pattern_bits};
 use bald_symbol_pattern::Pattern;
@@ -573,9 +574,7 @@ impl Sections {
         flags: u64,
     ) -> Option<Place<'_>> {
         // Nothing in the script names anything like this section.
-        if self.bloom & name_bit(section) == 0
-            || self.default_precedes && bald_script_linker_made::default_input(section)
-        {
+        if self.bloom & name_bit(section) == 0 || self.default_precedes && default_input(section) {
             return None;
         }
         let writable = flags & SHF_WRITE != 0;
@@ -642,7 +641,7 @@ impl Sections {
         let file = file.into();
         if !self.constrained
             || self.bloom & name_bit(section) == 0
-            || self.default_precedes && bald_script_linker_made::default_input(section)
+            || self.default_precedes && default_input(section)
         {
             return None;
         }
@@ -701,7 +700,6 @@ impl Sections {
     pub fn overrides(&self) -> &AddressOverrides {
         &self.overrides
     }
-
     pub fn set_overrides(&mut self, overrides: AddressOverrides) {
         self.overrides = overrides;
     }

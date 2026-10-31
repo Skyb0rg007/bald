@@ -75,8 +75,13 @@ if marker.exists():
         pass
     else:
         stat = pathlib.Path(f'/proc/{marker.read_text()}/stat')
-        if stat.exists() and stat.read_text().rsplit(')', 1)[1].split()[0] not in ('Z', 'X'):
-            raise RuntimeError('previous linker child still alive')
+        try:
+            state = stat.read_text().rsplit(')', 1)[1].split()[0]
+        except FileNotFoundError:
+            pass
+        else:
+            if state not in ('Z', 'X'):
+                raise RuntimeError('previous linker child still alive')
 with open('payload', 'rb') as file:
     mapping = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)
     assert mapping[:] == b'x' * (1 << 20)

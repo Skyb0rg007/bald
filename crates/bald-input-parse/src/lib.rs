@@ -19,12 +19,14 @@ use bald_input_decompress::section_data;
 use bald_input_elf32 as elf32;
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
+use bald_input_policy::names_merge_bytes;
 use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
     COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
     SectionNameLength, aligned_slice,
 };
+use bald_performance_policy::input::PRODUCTION;
 use bald_section_class::SectionClass;
 use std::mem::size_of;
 use std::num::NonZeroU32;
@@ -146,10 +148,7 @@ fn parse_headers<'link>(
         )));
     }
     let shnum = view.section_count();
-    if storage.is_one_shot()
-        && (data.len() >= 16 << 20
-            || bald_performance_policy::input::PRODUCTION.dense_sections(shnum))
-    {
+    if storage.is_one_shot() && (data.len() >= 16 << 20 || PRODUCTION.dense_sections(shnum)) {
         bald_memory_advice::process_heap::advise();
     }
     let sections: &'link [Shdr] = aligned_slice::<Shdr>(
@@ -415,12 +414,8 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                 {
                     bald_parallel_write::prefetch_read(shdr);
                 }
-                has_merge_symbol = bald_input_policy::names_merge_bytes(
-                    headers.sections,
-                    symbol,
-                    shndx_ext.get(i),
-                    strtab,
-                );
+                has_merge_symbol =
+                    names_merge_bytes(headers.sections, symbol, shndx_ext.get(i), strtab);
             }
         }
     }

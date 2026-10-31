@@ -189,6 +189,7 @@ fn main() {
         &resolution,
         &mut outsecs,
         &effective,
+        (true, false),
     )
     .unwrap();
     assert_eq!(copies, expected_copies);
@@ -211,6 +212,7 @@ fn main() {
             black_box(&resolution),
             black_box(&mut outsecs),
             black_box(&effective),
+            black_box((true, false)),
         )
         .unwrap();
     }

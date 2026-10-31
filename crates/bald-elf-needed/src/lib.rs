@@ -412,7 +412,6 @@ impl<'link> Search<'_, 'link> {
             .to_vec();
         library
     }
-
     /// `ldelf_vercheck` and its Linux rule: a library that needs
     /// `libfoo.so.N` while the line has another `libfoo.so.M`, or one that
     /// needs libraries but no libc, waits for the second pass.
@@ -441,7 +440,6 @@ impl<'link> Search<'_, 'link> {
         })
     }
 }
-
 /// Add weak-only indirect providers without producing direct dependencies.
 pub fn bind_weak<'link>(
     files: &[bald_input_types::FileRef<'link>],

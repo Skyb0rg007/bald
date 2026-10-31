@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-definition-dotted = { path = "../bald-pe-definition-dotted" }
 bald-pe-definition-types = { path = "../bald-pe-definition-types" }
 bstr.workspace = true
 bald-pe-write-types = { path = "../bald-pe-write-types" }

@@ -62,7 +62,9 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
             "",
             "AT>rom",
             "AT>rom",
-            [0x400000, 0x800000, 0x800001],
+            // Pinned LLD 23 keeps the VMA/LMA delta within one load region;
+            // GNU's preceding case advances that region by section size.
+            [0x400000, 0x800000, 0x900000],
         ),
         (
             true,

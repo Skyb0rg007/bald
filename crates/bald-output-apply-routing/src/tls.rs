@@ -1,6 +1,7 @@
 //! Thread-local values that GNU ld and lld write differently from an
 //! ordinary S + A: tombstoned DTP-relative fields, and lld's TLS-segment
 //! offsets for absolute references.
+use bald_elf_types::R_X86_64_16;
 use bald_elf_types::{
     Arch, R_386_32, R_386_TLS_LDO_32, R_390_64, R_AARCH64_ABS32, R_AARCH64_ABS64, R_ARM_ABS32,
     R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
@@ -160,11 +161,7 @@ pub fn absolute(arch: Arch, rtype: u32) -> bool {
     match arch {
         Arch::X86_64 => matches!(
             rtype,
-            R_X86_64_64
-                | R_X86_64_32
-                | R_X86_64_32S
-                | bald_elf_types::R_X86_64_8
-                | bald_elf_types::R_X86_64_16
+            R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | bald_elf_types::R_X86_64_8 | R_X86_64_16
         ),
         Arch::X86 => rtype == R_386_32,
         Arch::Aarch64 | Arch::Aarch64Be => matches!(rtype, R_AARCH64_ABS64 | R_AARCH64_ABS32),

@@ -11116,11 +11116,16 @@ dependencies = [
  "anyhow",
  "bald-args-spelling",
  "bald-error",
+ "bald-pe-definition-dotted",
  "bald-pe-definition-types",
  "bald-pe-export-request",
  "bald-pe-write-types",
  "bstr",
 ]
+
+[[package]]
+name = "bald-pe-definition-dotted"
+version = "1.0.0"
 
 [[package]]
 name = "bald-pe-definition-types"

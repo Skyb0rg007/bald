@@ -1,4 +1,5 @@
 use bald_gc_edges::merge::MergeRoot;
+use bald_layout_bin_order::write_symbol_order;
 use bald_layout_bin_ordering as ordering;
 pub mod hosted;
 pub mod rebin;
@@ -232,13 +233,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             incremental,
         )?;
         if let Some(path) = opts.print_symbol_order {
-            bald_layout_bin_order::write_symbol_order(
-                path,
-                output_transaction,
-                &order,
-                files,
-                resolution,
-            )?;
+            write_symbol_order(path, output_transaction, &order, files, resolution)?;
         }
     }
     ordering::apply_section_order(

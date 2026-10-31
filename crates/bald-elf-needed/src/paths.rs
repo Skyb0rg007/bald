@@ -2,25 +2,21 @@
 //! ldelf.c builds them: colon-separated strings, `$ORIGIN` and `$LIB`
 //! expanded in each candidate, and the sysroot put in front of absolute
 //! directories where GNU ld puts it there.
-
 use bald_elf_types::Arch;
+use bald_input_cache_notes::directory::Listing;
+use bald_input_file_name::restore;
 use bald_input_load::{InputContext, mmap_input};
 use bald_posix_glob::matches;
 use std::path::{Path, PathBuf};
-
 /// Decode retained option spellings before splitting: native path components
 /// can contain bytes that never form a Unicode string.
 pub fn option_lists(values: &[String], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for value in values {
-        out.extend(native_list(
-            &bald_input_file_name::restore(value.as_bytes()),
-            sysroot,
-        )?);
+        out.extend(native_list(&restore(value.as_bytes()), sysroot)?);
     }
     Ok(out)
 }
-
 pub fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
     if value.is_empty() {
         return Ok(Vec::new());
@@ -37,14 +33,12 @@ pub fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> 
         })
         .collect()
 }
-
 /// The default script's `SEARCH_DIR`s of a Debian-style GNU ld for `arch`,
 /// with `=` replaced by the sysroot: the multiarch directories, the
 /// `lib<suffix>` ones, the plain ones, then the tool directory.
 pub fn default_dirs(arch: Arch, sysroot: &str) -> Vec<String> {
     bald_args_gnu_defaults::search_paths(arch, sysroot)
 }
-
 /// Whether GNU ld for `arch` would be a native linker on this host, which
 /// is what lets it search `LD_RUN_PATH` and `LD_LIBRARY_PATH`.
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -66,7 +60,6 @@ pub fn native(arch: Arch) -> bool {
             _ => false,
         }
 }
-
 /// Read GNU's indirect-dependency configuration in encounter order. Native
 /// paths stay native through sysroot prefixing and the dependency search.
 pub fn ld_so_conf(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
@@ -98,14 +91,12 @@ pub fn ld_so_conf(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<V
         })
         .collect())
 }
-
 fn spend(budget: &mut usize) -> anyhow::Result<()> {
     *budget = budget
         .checked_sub(1)
         .ok_or_else(|| anyhow::anyhow!("ld.so.conf include expansion exceeds 65536 paths"))?;
     Ok(())
 }
-
 fn parse_conf(
     context: &InputContext<'_>,
     filename: &Path,
@@ -153,7 +144,6 @@ fn parse_conf(
     }
     Ok(true)
 }
-
 fn include(
     context: &InputContext<'_>,
     filename: &Path,
@@ -182,7 +172,6 @@ fn include(
     }
     Ok(())
 }
-
 fn expand(
     context: &InputContext<'_>,
     pattern: &Path,
@@ -236,7 +225,6 @@ fn expand(
     paths.sort();
     Ok(paths)
 }
-
 /// String-only cache proofs cannot certify native byte paths. The existing
 /// input-reader sentinel forces a fresh link instead of proving a lossy alias.
 pub(super) fn note_native(context: &InputContext<'_>, path: &Path) {
@@ -254,13 +242,8 @@ pub(super) fn note_native(context: &InputContext<'_>, path: &Path) {
         );
     }
 }
-
 /// Record the exact enumeration, including empty intermediate directories.
-fn note_listing(
-    context: &InputContext<'_>,
-    path: &Path,
-    listing: &bald_input_cache_notes::directory::Listing,
-) {
+fn note_listing(context: &InputContext<'_>, path: &Path, listing: &Listing) {
     let cache = context.cache_recorder();
     if !cache.is_enabled() {
         return;
@@ -289,7 +272,6 @@ fn note_listing(
         Some(listing.hash),
     );
 }
-
 /// Replace loader tokens only when present; ordinary candidate paths retain
 /// their existing allocation. Raw origin directories never pass through UTF-8.
 pub fn expand_native(

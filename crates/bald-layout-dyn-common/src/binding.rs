@@ -1,4 +1,5 @@
 use bald_args_elf::Bsymbolic;
+use bald_args_elf::ElfArgs;
 use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{FileRef, GlobalId};
@@ -18,10 +19,7 @@ pub struct BindingPolicy<'a> {
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
 }
 impl<'a> BindingPolicy<'a> {
-    pub fn from_args(
-        args: &'a bald_args_elf::ElfArgs,
-        excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
-    ) -> Self {
+    pub fn from_args(args: &'a ElfArgs, excluded_lto_symbols: &'a FxHashSet<Vec<u8>>) -> Self {
         Self {
             shared: args.output_kind.is_shared(),
             bsymbolic: args.dynamic.bsymbolic,

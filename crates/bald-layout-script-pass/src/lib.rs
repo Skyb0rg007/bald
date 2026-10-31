@@ -1,6 +1,7 @@
 mod relro;
 use anyhow::{Context, Result};
 use bald_elf_types::SHF_ALLOC;
+use bald_layout_bin_script::apply_backend_inputs;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_empty::EmptySections;
@@ -12,6 +13,7 @@ use bald_layout_script_state::{
     ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs, ScriptSymbols,
     refresh_common_symbols, refresh_objsyms,
 };
+use bald_layout_script_types::update_attribute_flags;
 use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
 use bald_script_expr::AssignId;
 use bald_script_expr::eval::SymbolSection;
@@ -579,13 +581,7 @@ pub fn prepare_replay(
                 empty_inputs_added = true;
             }
             backend(plan, &outsecs[plan.out_sec], &linker_made, sc.lld)?;
-            bald_layout_bin_script::apply_backend_inputs(
-                plan,
-                &linker_made,
-                outsecs,
-                sc,
-                (false, sc.lld),
-            );
+            apply_backend_inputs(plan, &linker_made, outsecs, sc, (false, sc.lld));
         }
         let provisional = replay_script_section(plan, 0, &linker_made, placements, None)?.size;
         let section = plan.out_sec.index();
@@ -816,7 +812,7 @@ pub fn prepare_note_types(
             if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
                 && made.iter().any(|input| input.name == *name)));
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
-        bald_layout_bin_script::apply_backend_inputs(plan, made, outsecs, script, (false, false));
+        apply_backend_inputs(plan, made, outsecs, script, (false, false));
         // Replay determines padding later, but a generated payload already
         // makes its host nonempty for orphan placement and PT_NOTE counting.
         for item in &plan.items {
@@ -863,7 +859,7 @@ pub fn initialize_attribute_hosts(
                 ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. }
             )
         }) {
-            bald_layout_script_types::update_attribute_flags(plan, output, &made, script, 0);
+            update_attribute_flags(plan, output, &made, script, 0);
             continue;
         }
         let saved = output.size;
@@ -875,7 +871,7 @@ pub fn initialize_attribute_hosts(
         }) {
             // Input alignment alone cannot allocate attribute storage.
             output.size = 0;
-            bald_layout_script_types::update_attribute_flags(plan, output, &made, script, 0);
+            update_attribute_flags(plan, output, &made, script, 0);
             output.size = saved;
             continue;
         }
@@ -893,13 +889,8 @@ pub fn initialize_attribute_hosts(
         });
         let replay = replay_script_section(plan, address, &made, &mut [], None)?;
         output.size = replay.size;
-        let attributes = bald_layout_script_types::update_attribute_flags(
-            plan,
-            output,
-            &made,
-            script,
-            replay.synthetic_padding,
-        );
+        let attributes =
+            update_attribute_flags(plan, output, &made, script, replay.synthetic_padding);
         if attributes
             && plan.items.iter().any(|item| {
                 matches!(item, ScriptItem::SetDot { .. })

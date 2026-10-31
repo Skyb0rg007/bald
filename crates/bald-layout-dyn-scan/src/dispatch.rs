@@ -7,6 +7,7 @@ use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_reloc_scan::{ScanContext, ScanResult};
 use bald_reloc_scan_i386::scan_file_i386;
+use bald_reloc_scan_ppc64::scan_file_ppc64;
 use bald_reloc_scan_riscv64::scan_file_riscv64;
 use bald_reloc_scan_sh4::scan_file_sh4;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
@@ -73,24 +74,15 @@ pub fn scan_file(
             obj,
             placements,
         ),
-        Arch::Ppc64 => bald_reloc_scan_ppc64::scan_file_ppc64::<bald_elf_ppc64::V2>(
-            &context.inputs,
-            file_idx,
-            obj,
-            placements,
-        ),
-        Arch::Ppc64Be => bald_reloc_scan_ppc64::scan_file_ppc64::<bald_elf_ppc64::V2Be>(
-            &context.inputs,
-            file_idx,
-            obj,
-            placements,
-        ),
-        Arch::Ppc64V1 => bald_reloc_scan_ppc64::scan_file_ppc64::<bald_elf_ppc64::V1>(
-            &context.inputs,
-            file_idx,
-            obj,
-            placements,
-        ),
+        Arch::Ppc64 => {
+            scan_file_ppc64::<bald_elf_ppc64::V2>(&context.inputs, file_idx, obj, placements)
+        }
+        Arch::Ppc64Be => {
+            scan_file_ppc64::<bald_elf_ppc64::V2Be>(&context.inputs, file_idx, obj, placements)
+        }
+        Arch::Ppc64V1 => {
+            scan_file_ppc64::<bald_elf_ppc64::V1>(&context.inputs, file_idx, obj, placements)
+        }
         Arch::Sparc64 => bald_reloc_scan_sparc64::scan_file_sparc64(
             &context.inputs,
             context.x86.pie,

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_dynamic::DsoSym;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_args_elf::HashStyle;
@@ -52,11 +53,7 @@ pub(super) fn build_copy_aliases<'link>(
         });
     }
     let mut weak_copies = false;
-    type AliasRecord<'link> = (
-        &'link [u8],
-        &'link bald_dynamic::DsoSym<'link>,
-        Option<Option<GlobalId>>,
-    );
+    type AliasRecord<'link> = (&'link [u8], &'link DsoSym<'link>, Option<Option<GlobalId>>);
     #[derive(Default)]
     struct AddressAliases<'link> {
         copied_names: Vec<(&'link [u8], Option<&'link [u8]>)>,

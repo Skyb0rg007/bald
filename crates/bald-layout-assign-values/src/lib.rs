@@ -1,17 +1,25 @@
 use anyhow::{Context, Result};
 use bald_elf_abi::Sym;
+use bald_elf_ppc64::plt_notoc_shift;
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
     STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
+use bald_folded_sections::FoldedSections;
 use bald_got_types::GotTarget;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
 use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::GlobalPrep;
+use bald_layout_assign_symbols::prep::missing_section;
 use bald_layout_assign_symbols::{PrefetchStage, discarded_special, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
+use bald_layout_symbol_range::array_fallback;
 use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
+use bald_resolve_defsym::check_undefined_alias_target;
+use bald_resolve_types::LostCopy;
+use bald_resolve_types::TLS_COMMON;
+use bald_resolve_types::start_stop_section_name;
 use bald_resolve_types::{Definition, Global, Resolution, StrongReference};
 use bald_script_env::SectionRef;
 use bald_script_expr::eval::SymbolSection;
@@ -136,9 +144,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 continue;
             };
             let global = &resolution.globals[index.index()];
-            bald_resolve_defsym::check_undefined_alias_target(
-                self.files, resolution, index, self.lld,
-            )?;
+            check_undefined_alias_target(self.files, resolution, index, self.lld)?;
             let sym_type = match global.def {
                 Definition::LinkerDefined => continue,
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => STT_OBJECT,
@@ -275,20 +281,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
             name if name.starts_with(b"__start_") => {
                 self.bounds(
-                    bald_resolve_types::start_stop_section_name(
-                        self.start_stop_renamed,
-                        &name[b"__start_".len()..],
-                    ),
+                    start_stop_section_name(self.start_stop_renamed, &name[b"__start_".len()..]),
                     false,
                 )
                 .0
             }
             name if name.starts_with(b"__stop_") => {
                 self.bounds(
-                    bald_resolve_types::start_stop_section_name(
-                        self.start_stop_renamed,
-                        &name[b"__stop_".len()..],
-                    ),
+                    start_stop_section_name(self.start_stop_renamed, &name[b"__stop_".len()..]),
                     false,
                 )
                 .1
@@ -323,11 +323,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         match self.symbols.by_name.get(name) {
             Some(_) => self.bounds(name, false),
             None if self.gnu_arrays => {
-                let value = bald_layout_symbol_range::array_fallback(
-                    name,
-                    &self.layout.sections.outsecs,
-                    self.prep.image_end,
-                );
+                let value =
+                    array_fallback(name, &self.layout.sections.outsecs, self.prep.image_end);
                 (value, value)
             }
             None => (self.layout.image.base, self.layout.image.base),
@@ -341,7 +338,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
         let ordinary = matches!(global.strong_ref, None | Some(StrongReference::File(_)));
-        (self.gc_sections || !self.lld && global.lost_copy == bald_resolve_types::LostCopy::Strong)
+        (self.gc_sections || !self.lld && global.lost_copy == LostCopy::Strong)
             && (ordinary || self.gc_sections && self.lld)
             && self.relocation_needed.get(index).copied() != Some(true)
     }
@@ -484,9 +481,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         (SHN_ABS, 0)
                     } else {
                         let Some((_, placement)) = placed else {
-                            return Err(bald_layout_assign_symbols::prep::missing_section(
-                                global.name,
-                            ));
+                            return Err(missing_section(global.name));
                         };
                         if placement.out_sec == DROPPED {
                             return Ok(None);
@@ -537,25 +532,25 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             Definition::Common { size, .. } => self.prep.emit_symtab.then_some(GlobalOut {
                 symbol: Sym {
-                    st_name: if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                    st_name: if global.tls & TLS_COMMON != 0 {
                         self.prep.tls_common_shndx.1
                     } else {
                         self.prep.common_shndx.1
                     },
                     st_info: (STB_GLOBAL << 4)
-                        | if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                        | if global.tls & TLS_COMMON != 0 {
                             STT_TLS
                         } else {
                             STT_OBJECT
                         },
                     st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
-                    st_shndx: if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                    st_shndx: if global.tls & TLS_COMMON != 0 {
                         self.prep.tls_common_shndx.0
                     } else {
                         self.prep.common_shndx.0
                     },
                     st_value: global.value.resolved_value().wrapping_sub(
-                        if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                        if global.tls & TLS_COMMON != 0 {
                             self.prep.tls_vaddr
                         } else {
                             0
@@ -610,22 +605,20 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 {
                     return Ok(None);
                 }
+                let binding = if self.lld {
+                    global.unresolved_binding()
+                } else {
+                    STB_WEAK
+                };
+                let symbol_type = if global.lost_copy == LostCopy::None {
+                    STT_NOTYPE
+                } else {
+                    global.unresolved_type()
+                };
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
-                        st_info: plain_binding(
-                            ((if self.lld {
-                                global.unresolved_binding()
-                            } else {
-                                STB_WEAK
-                            }) << 4)
-                                | if global.lost_copy == bald_resolve_types::LostCopy::None {
-                                    STT_NOTYPE
-                                } else {
-                                    global.unresolved_type()
-                                },
-                            self.gnu_unique,
-                        ),
+                        st_info: plain_binding((binding << 4) | symbol_type, self.gnu_unique),
                         st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                         st_shndx: SHN_UNDEF,
                         st_value: 0,
@@ -698,10 +691,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 && matches!(dynamic.metadata.arch, Arch::Ppc64 | Arch::Ppc64Be)
                             {
                                 // A function pointer may arrive with another module's TOC.
-                                address
-                                    + bald_elf_ppc64::plt_notoc_shift(
-                                        dynamic.metadata.plt_syms.len() as u64,
-                                    )
+                                address + plt_notoc_shift(dynamic.metadata.plt_syms.len() as u64)
                             } else {
                                 address
                             };
@@ -740,9 +730,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     GlobalOut {
                         symbol: Sym {
                             st_name,
-                            st_info: (if global.lost_copy == bald_resolve_types::LostCopy::Unique
-                                && self.gnu_unique
-                            {
+                            st_info: (if global.lost_copy == LostCopy::Unique && self.gnu_unique {
                                 bald_elf_types::STB_GNU_UNIQUE
                             } else if weak {
                                 STB_WEAK
@@ -854,10 +842,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 {
                     self.symbols
                         .by_name
-                        .get(bald_resolve_types::start_stop_section_name(
-                            self.start_stop_renamed,
-                            suffix,
-                        ))
+                        .get(start_stop_section_name(self.start_stop_renamed, suffix))
                         .and_then(|id| self.prep.sec_shndx.get(id.index()).copied())
                         .map_or((SHN_ABS, 0), symbol_section)
                 } else {
@@ -1006,11 +991,7 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
     Some(InputSectionId::new(origin.file, section))
 }
 #[inline]
-pub fn defined_in_folded(
-    files: &[FileRef],
-    global: &Global,
-    folded: &bald_folded_sections::FoldedSections,
-) -> bool {
+pub fn defined_in_folded(files: &[FileRef], global: &Global, folded: &FoldedSections) -> bool {
     defining_section(files, global).is_some_and(|section| folded.contains(&section))
 }
 #[inline]

@@ -9,6 +9,7 @@ use anyhow::Result;
 use bald_script_expr::Assign;
 use bald_script_sections::{Command, Sections};
 use bald_script_types::{IncludeLoader, Script};
+use bald_version_script_lex::ImplicitVersion;
 pub mod cli;
 pub mod opening;
 pub mod provide;
@@ -37,7 +38,7 @@ pub struct ImplicitScript {
     pub output_format: Option<(bool, bald_script_types::OutputFormat)>,
     pub startup: Option<std::path::PathBuf>,
     pub version: Vec<Vec<u8>>,
-    pub implicit_version: Option<Box<bald_version_script_lex::ImplicitVersion>>,
+    pub implicit_version: Option<Box<ImplicitVersion>>,
     pub no_cross_refs: Vec<bald_script_types::NoCrossRefs>,
     pub force_common: bool,
     pub inhibit_common: bool,
@@ -142,10 +143,7 @@ pub fn parse_with_memory_and_dirs(
         let Ok(tokens) = bald_version_script_lex::tokenize_gnu_implicit(&text) else {
             return Ok(None);
         };
-        script.implicit_version = Some(Box::new(bald_version_script_lex::ImplicitVersion {
-            text,
-            tokens,
-        }));
+        script.implicit_version = Some(Box::new(ImplicitVersion { text, tokens }));
     }
     if script.invalid_input_target {
         anyhow::bail!("INPUT uses an unsupported TARGET");

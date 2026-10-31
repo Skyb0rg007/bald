@@ -3,6 +3,7 @@ use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_common_policy::default_bounds;
 use bald_elf_common_policy::gc_exports::GcOptions;
 use bald_elf_lto_diagnostics::check;
+use bald_elf_section_edits::discard_common;
 use bald_input_types::FileRef;
 use bald_layout_bin_core::MergePreparation;
 use bald_layout_bin_merge_dedup::prescan_merge_pipelined;
@@ -544,13 +545,7 @@ pub fn run<'link>(
         );
     }
     if resolve.allocate_common {
-        bald_elf_section_edits::discard_common(
-            diag,
-            resolve.script,
-            files,
-            &discarded,
-            &mut resolution,
-        )?;
+        discard_common(diag, resolve.script, files, &discarded, &mut resolution)?;
     }
     bald_elf_section_edits::check_script_discarded_references(
         (diag, resolve.symbols.ld_lld, resolve.relocatable),

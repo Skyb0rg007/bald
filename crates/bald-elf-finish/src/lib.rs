@@ -1,5 +1,7 @@
 use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
+use bald_elf_common_policy::gc_exports::has_needed_libraries;
+use bald_elf_diagnostics::partial_warnings;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
@@ -11,6 +13,7 @@ use bald_elf_post::post_process_debug;
 use bald_error::implementation::integer_context as int_context;
 use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_output as output;
+use bald_output_policy::memory::PRODUCTION;
 use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
 use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_shards::resolve_phase1;
@@ -107,8 +110,7 @@ pub fn finish_link_expanded<'link>(
     let automatic_sparse_candidate = layout_prepopulate.is_none()
         && cfg!(target_os = "linux")
         && !args.common.output.exists()
-        && bald_output_policy::memory::PRODUCTION
-            .sparse_prepopulate_candidate(files.len(), total_file_bytes);
+        && PRODUCTION.sparse_prepopulate_candidate(files.len(), total_file_bytes);
     let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
     let serial = rayon::current_num_threads() == 1;
     let ((discarded, phase1), gc_work) = bald_join::join(
@@ -174,10 +176,10 @@ pub fn finish_link_expanded<'link>(
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_output_bytes(&files, &discarded, omit_pubnames));
     if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
-        prepared.settle_at(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
+        prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
-        bald_output_policy::memory::PRODUCTION.early_sparse_prepopulate_mib(
+        PRODUCTION.early_sparse_prepopulate_mib(
             exact_early_liveness,
             files.len(),
             total_file_bytes,
@@ -467,12 +469,7 @@ pub fn finish_link_expanded<'link>(
     if args.elf.output_kind.is_relocatable() {
         if !dsos.is_empty()
             && (dsos.iter().any(|dso| dso.archive_mode.is_none())
-                || bald_elf_common_policy::gc_exports::has_needed_libraries(
-                    &opts,
-                    &files,
-                    &dsos,
-                    &resolution,
-                )?)
+                || has_needed_libraries(&opts, &files, &dsos, &resolution)?)
         {
             return Err(bald_error::invalid_invocation(
                 "shared libraries cannot appear in a relocatable (-r) link",
@@ -596,13 +593,7 @@ pub fn finish_link_expanded<'link>(
             Vec::new()
         };
         script_warnings.flush();
-        bald_elf_diagnostics::partial_warnings(
-            args,
-            &files,
-            &bin.link_warnings,
-            &resolution,
-            diagnostics,
-        )?;
+        partial_warnings(args, &files, &bin.link_warnings, &resolution, diagnostics)?;
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
@@ -696,7 +687,7 @@ pub fn finish_link_expanded<'link>(
         }
         let live = early_live_file_bytes
             .unwrap_or_else(|| live_output_bytes(&files, &discarded, omit_pubnames));
-        prepared.settle_at(bald_output_policy::memory::PRODUCTION.prepopulate_after_gc(live));
+        prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }
     let price_sparse = layout_prepopulate.is_none() && automatic_sparse_candidate;
     let live_file_bytes: u64 = if price_sparse {
@@ -706,11 +697,7 @@ pub fn finish_link_expanded<'link>(
     };
     let sparse_mib = price_sparse
         .then(|| {
-            bald_output_policy::memory::PRODUCTION.late_sparse_prepopulate_mib(
-                files.len(),
-                total_file_bytes,
-                live_file_bytes,
-            )
+            PRODUCTION.late_sparse_prepopulate_mib(files.len(), total_file_bytes, live_file_bytes)
         })
         .flatten();
     if layout_prepopulate.is_none()

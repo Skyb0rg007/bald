@@ -1,6 +1,9 @@
 use crate::{SelectionOptions, UnresolvedPolicy};
 use anyhow::{Result, bail};
 use bald_args_elf::Unresolved;
+use bald_dso_group_rescan::required;
+use bald_dso_selection_policy::check_required;
+use bald_dso_selection_policy::common_positions;
 use bald_dso_selection_policy::order::InputOrder;
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
@@ -92,12 +95,7 @@ pub fn select_needed<'link>(
             .map(|id| resolution.globals[id.index()].name),
     );
     check_unresolved(dsos, options.unresolved, &state)?;
-    bald_dso_selection_policy::check_required(
-        dsos,
-        resolution,
-        options.require_defined,
-        &state.used_dsos,
-    )?;
+    check_required(dsos, resolution, options.require_defined, &state.used_dsos)?;
     Ok(crate::NeededSelection {
         used_dsos: state.used_dsos,
         dso_identities: identities,
@@ -292,23 +290,18 @@ fn collect_history_events<'link>(
         }
     }
     schedule.events.extend(
-        bald_dso_selection_policy::common_positions(
-            files,
-            resolution,
-            order.file_positions,
-            &common_globals,
-        )
-        .into_iter()
-        .map(|(at, global, local)| {
-            (
-                at,
-                if local || resolution.globals[global.index()].visibility() != 0 {
-                    RegularEvent::Definition(resolution.globals[global.index()].name)
-                } else {
-                    RegularEvent::CommonDefinition(resolution.globals[global.index()].name)
-                },
-            )
-        }),
+        common_positions(files, resolution, order.file_positions, &common_globals)
+            .into_iter()
+            .map(|(at, global, local)| {
+                (
+                    at,
+                    if local || resolution.globals[global.index()].visibility() != 0 {
+                        RegularEvent::Definition(resolution.globals[global.index()].name)
+                    } else {
+                        RegularEvent::CommonDefinition(resolution.globals[global.index()].name)
+                    },
+                )
+            }),
     );
     for global_index in historical_globals {
         if !relevant_globals.contains(&global_index) {
@@ -405,7 +398,6 @@ fn walk_occurrences<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    // Sparse @@ references also participate when the smaller-map scan visits DSO keys.
     let defaults: Vec<_> = files
         .iter()
         .filter(|file| file.versioned_globals)
@@ -422,10 +414,7 @@ fn walk_occurrences<'link>(
         dsos,
         (order.file_positions, order.dso_positions),
         order.positional,
-        |rank| {
-            lld || !resolution.has_common
-                || bald_dso_group_rescan::required(files, dsos, resolution, order, rank)
-        },
+        |rank| lld || !resolution.has_common || required(files, dsos, resolution, order, rank),
         |event| {
             let index = match event {
                 Event::Begin => return (state.used_dsos.len(), state.dso_undefined_generation),

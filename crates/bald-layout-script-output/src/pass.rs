@@ -3,6 +3,7 @@ use bald_elf_types::SHF_ALLOC;
 use bald_error::implementation::{literal, message, missing};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::RelroBounds;
+use bald_layout_script_types::ScriptSecPlan;
 use bald_script_symbol_types::snapshots::Overlay;
 /// DATA_SEGMENT_ALIGN (start, end) and DATA_SEGMENT_RELRO_END (end, padded
 /// end, prefix end) as the walker recorded them.
@@ -352,10 +353,7 @@ pub fn finish_empty_load(
 /// Ordinary and generated input descriptions retain GNU load history, even
 /// when empty: a named empty relocation table can reset a following LMA.
 pub fn note_input_load(
-    (script, plan): (
-        &bald_script_sections::Sections,
-        Option<&bald_layout_script_types::ScriptSecPlan>,
-    ),
+    (script, plan): (&bald_script_sections::Sections, Option<&ScriptSecPlan>),
     loads: &mut bald_script_symbol_types::snapshots::LoadTracking,
     section: &OutputSection,
     regions: (Option<usize>, Option<usize>, Option<usize>),

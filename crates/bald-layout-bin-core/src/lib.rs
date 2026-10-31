@@ -5,6 +5,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::Prescanned;
+use bald_layout_bin_merge_finish::gc_prescanned;
 use bald_layout_bin_types::{BinCore, options::BinOptions};
 use bald_layout_placement::Deletions;
 #[expect(
@@ -98,13 +99,7 @@ pub fn bin_core<'link>(
                             prescanned,
                         )
                     },
-                    || {
-                        bald_layout_bin_merge_finish::gc_prescanned(
-                            &mut ps.dedup,
-                            context,
-                            &dropped,
-                        )
-                    },
+                    || gc_prescanned(&mut ps.dedup, context, &dropped),
                 );
                 let mut core = core?;
                 let live = live?;

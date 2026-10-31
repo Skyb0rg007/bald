@@ -1,6 +1,7 @@
 use crate::BinOptions;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
+use bald_elf_types::SHF_COMPRESSED;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
     SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
@@ -328,12 +329,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 if osec.size == 0 {
                     (osec.flags, osec.entsize) = (osec.flags & !merge, 0);
                 }
-                osec.flags |= shdr.sh_flags
-                    & if relocatable {
-                        !bald_elf_types::SHF_COMPRESSED
-                    } else {
-                        merge
-                    };
+                osec.flags |= shdr.sh_flags & if relocatable { !SHF_COMPRESSED } else { merge };
                 osec.entsize = osec.entsize.max(shdr.sh_entsize);
                 if osec.size != 0 && differs {
                     (osec.flags, osec.entsize) = (osec.flags & !merge, 0);

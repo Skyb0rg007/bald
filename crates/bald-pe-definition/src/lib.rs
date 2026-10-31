@@ -1,10 +1,10 @@
 //! Windows module-definition parser retaining byte-string export identities.
 use anyhow::{Context, Result, bail, ensure};
+use bald_pe_definition_dotted as dotted;
 use bald_pe_definition_types::{DefImport, ModuleDefinition};
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_types::ExportRenames;
 use bstr::{BStr, BString, ByteSlice};
-mod dotted;
 mod statements;
 fn import_specs(source: &str, line: usize, tokens: &[Token]) -> Result<Vec<DefImport>> {
     let mut imports = Vec::new();

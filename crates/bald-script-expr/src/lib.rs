@@ -139,7 +139,6 @@ impl Expr {
     pub fn reads_headers_size(&self) -> bool {
         self.any(&|e| matches!(e, Expr::SizeOfHeaders))
     }
-
     pub fn reads_dot(&self) -> bool {
         self.any(&|e| {
             matches!(

@@ -1,7 +1,9 @@
 use bald_got_types::GotTable;
 use bald_layout_dyn_options::DynamicOptions;
+use bald_layout_dyn_plt::configure_reserved_got_plt;
 use bald_layout_import_flags::finalize::finalize_global_flags;
 use bald_layout_script_types::EhFrames;
+use bald_reloc::BaseRelativeDynamic;
 mod sections;
 use anyhow::Result;
 use bald_input_types::{DsoId, FileRef, SectionFold, SectionRelocationId};
@@ -305,20 +307,18 @@ pub fn build_dynamic_shape(
         }
     };
     let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
-    let base_relative_dynamic = dynamic
-        .metadata()
-        .map(|info| bald_reloc::BaseRelativeDynamic {
-            preemptible: &info.preemptible,
-            shared: info.shared,
-            plt_map: match opts.output.arch {
-                bald_elf_types::Arch::Ppc64
-                | bald_elf_types::Arch::Ppc64Be
-                | bald_elf_types::Arch::Ppc64V1 => &address_plts,
-                arch if bald_reloc::plain_plts(arch) => &address_plts,
-                _ => &info.plt_map,
-            },
-            copies: &info.copies,
-        });
+    let base_relative_dynamic = dynamic.metadata().map(|info| BaseRelativeDynamic {
+        preemptible: &info.preemptible,
+        shared: info.shared,
+        plt_map: match opts.output.arch {
+            bald_elf_types::Arch::Ppc64
+            | bald_elf_types::Arch::Ppc64Be
+            | bald_elf_types::Arch::Ppc64V1 => &address_plts,
+            arch if bald_reloc::plain_plts(arch) => &address_plts,
+            _ => &info.plt_map,
+        },
+        copies: &info.copies,
+    });
     finalize_global_flags(
         files,
         access.get(),
@@ -508,12 +508,7 @@ pub fn build_dynamic_shape(
             || opts.script.is_some()
             || access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
     {
-        bald_layout_dyn_plt::configure_reserved_got_plt(
-            outsecs,
-            opts.output.arch,
-            !opts.output.lld,
-            opts.script,
-        );
+        configure_reserved_got_plt(outsecs, opts.output.arch, !opts.output.lld, opts.script);
     }
     if opts.script.is_some()
         && !opts.output.lld

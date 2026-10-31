@@ -1,6 +1,7 @@
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{DebugCompress, HashStyle, OrphanHandling, Unresolved};
+use bald_args_state::ElfLayoutState;
 use bald_args_state::{PrintRequest, ZOptions};
 use bald_elf_types::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
@@ -972,12 +973,7 @@ pub fn retain_mode(
 }
 
 /// LLD keeps independent paging flags; GNU selects one positional mode.
-pub fn magic_mode(
-    layout: &mut bald_args_state::ElfLayoutState,
-    lld: bool,
-    omagic: bool,
-    enabled: bool,
-) {
+pub fn magic_mode(layout: &mut ElfLayoutState, lld: bool, omagic: bool, enabled: bool) {
     use bald_args_elf::Magic;
     let mut o = layout.magic == Magic::OMagic;
     if omagic {
