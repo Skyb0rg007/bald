@@ -273,15 +273,27 @@ fn priority_number(suffix: &str, lld: bool) -> Option<u32> {
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered.
 pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority {
-    if lld && matches!(out_name, b".ctors" | b".dtors") {
-        return InitPriority(if in_name == out_name {
-            0
+    if lld {
+        // LLD getPriority parses the last component as an int, without '+'.
+        let dot = in_name.iter().rposition(|&c| c == b'.');
+        let parsed = dot
+            .and_then(|pos| std::str::from_utf8(&in_name[pos + 1..]).ok())
+            .filter(|s| !s.starts_with('+'))
+            .and_then(|s| s.parse::<i32>().ok());
+        let value = parsed.map_or(65536, |n| {
+            if dot == Some(6) && (in_name.starts_with(b".ctors") || in_name.starts_with(b".dtors"))
+            {
+                65535i32.wrapping_sub(n)
+            } else {
+                n
+            }
+        });
+        let key = (value as u32) ^ 0x80000000;
+        // LLD's legacy lists sort getPriority in descending order.
+        return InitPriority(if matches!(out_name, b".ctors" | b".dtors") {
+            !key
         } else {
-            in_name
-                .get(out_name.len() + 1..)
-                .and_then(|suffix| std::str::from_utf8(suffix).ok())
-                .and_then(|suffix| suffix.parse().ok())
-                .unwrap_or(65536)
+            key
         });
     }
     let default = InitPriority(if lld { 65536 } else { u32::MAX });

@@ -248,8 +248,8 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
         Some(b'i') => name == b".init" || one(b".init_array"),
         Some(b'f') => name == b".fini" || (!lld && one(b".fini_array")),
         Some(b'j') => name == b".jcr",
-        Some(b'c') => one(b".ctors"),
-        Some(b'd') => one(b".dtors"),
+        Some(b'c') => name.starts_with(b".ctors") && (lld || one(b".ctors")),
+        Some(b'd') => name.starts_with(b".dtors") && (lld || one(b".dtors")),
         Some(b'p') => !lld && name == b".preinit_array",
         _ => false,
     }

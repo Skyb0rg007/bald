@@ -109,8 +109,7 @@ pub fn build_global_flags(
                     }
                 }
             }
-            // default-visible weak name can be supplied by the
-            // process-wide dynamic scope.
+            // A default-visible weak name can be supplied by the dynamic scope.
             Definition::WeakUndef
                 if loader_weak != 0
                     && !(local_weak_tls && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
@@ -283,11 +282,12 @@ pub fn base_relative_site(
 /// An absolute TLS-IE operand addresses a moving GOT slot, whatever its target.
 #[inline]
 pub fn got_address_site(arch: Arch, rtype: u32) -> bool {
-    arch == Arch::S390x
-        && matches!(
-            rtype,
-            bald_elf_s390x::R_390_TLS_IE32 | bald_elf_s390x::R_390_TLS_IE64
-        )
+    (arch == Arch::X86 && rtype == bald_elf_types::R_386_TLS_IE)
+        || arch == Arch::S390x
+            && matches!(
+                rtype,
+                bald_elf_s390x::R_390_TLS_IE32 | bald_elf_s390x::R_390_TLS_IE64
+            )
 }
 /// This image's own IFUNC: a PIC x86 address word takes the resolver's
 /// answer from an IRELATIVE record, and a GOT reference reuses its `.igot`

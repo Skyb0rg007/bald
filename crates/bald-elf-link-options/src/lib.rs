@@ -692,12 +692,15 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         filter: &args.elf.dynamic.filter,
         auxiliary: &args.elf.dynamic.auxiliary,
         spare_dynamic_tags: args.elf.linking.spare_dynamic_tags,
-        output_basename: args
-            .common
-            .output
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("a.out"),
+        output_basename: if args.elf.linking.ld_lld {
+            args.common.output.to_str().unwrap_or("a.out")
+        } else {
+            args.common
+                .output
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("a.out")
+        },
         init: args.common.init.as_deref(),
         fini: args.elf.linking.fini.as_deref(),
     };

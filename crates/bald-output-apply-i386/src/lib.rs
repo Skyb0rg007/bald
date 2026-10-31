@@ -163,9 +163,10 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         // form its absolute address.
         R_386_TLS_GOTIE if got_slot.is_none() => {
             let modrm = desc_lea_operand(dst, off)
-                .ok_or_else(|| err("is not in a movl or addl TLS load"))?;
+                .ok_or_else(|| err("is not in a movl, addl or subl TLS load"))?;
+            let sub = dst[off - 2] == 0x2b;
             dst[off - 2] = if dst[off - 2] == 0x8b { 0xc7 } else { 0x81 };
-            dst[off - 1] = 0xc0 | ((modrm >> 3) & 7);
+            dst[off - 1] = (if sub { 0xe8 } else { 0xc0 }) | ((modrm >> 3) & 7);
             write32(dst, off, (s + a - tp) as u32);
         }
         R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
@@ -258,7 +259,7 @@ fn ie_to_le(dst: &mut [u8], off: usize) -> Option<()> {
 
 fn desc_lea_operand(dst: &[u8], off: usize) -> Option<u8> {
     let (op, modrm) = (*dst.get(off.checked_sub(2)?)?, dst[off - 1]);
-    (matches!(op, 0x8b | 0x03) && modrm & 0xc0 == 0x80 && modrm & 7 != 4).then_some(modrm)
+    (matches!(op, 0x8b | 0x03 | 0x2b) && modrm & 0xc0 == 0x80 && modrm & 7 != 4).then_some(modrm)
 }
 
 /// The ModRM byte of the `leal disp32(%reg), %reg` whose displacement is

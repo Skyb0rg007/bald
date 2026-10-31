@@ -812,12 +812,28 @@ pub fn local_exec_error(
     ))
 }
 
-/// Direct addresses of locally bound x86-64 IFUNCs use a canonical IPLT in LLD.
+/// Direct addresses of locally bound IFUNCs use a canonical IPLT in LLD.
 pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
     use bald_elf_types::{
         EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
         R_X86_64_GOTOFF64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
     };
+    if machine == bald_elf_types::EM_386 {
+        return matches!(
+            kind,
+            bald_elf_types::R_386_32
+                | bald_elf_types::R_386_PC32
+                | bald_elf_types::R_386_PLT32
+                | bald_elf_types::R_386_GOTOFF
+                | bald_elf_types::R_386_PC16
+                | bald_elf_types::R_386_PC8
+        );
+    }
+    if machine == bald_elf_types::EM_AARCH64 {
+        // Direct ABS/PREL, ADR, MOVW and low-address fields; CALL26/JUMP26
+        // alone keep the resolver's IFUNC symbol.
+        return matches!(kind, 257..=280 | 284..=293 | 299);
+    }
     machine == EM_X86_64
         && matches!(
             kind,

@@ -127,9 +127,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             absolute_syms,
         }
     }
-    /// Value ordinary targets (COMMONs and imports get their slots only at
-    /// layout) before the `--defsym` aliases themselves are valued. `bulk`
-    /// is the COPY table detached for `assign_bulk_copies`, when it was.
+    /// Value ordinary targets before aliases; `bulk` is the detached COPY table.
     pub fn settle_alias_targets(
         &mut self,
         resolution: &Resolution<'link>,
@@ -443,8 +441,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                // compiler-rt's crtend defines a hidden global
-                // __EH_FRAME_LIST_END__ on its .eh_frame terminator.
+                // compiler-rt crtend's hidden __EH_FRAME_LIST_END__ names its terminator.
                 let value = if let Some((section, placement)) = placed
                     && placement.out_sec == EH_FRAME_SEC
                 {
@@ -467,8 +464,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let ifunc_target = GotTarget::global(GlobalId::from_usize_unchecked(global_index));
                 let canonical_ifunc = self.prep.canonical_ifunc(symbol, iplt, ifunc_target);
                 global.value = SymbolValue::resolved(value);
-                // Referenced IFUNCs get a canonical .iplt stub address; the
-                // raw resolver address feeds the IRELATIVE record instead.
+                // IFUNC addresses use .iplt; IRELATIVE takes the raw resolver.
                 if symbol.sym_type() == STT_GNU_IFUNC
                     && let Some(&slot) = iplt.slots.get(&ifunc_target)
                 {
@@ -607,13 +603,22 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     return self.resolve_general(global_index, global);
                 }
                 global.value = SymbolValue::ZERO;
-                if self.unused_discarded_copy(global_index, global) {
+                if (!self.lld
+                    && global.strong_ref.is_some()
+                    && self.relocation_needed.get(global_index) != Some(&true))
+                    || self.unused_discarded_copy(global_index, global)
+                {
                     return Ok(None);
                 }
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
-                        st_info: (STB_WEAK << 4) | STT_NOTYPE,
+                        st_info: ((if self.lld && global.strong_ref.is_some() {
+                            STB_GLOBAL
+                        } else {
+                            STB_WEAK
+                        }) << 4)
+                            | STT_NOTYPE,
                         st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                         st_shndx: SHN_UNDEF,
                         st_value: 0,
@@ -651,14 +656,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                // Canonical PLT entry for functions, .bss copy for data with
-                // direct references, 0 (GLOB_DAT slot) otherwise.
+                // Canonical PLT for functions, COPY for direct data, otherwise GLOB_DAT.
                 global.value = SymbolValue::ZERO;
                 let (mut copied, mut canonical, mut sym_type, mut size) =
                     (false, false, sym_type, size);
-                // Only an import live code names: one --gc-sections left
-                // with no reference is in neither table, as in GNU ld and
-                // lld (a relocation --emit-relocs keeps still names it).
+                // GC-unused imports enter neither table unless --emit-relocs needs them.
                 let mut listed = true;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
@@ -982,9 +984,7 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
     Some(InputSectionId::new(origin.file, section))
 }
 /// Omit ICF-folded records; representatives already name unchanged addresses.
-/// This saved 387k symbols and 62 MB on a Chrome release link.
-/// Call immediately after resolution while defining symbols remain cached:
-/// a separate cold definition pass cost 0.7% of that link.
+/// Run after resolution while definitions are cached (a cold pass cost Chrome 0.7%).
 #[inline]
 pub fn defined_in_folded(
     files: &[FileRef],
