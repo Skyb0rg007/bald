@@ -33,7 +33,6 @@ pub struct Prepared<'a> {
     pub file_align: u64,
     pub sect_align: u64,
     pub arm64: bool,
-    /// A 32-bit x86 (PE32) image.
     pub i386: bool,
     pub thunk_size: u64,
     pub outsecs: Vec<OutSec>,
