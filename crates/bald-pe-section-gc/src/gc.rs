@@ -395,6 +395,11 @@ pub fn retain_reachable_reusing<'a>(
             enqueue(target, &mut live, &mut work);
         }
     }
+    if options.gnu_ld {
+        for target in super::gnu::start_stop(objects, &options) {
+            enqueue(target, &mut live, &mut work);
+        }
+    }
     phase("pe-gc-roots");
     if let Some(session) = reuse {
         let graphs = graphs.as_ref().expect("retained reachability has graphs");

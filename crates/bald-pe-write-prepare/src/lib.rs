@@ -61,18 +61,18 @@ pub struct Prepared<'a> {
     pub delay_layout: Option<DelayLayout>,
     pub idata_section: Option<IdataSection>,
     pub export_requests: Vec<AssignedExport>,
-    /// lld-link's: the export requests merging ignored whose other targets
-    /// must resolve too (`bald_pe_write_exports::ExportPlan::dropped`).
+    /// lld-link's: the export requests merging ignored whose other targets must resolve too (`bald_pe_write_exports::ExportPlan::dropped`).
     pub dropped_exports: Vec<(BString, BString)>,
     pub edata_plan: Option<export::Edata>,
     pub thunk_base: u64,
     pub text_idx: Option<OutputSectionId>,
+    pub edata_offset: u64,
+    pub script_reloc: Option<(OutputSectionId, u64, u64)>,
     pub edata_idx: Option<OutputSectionId>,
     pub debug_plan: Option<DebugPlan>,
     pub arm64_range_thunks: FxHashMap<RelocationSite, bald_pe_write_types::RangeThunk>,
     pub order: Vec<OutputSectionId>,
-    /// Per output section, the empty tail an incremental link leaves for a
-    /// re-placing patch: (offset in the section, length). Empty elsewhere.
+    /// Per output section, the empty tail an incremental link leaves for a re-placing patch: (offset in the section, length). Empty elsewhere.
     pub reserves: Vec<(u64, u64)>,
 }
 impl Prepared<'_> {
@@ -87,8 +87,7 @@ impl Prepared<'_> {
         && opts.script_sections.is_none()
         && opts.section_starts.is_empty()
         && opts.incremental_record
-        // Private ABS and section defaults publish an exact owner/election
-        // forest. The recorder still requires that forest before saving state.
+        // Private ABS and section defaults publish an exact owner/election forest. The recorder still requires that forest before saving state.
         && self.local_weak.iter().all(|a| {
             let section = objects[a.object].symbols[a.target.index()].section_number;
             section == bald_coff_types::IMAGE_SYM_ABSOLUTE || section > 0
@@ -145,8 +144,7 @@ pub struct PrepareOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct SyntheticOptions<'a> {
-    /// The extended DLL characteristics record (CET_COMPAT is 1); zero
-    /// writes none.
+    /// The extended DLL characteristics record (CET_COMPAT is 1); zero writes none.
     pub ex_dll_characteristics: u32,
     /// `/BUILD-ID`: a CodeView record even without a PDB.
     pub build_id: bool,
@@ -207,8 +205,7 @@ pub fn prepare_timed<'a>(
         thunk_size = 16;
     }
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
-    // GC and safe ICF must see the same COFF targets as the export table,
-    // including decorated names that resolve through weak/alternate aliases.
+    // GC and safe ICF must see the same COFF targets as the export table, including decorated names that resolve through weak/alternate aliases.
     let export_requests = bald_pe_write_exports::collect(
         objects,
         source_imports,
@@ -307,8 +304,13 @@ pub fn prepare_timed<'a>(
         &roots,
     )?;
     phase("pe-import-plan");
-    let input_edata = (sections.out_index.get(b".edata".as_slice()))
-        .is_some_and(|id| sections.outsecs[id.index()].size > 0);
+    let input_edata = objects.iter().enumerate().any(|(oi, o)| {
+        o.sections.iter().enumerate().any(|(si, h)| {
+            o.section_name_at(si) == b".edata"
+                && !sections.placements[oi][si].dropped
+                && h.size_of_raw_data.max(h.virtual_size) > 0
+        })
+    });
     let exports = bald_pe_write_exports::plan(
         objects,
         &sections.placements,
@@ -318,8 +320,7 @@ pub fn prepare_timed<'a>(
         export_requests,
         input_edata,
     )?;
-    // /FORCE:UNRESOLVED: names nothing defines, imports or aliases may
-    // become absolute zero, which an ARM64 branch reaches through a thunk.
+    // /FORCE:UNRESOLVED: names nothing defines, imports or aliases may become absolute zero, which an ARM64 branch reaches through a thunk.
     let force_unresolved = opts.synthetics.force_unresolved && arm64;
     let thunk_names: FxHashSet<&[u8]> = if force_unresolved {
         imports.thunk_syms.iter().map(|s| s.as_slice()).collect()
@@ -448,6 +449,8 @@ pub fn prepare_timed<'a>(
         thunk_base,
         text_idx,
         edata_idx,
+        edata_offset: 0,
+        script_reloc: None,
         debug_plan,
         arm64_range_thunks,
         order,

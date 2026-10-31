@@ -1,3 +1,5 @@
+//! PE image storage and input copying.
+#![forbid(clippy::pub_use)]
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write_u32;
 use bald_coff::CoffObject;
@@ -8,8 +10,8 @@ use bald_pe_write_plan::{aligned_size, output_range};
 use bald_pe_write_prepare::{IdataSection, Prepared};
 use bald_pe_write_reloc::imports::write_import_thunk;
 
-use crate::layout::ImageLayout;
-use crate::symbols::ImportAddresses;
+use bald_pe_image_layout::layout::ImageLayout;
+use bald_pe_image_layout::symbols::ImportAddresses;
 
 pub fn build(prepared: &Prepared<'_>, layout: &ImageLayout) -> Result<Vec<u8>> {
     let file_size = usize::try_from(layout.next_file_offset)
@@ -247,7 +249,7 @@ pub fn finish(
     objects: &[CoffObject<'_>],
     opts: &bald_pe_write_plan::PeOptions,
     prepared: &Prepared<'_>,
-    symbols: &crate::symbols::Symbols<'_>,
+    symbols: &bald_pe_image_layout::symbols::Symbols<'_>,
     warnings: &mut Vec<String>,
 ) {
     let load_config = bald_pe_security::config_definition(objects, prepared.i386, symbols);

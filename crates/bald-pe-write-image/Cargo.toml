@@ -1,0 +1,26 @@
+[package]
+name = "bald-pe-write-image"
+version = "1.0.0"
+edition.workspace = true
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-binary-write = { path = "../bald-binary-write" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-error = { path = "../bald-error" }
+bald-input-file-name = { path = "../bald-input-file-name" }
+bald-pe-image-layout = { path = "../bald-pe-image-layout" }
+bald-pe-import = { path = "../bald-pe-import" }
+bald-pe-security = { path = "../bald-pe-security" }
+bald-pe-write-headers = { path = "../bald-pe-write-headers" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
+
+[lints]
+workspace = true

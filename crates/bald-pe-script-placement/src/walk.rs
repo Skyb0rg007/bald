@@ -62,7 +62,18 @@ pub fn run<'a>(
             }
         }
     }
-    let references: FxHashSet<_> = script.value_refs().into_iter().collect();
+    let mut references: FxHashSet<_> = script.value_refs().into_iter().collect();
+    for output in script.commands().iter().filter_map(Command::output) {
+        let mut extra = Vec::new();
+        for expr in output
+            .subalign
+            .iter()
+            .chain(output.type_expression.as_deref())
+        {
+            expr.value_refs(&mut extra);
+        }
+        references.extend(extra);
+    }
     let mut values = FxHashMap::default();
     let limit = script.commands().len()
         + script
@@ -88,6 +99,7 @@ pub fn run<'a>(
             .iter()
             .map(|o| vec![false; o.sections.len()])
             .collect();
+        let mut synthetic_claimed = [false; 3];
         for command in script.commands() {
             let env = Environment {
                 defined: &defined,
@@ -264,6 +276,24 @@ pub fn run<'a>(
                                         ));
                                     }
                                 }
+                                let tables = [
+                                    p.runtime_pseudo_reloc
+                                        .map(|t| (b".rdata_runtime_pseudo_reloc".as_slice(), t)),
+                                    p.edata_idx.zip(p.edata_plan.as_ref()).map(|(id, plan)| {
+                                        (b".edata".as_slice(), (id, p.edata_offset, plan.size))
+                                    }),
+                                    p.script_reloc.map(|t| (b".reloc".as_slice(), t)),
+                                ];
+                                for (ti, table) in tables.into_iter().enumerate() {
+                                    if let Some((name, (owner, off, size))) = table
+                                        && owner == id
+                                        && !synthetic_claimed[ti]
+                                        && spec.matches("<linker>".into(), name, 0)
+                                    {
+                                        synthetic_claimed[ti] = true;
+                                        ranges.push((off, off + size));
+                                    }
+                                }
                                 ranges.sort_unstable();
                                 for (off, finish) in ranges {
                                     if off > end {
@@ -314,11 +344,12 @@ fn assign<'a>(
 ) -> Result<Option<Value>> {
     if a.provide
         && (env.symbol(a.name.as_bytes()).is_some() && !env.values.contains_key(a.name.as_bytes())
-            || !(references.contains(a.name.as_bytes()) || objects.iter().any(|o| {
-                o.symbols
-                    .iter()
-                    .any(|s| s.section_number == 0 && o.symbol_name(s) == a.name.as_bytes())
-            })))
+            || !(references.contains(a.name.as_bytes())
+                || objects.iter().any(|o| {
+                    o.symbols
+                        .iter()
+                        .any(|s| s.section_number == 0 && o.symbol_name(s) == a.name.as_bytes())
+                })))
     {
         return Ok(None);
     }

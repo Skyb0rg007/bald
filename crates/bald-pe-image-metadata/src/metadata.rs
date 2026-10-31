@@ -82,7 +82,7 @@ pub fn write_exports(
         let mut key = bald_relink_reuse::Key::default();
         key.bytes(b"pe-exports-v1");
         key.bytes(format!("{plan:?}").as_bytes());
-        key.word(section.rva);
+        key.word(section.rva + prepared.edata_offset);
         let mut ordered: Vec<_> = rvas.iter().collect();
         ordered.sort_by_key(|(name, _)| *name);
         for (name, rva) in ordered {
@@ -90,12 +90,16 @@ pub fn write_exports(
             key.word(*rva);
         }
         session.generate("export-metadata", key.finish(), || {
-            export::write(plan, section.rva, &rvas)
+            export::write(plan, section.rva + prepared.edata_offset, &rvas)
         })?
     } else {
-        std::sync::Arc::from(export::write(plan, section.rva, &rvas)?)
+        std::sync::Arc::from(export::write(
+            plan,
+            section.rva + prepared.edata_offset,
+            &rvas,
+        )?)
     };
-    let at = usize::try_from(section.file_off)
+    let at = usize::try_from(section.file_off + prepared.edata_offset)
         .map_err(|e| int_context(e, "PE export file offset exceeds usize"))?;
     let end = at
         .checked_add(bytes.len())
@@ -103,7 +107,7 @@ pub fn write_exports(
     file.get_mut(at..end)
         .context("PE export output range exceeds the image")?
         .copy_from_slice(&bytes);
-    Ok([section.rva, plan.size])
+    Ok([section.rva + prepared.edata_offset, plan.size])
 }
 
 /// An input `.edata` section, when no table was synthesized, is the
@@ -155,7 +159,7 @@ pub fn exception_directory(
         return Ok([0, 0]);
     }
     let count = section_size / record_size;
-    let base = usize::try_from(section.file_off)
+    let base = usize::try_from(section.file_off + prepared.edata_offset)
         .map_err(|e| int_context(e, "PE .pdata file offset exceeds usize"))?;
     let end = count
         .checked_mul(record_size)

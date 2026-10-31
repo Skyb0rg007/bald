@@ -7,9 +7,14 @@ use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use bald_script_sections::Command;
 mod environment;
+pub mod synthetic;
 mod walk;
 
-pub fn place(prepared: &mut Prepared<'_>, opts: &PeOptions) -> Result<()> {
+pub fn place(
+    prepared: &mut Prepared<'_>,
+    objects: &[CoffObject<'_>],
+    opts: &PeOptions,
+) -> Result<()> {
     let Some(script) = &opts.script_sections else {
         return Ok(());
     };
@@ -18,6 +23,7 @@ pub fn place(prepared: &mut Prepared<'_>, opts: &PeOptions) -> Result<()> {
         !opts.icf.enabled(),
         "PE scripts with ICF need script-aware folding"
     );
+    synthetic::place(prepared, objects, opts)?;
     if script.inserts.is_empty() {
         let mut order = Vec::new();
         for output in script.commands().iter().filter_map(Command::output) {

@@ -304,23 +304,46 @@ pub fn define<'a>(
     }
 }
 
-fn start_stop<'a>(symbols: &mut Symbols<'a>, objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>) {
+fn start_stop<'a>(
+    symbols: &mut Symbols<'a>,
+    objects: &'a [CoffObject<'a>],
+    prepared: &Prepared<'a>,
+) {
     for object in objects {
         for symbol in &object.symbols {
-            if symbol.section_number != 0 || symbol.value != 0 { continue; }
+            if symbol.section_number != 0 || symbol.value != 0 {
+                continue;
+            }
             let name = object.symbol_name(symbol);
-            let plain = if prepared.i386 { name.strip_prefix(b"_").unwrap_or(name) } else { name };
+            let plain = if prepared.i386 {
+                name.strip_prefix(b"_").unwrap_or(name)
+            } else {
+                name
+            };
             let (section, stop) = if let Some(s) = plain.strip_prefix(b"__start_") {
                 (s, false)
             } else if let Some(s) = plain.strip_prefix(b"__stop_") {
                 (s, true)
-            } else { continue };
-            if section.is_empty() || !(section[0].is_ascii_alphabetic() || section[0] == b'_')
-                || !section.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') { continue; }
+            } else {
+                continue;
+            };
+            if section.is_empty()
+                || !(section[0].is_ascii_alphabetic() || section[0] == b'_')
+                || !section
+                    .iter()
+                    .all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+            {
+                continue;
+            }
             if let Some(&id) = prepared.out_index.get(section) {
-                if !prepared.order.contains(&id) || symbols.absolutes.contains_key(name) { continue; }
+                if !prepared.order.contains(&id) || symbols.absolutes.contains_key(name) {
+                    continue;
+                }
                 let out = &prepared.outsecs[id.index()];
-                symbols.definitions.insert_if_absent(name, Def::synthetic(out.rva + if stop {out.size} else {0}, id));
+                symbols.definitions.insert_if_absent(
+                    name,
+                    Def::synthetic(out.rva + if stop { out.size } else { 0 }, id),
+                );
             }
         }
     }

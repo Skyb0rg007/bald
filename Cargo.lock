@@ -13044,6 +13044,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-types",
  "bald-pe-image-layout",
  "bald-pe-script-plan",
  "bald-pe-write-plan",
@@ -13323,6 +13324,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-write-image"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-write",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-error",
+ "bald-input-file-name",
+ "bald-pe-image-layout",
+ "bald-pe-import",
+ "bald-pe-security",
+ "bald-pe-write-headers",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-reloc",
+]
+
+[[package]]
 name = "bald-pe-write-link"
 version = "1.0.0"
 dependencies = [
@@ -13362,6 +13382,7 @@ dependencies = [
  "bald-pe-unresolved",
  "bald-pe-write-exports",
  "bald-pe-write-headers",
+ "bald-pe-write-image",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",

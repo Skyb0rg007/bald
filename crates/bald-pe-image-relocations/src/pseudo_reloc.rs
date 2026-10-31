@@ -12,6 +12,7 @@ use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use rustc_hash::{FxHashMap, FxHashSet};
 struct Entry<'a> {
+    input: (usize, usize, u64),
     import: &'a [u8],
     out: OutputSectionId,
     offset: u64,
@@ -177,6 +178,7 @@ pub fn reserve<'a>(
                     });
                 }
                 table.entries.push(Entry {
+                    input: (oi, si, u64::from(reloc.virtual_address)),
                     import,
                     out: placement.out,
                     offset: placement.off + u64::from(reloc.virtual_address),
@@ -275,7 +277,8 @@ impl Table<'_> {
                     let name = bstr::BStr::new(entry.import);
                     format!("auto-import `{name}` has no IAT slot")
                 })?;
-            let site = prepared.outsecs[entry.out.index()].rva + entry.offset;
+            let placement = prepared.placements[entry.input.0][entry.input.1];
+            let site = prepared.outsecs[placement.out.index()].rva + placement.off + entry.input.2;
             for (dst, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([
                 u32::try_from(iat)?,
                 u32::try_from(site)?,

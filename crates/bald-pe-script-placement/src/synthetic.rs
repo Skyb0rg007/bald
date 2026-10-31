@@ -1,0 +1,238 @@
+//! Insert generated contributions through the same input rules as COFF sections.
+use anyhow::{Result, ensure};
+use bald_coff::CoffObject;
+use bald_pe_write_plan::{OutSec, PeOptions};
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_types::OutputSectionId;
+use bald_script_sections::{Command, SecCommand};
+use rustc_hash::FxHashMap;
+
+pub fn reserve_reloc(p: &mut Prepared<'_>, size: u64) {
+    let id = OutputSectionId::from_usize_unchecked(p.outsecs.len());
+    p.outsecs.push(OutSec {
+        name: b".reloc".to_vec(),
+        chars: 0x42000040,
+        align: 4,
+        size,
+        rva: 0,
+        file_off: 0,
+        has_raw: true,
+        initialized_size: None,
+    });
+    p.order.push(id);
+    p.script_reloc = Some((id, 0, size));
+}
+
+pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions) -> Result<()> {
+    let Some(script) = &opts.script_sections else {
+        return Ok(());
+    };
+    let mut tables = Vec::new();
+    if let Some((id, off, size)) = p.runtime_pseudo_reloc {
+        tables.push((b".rdata_runtime_pseudo_reloc".as_slice(), id, off, size, 0));
+    }
+    if let (Some(id), Some(plan)) = (p.edata_idx, &p.edata_plan) {
+        tables.push((b".edata".as_slice(), id, 0, plan.size, 1));
+    }
+    if let Some((id, off, size)) = p.script_reloc {
+        tables.push((b".reloc".as_slice(), id, off, size, 2));
+    }
+    let mut matched = vec![false; tables.len()];
+    // Remove only contributions actually claimed by a script. Orphan tables
+    // retain their built-in placement.
+    for (ti, &(name, id, _, size, _)) in tables.iter().enumerate() {
+        matched[ti] = script.commands().iter().filter_map(Command::output).any(|o|
+            o.body.iter().any(|b| matches!(b, SecCommand::Input(spec) if spec.matches("<linker>".into(), name, 0))));
+        if matched[ti] {
+            p.outsecs[id.index()].size -= size;
+            if p.outsecs[id.index()].size == 0 {
+                p.order.retain(|&i| i != id);
+            }
+        }
+    }
+    let mut claimed: Vec<Vec<bool>> = objects
+        .iter()
+        .map(|o| vec![false; o.sections.len()])
+        .collect();
+    let mut values = FxHashMap::default();
+    values.insert(b"__section_alignment__".as_slice(), p.sect_align);
+    values.insert(b"__image_base__".as_slice(), opts.image_base);
+    for command in script.commands() {
+        let Command::Output(output) = command else {
+            if let Command::Assign(a) = command
+                && let Ok(v) = bald_script_expr::eval(
+                    &a.expr,
+                    &bald_pe_script_plan::environment::Environment::new(0, &values),
+                )
+            {
+                values.insert(a.name.as_bytes(), v);
+            }
+            continue;
+        };
+        if !output.body.iter().any(|b| matches!(b, SecCommand::Input(spec) if
+            tables.iter().enumerate().any(|(ti,(name,..))| matched[ti] && spec.matches("<linker>".into(), name, 0)))) { continue; }
+        let id = p.out_index[output.name.as_bytes()];
+        let mut old_values = values.clone();
+        let old_size = p.outsecs[id.index()].size;
+        let mut old_cursor = 0;
+        let mut cursor = 0;
+        for body in &output.body {
+            match body {
+                SecCommand::Input(spec) => {
+                    for pattern in &spec.sections {
+                        let mut inputs = Vec::new();
+                        for (oi, object) in objects.iter().enumerate() {
+                            for (si, h) in object.sections.iter().enumerate() {
+                                let pl = p.placements[oi][si];
+                                if !claimed[oi][si]
+                                    && !pl.dropped
+                                    && pl.out == id
+                                    && pattern.matches(object.section_name_at(si))
+                                    && spec.matches(
+                                        object.name.as_str().into(),
+                                        object.section_name_at(si),
+                                        0,
+                                    )
+                                {
+                                    inputs.push((pl.off, oi, si, h));
+                                }
+                            }
+                        }
+                        inputs.sort_by_key(|x| x.0);
+                        for (off, oi, si, h) in inputs {
+                            old_cursor = old_cursor
+                                .max(off + u64::from(h.size_of_raw_data.max(h.virtual_size)));
+                            claimed[oi][si] = true;
+                            let align = output
+                                .subalign
+                                .as_ref()
+                                .map(|e| {
+                                    bald_script_expr::eval(
+                                        e,
+                                        &bald_pe_script_plan::environment::Environment::new(
+                                            cursor, &values,
+                                        ),
+                                    )
+                                })
+                                .transpose()?
+                                .unwrap_or_else(|| {
+                                    bald_coff_types::align_of_characteristics(h.characteristics)
+                                });
+                            cursor = bald_pe_script_plan::environment::align(cursor, align)?;
+                            p.placements[oi][si].off = cursor;
+                            cursor += u64::from(h.size_of_raw_data.max(h.virtual_size));
+                        }
+                        for (ti, &(name, source, _, size, kind)) in tables.iter().enumerate() {
+                            if !matched[ti]
+                                || !pattern.matches(name)
+                                || !spec.matches("<linker>".into(), name, 0)
+                            {
+                                continue;
+                            }
+                            matched[ti] = false;
+                            cursor = bald_pe_script_plan::environment::align(cursor, 4)?;
+                            let out = &mut p.outsecs[id.index()];
+                            out.chars |= p_chars(kind);
+                            out.has_raw = true;
+                            out.align = out.align.max(4);
+                            if !p.order.contains(&id) {
+                                p.order.push(id);
+                            }
+                            match kind {
+                                0 => p.runtime_pseudo_reloc = Some((id, cursor, size)),
+                                1 => {
+                                    p.edata_idx = Some(id);
+                                    p.edata_offset = cursor;
+                                }
+                                _ => p.script_reloc = Some((id, cursor, size)),
+                            }
+                            // Remove the original private output after moving its contribution.
+                            if source != id && p.outsecs[source.index()].size == 0 {
+                                p.order.retain(|&i| i != source);
+                            }
+                            cursor += size;
+                        }
+                    }
+                }
+                SecCommand::Data(data) => {
+                    cursor += u64::from(data.size);
+                    old_cursor += u64::from(data.size);
+                }
+                SecCommand::Assign(a) => {
+                    let env = bald_pe_script_plan::environment::Environment::new(cursor, &values);
+                    if a.is_dot() {
+                        old_cursor = bald_script_expr::eval(
+                            &a.expr,
+                            &bald_pe_script_plan::environment::Environment::new(
+                                old_cursor, &values,
+                            ),
+                        )?;
+                        let next = bald_script_expr::eval(&a.expr, &env)?;
+                        ensure!(next >= cursor, "PE script moves dot backwards");
+                        cursor = next;
+                    } else {
+                        if let Ok(v) = bald_script_expr::eval(
+                            &a.expr,
+                            &bald_pe_script_plan::environment::Environment::new(
+                                old_cursor,
+                                &old_values,
+                            ),
+                        ) {
+                            old_values.insert(a.name.as_bytes(), v);
+                        }
+                        if let Ok(v) = bald_script_expr::eval(&a.expr, &env) {
+                            values.insert(a.name.as_bytes(), v);
+                        }
+                    }
+                }
+                SecCommand::Fill(_) => {}
+            }
+        }
+        let shift = |off: u64| -> Result<u64> {
+            cursor
+                .checked_add(
+                    off.checked_sub(old_cursor)
+                        .ok_or_else(|| anyhow::anyhow!("PE synthetic tail overlaps script body"))?,
+                )
+                .ok_or_else(|| anyhow::anyhow!("PE synthetic tail overflows"))
+        };
+        for (oi, o) in objects.iter().enumerate() {
+            for (si, _) in o.sections.iter().enumerate() {
+                let pl = &mut p.placements[oi][si];
+                if !claimed[oi][si] && !pl.dropped && pl.out == id {
+                    pl.off = shift(pl.off)?;
+                }
+            }
+        }
+        if p.common_out == Some(id) {
+            for off in p.common_place.values_mut() {
+                *off = shift(*off)?;
+            }
+            for (off, _) in &mut p.common_spans {
+                *off = shift(*off)?;
+            }
+        }
+        cursor = shift(old_size)?;
+        p.outsecs[id.index()].size = cursor;
+    }
+    Ok(())
+}
+fn p_chars(kind: usize) -> u32 {
+    if kind == 2 { 0x42000040 } else { 0x40000040 }
+}
+
+pub fn reloc_needed(opts: &PeOptions) -> bool {
+    !opts.fixed
+        && opts.script_sections.as_ref().is_some_and(|script| {
+            script
+                .commands()
+                .iter()
+                .filter_map(Command::output)
+                .any(|o| {
+                    o.body.iter().any(|b| {
+                        matches!(b, SecCommand::Input(spec)
+                if spec.matches("<linker>".into(), b".reloc", 0))
+                    })
+                })
+        })
+}

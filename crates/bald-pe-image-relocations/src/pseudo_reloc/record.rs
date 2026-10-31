@@ -7,7 +7,6 @@ use bald_pe_incr_pseudo_state::{Site, Table};
 use bald_pe_write_prepare::Prepared;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
-
 #[derive(Default)]
 pub(super) struct Recorder<'a> {
     rows: BTreeMap<u32, Vec<Site>>,

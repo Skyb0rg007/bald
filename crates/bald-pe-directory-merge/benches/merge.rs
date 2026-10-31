@@ -13,6 +13,8 @@ fn fixture(count: usize, shape: &str) -> Prepared<'static> {
         original_sizes: Default::default(),
         warnings: Default::default(),
         runtime_pseudo_reloc: None,
+        edata_offset: 0,
+        script_reloc: None,
         comdats: Default::default(),
         file_align: Default::default(),
         sect_align: Default::default(),

@@ -1,4 +1,4 @@
-mod image;
+use bald_pe_write_image as image;
 pub mod parallel;
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
@@ -23,7 +23,16 @@ pub fn link_with_pdb_timed<'a>(
     timer: &mut bald_timing::Timer,
     image_writer: Option<(&ImageWriter<'_>, usize)>,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, Some(timer), None, image_writer)
+    link_output(
+        objects,
+        imports,
+        opts,
+        Some(timer),
+        None,
+        image_writer,
+        12,
+        0,
+    )
 }
 /// Link while writing the PDB through a caller-owned output transaction.
 pub fn link_with_pdb_output_timed<'a>(
@@ -33,7 +42,16 @@ pub fn link_with_pdb_output_timed<'a>(
     timer: &mut bald_timing::Timer,
     writer: &mut bald_pdb_model::OutputWriter<'_>,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, Some(timer), Some(writer), None)
+    link_output(
+        objects,
+        imports,
+        opts,
+        Some(timer),
+        Some(writer),
+        None,
+        12,
+        0,
+    )
 }
 /// Write bounded images and PDBs to distinct destinations; the caller writes larger images later.
 /// Both writers finish before return, including on failure, so rollback is safe.
@@ -53,8 +71,14 @@ pub fn link_with_outputs_timed<'a>(
         Some(timer),
         Some(pdb_writer),
         Some((image_writer, max_image_bytes)),
+        12,
+        0,
     )
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "bounded script layout convergence"
+)]
 fn link_output<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
@@ -62,6 +86,8 @@ fn link_output<'a>(
     mut timer: Option<&mut bald_timing::Timer>,
     pdb_writer: Option<&mut bald_pdb_model::OutputWriter<'_>>,
     image_writer: Option<(&ImageWriter<'_>, usize)>,
+    reloc_size: u64,
+    attempt: usize,
 ) -> Result<LinkOutput> {
     let mut phase = |name: &str| {
         if let Some(timer) = timer.as_deref_mut() {
@@ -221,7 +247,11 @@ fn link_output<'a>(
         );
     }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
-    script::place(&mut prepared, opts)?;
+    let scripted_reloc = script::synthetic::reloc_needed(opts);
+    if scripted_reloc {
+        script::synthetic::reserve_reloc(&mut prepared, reloc_size);
+    }
+    script::place(&mut prepared, objects, opts)?;
     phase("pe-security-reserve");
     let image_layout = script::layout(
         &mut prepared,
@@ -331,6 +361,26 @@ fn link_output<'a>(
         &import_addresses,
         opts.image_base,
     )?);
+    if scripted_reloc {
+        let actual = bald_pe_write_reloc::build_reloc(&base_relocations)?.len() as u64;
+        if actual != reloc_size {
+            anyhow::ensure!(attempt < 8, "PE script relocation sizes do not converge");
+            drop(relocated);
+            drop(file);
+            drop(symbols);
+            drop(prepared);
+            return link_output(
+                objects,
+                imports,
+                opts,
+                timer,
+                pdb_writer,
+                image_writer,
+                actual,
+                attempt + 1,
+            );
+        }
+    }
     let reloc_layout = bald_pe_debug_layout::finish(
         &mut file,
         &mut prepared,

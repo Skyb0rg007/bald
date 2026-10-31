@@ -269,6 +269,22 @@ pub fn append_base_relocations(
     let bytes = build_reloc(sites)?;
     let size = u64::try_from(bytes.len())
         .map_err(|e| int_context(e, "PE relocation table exceeds u64"))?;
+    if let Some((id, off, reserved)) = prepared.script_reloc {
+        anyhow::ensure!(size == reserved, "PE scripted relocation storage changed");
+        let section = &prepared.outsecs[id.index()];
+        let at = usize::try_from(section.file_off + off)?;
+        file.get_mut(at..at + bytes.len())
+            .context("PE scripted relocation table exceeds image")?
+            .copy_from_slice(&bytes);
+        return Ok(RelocLayout {
+            directory: if size == 0 {
+                [0, 0]
+            } else {
+                [section.rva + off, size]
+            },
+            image_end: layout.image_end,
+        });
+    }
     if bytes.is_empty() {
         return Ok(RelocLayout {
             directory: [0, 0],

@@ -8,13 +8,16 @@ fn object() -> Vec<u8> {
     )
 }
 fn object_from(assembly: &str) -> Vec<u8> {
+    object_for(assembly, "x86_64-windows-gnu")
+}
+fn object_for(assembly: &str, triple: &str) -> Vec<u8> {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("input.s");
     let output = dir.path().join("input.o");
     std::fs::write(&source, assembly).unwrap();
     let tool = std::env::var_os("LLVM_MC").unwrap_or_else(|| "llvm-mc".into());
     let result = Command::new(tool)
-        .args(["-triple=x86_64-windows-gnu", "-filetype=obj"])
+        .args(["-triple", triple, "-filetype=obj"])
         .arg(&source)
         .arg("-o")
         .arg(&output)
@@ -384,20 +387,151 @@ fn provide_reads_script_expressions_and_data() {
     let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n");
     let image = link(&bytes, &options("SECTIONS { .text : { *(.text) } PROVIDE(a = 7); PROVIDE(b = a + 8); .check : { LONG(b) } }")).unwrap();
     let (_, off, _) = section(&image, b".check");
-    assert_eq!(&image[off..off+4], &15u32.to_le_bytes());
+    assert_eq!(&image[off..off + 4], &15u32.to_le_bytes());
 }
 
 #[test]
 fn gnu_output_section_start_stop() {
-    let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.section myset,\"dr\"\n.long 1,2\n.data\n.quad __start_myset, __stop_myset\n");
-    for script in ["SECTIONS { .text : { *(.text) } myset : { *(myset) LONG(3) } .data : { *(.data) } }", ""] {
+    let bytes = object_from(
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: leaq holder(%rip), %rax\nret\n.section myset,\"dr\"\n.long 1,2\n.data\nholder: .quad __start_myset, __stop_myset\n",
+    );
+    for script in [
+        "SECTIONS { .text : { *(.text) } myset : { *(myset) LONG(3) } .data : { *(.data) } }",
+        "",
+    ] {
         let mut opts = options(script);
-        if script.is_empty() { opts.script_sections = None; }
+        if script.is_empty() {
+            opts.script_sections = None;
+        }
+        opts.gc_sections = true;
         let image = link(&bytes, &opts).unwrap();
         let (rva, _, _) = section(&image, b"myset");
         let (_, off, _) = section(&image, b".data");
         let end = if script.is_empty() { 8 } else { 12 };
-        assert_eq!(u64::from_le_bytes(image[off..off+8].try_into().unwrap()), opts.image_base+rva);
-        assert_eq!(u64::from_le_bytes(image[off+8..off+16].try_into().unwrap()), opts.image_base+rva+end);
+        assert_eq!(
+            u64::from_le_bytes(image[off..off + 8].try_into().unwrap()),
+            opts.image_base + rva
+        );
+        assert_eq!(
+            u64::from_le_bytes(image[off + 8..off + 16].try_into().unwrap()),
+            opts.image_base + rva + end
+        );
+    }
+}
+
+#[test]
+fn generated_reloc_obeys_script_addresses_and_bounds() {
+    let bytes = object_from(
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.quad rs, re, image_end\n",
+    );
+    let opts = options(
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } .reloc ALIGN(0x10000) : { rs = .; *(.reloc) re = .; } image_end = .; sz = SIZEOF(.reloc); .after : { LONG(sz) } }",
+    );
+    let image = link(&bytes, &opts).unwrap();
+    let (rva, _, _) = section(&image, b".reloc");
+    assert_eq!(rva, 0x10000);
+    let (_, data, _) = section(&image, b".data");
+    let (_, after, _) = section(&image, b".after");
+    let size = u32::from_le_bytes(image[after..after + 4].try_into().unwrap()) as u64;
+    assert!(size >= 12);
+    for (i, delta) in [(0, 0), (8, size), (16, size)] {
+        assert_eq!(
+            u64::from_le_bytes(image[data + i..data + i + 8].try_into().unwrap()),
+            opts.image_base + rva + delta
+        );
+    }
+}
+
+#[test]
+fn generated_exports_precede_script_data_and_define_bounds() {
+    let bytes =
+        object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.quad es, ee\n");
+    let mut opts = options(
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } .exports ALIGN(0x10000) : { es = .; *(.edata) ee = .; LONG(0x12345678) } .check : { LONG(SIZEOF(.exports)) } }",
+    );
+    opts.dll = true;
+    opts.export_all_symbols = true;
+    let image = link(&bytes, &opts).unwrap();
+    let (rva, off, _) = section(&image, b".exports");
+    assert_eq!(rva, 0x10000);
+    let (_, data, _) = section(&image, b".data");
+    let end = u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap());
+    let size = (end - opts.image_base - rva) as usize;
+    assert!(size > 40);
+    assert_eq!(
+        &image[off + size..off + size + 4],
+        &0x12345678u32.to_le_bytes()
+    );
+    assert_eq!(
+        u64::from_le_bytes(image[data..data + 8].try_into().unwrap()),
+        opts.image_base + rva
+    );
+}
+
+#[test]
+fn pseudo_reloc_input_brackets_table_and_precedes_following_inputs() {
+    let bytes = object_from(
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: movq dv(%rip), %rax\nret\n.globl _pei386_runtime_relocator\n_pei386_runtime_relocator: ret\n.section .rdata,\"dr\"\n.quad ps, pe\n.section .tail,\"dr\"\n.long 0x12345678\n",
+    );
+    let mut opts = options(
+        "SECTIONS { .text : { *(.text) } .rdata : { *(.rdata) ps = .; KEEP(*(.rdata_runtime_pseudo_reloc)) pe = .; *(.tail) LONG(pe - ps) } }",
+    );
+    opts.auto_import = true;
+    opts.runtime_pseudo_reloc = true;
+    opts.auto_import_symbols.push("dv".into());
+    let imports = [bald_coff_archive::ShortImport {
+        machine: 0x8664,
+        dll: "data.dll".into(),
+        name: "dv".into(),
+        import_name: "dv".into(),
+        import_type: 1,
+        name_type: 1,
+        ordinal_or_hint: 0,
+        library: String::new(),
+        member: (0, 0),
+    }];
+    let alias = object_from(".weak dv\n.set dv, __imp_dv\n");
+    let objects = [
+        CoffObject::parse("input.o", &bytes).unwrap(),
+        CoffObject::parse("alias.o", &alias).unwrap(),
+    ];
+    let mut timer = bald_timing::Timer::new(false, false, std::time::Instant::now(), None, None);
+    let image =
+        bald_pe_write_link::link_with_pdb_timed(&objects, &imports, &opts, &mut timer, None)
+            .unwrap()
+            .image;
+    let (rva, off, _) = section(&image, b".rdata");
+    let start = u64::from_le_bytes(image[off..off + 8].try_into().unwrap());
+    let end = u64::from_le_bytes(image[off + 8..off + 16].try_into().unwrap());
+    assert_eq!(start, opts.image_base + rva + 16);
+    assert_eq!(end - start, 24);
+    assert_eq!(&image[off + 40..off + 44], &0x12345678u32.to_le_bytes());
+    assert_eq!(&image[off + 44..off + 48], &24u32.to_le_bytes());
+}
+
+#[test]
+fn i386_generated_reloc_and_identifier_bounds() {
+    let bytes = object_for(
+        ".text\n.globl _mainCRTStartup\n_mainCRTStartup: movl $holder, %eax\nret\n.data\nholder: .long ___start_myset, ___stop_myset, rs, re\n.section myset,\"dr\"\n.long 1,2\n",
+        "i686-windows-gnu",
+    );
+    let mut opts = options(
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } myset : { *(myset) } .reloc ALIGN(0x10000) : { rs = .; *(.reloc) re = .; } .check : { LONG(SIZEOF(.reloc)) } }",
+    );
+    opts.machine = 0x14c;
+    opts.image_base = 0x400000;
+    opts.entry = "_mainCRTStartup".into();
+    opts.gc_sections = true;
+    let image = link(&bytes, &opts).unwrap();
+    let (set, _, _) = section(&image, b"myset");
+    let (reloc, _, _) = section(&image, b".reloc");
+    let (_, off, _) = section(&image, b".data");
+    let (_, check, _) = section(&image, b".check");
+    let size = u32::from_le_bytes(image[check..check + 4].try_into().unwrap()) as u64;
+    for (i, rva) in [(0, set), (4, set + 8), (8, reloc), (12, reloc + size)] {
+        assert_eq!(
+            u32::from_le_bytes(image[off + i..off + i + 4].try_into().unwrap()) as u64,
+            opts.image_base + rva
+        );
     }
 }
