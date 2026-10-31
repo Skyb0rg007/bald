@@ -32,6 +32,11 @@ with tempfile.TemporaryDirectory() as directory:
     run(str(ld), "-shared", "x.o", "--depaud=libx.so", "--no-ld-generated-unwind", "-o", "shared", "--out-implib=import")
     assert "libx.so" in run("readelf", "-d", "shared").stdout
     assert "ABS _start" in run("readelf", "-sW", "import").stdout
+    for target, emulation in [("i386-none-elf", "elf_i386"), ("aarch64_be-none-elf", "aarch64elfb")]:
+        pathlib.Path("import.s").write_text(".text\n.globl f\nf: ret\n")
+        run("clang", "--target=" + target, "-c", "import.s", "-o", "import.o")
+        run(str(ld), "-m", emulation, "-shared", "import.o", "-o", "import.so", "--out-implib=other.imp")
+        assert "ABS f" in run("readelf", "-sW", "other.imp").stdout
     pathlib.Path("gc.s").write_text(".globl _start\n.text\n_start: lea _edata(%rip),%rdi\nlea _end(%rip),%rcx\n1: cmp %rcx,%rdi\njae 2f\nmovb $0,(%rdi)\ninc %rdi\njmp 1b\n2: mov $60,%eax\nxor %edi,%edi\nsyscall\n.section .data.unused,\"aw\"\n.quad 1\n")
     run("as", "gc.s", "-o", "gc.o")
     run(str(ld), "--gc-sections", "gc.o", "-o", "gc")
