@@ -558,14 +558,18 @@ impl<'a> Parser<'a> {
     }
     /// Borrow the existing filename token; compiled patterns own their storage.
     pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
-        let lld = self.st.lld;
-        self.scan_token::<false>(|b| pattern_for(b, lld) || b == b':', "a name")
+        if self.st.lld {
+            return self.lld_script_token();
+        }
+        self.scan_token::<false>(|b| pattern_for(b, false) || b == b':', "a name")
     }
     /// [`Parser::word_bytes`] for a section pattern in a sort wrapper.
     pub fn pattern_bytes(&mut self) -> Result<bald_script_name::Name> {
-        let lld = self.st.lld;
+        if self.st.lld {
+            return self.lld_script_token().map(Into::into);
+        }
         Ok(self
-            .scan_token::<false>(|b| pattern_for(b, lld), "a name")?
+            .scan_token::<false>(|b| pattern_for(b, false), "a name")?
             .into())
     }
     /// An expression-mode identifier (or the location counter, `.`).

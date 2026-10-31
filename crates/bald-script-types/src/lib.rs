@@ -5,6 +5,7 @@ use bald_script_sections::Sections;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptInput {
     pub path: std::path::PathBuf,
+    pub quoted: bool,
     /// The INCLUDE containing this entry; None means the outer script.
     pub include: Option<std::sync::Arc<std::path::Path>>,
     pub as_needed: bool,

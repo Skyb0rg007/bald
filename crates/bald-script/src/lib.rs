@@ -889,6 +889,7 @@ mod tests {
             s.inputs,
             [
                 ScriptInput {
+                    quoted: false,
                     path: "libc.a".into(),
                     include: None,
                     as_needed: false,
@@ -896,6 +897,7 @@ mod tests {
                     binary: false,
                 },
                 ScriptInput {
+                    quoted: false,
                     path: "libm.so".into(),
                     include: None,
                     as_needed: true,
@@ -903,6 +905,7 @@ mod tests {
                     binary: false,
                 },
                 ScriptInput {
+                    quoted: false,
                     path: "crt0.o".into(),
                     include: None,
                     as_needed: false,

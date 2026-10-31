@@ -1,4 +1,3 @@
-//! Typed GNU ldexp.c values and LLD relocation-base arithmetic.
 use crate::Expr;
 use bald_script_env::values::{offset_end, vma};
 use bald_script_env::{Env, SectionRef, SymbolOrigin};
@@ -20,18 +19,13 @@ struct Val {
     value: u64,
     base: Base,
 }
-/// The section GNU ld gives a symbol a script assigns.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SymbolSection {
     Absolute,
-    /// Absolute until ld resolves the section around `.` (then `DotIn`).
     Dot,
     DotIn(SectionRef),
-    /// Relative to this output section.
     Section(SectionRef),
-    /// Section-body dot origin, exempt from LLD cross-reference restrictions.
     BodyDot(SectionRef),
-    /// An input-defined base: offset -1 remains ordinary address arithmetic.
     Input(SectionRef),
 }
 type Error = bald_error::Diagnostic;
@@ -40,7 +34,6 @@ struct Evaluator<'a> {
     section: Option<&'a SectionRef>,
     sane: bool,
     lld: bool,
-    /// The value came from `.`-like operands (ld's `rel_from_abs`).
     from_dot: bool,
     data: bool,
     dot_assignment: bool,
@@ -420,7 +413,6 @@ impl<'a> Evaluator<'a> {
                     .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?,
             ),
             Expr::SizeOf(name) => {
-                // LLD measures the current body as it grows, not its final extent.
                 let size = match self.section {
                     Some(section) if self.lld && *section == env.section_identity(name) => {
                         env.dot().saturating_sub(vma(self.env, section))
@@ -618,6 +610,19 @@ fn evaluate_with(
     let mut evaluator = Evaluator::new(env, section);
     evaluator.dot_assignment = dot;
     let v = evaluator.eval(e)?;
+    if section.is_some()
+        && !env.lld()
+        && e.any(&|node| {
+            matches!(
+                node,
+                Expr::DataSegmentAlign(..)
+                    | Expr::DataSegmentRelroEnd(..)
+                    | Expr::DataSegmentEnd(..)
+            )
+        })
+    {
+        return Ok((0, SymbolSection::Absolute));
+    }
     let value = evaluator.absolute(&v);
     let symbol_section = match (v.base, section) {
         (Base::DotSection(s), _) => SymbolSection::BodyDot(s),
@@ -630,7 +635,6 @@ fn evaluate_with(
     };
     Ok((value, symbol_section))
 }
-/// Evaluate an assignment's value and relocation base (`None` outside bodies).
 pub fn eval_in(
     e: &Expr,
     env: &dyn Env,
@@ -644,7 +648,6 @@ pub fn eval_in(
             .as_ref(),
     )
 }
-/// Evaluate in a particular output description, including duplicate names.
 pub fn eval_in_section(
     e: &Expr,
     env: &dyn Env,
@@ -659,7 +662,6 @@ pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
     let v = evaluator.eval(e)?;
     Ok(evaluator.absolute(&v))
 }
-/// LLD data expressions suppress moveAbsRight diagnostics but reject explicit dot.
 pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     let mut evaluator = Evaluator::new(env, None);
     evaluator.data = true;
@@ -668,7 +670,6 @@ pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
         .map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))?;
     Ok(evaluator.absolute(&v))
 }
-/// GNU's VMA processing phase restricts ADDR/LOADADDR only in dot assignments.
 pub fn eval_dot(
     e: &Expr,
     env: &dyn Env,

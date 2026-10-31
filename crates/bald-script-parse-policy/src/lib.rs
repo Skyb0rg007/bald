@@ -228,3 +228,26 @@ pub fn numeric_region_lookahead(source: &[u8]) -> bool {
         )
         && token[..token.len() - 1].iter().all(u8::is_ascii_hexdigit)
 }
+
+pub fn expression_reserved(name: &str) -> bool {
+    expression_function(name)
+        || matches!(
+            name,
+            "NEXT"
+                | "BLOCK"
+                | "BIND"
+                | "AT"
+                | "PROVIDE"
+                | "HIDDEN"
+                | "CONSTANT"
+                | "OVERLAY"
+                | "NOCROSSREFS"
+                | "ONLY_IF_RO"
+                | "SPECIAL"
+                | "INCLUDE"
+                | "SUBALIGN"
+                | "ALIGN_WITH_INPUT"
+                | "ORIGIN"
+                | "LENGTH"
+        )
+}

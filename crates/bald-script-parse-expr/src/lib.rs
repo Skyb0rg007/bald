@@ -76,8 +76,6 @@ impl<'a> ExprParser for Parser<'a> {
                 } else {
                     self.expect(";")?;
                 }
-                // An assertion inside a section body is checked where it
-                // stands; model it as a dot assignment that cannot move `.`.
                 let id = self.st.next_assign_id;
                 self.st.next_assign_id += 1;
                 return Ok(SecCommand::Assign(Assign {
@@ -126,7 +124,6 @@ impl<'a> ExprParser for Parser<'a> {
             }
             _ => {}
         }
-        // `sym = expr;` / `. = expr;`
         self.pos = save;
         let named = self.optional_statement_name()?;
         if named.is_some() && !bald_script_parse_selectors::assignment_boundaries(self) {
@@ -158,7 +155,6 @@ impl<'a> ExprParser for Parser<'a> {
                 class.used = true;
                 self.st.class_references.push(name);
             }
-            // ELF ignores these commands; they must not replace an active FILL.
             "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" if self.src[self.pos - 1] != b'"' => {
                 self.eat(";");
             }
@@ -455,7 +451,15 @@ impl<'a> ExprParser for Parser<'a> {
             };
             let name = std::str::from_utf8(bytes).ok();
             let named = name
-                .and_then(section_flag)
+                .and_then(|name| {
+                    section_flag(name).or_else(|| match name {
+                        "SHF_ARM_PURECODE" | "SHF_AARCH64_PURECODE" if self.st.lld => {
+                            Some(0x2000_0000)
+                        }
+                        "SHF_MASKOS" if !self.st.lld => Some(0x0ff0_0000),
+                        _ => None,
+                    })
+                })
                 .filter(|_| self.st.lld || name != Some("SHF_COMPRESSED"));
             let bit = named.or_else(|| {
                 let numeric = self.st.lld
@@ -643,7 +647,11 @@ impl<'a> ExprParser for Parser<'a> {
         if !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
             return Err("ASSERT expects a message, found a number".into());
         }
-        let msg = self.word_bytes()?;
+        let msg = if self.st.lld {
+            self.script_name_bytes()?
+        } else {
+            self.word_bytes()?
+        };
         self.expect(")")?;
         Ok((e, msg))
     }
@@ -799,7 +807,7 @@ impl<'a> ExprParser for Parser<'a> {
             if bald_script_parse_policy::expression_function(&name)
                 || !self.st.lld
                     && name != "SIZEOF_HEADERS"
-                    && (bald_script_name_lex::keyword(name.as_bytes())
+                    && (bald_script_parse_policy::expression_reserved(&name)
                         || bald_script_parse_policy::expression_keyword(&name))
             {
                 return Err(format!("expected `(` after {name}").into());
@@ -859,7 +867,7 @@ impl<'a> ExprParser for Parser<'a> {
                     let arg = self.symbol_name()?;
                     if !self.st.lld
                         && !quoted
-                        && (bald_script_name_lex::keyword(arg.as_bytes())
+                        && (bald_script_parse_policy::expression_reserved(&arg.to_string())
                             || bald_script_parse_policy::expression_keyword(&arg.to_string()))
                     {
                         return Err("expected a symbol name, found a keyword".into());

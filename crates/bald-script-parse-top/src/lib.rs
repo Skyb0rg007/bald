@@ -320,6 +320,7 @@ impl<'a> TopParser for Parser<'a> {
             self.st.unsupported_target_used |= self.st.unsupported_target;
             out.push(ScriptInput {
                 path: w,
+                quoted,
                 include: None,
                 as_needed,
                 group: 0,

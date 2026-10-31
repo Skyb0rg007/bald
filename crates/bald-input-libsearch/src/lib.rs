@@ -252,6 +252,42 @@ impl<'a> LibrarySearch<'a> {
                 )
             })
     }
+    pub fn find_native(
+        &self,
+        context: &InputContext<'_>,
+        name: &OsStr,
+        static_mode: bool,
+    ) -> Result<PathBuf> {
+        if let Some(name) = name.to_str() {
+            return self.find(context, name, static_mode);
+        }
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let bytes = name.as_bytes();
+        for dir in self.dirs.iter() {
+            let candidates = if let Some(exact) = bytes.strip_prefix(b":") {
+                vec![std::ffi::OsString::from_vec(exact.to_vec())]
+            } else {
+                [b".so".as_slice(), b".a".as_slice()]
+                    .into_iter()
+                    .skip(usize::from(static_mode))
+                    .map(|suffix| {
+                        std::ffi::OsString::from_vec([b"lib".as_slice(), bytes, suffix].concat())
+                    })
+                    .collect()
+            };
+            for file in candidates {
+                if let Ok(path) = probe(context, dir.join(file)) {
+                    if self.compatible(context, &path, &name.to_string_lossy()) {
+                        return Ok(path);
+                    }
+                }
+            }
+        }
+        if let Some(defaults) = self.defaults(context) {
+            return defaults.find_native(context, name, static_mode);
+        }
+        bail!("cannot find -l{}", name.to_string_lossy())
+    }
     fn find_here(
         &self,
         input_context: &InputContext<'_>,

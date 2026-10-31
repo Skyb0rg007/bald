@@ -506,7 +506,6 @@ fn resolve_input<'arg: 'link, 'link>(
         remapped: !input_context.lld() && matches!(input.kind, InputKind::Lib(_)),
     })
 }
-
 /// `cursor` advances each input outside a group.
 fn expand_input_script<'link>(
     input: ExpansionPath<'link>,
@@ -700,7 +699,7 @@ fn expand_input_script<'link>(
     let mut last = 0;
     for (index, mut entry) in script.inputs.into_iter().enumerate() {
         if !context.input.lld()
-            && !entry.path.to_str().is_some_and(|s| s.starts_with("-l"))
+            && (entry.quoted || !entry.path.as_os_str().as_encoded_bytes().starts_with(b"-l"))
             && let Cow::Owned(mapped) = context
                 .input
                 .remap_path_at(&entry.path, context.remap_position)
@@ -730,73 +729,82 @@ fn expand_input_script<'link>(
         }
         let at = if grouped { rank } else { *cursor };
         let storage = context.input.storage();
-        let (resolved, dso_name) =
-            if let Some(lib) = entry.path.to_str().and_then(|path| path.strip_prefix("-l")) {
-                let mapped = if context.input.lld() {
-                    Cow::Borrowed(Path::new(lib))
-                } else {
-                    context
-                        .input
-                        .remap_path_at(Path::new(lib), context.remap_position)
-                };
-                if matches!(mapped, Cow::Owned(_)) && mapped == Path::new("NUL") {
-                    continue;
-                }
-                let lib = mapped.to_string_lossy();
-                let found = (context.libraries).find(
-                    context.input,
-                    &lib,
-                    link_static || (context.static_mode && context.input.lld()),
-                )?;
-                let (path, identity) = searched_library(storage, &lib, found);
-                (path, identity)
+        let (resolved, dso_name) = if let Some(lib) = (context.input.lld() || !entry.quoted)
+            .then(|| {
+                entry
+                    .path
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .strip_prefix(b"-l")
+            })
+            .flatten()
+        {
+            let lib = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(lib);
+            let mapped = if context.input.lld() {
+                Cow::Borrowed(Path::new(lib))
             } else {
-                let direct = context.input.script_input_path(path.as_path(), &entry.path);
-                let mut searched = false;
-                let resolved = if direct.is_absolute() {
-                    probe(context.input, direct).unwrap_or_else(|path| path)
-                } else {
-                    let included = entry
-                        .include
-                        .as_ref()
-                        .filter(|_| context.input.lld())
-                        .and_then(|name| included.borrow().get(name.as_os_str()).cloned());
-                    let parent = if let Some(included) = &included {
-                        bald_script_text::script_parent(included)
-                    } else {
-                        input_parent
-                    };
-                    let local = if parent.as_os_str() == "." {
-                        let mut local = PathBuf::with_capacity(entry.path.as_os_str().len() + 2);
-                        local.push(parent);
-                        local.push(&entry.path);
-                        local
-                    } else {
-                        parent.join(&entry.path)
-                    };
-                    probe(context.input, local)
-                        .or_else(|_| probe(context.input, direct.clone()))
-                        .unwrap_or_else(|_| {
-                            searched = true;
-                            context
-                                .libraries
-                                .all_dirs(context.input)
-                                .map(|dir| dir.join(&entry.path))
-                                .find_map(|candidate| probe(context.input, candidate).ok())
-                                .unwrap_or(direct)
-                        })
-                };
-                if checks_entries {
-                    context
-                        .input
-                        .check_not_output(&entry.path.to_string_lossy(), &resolved)?;
-                }
-                if searched && context.input.lld() {
-                    searched_library(storage, "", resolved)
-                } else {
-                    (retain_file_path(storage, resolved), None)
-                }
+                context
+                    .input
+                    .remap_path_at(Path::new(lib), context.remap_position)
             };
+            if matches!(mapped, Cow::Owned(_)) && mapped == Path::new("NUL") {
+                continue;
+            }
+            let lib = mapped.as_os_str();
+            let found = (context.libraries).find_native(
+                context.input,
+                lib,
+                link_static || (context.static_mode && context.input.lld()),
+            )?;
+            let (path, identity) = searched_library(storage, &lib.to_string_lossy(), found);
+            (path, identity)
+        } else {
+            let direct = context.input.script_input_path(path.as_path(), &entry.path);
+            let mut searched = false;
+            let resolved = if direct.is_absolute() {
+                probe(context.input, direct).unwrap_or_else(|path| path)
+            } else {
+                let included = entry
+                    .include
+                    .as_ref()
+                    .filter(|_| context.input.lld())
+                    .and_then(|name| included.borrow().get(name.as_os_str()).cloned());
+                let parent = if let Some(included) = &included {
+                    bald_script_text::script_parent(included)
+                } else {
+                    input_parent
+                };
+                let local = if parent.as_os_str() == "." {
+                    let mut local = PathBuf::with_capacity(entry.path.as_os_str().len() + 2);
+                    local.push(parent);
+                    local.push(&entry.path);
+                    local
+                } else {
+                    parent.join(&entry.path)
+                };
+                probe(context.input, local)
+                    .or_else(|_| probe(context.input, direct.clone()))
+                    .unwrap_or_else(|_| {
+                        searched = true;
+                        context
+                            .libraries
+                            .all_dirs(context.input)
+                            .map(|dir| dir.join(&entry.path))
+                            .find_map(|candidate| probe(context.input, candidate).ok())
+                            .unwrap_or(direct)
+                    })
+            };
+            if checks_entries {
+                context
+                    .input
+                    .check_not_output(&entry.path.to_string_lossy(), &resolved)?;
+            }
+            if searched && context.input.lld() {
+                searched_library(storage, "", resolved)
+            } else {
+                (retain_file_path(storage, resolved), None)
+            }
+        };
         let nested = ExpansionContext {
             memory: memory.as_ref(),
             ..*context
@@ -869,7 +877,6 @@ fn expand_input_script<'link>(
     }
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
 }
-
 fn expand_path<'link>(
     input: ExpansionPath<'link>,
     context: &ExpansionContext<'_, 'link>,

@@ -154,7 +154,7 @@ pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
         p.pos += 1;
     }
     if start == p.pos {
-        if p.st.lld && p.src.get(start).is_some_and(|byte| !byte.is_ascii()) {
+        if p.st.lld && p.src.get(start).is_some() {
             p.pos += 1;
         } else {
             return Err(format!("expected a filename pattern {}", p.here()).into());

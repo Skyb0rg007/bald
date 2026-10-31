@@ -4,7 +4,6 @@ use bald_script_operators::{BinOp, ConstantKind};
 pub enum Expr {
     Num(u64),
     Dot,
-    /// GNU command-line assignments read zero relative to the first section.
     CommandLine(Box<Expr>),
     Sym(bald_script_name::Name),
     Neg(Box<Expr>),
