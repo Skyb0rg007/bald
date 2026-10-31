@@ -2610,6 +2610,7 @@ dependencies = [
 name = "bald-elf-replace-object"
 version = "1.0.0"
 dependencies = [
+ "bald-code-addresses",
  "bald-elf-replace-elf",
  "bald-elf-types",
  "rustc-hash",

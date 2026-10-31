@@ -285,15 +285,33 @@ fn patch(
     for _ in 0..notes.counts.misses {
         notes.cursor.next_path().ok_or(CACHE)?;
     }
-    let old_direct = (0..notes.counts.direct_inputs)
-        .map(|_| {
-            notes
-                .cursor
-                .next_path()
-                .map(|p| (bald_input_name::stable_input_name(p.path), p.path))
-                .ok_or(CACHE)
+    let old_order = (0..notes.counts.direct_inputs)
+        .map(|_| notes.cursor.next_path().map(|p| p.path).ok_or(CACHE))
+        .collect::<Result<Vec<_>, _>>()?;
+    let old_direct: rustc_hash::FxHashMap<_, _> = old_order
+        .iter()
+        .map(|p| (bald_input_name::stable_input_name(p), *p))
+        .collect();
+    let was: Vec<_> = old_order
+        .iter()
+        .map(|p| bald_input_name::stable_input_name(p))
+        .filter(|p| current.contains_key(p.as_ref()))
+        .collect();
+    let now: Vec<_> = request
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            bald_args_common::InputKind::File(p) => Some(bald_input_name::stable_input_name(p)),
+            bald_args_common::InputKind::ScriptFile(f) => {
+                f.path.to_str().map(bald_input_name::stable_input_name)
+            }
+            _ => None,
         })
-        .collect::<Result<rustc_hash::FxHashMap<_, _>, _>>()?;
+        .filter(|p| old_direct.contains_key(p.as_ref()))
+        .collect();
+    if was != now {
+        return Err("retained direct inputs changed order".into());
+    }
     if old_direct.len() != notes.counts.direct_inputs {
         return Err("ambiguous prior direct input manifest".into());
     }

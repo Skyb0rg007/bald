@@ -160,6 +160,19 @@ pub fn churned(
         Ok(named)
     };
     let (was, now) = (by_name(&old)?, by_name(&current)?);
+    let retained_old: Vec<_> = old
+        .iter()
+        .map(|p| stable_input_name(p))
+        .filter(|p| now.contains_key(p.as_ref()))
+        .collect();
+    let retained_now: Vec<_> = current
+        .iter()
+        .map(|p| stable_input_name(p))
+        .filter(|p| was.contains_key(p.as_ref()))
+        .collect();
+    if retained_old != retained_now {
+        return Err("retained direct inputs changed order".into());
+    }
     let unit = |path: &str| path.ends_with(".rcgu.o");
     let removed: Vec<String> = (old.iter())
         .filter(|path| !now.contains_key(stable_input_name(path).as_ref()))

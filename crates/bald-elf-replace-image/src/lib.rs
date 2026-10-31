@@ -57,6 +57,7 @@ impl Dynamic {
 /// An import: its `.dynsym` index, and the GOT slots binding it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Import {
+    pub weak: bool,
     pub index: u32,
     pub address: u64,
     pub plt: Option<u64>,
@@ -276,6 +277,7 @@ impl<'a> Image<'a> {
                     Import {
                         index,
                         address: symbol.value,
+                        weak: symbol.binding() == bald_elf_types::STB_WEAK,
                         ..Import::default()
                     },
                 );

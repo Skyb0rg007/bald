@@ -2,7 +2,6 @@
 //! the unchanged objects that define what the changed ones newly use, where
 //! a full link dropped it. And the globals the changed objects may stop
 //! defining, which nothing else uses.
-
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::{Shelf, Tables};
@@ -14,29 +13,17 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use bald_input_cache_format::Loaded;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// The most objects a patch lays out.
 pub const MOST_OBJECTS: usize = 2048;
-
 fn lossy(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }
-
-/// Whether symbol `index` of `object` is `__tls_get_addr`, and only calls
-/// a local-exec access drops use it.
 fn tls_runtime(object: &Object<'_>, index: usize) -> bool {
     object.symbol_name(index) == b"__tls_get_addr"
         && !(0..object.elf.sections.len()).any(|section| {
             (object.applied_relocations_of(section).iter()).any(|r| r.sym as usize == index)
         })
 }
-
-/// Names that go, and names needed with whether only weakly.
 type Missing = (Vec<Vec<u8>>, Vec<(Vec<u8>, bool)>);
-
-/// The globals the changed objects no longer define, and the names they use
-/// that neither they nor the image define: each with whether only weak
-/// references use it.
 fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
     let mut defined: FxHashSet<&[u8]> = FxHashSet::default();
     let mut undefined: Vec<(&[u8], bool)> = Vec::new();
@@ -56,8 +43,6 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
             }
         }
     }
-    // An unchanged object adds only what the others use and what that uses,
-    // until nothing more is wanted.
     let mut wanted: FxHashSet<&[u8]> = undefined.iter().map(|&(name, _)| name).collect();
     let mut memo = Vec::new();
     loop {
@@ -81,7 +66,6 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
         .collect();
     dropped.sort_unstable();
     dropped.dedup();
-    // Each name once, weak only if every use is.
     let mut weak_only: FxHashMap<&[u8], bool> = FxHashMap::default();
     for (name, weak) in undefined {
         if !defined.contains(name) {
@@ -92,22 +76,17 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
     let globals = image.globals(&names);
     let imports = image.imports(&names);
     let mut needed: Vec<(Vec<u8>, bool)> = (weak_only.into_iter())
-        .filter(|(name, _)| !globals.contains_key(*name) && !imports.contains_key(*name))
+        .filter(|(name, weak)| {
+            !globals.contains_key(*name)
+                && imports.get(*name).is_none_or(|import| import.weak && !weak)
+        })
         .map(|(name, weak)| (name.to_vec(), weak))
         .collect();
     needed.sort_unstable();
     (dropped, needed)
 }
-
-/// The names an object defines, and those its added sections use.
 type Reached<'a> = (Vec<&'a [u8]>, Vec<(&'a [u8], bool)>);
-
-/// An object's sections a `reached` call started from, and what it found.
 type Memo<'a> = Option<(Vec<usize>, Reached<'a>)>;
-
-/// Into `memo`, for each unchanged object, what it defines, and the names
-/// its sections that define a `wanted` name use, and what those reach. An
-/// object's answer stays while the sections it starts from do.
 fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>, memo: &mut Vec<Memo<'a>>) {
     memo.resize(changed.len(), None);
     (changed.par_iter().zip(memo.par_iter_mut()))
@@ -158,7 +137,6 @@ fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>, memo: &mut
             *memo = Some((roots, (defines, uses)));
         });
 }
-
 /// `changed` with the unchanged objects its new uses need, and the globals
 /// it may stop defining.
 pub fn complete<'a>(
@@ -221,6 +199,9 @@ pub fn complete<'a>(
             }
         }
         for (name, weak) in needed.iter().filter(|(name, _)| fresh.contains(name)) {
+            if !weak && !seen.defined.contains_key(name) {
+                return Err(format!("{} needs a new strong definition", lossy(name)));
+            }
             // A weak reference does not select an archive member.
             if let Some(&index) = seen.defined.get(name)
                 && (held[index].selected || !weak)
@@ -267,7 +248,6 @@ pub fn complete<'a>(
         }
     }
 }
-
 /// Changes to bindings outside the rewritten objects require a full link.
 pub(super) fn transitions<'s>(
     image: &Image<'_>,
@@ -275,6 +255,17 @@ pub(super) fn transitions<'s>(
     shelf: &'s Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'s>>,
 ) -> Result<(), String> {
+    let old_names = changed
+        .iter()
+        .flat_map(|c| c.old.globals.keys().map(Vec::as_slice))
+        .collect();
+    if image
+        .globals(&old_names)
+        .values()
+        .any(|s| s.is_some_and(|s| s.kind() == bald_elf_types::STT_GNU_IFUNC))
+    {
+        return Err("an old indirect function needs a full link".into());
+    }
     let mut new = FxHashSet::default();
     let mut visible = FxHashSet::default();
     let mut undefined = FxHashSet::default();

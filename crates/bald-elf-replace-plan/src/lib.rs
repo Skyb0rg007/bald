@@ -69,7 +69,6 @@ impl Cursor {
         Ok(at)
     }
 }
-
 pub struct Areas {
     pub code: Cursor,
     pub rodata: Cursor,
@@ -175,6 +174,10 @@ pub fn plan(
             .ok_or_else(|| format!("{} has several definitions", String::from_utf8_lossy(&name)))?;
         image_globals.insert(name, symbol);
     }
+    for (object, _) in objects {
+        bald_elf_replace_object::identity::visibility(object, &image_globals)?;
+    }
+    image_globals.retain(|name, _| !options.unused.contains(name));
     let imports = image.imports(&names);
     let exports = image.exports(&names);
     // Changed exported names require a full dynamic-symbol rebuild.
@@ -613,6 +616,7 @@ fn lay_out(
     }) {
         return Err("new aliases had distinct addresses in the image".into());
     }
+    let identity = bald_elf_replace_object::identity::Proof::default();
     let mut address = vec![None; sections];
     for i in 0..sections {
         // What an unchanged object has in the image stays as it is.
@@ -719,6 +723,7 @@ fn lay_out(
             }) {
                 return Err("a pinned function has no room for a disjoint thunk".into());
             }
+            identity.prove(object, i, value)?;
             plan.thunks.push((pinned.address, at + value));
             reused.push((pinned.address, thunk_size));
         }

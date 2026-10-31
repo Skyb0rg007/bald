@@ -286,3 +286,5 @@ mod tests {
         assert_eq!(object.section_name(1), b".symtab");
     }
 }
+
+pub mod identity;
