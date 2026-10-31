@@ -65,6 +65,7 @@ pub fn configure_ifunc_sections(
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
     let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+    outsecs.secs[iplt_section].flags |= SHF_ALLOC | SHF_EXECINSTR;
 
     // ppc64 has an address stub and two call stubs per IFUNC.
     outsecs.secs[iplt_section].size = match arch {
