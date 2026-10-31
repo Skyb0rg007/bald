@@ -19,6 +19,8 @@ pub fn validate(
         R_AARCH64_ABS32
     } else if matches!(arch, Arch::Riscv64 | Arch::Riscv64Be) {
         R_RISCV_32
+    } else if arch == Arch::X86 && !lld {
+        bald_elf_types::R_386_16
     } else {
         return Ok(());
     };
@@ -34,7 +36,20 @@ pub fn validate(
             }
             for rela in object.relas_for(si)? {
                 let rtype = rela.rtype();
-                if rtype != primary
+                let low12 = arch.is_aarch64()
+                    && !lld
+                    && matches!(
+                        rtype,
+                        bald_elf_types::R_AARCH64_ADD_ABS_LO12_NC
+                            | bald_elf_types::R_AARCH64_LDST8_ABS_LO12_NC
+                            | bald_elf_types::R_AARCH64_LDST16_ABS_LO12_NC
+                            | bald_elf_types::R_AARCH64_LDST32_ABS_LO12_NC
+                            | bald_elf_types::R_AARCH64_LDST64_ABS_LO12_NC
+                            | bald_elf_types::R_AARCH64_LDST128_ABS_LO12_NC
+                    );
+                if !low12
+                    && rtype != primary
+                    && !(arch == Arch::X86 && rtype == bald_elf_types::R_386_8)
                     && !(arch.is_aarch64()
                         && !lld
                         && matches!(
@@ -68,10 +83,21 @@ pub fn validate(
                         .dyn_info
                         .as_ref()
                         .is_some_and(|info| info.metadata.preemptible.contains(&global));
+                if low12
+                    && !layout
+                        .synthetic
+                        .dyn_info
+                        .as_ref()
+                        .is_some_and(|info| info.metadata.preemptible.contains(&global))
+                {
+                    continue;
+                }
                 if !absolute || preemptible {
                     return Err(bald_reloc_scan::pic_error(
                         if arch.is_aarch64() {
                             |rtype| bald_elf_reloc_names::rtype_name(Arch::Aarch64, rtype)
+                        } else if arch == Arch::X86 {
+                            |rtype| bald_elf_reloc_names::rtype_name(Arch::X86, rtype)
                         } else {
                             |_| "R_RISCV_32".to_owned()
                         },

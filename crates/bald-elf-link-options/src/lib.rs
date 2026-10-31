@@ -137,8 +137,15 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )));
     }
     if let Some(want) = args.elf.optimization.emulation
-        && (want.e_machine(), want.is_32bit(), want.big_endian())
-            != (arch.e_machine(), arch.is_32bit(), arch.big_endian())
+        && (
+            want.e_machine(),
+            want.is_32bit(),
+            args.elf
+                .optimization
+                .big_endian
+                .filter(|_| !args.elf.linking.ld_lld)
+                .unwrap_or(want.big_endian()),
+        ) != (arch.e_machine(), arch.is_32bit(), arch.big_endian())
     {
         // When only the byte order differs, say so, as GNU ld does ("compiled
         // for a big endian system and target is little endian").

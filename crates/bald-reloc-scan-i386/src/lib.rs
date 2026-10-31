@@ -274,7 +274,16 @@ impl RelocScan for I386 {
             // image cannot point one at anything that moves (lld: "cannot be
             // used against local symbol").
             R_386_16 | R_386_8 => {
-                if s.cx.common.pic && s.moves() {
+                if s.cx.common.pic
+                    && s.moves()
+                    && !(!s.cx.common.lld
+                        && s.gidx().is_some_and(|g| {
+                            matches!(
+                                s.cx.common.resolution.globals[g.index()].def,
+                                bald_resolve_types::Definition::LinkerDefined
+                            )
+                        }))
+                {
                     return Err(narrow_pic_error(s.cx.obj, rtype, s.si()));
                 }
                 if let Some(g) = s.dso() {

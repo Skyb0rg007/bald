@@ -111,6 +111,11 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                         bald_args_spelling::program::bare_metal_emulation(name.as_str());
                 }
             }
+            if !lld {
+                state.optimization.emulation = state.optimization.emulation.map(|arch| {
+                    bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian)
+                });
+            }
             if pe_gnu && state.pe.machine.is_none() {
                 state.pe.machine = bald_args_pe_gnu::program_machine(program);
             }

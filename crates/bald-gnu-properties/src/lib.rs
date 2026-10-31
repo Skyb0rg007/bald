@@ -341,7 +341,7 @@ pub fn merge(
     }
     let mut props: Vec<GnuProperty> = props
         .into_iter()
-        .filter(|&(kind, value)| value != 0 || is_or_and_property(kind))
+        .filter(|&(kind, value)| value != 0 || !aarch64 && is_or_and_property(kind))
         .map(|(kind, value)| GnuProperty::new(kind, value))
         .collect();
     metadata.append(

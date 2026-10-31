@@ -614,6 +614,7 @@ impl<A: Abi> RelocScan for Ppc64<'_, A> {
             // A conditional branch to a function the loader binds goes
             // through its PLT stub (`bald_ppc64_calls::Calls::local_branch`).
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
+                s.not_absolute(name)?;
                 out.import_if(s.interposable(), ImportKind::PltCall);
             }
             R_PPC64_GOT16

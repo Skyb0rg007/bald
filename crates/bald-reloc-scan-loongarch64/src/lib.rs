@@ -56,8 +56,6 @@ fn inert(rtype: u32) -> bool {
             | R_LARCH_ALIGN
             | R_LARCH_MARK_LA
             | R_LARCH_MARK_PCREL
-            | R_LARCH_B16
-            | R_LARCH_B21
             | R_LARCH_ADD6
             | R_LARCH_ADD8
             | R_LARCH_ADD16
@@ -293,6 +291,16 @@ impl RelocScan for LoongArch<'_> {
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         if matches!(rtype, R_LARCH_B16 | R_LARCH_B21) {
+            if alloc
+                && cx.common.pic
+                && cx.common.lld
+                && cx.global(rela.sym() as usize).map_or_else(
+                    || cx.obj.symbols[rela.sym() as usize].is_abs(),
+                    |g| bald_reloc_scan::absolute_global(cx.global_flags[g.index()]),
+                )
+            {
+                return Ok(Some(rtype));
+            }
             // Short branches need a PLT for symbols the loader binds. Keep
             // local branches inert, while retaining IFUNC collection.
             if !alloc || !cx.has_ifuncs && !cx.common.has_interposable {
@@ -420,7 +428,10 @@ impl RelocScan for LoongArch<'_> {
                 s.not_absolute(name)?;
                 out.call(s);
             }
-            R_LARCH_B16 | R_LARCH_B21 => out.call(s),
+            R_LARCH_B16 | R_LARCH_B21 => {
+                s.not_absolute(name)?;
+                out.call(s);
+            }
             // The absolute forms name their slot by its link-time address,
             // which a PIC image moves and no dynamic relocation can patch in
             // code (lld refuses them too). The low halves pair with these.

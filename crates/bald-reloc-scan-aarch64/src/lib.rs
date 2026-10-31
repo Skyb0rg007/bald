@@ -115,7 +115,8 @@ impl RelocScan for Aarch64<'_> {
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         let inert = match rtype {
-            R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16 => {
+            R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16 | R_AARCH64_CONDBR19
+            | R_AARCH64_TSTBR14 | R_AARCH64_PLT32 => {
                 if !self.pic
                     && (!cx.common.has_interposable || rela.r_info < self.first_global_info)
                 {
@@ -146,10 +147,7 @@ impl RelocScan for Aarch64<'_> {
                     !self.direct_needed.get()
                 }
             }
-            R_AARCH64_CONDBR19
-            | R_AARCH64_TSTBR14
-            | R_AARCH64_PLT32
-            | R_AARCH64_ADD_ABS_LO12_NC
+            R_AARCH64_ADD_ABS_LO12_NC
             | R_AARCH64_LDST8_ABS_LO12_NC
             | R_AARCH64_LDST16_ABS_LO12_NC
             | R_AARCH64_LDST32_ABS_LO12_NC
@@ -304,6 +302,14 @@ impl RelocScan for Aarch64<'_> {
                 if self.pic
                     && (shared || s.dso().is_none())
                     && s.interposable().is_some()
+                    && (self.lld
+                        || !s.gidx().is_some_and(|g| {
+                            matches!(
+                                s.cx.common.resolution.globals[g.index()].def,
+                                bald_resolve_types::Definition::Absolute { .. }
+                                    | bald_resolve_types::Definition::LinkerDefined
+                            )
+                        }))
                     && s.flags() & GF_RELAXABLE == 0 =>
             {
                 return Err(pc_relative_error(*s, shared));

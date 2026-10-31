@@ -68,7 +68,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             .filter(|places| {
                 !apply_dynamic_relocs
                     || relocation.lld
-                        && layout.target.arch == bald_elf_types::Arch::X86_64
+                        && layout.target.arch.uses_rela()
                         && (!places.glob_dat.is_empty()
                             || places.abs64_sites.iter().any(|sites| !sites.is_empty()))
             })
