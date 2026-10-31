@@ -271,6 +271,9 @@ impl BaseEnv for Early<'_> {
         }
     }
     fn defined(&self, name: &[u8]) -> bool {
+        if self.sections.cli_defined.contains(self.sections.lld, name) {
+            return true;
+        }
         if let Some(value) = self.inputs.and_then(|inputs| {
             inputs.observed_defined(name, self.assignments[self.cursor.get()].0.id)
         }) {

@@ -90,6 +90,7 @@ fn capture_provides<'a, 'link: 'a>(
 #[derive(Clone, Copy)]
 pub struct Inputs<'a, 'link> {
     pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
+    pub needed: &'a [bald_dynamic::SharedObject<'a>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub storage: &'link LinkStorage,
     pub defsyms: &'a [(String, u64)],
@@ -211,7 +212,7 @@ pub fn inject<'link>(
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {
                 if lookup_gidx(shards, name_hash_keys, name).is_none()
-                    && inputs.dsos.iter().any(|d| {
+                    && inputs.dsos.iter().chain(inputs.needed).any(|d| {
                         d.defs.contains_key(name)
                             || d.refs.iter().any(|r| {
                                 r.kind != bald_dynamic::DsoRefKind::Needed

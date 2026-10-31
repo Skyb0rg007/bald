@@ -23,6 +23,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub storage: &'link LinkStorage,
     pub files: &'a [FileRef<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
+    pub needed: &'a [bald_dynamic::SharedObject<'a>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub dynamic: bool,
@@ -338,6 +339,7 @@ pub fn resolve_finish<'link>(
         files,
         discarded,
         dsos,
+        needed,
         shared,
         dynamic,
         pic,
@@ -458,6 +460,7 @@ pub fn resolve_finish<'link>(
             lld: symbols.ld_lld,
             aliases: defsym_aliases,
             dsos,
+            needed,
             storage,
             defsyms,
             just_symbols,
@@ -496,10 +499,17 @@ pub fn resolve_finish<'link>(
                 && lookup_gidx(&shards, name_hash_keys, name).is_none()
                 && dsos.iter().any(|dso| dso.defs.contains_key(name))
         });
-        let dso_names = bald_dynamic::export_candidate_names(dsos, &[]);
+        let dso_names = bald_dynamic::export_candidate_names(dsos, needed);
         let markers = section_names::dso_markers(files, dso_names.into_iter());
         for name in standard.copied().chain(markers).collect::<Vec<_>>() {
-            intern_extra(&mut shards, &mut globals, name_hash_keys, name);
+            storage.with_arena(|arena| {
+                intern_extra(
+                    &mut shards,
+                    &mut globals,
+                    name_hash_keys,
+                    arena.aligned_copy(name),
+                );
+            });
         }
     }
     for dso in dsos.iter().filter(|dso| dso.has_variant_cc) {

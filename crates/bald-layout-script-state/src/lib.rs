@@ -342,6 +342,9 @@ impl BaseEnv for LayoutEnv<'_> {
         })
     }
     fn defined(&self, name: &[u8]) -> bool {
+        if self.sc.cli_defined.contains(self.sc.lld, name) {
+            return true;
+        }
         if let Some(value) = self
             .defined_at
             .and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))

@@ -265,13 +265,13 @@ pub struct ScriptReads<'a> {
 /// The names a script's expressions read, apart by whether a `PROVIDE`'s
 /// expression reads them. `DEFINED()` is not a read.
 pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
-    fn assignment<'a>(a: &'a bald_script_expr::Assign, reads: &mut ScriptReads<'a>) {
+    fn assignment<'a>(lld: bool, a: &'a bald_script_expr::Assign, reads: &mut ScriptReads<'a>) {
         if a.provide && !a.is_dot() {
             let mut read = Vec::new();
-            a.expr.value_refs(&mut read);
+            a.expr.extraction_refs(&mut read, lld);
             reads.provides.push((a.name.as_bytes(), read));
         } else {
-            a.expr.value_refs(&mut reads.always);
+            a.expr.extraction_refs(&mut reads.always, lld);
         }
     }
     let mut reads = ScriptReads::default();
@@ -279,22 +279,24 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
     // parser-time expression and must not activate otherwise-unused PROVIDEs.
     for declaration in sections.phdrs() {
         if let Some(expression) = &declaration.at {
-            expression.value_refs(&mut reads.always);
+            expression.extraction_refs(&mut reads.always, sections.lld);
         }
     }
     for command in sections.commands().iter() {
         match command {
-            Command::Assign(a) => assignment(a, &mut reads),
-            Command::Assert(e, _) => e.value_refs(&mut reads.always),
+            Command::Assign(a) => assignment(sections.lld, a, &mut reads),
+            Command::Assert(e, _) => e.extraction_refs(&mut reads.always, sections.lld),
             Command::Output(os) => {
                 let exprs = [&os.addr, &os.align, &os.subalign, &os.at];
                 for e in exprs.into_iter().flatten() {
-                    e.value_refs(&mut reads.always);
+                    e.extraction_refs(&mut reads.always, sections.lld);
                 }
                 for c in &os.body {
                     match c {
-                        SecCommand::Assign(a) => assignment(a, &mut reads),
-                        SecCommand::Data(d) => d.expr.value_refs(&mut reads.always),
+                        SecCommand::Assign(a) => assignment(sections.lld, a, &mut reads),
+                        SecCommand::Data(d) => {
+                            d.expr.extraction_refs(&mut reads.always, sections.lld)
+                        }
                         SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
                 }

@@ -17,6 +17,7 @@ pub struct Demand {
 pub enum RegularEvent<'link> {
     Demand(&'link [u8], bool),
     Definition(&'link [u8]),
+    WeakDefinition(&'link [u8]),
     CommonDefinition(&'link [u8]),
 }
 #[derive(Default)]
@@ -26,6 +27,7 @@ pub struct DemandState<'link> {
     pub direct_identities: Option<FxHashSet<DsoId>>,
     pub available_dsos: FxHashSet<DsoId>,
     pub unresolved: FxHashMap<&'link [u8], Demand>,
+    pub strong_regular_defs: FxHashSet<&'link [u8]>,
     pub available_regular_defs: FxHashSet<&'link [u8]>,
     pub archive_order: Option<Vec<DsoId>>,
 }

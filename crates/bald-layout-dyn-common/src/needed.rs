@@ -118,13 +118,11 @@ pub fn closure<'a>(
         let answers = |dso: &&SharedObject| {
             !dso.indirect && (dso.soname.as_slice() == name || dso.name.as_bytes() == name)
         };
-        let mut answering = (dsos.iter().enumerate()).filter(|(_, dso)| answers(dso));
-        if let Some((first, _)) = answering.next() {
-            let kept_already = kept.line[first] || answering.any(|(index, _)| kept.line[index]);
-            if !kept_already {
-                kept.line[first] = true;
-                queue.extend(entries(By::Line(first)));
-            }
+        if dsos
+            .iter()
+            .enumerate()
+            .any(|(index, dso)| answers(&dso) && kept.line[index])
+        {
             continue;
         }
         match found {

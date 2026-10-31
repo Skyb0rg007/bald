@@ -64,7 +64,7 @@ pub fn select_needed<'link>(
     {
         collect_history_events(files, dsos, resolution, options.order, &mut schedule);
     } else if !options.lld && !options.order.positional && resolution.has_common {
-        collect_nonpositional_common(dsos, resolution, &mut state);
+        bald_dso_selection_policy::collect_nonpositional_common(dsos, resolution, &mut state);
     }
     for (index, dso) in dsos
         .iter()
@@ -267,10 +267,19 @@ fn collect_history_events<'link>(
         }
     }
     mark_referenced_dso_definitions(dsos, resolution, &after_reference, &mut relevant_globals);
+    for (at, global) in bald_dso_selection_policy::local_positions(
+        files,
+        resolution,
+        order.file_positions,
+        &relevant_globals,
+    ) {
+        schedule.events.push((
+            at,
+            RegularEvent::Definition(resolution.globals[global.index()].name),
+        ));
+    }
     for &(global_index, file) in &after_reference {
-        if resolution.globals[global_index.index()].visibility() != 0
-            || !relevant_globals.contains(&global_index)
-        {
+        if !relevant_globals.contains(&global_index) {
             continue;
         }
         historical_globals.insert(global_index);
@@ -285,7 +294,7 @@ fn collect_history_events<'link>(
         {
             schedule.events.push((
                 order.file_positions.get(file.index()).copied().unwrap_or(0),
-                RegularEvent::Definition(resolution.globals[global.index()].name),
+                RegularEvent::WeakDefinition(resolution.globals[global.index()].name),
             ));
         }
     }
@@ -295,7 +304,7 @@ fn collect_history_events<'link>(
             .map(|(at, global, local)| {
                 (
                     at,
-                    if local || resolution.globals[global.index()].visibility() != 0 {
+                    if local {
                         RegularEvent::Definition(resolution.globals[global.index()].name)
                     } else {
                         RegularEvent::CommonDefinition(resolution.globals[global.index()].name)
@@ -370,24 +379,6 @@ fn mark_referenced_dso_definitions(
             })
             .collect();
         relevant.extend(defined);
-    }
-}
-fn collect_nonpositional_common<'link>(
-    dsos: &[SharedObject<'link>],
-    resolution: &Resolution,
-    state: &mut DemandState<'link>,
-) {
-    for dso in dsos {
-        for (name, symbol) in &dso.defs {
-            if dso.displaces_common(symbol)
-                && resolution
-                    .lookup(name)
-                    .is_some_and(|global| matches!(global.def, Definition::Common { .. }))
-            {
-                state.unresolved.entry(name).or_default().common = true;
-                state.available_regular_defs.insert(name);
-            }
-        }
     }
 }
 fn walk_occurrences<'link>(
@@ -525,11 +516,17 @@ fn apply_regular_event<'link>(
                 demand.regular_diagnostic |= diagnostic;
             }
         }
-        RegularEvent::Definition(name) => {
+        RegularEvent::Definition(name) | RegularEvent::WeakDefinition(name) => {
             state.available_regular_defs.insert(name);
+            if matches!(event, RegularEvent::Definition(_)) {
+                state.strong_regular_defs.insert(name);
+            }
             state.unresolved.remove(name);
         }
         RegularEvent::CommonDefinition(name) => {
+            if state.strong_regular_defs.contains(name) {
+                return;
+            }
             state.available_regular_defs.insert(name);
             let already_direct = state.used_dsos.iter().any(|id| {
                 let dso = &dsos[id.index()];

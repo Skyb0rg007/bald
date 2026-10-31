@@ -184,6 +184,7 @@ pub fn run<'link>(
                 files,
                 discarded: &discarded,
                 dsos,
+                needed: gc.needed,
                 shared: resolve.shared,
                 dynamic: resolve.synthetic.is_dynamic(),
                 pic: resolve.pic,

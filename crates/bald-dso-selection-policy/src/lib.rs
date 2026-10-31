@@ -194,3 +194,50 @@ pub fn regular_demand(
                 })
         })
 }
+
+/// Visibility is merged when an input arrives, not retroactively at a DSO.
+/// The usual all-default case needs no additional object-symbol scan.
+pub fn local_positions(
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+    positions: &[usize],
+    relevant: &FxHashSet<GlobalId>,
+) -> Vec<(usize, GlobalId)> {
+    let local: FxHashSet<_> = relevant
+        .iter()
+        .copied()
+        .filter(|id| resolution.globals[id.index()].visibility() != 0)
+        .collect();
+    let mut events = Vec::new();
+    if !local.is_empty() {
+        for (file, globals) in resolution.file_globals.iter().enumerate() {
+            for (index, &global) in globals.iter().enumerate() {
+                if local.contains(&global)
+                    && files[file].symbols[files[file].first_global + index].st_other & 3 != 0
+                {
+                    events.push((positions.get(file).copied().unwrap_or(0), global));
+                }
+            }
+        }
+    }
+    events
+}
+
+pub fn collect_nonpositional_common<'link>(
+    dsos: &[SharedObject<'link>],
+    resolution: &Resolution,
+    state: &mut bald_layout_dyn_demand::DemandState<'link>,
+) {
+    for dso in dsos {
+        for (name, symbol) in &dso.defs {
+            if dso.displaces_common(symbol)
+                && resolution
+                    .lookup(name)
+                    .is_some_and(|global| matches!(global.def, Definition::Common { .. }))
+            {
+                state.unresolved.entry(name).or_default().common = true;
+                state.available_regular_defs.insert(name);
+            }
+        }
+    }
+}

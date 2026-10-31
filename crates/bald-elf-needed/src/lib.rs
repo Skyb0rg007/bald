@@ -1,13 +1,6 @@
-//! The libraries GNU ld loads for the DT_NEEDED entries of the shared
-//! libraries on the line (ldelf.c's `ldelf_handle_dt_needed`).
-//!
-//! A shared library's own references are bound at load time, so GNU ld
-//! finds what it needs the way the loader will and reads their symbols: an
-//! executable then exports a definition such a library references, and
-//! `--no-allow-shlib-undefined` and `--exclude-libs` see their references
-//! and definitions. They may bind weak regular references, but
-//! extract no archive member and add no DT_NEEDED entry: GNU ld loads them
-//! after the command line's inputs, and only for this. ld.lld loads none.
+//! GNU DT_NEEDED traversal (`ldelf_handle_dt_needed`). Indirect libraries
+//! nominate exports, validate DSO references and bind weak regular references,
+//! without extracting archives or adding DT_NEEDED. LLD loads none.
 mod paths;
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
@@ -69,7 +62,7 @@ pub fn load<'link>(
     if args.elf.linking.ld_lld || !args.elf.checks_shlib_undefined() {
         return Ok(NeededLibraries::default());
     }
-    search(input_context, args, dsos, |_| true)
+    search(input_context, args, dsos, |_| true, |dso| !dso.as_needed)
 }
 /// `--copy-dt-needed-entries`: what the shared libraries read under it
 /// need, transitively, found as GNU ld finds them for [`load`]. They join
@@ -81,13 +74,18 @@ pub fn copied<'link>(
     dsos: &[&SharedObject<'link>],
     kept: &[bool],
 ) -> Result<Vec<SharedObject<'link>>> {
-    let found = search(input_context, args, dsos, |dso| {
-        dso.copy_needed
-            && dsos
-                .iter()
-                .position(|other| std::ptr::eq(*other, dso))
-                .is_some_and(|index| kept[index])
-    })?;
+    let retained = |dso: &SharedObject<'link>| {
+        dsos.iter()
+            .position(|other| std::ptr::eq(*other, dso))
+            .is_some_and(|index| kept[index])
+    };
+    let found = search(
+        input_context,
+        args,
+        dsos,
+        |dso| dso.copy_needed && retained(dso),
+        retained,
+    )?;
     let mut libraries = found.libraries;
     for library in &mut libraries {
         library.as_needed = true;
@@ -101,6 +99,7 @@ fn search<'link>(
     args: &LinkArgs<'_, '_>,
     dsos: &[&SharedObject<'link>],
     seed: impl Fn(&SharedObject<'link>) -> bool,
+    retained: impl Fn(&SharedObject<'link>) -> bool,
 ) -> Result<NeededLibraries<'link>> {
     let Some(first) = dsos.first() else {
         return Ok(NeededLibraries::default());
@@ -194,8 +193,9 @@ fn search<'link>(
             Some(&found) => found,
             // One a library on the line answers to (by soname, or by the
             // name it was given) is not looked for.
-            None if (dsos.iter())
-                .any(|dso| dso.soname.as_slice() == name || dso.name.as_bytes() == name) =>
+            None if (dsos.iter()).any(|dso| {
+                retained(dso) && (dso.soname.as_slice() == name || dso.name.as_bytes() == name)
+            }) =>
             {
                 Found::Line
             }
