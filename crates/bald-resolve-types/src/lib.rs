@@ -156,7 +156,6 @@ impl DynamicSource {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<DynamicSource>()];
-
 #[derive(Clone)]
 pub struct Global<'link> {
     pub name: &'link [u8],

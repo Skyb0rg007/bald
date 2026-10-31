@@ -72,6 +72,7 @@ pub fn finish_link_expanded<'link>(
     if args.elf.linking.ld_lld {
         bald_layout_common_storage::large::lld_symbols(input_context.storage(), &mut files);
     }
+    bald_elf_needed::bind_weak(&files, &needed.libraries, &mut dsos, &mut dso_indices);
     let typed = bald_script_page_types::resolve(args.elf, &files, &dsos)?;
     let args = &LinkArgs {
         common: args.common,
@@ -157,8 +158,7 @@ pub fn finish_link_expanded<'link>(
         .diagnostics
         .print_dependencies
         .then(|| discarded.clone());
-    let phase1 = phase1?;
-    let gc_work = gc_work?;
+    let (phase1, gc_work) = (phase1?, gc_work?);
     let merge_indices =
         (merge_pipeline.is_some() && load_order.is_some()).then(|| file_indices.clone());
     bald_resolve_load_order::positions(load_order, &mut file_indices, &mut dso_indices);

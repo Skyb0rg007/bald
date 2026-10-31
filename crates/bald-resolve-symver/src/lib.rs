@@ -415,7 +415,9 @@ pub fn fold_versions<'link>(
     }
     if !lld_duplicates || !explicit_names.is_empty() {
         for source in 0..globals.len() {
-            if globals[source].rank != RANK_UNDEF {
+            if globals[source].rank != RANK_UNDEF
+                && !matches!(globals[source].def, Definition::Dynamic { .. })
+            {
                 continue;
             }
             let name = globals[source].name;
@@ -428,10 +430,7 @@ pub fn fold_versions<'link>(
             };
             let assigned = explicit_names.contains(base)
                 || matches!(globals[target.index()].def, Definition::LinkerDefined);
-            if (globals[target.index()].rank == RANK_UNDEF && !assigned)
-                || (!assigned
-                    && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)))
-            {
+            if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)) {
                 continue;
             }
             // Only the first provider matters, and only its default version
@@ -447,6 +446,13 @@ pub fn fold_versions<'link>(
                 .unwrap_or(false);
             if default || assigned {
                 let source = GlobalId::from_usize_unchecked(source);
+                if let Some(reference) = globals[source.index()].strong_ref {
+                    globals[target.index()].strong_ref = Some(reference);
+                    if let Definition::Dynamic { weak, .. } = &mut globals[target.index()].def {
+                        *weak = false;
+                    }
+                }
+                globals[source.index()].strong_ref = None;
                 aliases.insert(source, target, globals, files);
                 globals[source.index()].version_alias = true;
                 intern_alias(shards, name_hash_keys, name, target);
