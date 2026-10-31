@@ -653,7 +653,10 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
         };
         let mut single = name.to_vec();
         single.remove(at);
-        for alias in [&name[..at], single.as_slice()] {
+        for alias in [&name[..at], single.as_slice()]
+            .into_iter()
+            .take(if order.is_lld() { 1 } else { 2 })
+        {
             let (hash, confirm) = (name_hash(alias), name_confirm(keys, alias));
             let (word, bit) = LazyTable::bloom_slot(hash);
             bloom[word].fetch_or(bit, Ordering::Relaxed);

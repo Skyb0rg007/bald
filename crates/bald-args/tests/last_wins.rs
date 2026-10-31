@@ -277,3 +277,28 @@ fn gnu_no_pie_selects_executable_but_retains_relocatable_conflicts() {
         assert!(parse_as("ld", argv).is_err(), "{argv:?}");
     }
 }
+
+#[test]
+fn remaps_prefer_last_exact_before_globs_and_keep_backslashes_literal() {
+    for rules in [
+        vec!["--remap-inputs=x.o=a.o", "--remap-inputs=x.o=b.o"],
+        vec!["--remap-inputs=x.*=a.o", "--remap-inputs=x.o=b.o"],
+    ] {
+        let mut argv = rules;
+        argv.push("x.o");
+        let args = lld(&argv);
+        let remap = args.elf.optimization.input_remap().unwrap();
+        assert_eq!(
+            remap(std::path::Path::new("x.o"), usize::MAX),
+            Some(PathBuf::from("b.o"))
+        );
+    }
+    for rule in [r"--remap-inputs=\x.o=a.o", r"--remap-inputs=x\.o=a.o"] {
+        let argv = [rule, "x.o"];
+        let args = lld(&argv);
+        assert_eq!(
+            args.elf.optimization.input_remap().unwrap()(std::path::Path::new("x.o"), usize::MAX),
+            None
+        );
+    }
+}

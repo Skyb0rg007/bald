@@ -128,6 +128,19 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 }
                 i += 2;
             }
+            byte if !lld
+                && implicit::WORD[byte as usize] == 0
+                && !matches!(byte, b'{' | b'}' | b';' | b':' | b'"') =>
+            {
+                if IMPLICIT {
+                    return Err("invalid byte in assumed GNU version script");
+                }
+                eprintln!(
+                    "warning: ignoring invalid character in version script: {}",
+                    char::from(byte)
+                );
+                i += 1;
+            }
             b'=' | b'+' | b'~' if !lld => {
                 return Err("invalid punctuation in unquoted version-script word");
             }
@@ -185,6 +198,9 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                     &SPECIAL
                 };
                 while i < b.len() {
+                    if !lld && !tag && implicit::WORD[b[i] as usize] == 0 && b[i] != b':' {
+                        break;
+                    }
                     if !special[b[i] as usize] {
                         i += 1;
                         continue;

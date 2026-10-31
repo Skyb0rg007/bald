@@ -34,7 +34,6 @@ use std::num::NonZeroU32;
 fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
-/// Cold and diagnostic section_name callers still perform a bounded NUL scan.
 #[inline]
 fn section_name_is_lazy(sh_type: u32) -> bool {
     matches!(
@@ -42,7 +41,6 @@ fn section_name_is_lazy(sh_type: u32) -> bool {
         SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_CREL | SHT_GROUP | SHT_LLVM_ADDRSIG
     )
 }
-/// Parsing may stop at `.gnu.lto_*` for a linker-plugin claim.
 #[derive(Clone, Copy)]
 struct ParseOptions<'link> {
     lld: bool,
@@ -110,7 +108,6 @@ fn parse_headers<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<Headers<'link>> {
-    // Normalize ELF32 before casting the ELF64 tables below.
     let data = if elf32::needs_transcoding(data) {
         elf32::transcode(storage, name, data)?
     } else {
@@ -421,6 +418,9 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     }
     if has_large_common {
         symbols = bald_input_scan::normalize_large_commons(storage, symbols);
+    }
+    if LLD {
+        (symbols, strtab) = bald_input_scan::lld_reference_names(storage, symbols, strtab);
     }
     Ok(SymbolTables {
         has_large_common,

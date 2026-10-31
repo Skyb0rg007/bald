@@ -70,8 +70,26 @@ pub(super) fn build(
         .chain(inputs.copies.iter().map(|copy| copy.global))
         .chain(inputs.exports.iter().copied())
         .collect();
-    // Only equal-name entries can change runtime interposition. Recover their
-    // input symbol order without sorting or scanning the common export-only path.
+    if policy.lld && !inputs.exports.is_empty() {
+        let start = order.len() - inputs.exports.len();
+        let mut pending = vec![false; resolution.globals.len()];
+        for id in inputs.exports {
+            pending[id.index()] = true;
+        }
+        let mut next = start;
+        for &id in resolution
+            .file_globals
+            .iter()
+            .flat_map(|ids| ids.iter())
+            .chain(inputs.exports)
+        {
+            if std::mem::replace(&mut pending[id.index()], false) {
+                order[next] = id;
+                next += 1;
+            }
+        }
+    }
+    // Equal-name copies can also change runtime interposition.
     let mut reordered = false;
     if policy.lld && !inputs.copies.is_empty() {
         let copy_names: FxHashSet<&[u8]> = inputs
@@ -113,8 +131,6 @@ pub(super) fn build(
             reordered = true;
         }
     }
-    // Large export tables cache hashes and build their multi-MiB dynstr in
-    // parallel. Ordinary tables retain the simpler serial path.
     let cached_hashes = bald_performance_policy::symbols::PRODUCTION
         .cache_dynsym_hashes(inputs.copies.len(), inputs.exports.len());
     let mut symbols = BuiltSymbols {
@@ -159,8 +175,6 @@ fn build_large(
     order: Vec<GlobalId>,
 ) -> Result<()> {
     symbols.map.make_dense(resolution.globals.len());
-    // Export classification already parsed every `.symver` spelling. With no
-    // explicit versions the contiguous export tail therefore needs no rescan.
     let names: Vec<&[u8]> =
         if (policy.shared || policy.export_dynamic) && explicit_versions.is_empty() {
             let export_start = order.len() - export_count;
@@ -180,9 +194,6 @@ fn build_large(
                 .map(|&global| split_symver(resolution.globals[global.index()].name).0)
                 .collect()
         };
-    // Name parsing is the expensive part of this path. Prove the compact
-    // offset bound from the names we already collected instead of rescanning
-    // every global before entering the builder.
     crate::base::validate_dynstr_growth(
         symbols.dynstr.len(),
         names
@@ -201,17 +212,9 @@ fn build_large(
         offsets.push(DynStringOffset::from_usize_unchecked(next));
         next += name.len() + 1;
     }
-    // Leave room for DT_NEEDED and version strings so the first small append
-    // does not copy the complete multi-MiB table.
     let start = symbols.dynstr.len();
     symbols.dynstr.reserve(next - start + (64 << 10));
-    // The names and their terminators cover `start..next` exactly, so the
-    // workers write it directly: zero-filling hundreds of MiB first was a
-    // serial pass of its own, page faults included.
     let base = symbols.dynstr.as_mut_ptr() as usize;
-    // Names sit scattered across the inputs' string tables and this is
-    // usually their first read since resolution, so each worker walks a run
-    // of names in order and fetches a few ahead.
     const RUN: usize = 4096;
     const AHEAD: usize = 8;
     let mut hashes = UninitVec::<DynamicSymbolHash>::new(names.len());
@@ -226,8 +229,7 @@ fn build_large(
                     prefetch_read(*ahead);
                 }
                 // SAFETY: the prefix sum assigned each name a distinct range
-                // inside the reserved capacity, and runs partition the
-                // hash slots.
+                // inside the reserved capacity, and runs partition the hash slots.
                 unsafe {
                     let destination = (base as *mut u8).add(offset.index());
                     std::ptr::copy_nonoverlapping(name.as_ptr(), destination, name.len());

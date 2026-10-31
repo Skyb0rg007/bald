@@ -65,6 +65,14 @@ impl DynamicList {
         self.add(if lld {
             Pattern::parse_lld(pattern)
                 .map_err(|error| message(ErrorKind::MalformedInput, error))?
+        } else if bald_version_collating::needed(pattern) {
+            let mut tokens = [Tok::Word(pattern.as_bytes().into())];
+            bald_version_collating::normalize(&mut tokens);
+            let Tok::Word(word) = &tokens[0] else {
+                unreachable!()
+            };
+            Pattern::parse_bytes(word, false)
+                .map_err(|error| message(ErrorKind::MalformedInput, error))?
         } else {
             Pattern::parse(pattern)
         });
@@ -331,7 +339,12 @@ impl VersionScript {
         let mut exact_cpp_local = FxHashMap::default();
         let mut has_cpp = false;
         let mut needs_locale = false;
-        for (i, n) in nodes.iter().enumerate() {
+        for (i, n) in nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.name.is_none())
+            .chain(nodes.iter().enumerate().filter(|(_, n)| n.name.is_some()))
+        {
             has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
             for pattern in &n.cpp_globals {
                 needs_locale |= pattern.needs_locale();
@@ -401,6 +414,32 @@ impl VersionScript {
         self.lld = lld;
         self.validate()
             .map_err(|error| message(error.kind(), error.message()))
+    }
+    /// Section export entries are patterns, independent of script lexer syntax.
+    pub fn append_export_patterns(
+        &mut self,
+        version: &[u8],
+        names: Vec<Vec<u8>>,
+    ) -> bald_error::Result<()> {
+        let mut tokens = vec![Tok::Word(version.into()), Tok::LBrace];
+        if !names.is_empty() {
+            tokens.extend([Tok::Word(b"global".as_slice().into()), Tok::Colon]);
+            for name in names {
+                tokens.extend([Tok::Word(name.into()), Tok::Semi]);
+            }
+        }
+        tokens.extend([
+            Tok::Word(b"local".as_slice().into()),
+            Tok::Colon,
+            Tok::Word(b"*".as_slice().into()),
+            Tok::Semi,
+            Tok::RBrace,
+            Tok::Semi,
+        ]);
+        if !self.lld {
+            bald_version_collating::normalize(&mut tokens);
+        }
+        self.append_tokenized(b"", tokens)
     }
     pub fn has_named_version(&self) -> bool {
         self.nodes.iter().any(|n| n.name.is_some())
@@ -499,8 +538,10 @@ impl VersionScript {
                 .and_then(|name| self.exact_cpp_local.get(name))
                 .copied();
             if self.lld
-                && self.nodes.first().is_some_and(|node| node.name.is_none())
-                && (raw_local.is_some() || cpp_local.is_some())
+                && [raw_local, cpp_local]
+                    .into_iter()
+                    .flatten()
+                    .any(|i| self.nodes[i].name.is_none())
             {
                 return None;
             }
@@ -512,7 +553,7 @@ impl VersionScript {
             ]
             .into_iter()
             .flatten()
-            .min()
+            .min_by_key(|&(node, local)| (self.lld && self.nodes[node].name.is_some(), node, local))
             {
                 return (!local).then_some(ExportVersion::Node(node));
             }

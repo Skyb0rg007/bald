@@ -164,7 +164,6 @@ pub enum HashStyle {
     #[default]
     Both,
 }
-
 /// Mutually exclusive ELF image shape selected by the command line.
 ///
 /// `-static` is deliberately not part of this enum: it controls dependency
@@ -178,7 +177,6 @@ pub enum OutputKind {
     Shared,
     Relocatable,
 }
-
 impl OutputKind {
     /// Resolve the parser's compatibility flags while rejecting the one
     /// combination that has no coherent output semantics. `-shared` retains
@@ -196,23 +194,19 @@ impl OutputKind {
             Some(Self::Executable)
         }
     }
-
     #[inline]
     pub const fn is_pie(self) -> bool {
         matches!(self, Self::Pie)
     }
-
     #[inline]
     pub const fn is_shared(self) -> bool {
         matches!(self, Self::Shared)
     }
-
     #[inline]
     pub const fn is_relocatable(self) -> bool {
         matches!(self, Self::Relocatable)
     }
 }
-
 impl ElfArgs {
     /// Whether `--export-dynamic` takes effect. GNU ld ignores it where it
     /// makes no dynamic symbol table: a non-PIE executable without shared
@@ -224,7 +218,6 @@ impl ElfArgs {
                 || !matches!(self.output_kind, OutputKind::Executable)
                 || (!self.linking.ld_lld && self.layout.dynamic_linker.is_empty()))
     }
-
     /// Whether the shared libraries' own undefined references are checked
     /// (`--no-allow-shlib-undefined`, an executable's default; a shared
     /// library's only when asked for).
@@ -235,7 +228,6 @@ impl ElfArgs {
             && !self.output_kind.is_relocatable()
     }
 }
-
 /// Parsed ELF configuration, retained in concern-specific groups.
 ///
 /// Keeping the validated output discriminant at the root makes the image
@@ -250,7 +242,6 @@ pub struct ElfArgs {
     pub script: ScriptArgs,
     pub optimization: OptimizationArgs,
 }
-
 /// Section and whole-image layout controls.
 #[derive(Clone)]
 pub struct LayoutArgs {
@@ -345,7 +336,6 @@ pub struct LayoutArgs {
     /// form, and what the dynamic-relocation places hold.
     pub content: ContentOptions,
 }
-
 /// Output-content requests mold adds to the usual ld set.
 #[derive(Clone, Debug, Default)]
 pub struct ContentOptions {
@@ -364,7 +354,6 @@ pub struct ContentOptions {
     /// later: input sections of exactly these names are left out.
     pub discard_sections: Vec<String>,
 }
-
 /// Input selection and symbol-resolution controls.
 #[derive(Clone)]
 pub struct LinkingArgs {
@@ -476,7 +465,6 @@ pub struct LinkingArgs {
     pub plugin_opts: Vec<String>,
     pub fat_lto_objects: bool,
 }
-
 /// Dynamic symbol and loader metadata controls.
 #[derive(Clone)]
 pub struct DynamicArgs {
@@ -542,7 +530,6 @@ pub struct DynamicArgs {
     /// archive member that defines a matching symbol.
     pub undefined_glob: Vec<String>,
 }
-
 /// Optional reports, diagnostics, and side outputs.
 #[derive(Clone)]
 pub struct DiagnosticsArgs {
@@ -595,7 +582,6 @@ pub struct DiagnosticsArgs {
     /// file for which symbol.
     pub print_dependencies: bool,
 }
-
 /// Validated linker-script state retained for layout.
 #[derive(Clone)]
 pub struct ScriptArgs {
@@ -633,7 +619,6 @@ pub struct ScriptArgs {
     /// `SEARCH_DIR`s are not searched for DT_NEEDED entries.
     pub replaces_default_script: bool,
 }
-
 /// Optional transformations and target-specific optimizations.
 #[derive(Clone)]
 pub struct OptimizationArgs {
@@ -691,10 +676,8 @@ pub struct OptimizationArgs {
     /// Reject overlapping allocated sections (default, as in GNU ld).
     pub check_sections: bool,
 }
-
 /// An input path rewrite: the new path, or `None` to keep it.
 pub type InputRemap = Box<dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync>;
-
 impl OptimizationArgs {
     pub fn input_remap(&self) -> Option<InputRemap> {
         if self.remap_inputs.is_empty() {
@@ -703,6 +686,7 @@ impl OptimizationArgs {
         let rules: Vec<_> = self
             .remap_inputs
             .iter()
+            .filter(|(from, _, _)| from.iter().any(|b| matches!(b, b'?' | b'*' | b'[')))
             .map(|(from, to, before)| {
                 let pattern = std::str::from_utf8(from)
                     .map(bald_symbol_pattern::Pattern::parse)
@@ -710,8 +694,23 @@ impl OptimizationArgs {
                 (pattern, to.clone(), *before)
             })
             .collect();
+        let mut exact = std::collections::HashMap::<Vec<u8>, Vec<(PathBuf, usize)>>::new();
+        for (name, to, before) in &self.remap_inputs {
+            if !name.iter().any(|b| matches!(b, b'?' | b'*' | b'[')) {
+                exact
+                    .entry(name.clone())
+                    .or_default()
+                    .push((to.clone(), *before));
+            }
+        }
         Some(Box::new(move |path: &Path, position: usize| {
             let name = path.as_os_str().as_encoded_bytes();
+            if let Some((to, _)) = exact
+                .get(name)
+                .and_then(|rules| rules.iter().rev().find(|(_, before)| *before <= position))
+            {
+                return Some(to.clone());
+            }
             rules
                 .iter()
                 .find(|(pattern, _, before)| {
@@ -725,12 +724,10 @@ impl OptimizationArgs {
         }))
     }
 }
-
 pub struct LinkArgs<'view, 'arg> {
     pub common: &'view CommonArgs<'arg>,
     pub elf: &'view ElfArgs,
 }
-
 /// `--sort-common`: the alignment order common symbols are allocated in.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum SortCommon {
@@ -741,7 +738,6 @@ pub enum SortCommon {
     /// ld's default for a bare `--sort-common`.
     Descending,
 }
-
 /// `-z cet-report=`: how an input object missing a CET property is reported.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum CetReport {

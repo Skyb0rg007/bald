@@ -543,7 +543,11 @@ impl Aliases {
         }
         let variant_cc = a.variant_cc || b.variant_cc;
         let other_wins = b.rank > a.rank
-            || (b.rank == a.rank
+            || (!(lld_duplicates
+                && a.name.windows(2).any(|w| w == b"@@")
+                && b.name.contains(&b'@')
+                && !b.name.windows(2).any(|w| w == b"@@"))
+                && b.rank == a.rank
                 && (second.file.index(), second.sym.index())
                     < (first.file.index(), first.sym.index()));
         // Capture both original addressing models before replacing a body:

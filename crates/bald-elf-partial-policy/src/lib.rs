@@ -127,19 +127,7 @@ pub fn version_exports<'link>(
     let Some(version) = args.dynamic.version_exports_section.as_ref() else {
         return Ok(None);
     };
-    let quote = |text: &[u8], output: &mut Vec<u8>| {
-        output.push(b'"');
-        for &byte in text {
-            if matches!(byte, b'"' | b'\\') {
-                output.push(b'\\');
-            }
-            output.push(byte);
-        }
-        output.push(b'"');
-    };
-    let mut script = Vec::new();
-    quote(version.as_bytes(), &mut script);
-    script.extend_from_slice(b" { global: ");
+    let mut names = Vec::new();
     for file in files {
         let mut sections = None;
         for (index, section) in file.sections.iter().enumerate() {
@@ -151,8 +139,7 @@ pub fn version_exports<'link>(
                 .split(|&byte| byte == 0)
                 .filter(|name| !name.is_empty())
             {
-                quote(name, &mut script);
-                script.push(b';');
+                names.push(name.to_vec());
             }
             sections.get_or_insert_with(|| file.sections.to_vec())[index].sh_flags |=
                 bald_elf_types::SHF_EXCLUDE;
@@ -165,13 +152,12 @@ pub fn version_exports<'link>(
             *file = unsafe { storage.retain_borrowed(object) };
         }
     }
-    script.extend_from_slice(b" local: *; };");
     let mut output = args.clone();
     let versions = output
         .dynamic
         .version_script
         .get_or_insert_with(Default::default);
-    versions.append_bytes(&script)?;
+    versions.append_export_patterns(version.as_bytes(), names)?;
     Ok(Some(output))
 }
 
