@@ -147,6 +147,7 @@ pub fn positions(
         .enumerate()
         .filter(|(_, output)| {
             output.flags & SHF_ALLOC != 0 && output.combined_host().is_none()
+                && !output.script_index().is_some_and(|index| !sc.dropped(index))
                 && !script_names(&output.name)
                 && sc.claim_linker_made(&output.name).is_none()
         })
