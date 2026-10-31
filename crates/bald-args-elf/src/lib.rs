@@ -682,11 +682,13 @@ pub struct OptimizationArgs {
 pub type InputRemap = Box<dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync>;
 impl OptimizationArgs {
     pub fn input_remap(&self) -> Option<InputRemap> {
-        if self.remap_inputs.is_empty() {
+        Self::remap_rules(&self.remap_inputs)
+    }
+    pub fn remap_rules(remap_inputs: &[(Vec<u8>, PathBuf, usize)]) -> Option<InputRemap> {
+        if remap_inputs.is_empty() {
             return None;
         }
-        let rules: Vec<_> = self
-            .remap_inputs
+        let rules: Vec<_> = remap_inputs
             .iter()
             .filter(|(from, _, _)| from.iter().any(|b| matches!(b, b'?' | b'*' | b'[')))
             .map(|(from, to, before)| {
@@ -697,7 +699,7 @@ impl OptimizationArgs {
             })
             .collect();
         let mut exact = std::collections::HashMap::<Vec<u8>, Vec<(PathBuf, usize)>>::new();
-        for (name, to, before) in &self.remap_inputs {
+        for (name, to, before) in remap_inputs {
             if !name.iter().any(|b| matches!(b, b'?' | b'*' | b'[')) {
                 exact
                     .entry(name.clone())

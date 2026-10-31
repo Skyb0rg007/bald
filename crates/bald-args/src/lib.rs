@@ -1,4 +1,5 @@
 //! Command-line argument parsing.
+mod remap;
 use anyhow::{Result, bail};
 use bald_args_build_elf::{ElfBuildStates, build_elf_args};
 use bald_args_common::{CommonArgs, Input};
@@ -46,6 +47,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     let lld = program.is_some_and(names_ld_lld);
+    if lld {
+        remap::option_files(&mut argv, chroot.as_deref())?;
+    }
     let driver = bald_driver_options::Driver::for_program(program, pe_gnu, lld);
     let driver = if driver == bald_driver_options::Driver::Gnu
         && bald_args_spelling::program::macho_options(&argv)
