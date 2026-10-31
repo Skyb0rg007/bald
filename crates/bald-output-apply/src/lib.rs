@@ -435,7 +435,7 @@ fn apply_relocations_loop<
                             None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => {
                                 continue;
                             }
-                            None if bald_output_apply_util::discarded_pc(
+                            None if bald_output_apply_util::discarded_field(
                                 layout.arch,
                                 layout.lld,
                                 rtype,

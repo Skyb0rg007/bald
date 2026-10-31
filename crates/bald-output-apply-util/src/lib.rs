@@ -223,9 +223,9 @@ pub fn narrow_tombstone(arch: bald_elf_types::Arch, rtype: u32, tombstone: i64) 
     }
 }
 
-/// GNU clears discarded PC fields; LLD evaluates the original addend against zero.
+/// GNU clears discarded fields without evaluating the relocation expression.
 #[cold]
-pub fn discarded_pc(
+pub fn discarded_field(
     arch: bald_elf_types::Arch,
     lld: bool,
     rtype: u32,
@@ -236,11 +236,10 @@ pub fn discarded_pc(
     if lld || arch != bald_elf_types::Arch::X86_64 {
         return Ok(false);
     }
-    let width = match rtype {
-        bald_elf_types::R_X86_64_PC32 => 4,
-        bald_elf_types::R_X86_64_PC64 => 8,
-        _ => return Ok(false),
-    };
+    if rtype == R_X86_64_TLSDESC_CALL {
+        return Ok(true); // No relocation field in the call marker.
+    }
+    let width = reloc_width(rtype);
     let field = dst
         .get_mut(off..off + width)
         .ok_or_else(|| anyhow::anyhow!("discarded relocation outside section"))?;

@@ -90,9 +90,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub insert_text: &'a mut bald_script_text::replay::InsertScripts,
     pub entry: &'a mut Option<bald_script_name::Name>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
-    /// The scripts' `SEARCH_DIR`s, which GNU ld searches for DT_NEEDED
-    /// entries too, and whether a script took the default script's place
-    /// (and its directories with it): any but one that INSERTs.
+    /// Script `SEARCH_DIR`s (also used for DT_NEEDED) and whether a non-INSERT script replaced the default script and its directories.
     pub search_dirs: &'a mut (Vec<PathBuf>, bool),
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
