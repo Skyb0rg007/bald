@@ -222,3 +222,28 @@ pub fn narrow_tombstone(arch: bald_elf_types::Arch, rtype: u32, tombstone: i64) 
         tombstone
     }
 }
+
+/// GNU clears discarded PC fields; LLD evaluates the original addend against zero.
+#[cold]
+pub fn discarded_pc(
+    arch: bald_elf_types::Arch,
+    lld: bool,
+    rtype: u32,
+    dst: &mut [u8],
+    off: usize,
+    value: i64,
+) -> anyhow::Result<bool> {
+    if lld || arch != bald_elf_types::Arch::X86_64 {
+        return Ok(false);
+    }
+    let width = match rtype {
+        bald_elf_types::R_X86_64_PC32 => 4,
+        bald_elf_types::R_X86_64_PC64 => 8,
+        _ => return Ok(false),
+    };
+    let field = dst
+        .get_mut(off..off + width)
+        .ok_or_else(|| anyhow::anyhow!("discarded relocation outside section"))?;
+    field.copy_from_slice(&value.to_le_bytes()[..width]);
+    Ok(true)
+}
