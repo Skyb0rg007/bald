@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-extract-globs = { path = "../bald-resolve-extract-globs" }
 bald-script-targets = { path = "../bald-script-targets" }
 bald-script-name = { path = "../bald-script-name" }

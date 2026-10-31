@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-error = { path = "../bald-error" }
 bald-link-lto-generated = { path = "../bald-link-lto-generated" }
 bald-resolve-extract-globs = { path = "../bald-resolve-extract-globs" }

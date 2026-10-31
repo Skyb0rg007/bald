@@ -3,7 +3,9 @@ use anyhow::Result;
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_types::{LazySym, RawInput};
-use bald_resolve_extract::{Roots, Selection, select_raw_recorded};
+use bald_resolve_extract::select_raw_recorded;
+use bald_resolve_extract_types::Roots;
+use bald_resolve_extract_types::Selection;
 use bald_script_name::Name;
 use rustc_hash::FxHashSet;
 use std::{

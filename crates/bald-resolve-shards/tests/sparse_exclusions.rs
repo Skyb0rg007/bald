@@ -39,7 +39,7 @@ fn empty_file_shards_preserve_dense_symbol_targets() {
         .map(|(name, data)| &*parse_object(&storage, name, data).unwrap())
         .collect();
     files.insert(7, parse_object(&storage, "no-globals.o", &empty).unwrap());
-    let phase = resolve_phase1(&storage, &files, &[]).unwrap();
+    let phase = resolve_phase1(&storage, &files, &[], false).unwrap();
     let mid = resolve_mid(
         &storage,
         &files,
@@ -83,7 +83,7 @@ fn excluded_definitions_keep_frontend_and_partial_policy() {
                 } else {
                     [regular, omitted]
                 };
-                let phase = resolve_phase1(&storage, &files, &[]).unwrap();
+                let phase = resolve_phase1(&storage, &files, &[], false).unwrap();
                 let mid = resolve_mid(
                     &storage,
                     &files,
@@ -119,7 +119,7 @@ fn excluded_only_definition_retains_strong_discarded_demand() {
     for lld in [false, true] {
         let storage = LinkStorage::new();
         let files = [parse_object(&storage, "excluded.o", &bytes).unwrap() as FileRef<'_>];
-        let phase = resolve_phase1(&storage, &files, &[]).unwrap();
+        let phase = resolve_phase1(&storage, &files, &[], false).unwrap();
         let mid = resolve_mid(
             &storage,
             &files,

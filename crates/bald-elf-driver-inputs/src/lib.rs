@@ -453,7 +453,7 @@ impl DependentLibraries {
         &mut self,
         input_context: &InputContext<'link>,
         args: &bald_args_elf::LinkArgs<'_, '_>,
-        roots: bald_resolve_extract::Roots<'_>,
+        roots: bald_resolve_extract_types::Roots<'_>,
         raw: &mut Vec<RawInput<'link>>,
         mut source: Option<&[RawInput<'link>]>,
     ) -> Result<usize> {
@@ -479,7 +479,7 @@ impl DependentLibraries {
             }),
         );
         undefined.extend_from_slice(roots.undefined);
-        let roots = bald_resolve_extract::Roots {
+        let roots = bald_resolve_extract_types::Roots {
             undefined: &undefined,
             ..roots
         };

@@ -38,7 +38,7 @@ pub struct Roots<'a> {
     /// entry and what `--defsym` and script expressions read.
     pub extract_only: &'a [bald_script_name::Name],
     pub wrap: &'a [String],
-    pub lto: resolve::LtoObjects<'a>,
+    pub lto: bald_resolve_extract_types::LtoObjects<'a>,
     /// The ld.lld driver, which picks providers as lld does.
     pub ld_lld: bool,
     /// No archive member upgrades a common symbol.
@@ -71,11 +71,11 @@ trait ArchivePopulation<'link>: Sized + Sync {
     fn select_live(
         &self,
         storage: &'link LinkStorage,
-        roots: resolve::Roots<'_>,
+        roots: bald_resolve_extract_types::Roots<'_>,
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
-    ) -> Result<resolve::Selection>;
+    ) -> Result<bald_resolve_extract_types::Selection>;
 
     fn materialize(
         self,
@@ -123,11 +123,11 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
     fn select_live(
         &self,
         storage: &'link LinkStorage,
-        roots: resolve::Roots<'_>,
+        roots: bald_resolve_extract_types::Roots<'_>,
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
-    ) -> Result<resolve::Selection> {
+    ) -> Result<bald_resolve_extract_types::Selection> {
         resolve::select_live_raw_pipelined(storage, &self.0, roots, pre, on_parsed, why)
     }
 
@@ -178,11 +178,11 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
     fn select_live(
         &self,
         storage: &'link LinkStorage,
-        roots: resolve::Roots<'_>,
+        roots: bald_resolve_extract_types::Roots<'_>,
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
-    ) -> Result<resolve::Selection> {
+    ) -> Result<bald_resolve_extract_types::Selection> {
         resolve::select_live_pipelined(storage, &self.0, roots, pre, on_parsed, why)
     }
 
@@ -285,7 +285,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let mut select = || {
         population.select_live(
             storage,
-            resolve::Roots {
+            bald_resolve_extract_types::Roots {
                 expressions: options.roots.expressions,
                 undefined: &roots,
                 definitions: options.roots.definitions,
@@ -307,7 +307,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let resolve::Selection {
+    let bald_resolve_extract_types::Selection {
         live,
         order,
         load_order,
@@ -315,7 +315,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         script_undefined,
     } = if let Some(retained) = retained {
         why_records = retained.why;
-        resolve::Selection {
+        bald_resolve_extract_types::Selection {
             live: retained.live,
             order: retained.order,
             load_order: retained.load_order,

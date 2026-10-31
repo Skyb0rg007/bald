@@ -1,6 +1,7 @@
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym, LtoUnit, RawInput};
-use bald_resolve_extract::{Roots, select_raw_recorded};
+use bald_resolve_extract::select_raw_recorded;
+use bald_resolve_extract_types::Roots;
 use bald_resolve_types::{name_confirm, name_hash};
 use bald_script_name::Name;
 

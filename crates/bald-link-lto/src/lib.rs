@@ -48,7 +48,7 @@ pub struct SymbolOptions<'a> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
-    pub extraction: bald_resolve_extract::Roots<'a>,
+    pub extraction: bald_resolve_extract_types::Roots<'a>,
 }
 #[derive(Clone, Copy)]
 pub struct RunOptions<'a> {
@@ -60,7 +60,7 @@ pub struct RunOptions<'a> {
 fn select_archive_ir<'link>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
-    roots: bald_resolve_extract::Roots<'_>,
+    roots: bald_resolve_extract_types::Roots<'_>,
     index_options: &[String],
     plugin_path: Option<&str>,
     tracing: (
@@ -520,7 +520,7 @@ pub fn run<'link: 'options, 'options>(
     let options = RunOptions {
         symbols: SymbolOptions {
             undefined,
-            extraction: bald_resolve_extract::Roots {
+            extraction: bald_resolve_extract_types::Roots {
                 undefined: expanded
                     .as_deref()
                     .unwrap_or(options.symbols.extraction.undefined),

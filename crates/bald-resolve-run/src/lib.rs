@@ -543,7 +543,16 @@ pub fn resolve_finish<'link>(
         }
     }
     if symbols.ld_lld && !wrap.is_empty() {
-        bald_resolve_wrap_metadata::transfer(files, wrap, &shards, name_hash_keys, &mut globals);
+        bald_resolve_wrap_metadata::transfer(
+            files,
+            dsos.iter()
+                .flat_map(|dso| &dso.refs)
+                .map(|r| (r.name, r.kind == bald_dynamic::DsoRefKind::Strong)),
+            wrap,
+            &shards,
+            name_hash_keys,
+            &mut globals,
+        );
     }
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
     // `-r` preserves spellings for the final link, as GNU ld does.

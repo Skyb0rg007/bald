@@ -96,8 +96,9 @@ pub fn apply<'link>(
 }
 
 /// Copy real-alias binding only after option roots have been installed.
-pub fn transfer(
+pub fn transfer<'a>(
     files: &[FileRef],
+    shared_references: impl Iterator<Item = (&'a [u8], bool)>,
     wrap: &[String],
     shards: &[Shard],
     keys: &NameHashKeys,
@@ -118,12 +119,31 @@ pub fn transfer(
             }
         }
     }
+    let mut shared_strong = rustc_hash::FxHashSet::default();
+    for (name, strong) in shared_references {
+        if let Some(original) = name.strip_prefix(b"__real_")
+            && wrapped.contains(original)
+        {
+            references.entry(original).or_insert(None);
+            if strong {
+                shared_strong.insert(original);
+            }
+        }
+    }
+    for name in &wrapped {
+        if !references.contains_key(name)
+            && let Some(id) = lookup_gidx(shards, keys, name)
+            && globals[id.index()].rank == RANK_UNDEF
+        {
+            globals[id.index()].strong_ref = None;
+        }
+    }
     for (name, reference) in references {
         if let Some(id) = lookup_gidx(shards, keys, name) {
             let global = &mut globals[id.index()];
             global.strong_ref = reference;
             if matches!(global.rank, RANK_STRONG | RANK_WEAK) {
-                global.rank = if reference.is_some() {
+                global.rank = if reference.is_some() || shared_strong.contains(name) {
                     RANK_STRONG
                 } else {
                     RANK_WEAK

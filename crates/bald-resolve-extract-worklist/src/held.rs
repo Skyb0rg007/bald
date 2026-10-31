@@ -63,3 +63,41 @@ pub fn commons<'link, T: ExtractionInput<'link>>(
     }
     commons
 }
+
+/// Replay only when an already-needed library lost a forward provider to
+/// definitions selected before its deferred references were released.
+pub fn requires_replay<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    seeds: &[bald_resolve_extract_seeds::FileSeed<'link, '_>],
+    live: &[bool],
+    scan: &mut Option<bald_resolve_extract_demand::DemandScan>,
+) -> bool {
+    seeds.iter().enumerate().any(|(index, seed)| {
+        seed.as_needed
+            && seed
+                .queue
+                .iter()
+                .any(|entry| !entry.after_provider && !entry.blocked && !live[entry.target()])
+            && bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(
+                keys, files, index, live, scan,
+            )
+    })
+}
+pub fn defer_unneeded<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    live: &[bool],
+    scan: &mut Option<bald_resolve_extract_demand::DemandScan>,
+    held: &mut Vec<HeldReferences<'_, 'link, '_>>,
+) {
+    held.retain(|library| {
+        !bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(
+            keys,
+            files,
+            library.library,
+            live,
+            scan,
+        )
+    });
+}

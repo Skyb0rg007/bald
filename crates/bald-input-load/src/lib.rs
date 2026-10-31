@@ -210,8 +210,12 @@ impl<'a> InputContext<'a> {
         self
     }
     pub fn with_wrap(mut self, wrap: &[String]) -> Self {
-        self.wrap = (!self.lld && !wrap.is_empty())
-            .then(|| Box::new(bald_resolve_types::build_wrap_rename(self.storage, wrap)));
+        self.wrap = (!self.lld && !wrap.is_empty()).then(|| {
+            Box::new(bald_resolve_types::wrap_rename::build_wrap_rename(
+                self.storage,
+                wrap,
+            ))
+        });
         self
     }
     pub fn wraps_shared_references(&self) -> bool {
@@ -313,8 +317,7 @@ impl<'a> InputContext<'a> {
     pub fn resolve<'p>(&self, path: &'p Path) -> std::borrow::Cow<'p, Path> {
         bald_chroot::resolve(self.chroot.as_deref(), path)
     }
-    /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there.
-    /// Explicit `=` and `$SYSROOT` names request this even in outside scripts.
+    /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there. Explicit `=` and `$SYSROOT` names request this even in outside scripts.
     pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
         if self.lld
             && (input
@@ -351,8 +354,7 @@ impl<'a> InputContext<'a> {
             .then(|| self.retention_executor())
             .flatten()
     }
-    /// The mapped inputs as page-discard ranges, or nothing when they are too
-    /// small for parallel discard to beat ordinary teardown.
+    /// The mapped inputs as page-discard ranges, or nothing when they are too small for parallel discard to beat ordinary teardown.
     #[cfg(target_os = "linux")]
     fn input_page_chunks(&self) -> (Vec<(usize, usize)>, usize) {
         if !self.has_mapped_inputs.load(Ordering::Acquire) {
@@ -363,16 +365,14 @@ impl<'a> InputContext<'a> {
             .iter()
             .flat_map(|shard| shard.lock_ignoring_poison().clone())
             .collect();
-        // Below this scale, extra madvise calls and worker startup can
-        // cost more than the ordinary teardown they replace.
+        // Below this scale, extra madvise calls and worker startup can cost more than the ordinary teardown they replace.
         let mapped_bytes = mappings
             .iter()
             .fold(0usize, |n, map| n.saturating_add(map.len()));
         if mapped_bytes < 256 << 20 {
             return (Vec::new(), mapped_bytes);
         }
-        // A file's partial last page belongs to its mapping too. Combine
-        // adjacent owned mappings before advising them, so the kernel can
+        // A file's partial last page belongs to its mapping too. Combine adjacent owned mappings before advising them, so the kernel can
         // batch page-table teardown and TLB invalidation across input files.
         // Thousands of separate calls slowed compact-host no-fork exits.
         // SAFETY: sysconf reads a scalar process property without pointers.
@@ -503,8 +503,7 @@ pub fn mmap_input_meta<'link>(
 ) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl::<true>(context, path, false, None, false, 0)
 }
-/// `named`: the command line names `path`, which must not be the existing
-/// output file (see `bald_special_output::OutputFile`).
+/// `named`: the command line names `path`, which must not be the existing output file (see `bald_special_output::OutputFile`).
 pub fn mmap_input_meta_mode<'link>(
     context: &InputContext<'link>,
     path: &Path,

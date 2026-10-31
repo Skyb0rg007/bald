@@ -1,7 +1,9 @@
 use bald_input_name::{name_bytes_hash, name_confirm};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym, LtoUnit, RawInput};
-use bald_resolve_extract::{Roots, Selection, select_raw};
+use bald_resolve_extract::select_raw;
+use bald_resolve_extract_types::Roots;
+use bald_resolve_extract_types::Selection;
 use bald_resolve_extract_types::expressions::{Plan, Read};
 
 fn selected(inputs: &[(&[LazySym<'_>], bool)], at: usize, lld: bool) -> Vec<bool> {
@@ -92,7 +94,8 @@ fn select_scope(
         },
         openings: if grouped || event_order.is_some() {
             (0..if mode == 4 { 2 } else { 1 })
-                .map(|index| bald_input_script::opening::Position { deferred: false,
+                .map(|index| bald_input_script::opening::Position {
+                    deferred: false,
                     index,
                     start: if inside { 0 } else { at },
                     order: event_order.map_or(2 * at as u64, |orders| orders[index]),

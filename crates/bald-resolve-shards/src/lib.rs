@@ -13,11 +13,11 @@ use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
 use bald_resolve_shard_state::{
     LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
 };
+use bald_resolve_types::wrap_rename::build_wrap_rename_mode;
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, RANK_COMMON, RANK_STRONG,
     RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, TLS_PLAIN_REFERENCE, TLS_REFERENCE,
-    UniqueState, WrappedOccurrence, build_wrap_rename, merge_visibility, name_confirm, name_hash,
-    shard_of_hash,
+    UniqueState, WrappedOccurrence, merge_visibility, name_confirm, name_hash, shard_of_hash,
 };
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -67,6 +67,7 @@ pub fn resolve_phase1<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     wrap: &[String],
+    lld: bool,
 ) -> Result<Phase1<'link>> {
     let real_bindings = bald_resolve_wrap_metadata::real_bindings(files, wrap);
     let name_hash_keys = storage.name_hash().keys();
@@ -75,7 +76,7 @@ pub fn resolve_phase1<'link>(
     // wrapper (`__wrap_sym`) and the real target (`sym`) still resolve
     // normally. LinkStorage retains the derived names for the symbol-name
     // lifetime.
-    let wrap_rename = build_wrap_rename(storage, wrap);
+    let wrap_rename = build_wrap_rename_mode(storage, wrap, lld);
     // Establish representation bounds before the parallel counting/scatter.
     u32::try_from(files.len())
         .map_err(|e| int_context(e, "regular input-file count exceeds u32"))?;

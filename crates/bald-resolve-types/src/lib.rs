@@ -52,17 +52,13 @@ pub fn name_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
     bald_input_name::name_confirm(keys, name)
 }
 
-/// The equality decision used by every name table after routing: keyed
-/// identity hash and length must agree.
+/// The equality decision used by every name table after routing: keyed identity hash and length must agree.
 #[inline]
 pub fn same_name(ec: u64, elen: usize, c: u64, len: usize) -> bool {
     ec == c && elen == len
 }
 
-/// Deterministic route sample of a symbol name, for the handful of by-name
-/// entries into the sharded table (lookup, --defsym, linker-defined names).
-/// The bulk path — every real symbol — gets the same value from parse-time
-/// metadata and never calls this.
+/// Deterministic route sample of a symbol name, for the handful of by-name entries into the sharded table (lookup, --defsym, linker-defined names). The bulk path — every real symbol — gets the same value from parse-time metadata and never calls this.
 #[inline]
 pub fn name_hash(name: &[u8]) -> u64 {
     bald_input_name::name_bytes_hash(name)
@@ -118,9 +114,7 @@ pub enum Definition {
 // dynamic-provider state from growing this hot table.
 const _: [(); 24] = [(); std::mem::size_of::<Definition>()];
 
-/// Compact provider state for a dynamic definition. Zero means an unresolved
-/// shared-library import; actual DSO IDs are encoded as `id + 1`, keeping the
-/// field four bytes without exposing a fake `DsoId`.
+/// Compact provider state for a dynamic definition. Zero means an unresolved shared-library import; actual DSO IDs are encoded as `id + 1`, keeping the field four bytes without exposing a fake `DsoId`.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DynamicSource(u32);
@@ -171,8 +165,7 @@ pub struct Global<'link> {
     pub unique: UniqueState,
 }
 
-/// One-byte UNIQUE history: selected, absent, or the first losing file.
-/// Large file ordinals use the diagnostic-only provenance map.
+/// One-byte UNIQUE history: selected, absent, or the first losing file. Large file ordinals use the diagnostic-only provenance map.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct UniqueState(u8);
@@ -217,8 +210,7 @@ pub const TLS_PLAIN_REFERENCE: u8 = 2;
 /// A tentative TLS definition (STT_TLS with SHN_COMMON).
 pub const TLS_COMMON: u8 = 4;
 
-/// Whether a definition of the given TLS-ness conflicts with the
-/// references recorded in `tls`.
+/// Whether a definition of the given TLS-ness conflicts with the references recorded in `tls`.
 #[inline]
 pub const fn tls_mismatch(tls: u8, definition_is_tls: bool) -> bool {
     if definition_is_tls {
@@ -244,8 +236,7 @@ pub enum StrongReference {
 const _: [(); std::mem::size_of::<Option<u32>>()] =
     [(); std::mem::size_of::<Option<StrongReference>>()];
 
-/// Sparse regular-object history that final global resolution deliberately
-/// forgets but positional `--as-needed` selection still needs.
+/// Sparse regular-object history that final global resolution deliberately forgets but positional `--as-needed` selection still needs.
 #[derive(Clone, Copy, Debug)]
 pub enum PositionalHistory {
     /// A strong reference preceded the name's first regular definition.
@@ -351,9 +342,7 @@ pub const RANK_WEAK: u8 = 1;
 pub const RANK_COMMON: u8 = 2;
 pub const RANK_STRONG: u8 = 3;
 
-/// ELF combines visibility by constraint rather than by binding strength or
-/// numeric encoding: INTERNAL is strongest, then HIDDEN, PROTECTED and
-/// DEFAULT.
+/// ELF combines visibility by constraint rather than by binding strength or numeric encoding: INTERNAL is strongest, then HIDDEN, PROTECTED and DEFAULT.
 pub fn merge_visibility(current: u8, incoming: u8) -> u8 {
     let strength = |visibility| match visibility {
         1 => 3, // STV_INTERNAL
@@ -387,8 +376,7 @@ pub struct RejectedSymbol {
 }
 const _: [(); 32] = [(); std::mem::size_of::<RejectedSymbol>()];
 
-/// Zero or one boxed table, carried in a Vec to preserve the resolution record width.
-/// Ordinary links allocate nothing; populated scripts retain constant-time lookup.
+/// Zero or one boxed table, carried in a Vec to preserve the resolution record width. Ordinary links allocate nothing; populated scripts retain constant-time lookup.
 #[derive(Default)]
 pub struct RejectedSymbols(Vec<FxHashMap<GlobalId, RejectedSymbol>>);
 const _: [(); std::mem::size_of::<FxHashMap<GlobalId, RejectedSymbol>>()] = [();
@@ -616,12 +604,10 @@ impl<'link> Resolution<'link> {
     }
 }
 
-/// `Resolution::script_sections`' entry for a symbol the script evaluation
-/// made absolute.
+/// `Resolution::script_sections`' entry for a symbol the script evaluation made absolute.
 pub const SCRIPT_ABSOLUTE: u32 = u32::MAX;
 
-/// A script assignment's symbol type and section (see
-/// `Resolution::script_symbols`).
+/// A script assignment's symbol type and section (see `Resolution::script_symbols`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptSymbol {
     pub global: GlobalId,
@@ -642,8 +628,7 @@ pub enum ScriptSection {
     RelativeTo(GlobalId),
 }
 
-/// Look up a name's global index in the sharded table (post-resolution, when
-/// the shard maps already hold absolute `globals` indices).
+/// Look up a name's global index in the sharded table (post-resolution, when the shard maps already hold absolute `globals` indices).
 pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option<GlobalId> {
     let h = name_hash(name);
     let c = name_confirm(keys, name);
@@ -652,9 +637,7 @@ pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option
         .map(|entry| GlobalId::from_u32(entry.global_index()))
 }
 
-/// Intern a linker-injected name (--defsym, -u, alias) into the sharded table,
-/// appending a placeholder undefined global if it is new. Used only for the
-/// handful of command-line-driven names, after the parallel phase.
+/// Intern a linker-injected name (--defsym, -u, alias) into the sharded table, appending a placeholder undefined global if it is new. Used only for the handful of command-line-driven names, after the parallel phase.
 pub fn intern_extra<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
@@ -675,9 +658,7 @@ pub fn intern_extra<'link>(
     GlobalId::from_u32(g)
 }
 
-/// Make `name`, which no global has, another spelling of `target`: `lookup`
-/// then answers it with `target`. For `foo@@V`, which defines `foo` for a
-/// shared library's reference that no object shares.
+/// Make `name`, which no global has, another spelling of `target`: `lookup` then answers it with `target`. For `foo@@V`, which defines `foo` for a shared library's reference that no object shares.
 pub fn intern_alias(shards: &mut [Shard], keys: &NameHashKeys, name: &[u8], target: GlobalId) {
     let c = name_confirm(keys, name);
     let shard = &mut shards[shard_of_hash(name_hash(name))];
@@ -690,8 +671,7 @@ pub fn intern_alias(shards: &mut [Shard], keys: &NameHashKeys, name: &[u8], targ
     }
 }
 
-/// `__start_SECNAME` / `__stop_SECNAME` encapsulation symbols: if SECNAME is
-/// a valid C identifier, the linker defines them as the bounds of the output
+/// `__start_SECNAME` / `__stop_SECNAME` encapsulation symbols: if SECNAME is a valid C identifier, the linker defines them as the bounds of the output
 /// section of that name. Returns the section name.
 pub fn start_stop_target(name: &[u8]) -> Option<&[u8]> {
     let sec = name
@@ -799,29 +779,7 @@ impl<'link> WrapRenames<'link> {
     }
 }
 
-/// Build the undefined-reference renames implied by --wrap. Both archive
-/// extraction and final resolution must use this exact mapping.
-pub fn build_wrap_rename<'link>(
-    storage: &'link bald_input_storage::LinkStorage,
-    wrap: &[String],
-) -> WrapRenames<'link> {
-    let mut rename = FxHashMap::default();
-    for w in wrap {
-        let orig: &'link [u8] = storage.retain(w.clone().into_bytes());
-        let wrapped: &'link [u8] = storage.retain(format!("__wrap_{w}").into_bytes());
-        let real: &'link [u8] = storage.retain(format!("__real_{w}").into_bytes());
-        rename.insert(orig, wrapped);
-        rename.entry(real).or_insert(orig);
-    }
-    let (lengths, max_len) = rename.keys().fold((0u64, 0usize), |(bits, max), name| {
-        (bits | (1 << (name.len() % 64)), max.max(name.len()))
-    });
-    WrapRenames {
-        names: rename,
-        lengths,
-        max_len,
-    }
-}
+pub mod wrap_rename;
 
 /// ld.lld's --wrap also sends a file's references through its own defined
 /// `foo` to `__wrap_foo` (GNU ld renames only undefined references, as

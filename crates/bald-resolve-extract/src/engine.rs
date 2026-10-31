@@ -23,7 +23,7 @@ use bald_resolve_extract_worklist::{
     seed_command_line,
 };
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
-use bald_resolve_types::{name_confirm, name_hash};
+use bald_resolve_types::wrap_rename::build_wrap_rename;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 struct Pipeline<'a, 'link> {
@@ -83,8 +83,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward_from_dsos,
         excluded_libraries,
     } = roots;
-    let wrap_rename =
-        bald_resolve_types::build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
+    let wrap_rename = build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -132,14 +131,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         ld_lld,
     );
     let wrapped_roots = if ld_lld && !wrap.is_empty() {
-        bald_resolve_extract_types::wrap::roots(files, undefined, wrap, |name| {
-            lazy.entry(
-                name_hash(name),
-                name_confirm(name_hash_keys, name),
-                name.len(),
-            )
-            .is_some()
-        })
+        bald_resolve_extract_types::wrap::option_roots(files, undefined, wrap)
     } else {
         Vec::new()
     };
@@ -299,6 +291,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let link = Link {
         wrap: if ld_lld { wrap } else { &[] },
         load_order,
+        demand_live: None,
         late_reads: &late_reads,
         storage,
         files,
@@ -390,6 +383,33 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         )?;
     }
     if !ld_lld
+        && held::requires_replay(
+            name_hash_keys,
+            files,
+            &file_seeds,
+            &selected.live,
+            &mut scan.clone(),
+        )
+    {
+        let live = selected.live.clone();
+        lazy.reset_states();
+        if let Some(records) = why.as_deref_mut() {
+            records.truncate(recorded);
+        }
+        chosen = ordered_gnu();
+        let replay = Link {
+            demand_live: Some(&live),
+            ..link
+        };
+        selected = extract(
+            &replay,
+            &lazy,
+            eager_inputs(files),
+            &mut chosen,
+            why.as_deref_mut(),
+        )?;
+    }
+    if !ld_lld
         && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
         && bald_resolve_extract_members::metadata::conditional_definitions(&selected.live, &shadows)
     {
@@ -449,6 +469,7 @@ struct Link<'a, 'link, 'table, T, R> {
     load_order: bool,
     late_reads: &'a [bald_script_name::Name],
     wrap: &'a [String],
+    demand_live: Option<&'a [bool]>,
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [bald_script_name::Name],
@@ -479,6 +500,7 @@ where
 {
     let &Link {
         load_order,
+        demand_live,
         late_reads,
         wrap,
         storage,
@@ -538,6 +560,9 @@ where
     }
     apply_definitions(file_seeds);
     let mut held = hold_as_needed_libraries((shadows, lazy), file_seeds);
+    if let Some(live) = demand_live {
+        held::defer_unneeded(name_hash_keys, files, live, &mut scan, &mut held);
+    }
     let mut conditional = if !chosen.lld_order && shadows.has_conditional() {
         bald_resolve_extract_worklist::conditional::References::new(
             files, file_seeds, shadows, lazy,
@@ -664,6 +689,11 @@ where
         }
         if !chosen.needs_restart() && !released && !wrap.is_empty() {
             let mut roots = real_roots.demand(files, &worklist.live, wrap);
+            roots.extend(
+                real_roots.wrappers(undefined, files, &worklist.live, wrap, |name| {
+                    lazy.entry_by_name(name_hash_keys, name).is_some()
+                }),
+            );
             if let Some(late_reads) = late_reads.take() {
                 roots.extend(bald_resolve_extract_types::wrap::unresolved_roots(
                     files,

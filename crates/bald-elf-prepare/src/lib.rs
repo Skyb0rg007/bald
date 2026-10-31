@@ -114,7 +114,7 @@ pub fn prepare_link_expanded<'link>(
     dependent_libraries.append(
         input_context,
         args,
-        bald_resolve_extract::Roots {
+        bald_resolve_extract_types::Roots {
             excluded_libraries: &args.elf.dynamic.exclude_libs,
             expressions: Some(&expression_plan),
             undefined: &extract_only,
@@ -267,14 +267,14 @@ pub fn prepare_link_expanded<'link>(
                         demangle: diagnostics.demangles(),
                         dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, has_dsos),
                         needed: &needed.libraries,
-                        extraction: bald_resolve_extract::Roots {
+                        extraction: bald_resolve_extract_types::Roots {
                             excluded_libraries: &args.elf.dynamic.exclude_libs,
                             expressions: Some(&expression_plan),
                             undefined: &lto_roots,
                             definitions: &definitions,
                             forced: &args.elf.dynamic.undefined,
                             wrap: &args.elf.dynamic.wrap,
-                            lto: bald_resolve_extract::LtoObjects::default(),
+                            lto: bald_resolve_extract_types::LtoObjects::default(),
                             ld_lld: args.elf.linking.ld_lld,
                             keep_commons,
                             skip_backward,
@@ -299,7 +299,7 @@ pub fn prepare_link_expanded<'link>(
                 let added = dependent_libraries.append(
                     input_context,
                     args,
-                    bald_resolve_extract::Roots {
+                    bald_resolve_extract_types::Roots {
                         excluded_libraries: &args.elf.dynamic.exclude_libs,
                         expressions: Some(&expression_plan),
                         undefined: &extract_only,
@@ -417,7 +417,7 @@ pub fn prepare_link_expanded<'link>(
             keep_commons,
             skip_backward,
             skip_backward_from_dsos,
-            lto: bald_resolve_extract::LtoObjects {
+            lto: bald_resolve_extract_types::LtoObjects {
                 start: lto_objects.start,
                 count: lto_objects.count,
                 references: lto_objects.references(),
@@ -599,10 +599,7 @@ fn resume_output_preparation<'link>(
     Ok(prepared)
 }
 
-/// Add the CMSE veneer object once archive members are selected, so the
-/// entry functions extracted members define get veneers too. The object
-/// was never an input unit: the parse pipelines, indexed by unit, drop to
-/// their ordinary paths, and it sorts after every input.
+/// Add the CMSE veneer object once archive members are selected, so the entry functions extracted members define get veneers too. The object was never an input unit: the parse pipelines, indexed by unit, drop to their ordinary paths, and it sorts after every input.
 fn secure_gateway_veneers<'link>(
     input_context: &InputContext<'link>,
     args: &LinkArgs<'_, '_>,
@@ -627,11 +624,7 @@ fn secure_gateway_veneers<'link>(
     Ok(prepared)
 }
 
-/// Refuse LLVM bitcode compiled for another target before the plugin
-/// compiles it, as ld.lld does: LLVM aborts the link on some foreign
-/// targets, and code generated for another one only fails once parsed. The
-/// link's target is its first object's, else its first shared library's,
-/// else the first bitcode's.
+/// Refuse LLVM bitcode compiled for another target before the plugin compiles it, as ld.lld does: LLVM aborts the link on some foreign targets, and code generated for another one only fails once parsed. The link's target is its first object's, else its first shared library's, else the first bitcode's.
 fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]>) -> Result<()> {
     use input_types::RawInput;
     let mut target = raw.iter().find_map(|unit| match unit {
@@ -686,8 +679,7 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
     Ok(())
 }
 
-/// The entry root is independent of positional expression demands. GNU's
-/// default entry comes from its implicit default script only.
+/// The entry root is independent of positional expression demands. GNU's default entry comes from its implicit default script only.
 fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bool) {
     let mut roots = Vec::new();
     if args.elf.output_kind.is_relocatable() {
@@ -724,8 +716,7 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bo
     (roots, entry_root)
 }
 
-/// `--copy-dt-needed-entries`: the libraries the shared libraries read
-/// under it need join the link after its inputs, as GNU ld adds them.
+/// `--copy-dt-needed-entries`: the libraries the shared libraries read under it need join the link after its inputs, as GNU ld adds them.
 fn copy_needed<'link>(
     input_context: &InputContext<'link>,
     args: &LinkArgs<'_, '_>,
@@ -757,7 +748,7 @@ fn copy_needed<'link>(
         let live = bald_resolve_extract::select_live_raw(
             input_context.storage(),
             &raw,
-            bald_resolve_extract::Roots {
+            bald_resolve_extract_types::Roots {
                 excluded_libraries: &args.elf.dynamic.exclude_libs,
                 expressions: Some(expression_plan),
                 undefined: &roots,

@@ -72,7 +72,7 @@ fn real_demand_waits_for_original_definitions_and_stops_after_extraction() {
     );
     assert!(late_roots(&files, &[true, true], &wrap).is_empty());
     let weak = [LazySym::WeakUndef(b"__real_foo")];
-    assert!(late_roots(&[Input(&weak)], &[true], &wrap).is_empty());
+    assert_eq!(late_roots(&[Input(&weak)], &[true], &wrap).len(), 1);
 }
 
 #[test]

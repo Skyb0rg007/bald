@@ -233,7 +233,7 @@ impl RealRoots {
     }
 }
 
-/// Strong real-name demands are applied after the original input scan.
+/// Real-name demands are applied after the original input scan.
 pub fn late_roots<'link, T: ExtractionInput<'link>>(
     files: &[T],
     live: &[bool],
@@ -248,7 +248,7 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
         .map(|(i, name)| (name.as_bytes(), i))
         .collect();
     let mut demanded = vec![false; wrap.len()];
-    // Most wrapped links have no strong real-name reads. Do not inspect
+    // Most wrapped links have no real-name reads. Do not inspect
     // providers or allocate real-name strings on that path.
     for (index, file) in files.iter().enumerate() {
         if !live[index] {
@@ -264,23 +264,21 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 for symbol in &object.symbols[object.first_global..] {
-                    if symbol.is_undef() && symbol.binding() != 2 {
+                    if symbol.is_undef() {
                         demand(object.sym_name(symbol));
                     }
                 }
             }
             ExtractionView::Summary { syms, .. } => {
                 for symbol in syms {
-                    if let LazySym::StrongUndef(name) = symbol {
+                    if let LazySym::StrongUndef(name) | LazySym::WeakUndef(name) = symbol {
                         demand(name);
                     }
                 }
             }
             ExtractionView::Dso(library) => {
                 for reference in &library.refs {
-                    if reference.kind == bald_dynamic::DsoRefKind::Strong {
-                        demand(reference.name);
-                    }
+                    demand(reference.name);
                 }
             }
         }
@@ -386,5 +384,67 @@ pub fn unresolved_roots<'link, T: ExtractionInput<'link>>(
         .iter()
         .filter(|n| pending.remove(n.as_bytes()))
         .cloned()
+        .collect()
+}
+
+/// Treat extracted member summaries as regular definitions when measuring binding.
+struct LiveInput<'a, T>(&'a T);
+impl<'link, T: ExtractionInput<'link>> ExtractionInput<'link> for LiveInput<'_, T> {
+    fn extraction_view(&self) -> ExtractionView<'_, 'link> {
+        match self.0.extraction_view() {
+            ExtractionView::Summary {
+                name,
+                data,
+                syms,
+                meta,
+                ..
+            } => ExtractionView::Summary {
+                name,
+                data,
+                syms,
+                meta,
+                lazy: false,
+            },
+            other => other,
+        }
+    }
+}
+impl RealRoots {
+    pub fn wrappers<'link, T: ExtractionInput<'link>>(
+        &mut self,
+        undefined: &[bald_script_name::Name],
+        files: &[T],
+        live: &[bool],
+        wrap: &[String],
+        lazy: impl Fn(&[u8]) -> bool,
+    ) -> Vec<bald_script_name::Name> {
+        let selected: Vec<_> = files
+            .iter()
+            .zip(live)
+            .filter(|(_, live)| **live)
+            .map(|(file, _)| LiveInput(file))
+            .collect();
+        let mut roots = roots(&selected, undefined, wrap, lazy);
+        roots.retain(|name| self.seeded.insert(name.clone()));
+        roots
+    }
+}
+
+pub fn option_roots<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    undefined: &[bald_script_name::Name],
+    wrap: &[String],
+) -> Vec<bald_script_name::Name> {
+    undefined
+        .iter()
+        .filter_map(|root| {
+            if let Some(original) = root.strip_prefix(b"__real_")
+                && wrap.iter().any(|name| name.as_bytes() == original)
+            {
+                real_root(files, original).then(|| original.into())
+            } else {
+                Some(root.clone())
+            }
+        })
         .collect()
 }

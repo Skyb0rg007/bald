@@ -116,7 +116,11 @@ pub fn record(
     let queries: FxHashSet<&[u8]> = candidates()
         .map(|position| position.name.as_slice())
         .collect();
-    let renames = bald_resolve_types::build_wrap_rename(storage, &args.elf.dynamic.wrap);
+    let renames = bald_resolve_types::wrap_rename::build_wrap_rename_mode(
+        storage,
+        &args.elf.dynamic.wrap,
+        args.elf.linking.ld_lld,
+    );
     let mut first: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     let mut definitions: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     for (file, &at) in prepared

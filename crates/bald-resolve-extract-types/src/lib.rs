@@ -291,3 +291,35 @@ mod route_tests {
         }
     }
 }
+
+/// Names and options used to seed archive extraction.
+#[derive(Clone, Copy, Default)]
+pub struct Roots<'a> {
+    pub excluded_libraries: &'a [String],
+    pub expressions: Option<&'a crate::expressions::Plan>,
+    pub undefined: &'a [bald_script_name::Name],
+    pub definitions: &'a [(Vec<u8>, usize, bool)],
+    pub forced: &'a [bald_script_name::Name],
+    pub wrap: &'a [String],
+    pub lto: LtoObjects<'a>,
+    pub ld_lld: bool,
+    pub keep_commons: bool,
+    pub skip_backward: bool,
+    pub skip_backward_from_dsos: bool,
+}
+#[derive(Clone, Copy, Default)]
+pub struct LtoObjects<'a> {
+    pub start: usize,
+    pub count: usize,
+    pub references: &'a [String],
+    pub undefined: &'a [bald_script_name::Name],
+}
+
+pub struct Selection {
+    pub script_undefined: Option<Vec<bald_script_name::Name>>,
+    pub live: Vec<bool>,
+    pub order: Vec<usize>,
+    pub load_order: Option<Vec<u32>>,
+    /// Sparse backward-load positions; forward members join at their archive.
+    pub load_at: Vec<(usize, usize)>,
+}
