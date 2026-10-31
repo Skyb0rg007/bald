@@ -83,12 +83,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward_from_dsos,
         excluded_libraries,
     } = roots;
-    let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
-    if ld_lld {
-        for name in wrap {
-            wrap_rename.remove(name.as_bytes());
-        }
-    }
+    let wrap_rename =
+        bald_resolve_types::build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -268,7 +264,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                         seed.names.push(names[slot]);
                     }
                 } else if !shadows.hides(&entry, index, lazy.order()) {
-                    // backend-generated references in its archive rescan.
                     entry.after_provider = true;
                     codegen.queue.push(entry);
                     codegen.causes.push((
@@ -304,6 +299,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     });
     let load_order = bald_resolve_load_order::needed(files, !ld_lld, lazy.order());
     let link = Link {
+        wrap: if ld_lld { wrap } else { &[] },
         load_order,
         storage,
         files,
@@ -330,7 +326,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let mut why = why;
     let recorded = why.as_ref().map_or(0, |records| records.len());
     let compact = bald_resolve_extract_worklist::restart_on_conflict() || (ld_lld && why.is_some());
-    // Conditional providers make speculative definitions provisional; settle them once in order.
     let conditional = ld_lld
         && file_seeds.iter().any(|seed| {
             !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty()
@@ -395,8 +390,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             why.as_deref_mut(),
         )?;
     }
-    // A newly extracted member can activate a DSO before later references.
-    // Rebind its complete definition set and replay only when activation grows.
     if !ld_lld
         && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
         && bald_resolve_extract_members::metadata::conditional_definitions(&selected.live, &shadows)
@@ -455,6 +448,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 }
 struct Link<'a, 'link, 'table, T, R> {
     load_order: bool,
+    wrap: &'a [String],
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [bald_script_name::Name],
@@ -472,8 +466,6 @@ struct Link<'a, 'link, 'table, T, R> {
     archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
 }
-/// Select the live members from the eager inputs' references, choosing
-/// providers as `chosen` says.
 fn extract<'link, 'table, T, R>(
     link: &Link<'_, 'link, 'table, T, R>,
     lazy: &'table LazyTable,
@@ -487,6 +479,7 @@ where
 {
     let &Link {
         load_order,
+        wrap,
         storage,
         files,
         undefined,
@@ -666,6 +659,19 @@ where
             }
             continue;
         }
+        if !chosen.needs_restart() && !released && !wrap.is_empty() {
+            let roots = bald_resolve_extract_types::wrap::late_roots(files, &worklist.live, wrap);
+            seed_command_line(
+                storage,
+                name_hash_keys,
+                (&roots, &[]),
+                want_why,
+                &mut worklist,
+            );
+            if !worklist.queue.is_empty() {
+                continue;
+            }
+        }
         if chosen.needs_restart() || !released {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);
             let load_order = if load_order {
@@ -688,8 +694,6 @@ where
         }
     }
 }
-/// Queue the held references of each library a member extracted since now
-/// needs. Returns whether there is more to drain.
 fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
@@ -763,9 +767,6 @@ where
         Some(parsed) => rayon::scope(|scope| {
             let spawned = Cell::new(false);
             let schedule = |member: usize, name: &'link str, data: &'link [u8]| {
-                // Large archive sets have idle parse workers from the
-                // first extraction. Schedule each member only once across
-                // drains/replay, even if its slot was prefilled by a caller.
                 if EXTRACTION.spawn_parsed_member(archive_bytes, data.len())
                     && parsed_scheduled[member]
                         .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
@@ -786,9 +787,6 @@ where
                     });
                 }
             };
-            // Depth-first extraction can reach other roots late. Start their
-            // independent parses now, without changing liveness or definition
-            // states; errors are consumed only for the final selected members.
             if chosen.lld_order && worklist.lazy.is_partitioned() {
                 for entry in &worklist.queue {
                     let Some(member) = entry.member.map(|member| member.index()) else {

@@ -304,7 +304,14 @@ fn dedup_linkonce<'link>(
                 .enumerate()
                 .filter_map(|(shndx, shdr)| {
                     let name = obj.section_name(shdr);
-                    name.starts_with(LINKONCE).then_some(LinkonceSection {
+                    (name.starts_with(LINKONCE)
+                        && (!lld
+                            || matches!(
+                                name,
+                                b".gnu.linkonce.t.__x86.get_pc_thunk.bx"
+                                    | b".gnu.linkonce.t.__i686.get_pc_thunk.bx"
+                            )))
+                    .then_some(LinkonceSection {
                         section: SectionId::from_usize_unchecked(shndx),
                         name,
                         key: None,

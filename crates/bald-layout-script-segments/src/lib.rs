@@ -128,8 +128,9 @@ pub fn layout(
             if let Some(group) = groups.last_mut() {
                 group.push((position, s));
                 if policy.rules.lld.is_none()
-                    && last.is_some_and(|(lma, vma, _, _)| {
+                    && last.is_some_and(|(lma, vma, size, _)| {
                         lma.wrapping_sub(vma) == o.lma.get().wrapping_sub(o.addr)
+                            && vma.wrapping_add(size).saturating_sub(1) / page == o.addr / page
                     })
                 {
                     writable |= o.flags & SHF_WRITE != 0;

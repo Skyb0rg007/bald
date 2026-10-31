@@ -307,7 +307,10 @@ fn noreloc_overflow_makes_a_pic_r_x86_64_32_relative() {
         "pack-relative-relocs",
         "r.o",
     ];
-    assert!(!bald(&t, &both).status.success());
+    // F569: unencodable 32-bit relatives stay in RELA alongside RELR.
+    bald_ok(&t, &both);
+    let relocs = readelf_stdout(&["-rW"], &t.path("a.out"));
+    assert!(relocs.contains("R_X86_64_RELATIVE"), "{relocs}");
 }
 
 #[test]

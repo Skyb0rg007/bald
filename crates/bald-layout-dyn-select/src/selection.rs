@@ -405,6 +405,10 @@ fn walk_occurrences<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
+    // Sparse @@ references also participate when the smaller-map scan visits DSO keys.
+    let defaults: Vec<_> = files.iter().filter(|file| file.versioned_globals)
+        .flat_map(|file| file.symbols[file.first_global..].iter().filter(|symbol| symbol.is_undef()).map(move |symbol| file.sym_name(symbol)))
+        .filter(|name| name.windows(2).any(|pair| pair == b"@@")).collect();
     bald_layout_dyn_common::groups::walk(
         files,
         dsos,
@@ -457,8 +461,11 @@ fn walk_occurrences<'link>(
                 })
             } else {
                 (state.unresolved.iter())
-                    .any(|(name, demand)| dso.defs.get(*name).is_some_and(|s| answers(demand, s)))
+                    .any(|(name, demand)| dso.definition(*name).is_some_and(|s| answers(demand, s)))
             };
+            let demanded_directly = demanded_directly || defaults.iter().any(|name| {
+                state.unresolved.get(name).is_some_and(|demand| dso.definition(name).is_some_and(|symbol| answers(demand, symbol)))
+            });
             if dso.as_needed && !demanded_directly && !state.used_dsos.contains(&identities[index])
             {
                 if already_available {
@@ -522,8 +529,7 @@ fn apply_regular_event<'link>(
             state.available_regular_defs.insert(name);
             let already_direct = state.used_dsos.iter().any(|id| {
                 let dso = &dsos[id.index()];
-                dso.defs
-                    .get(name)
+                dso.definition(name)
                     .is_some_and(|symbol| dso.displaces_common(symbol))
             });
             let demand = state.unresolved.entry(name).or_default();
@@ -597,8 +603,7 @@ fn retain_direct_dso(
     ));
     state.unresolved.retain(|name, demand| {
         dsos[index]
-            .defs
-            .get(*name)
+            .definition(*name)
             .is_none_or(|symbol| demand.common && !dsos[index].displaces_common(symbol))
     });
 }
@@ -717,8 +722,7 @@ fn check_unresolved(
                 || (demand.common
                     && state.available_dsos.iter().any(|id| {
                         let dso = &dsos[id.index()];
-                        dso.defs
-                            .get(*name)
+                        dso.definition(*name)
                             .is_some_and(|symbol| dso.displaces_common(symbol))
                     })
                     && !defined_by(dsos, &state.used_dsos, name)

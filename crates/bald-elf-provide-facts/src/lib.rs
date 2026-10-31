@@ -28,7 +28,7 @@ pub fn record(
         .script
         .script_sections
         .as_deref()
-        .filter(|script| script.default_precedes && !script.lld && !args.common.relocatable)
+        .filter(|script| !script.lld && !args.common.relocatable)
     else {
         return;
     };
@@ -102,7 +102,6 @@ pub fn record(
     let candidates = || {
         positions.iter().filter(|position| {
             position.phase == ProvidePhase::BeforeDefault
-                && bound(&position.name)
                 && !explicit.contains(position.name.as_slice())
         })
     };
@@ -119,6 +118,7 @@ pub fn record(
         .collect();
     let renames = bald_resolve_types::build_wrap_rename(storage, &args.elf.dynamic.wrap);
     let mut first: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut definitions: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     for (file, &at) in prepared
         .files
         .iter()
@@ -128,6 +128,12 @@ pub fn record(
         for (index, symbol) in file.symbols.iter().enumerate().skip(file.first_global) {
             let raw_name = file.sym_name(symbol);
             let name = renames.get(raw_name).copied().unwrap_or(raw_name);
+            if file.sym_shndx(index) != 0 && queries.contains(name) {
+                definitions
+                    .entry(name.to_vec())
+                    .and_modify(|prior| *prior = (*prior).min(at))
+                    .or_insert(at);
+            }
             if file.sym_shndx(index) == 0 && queries.contains(name) {
                 first
                     .entry(name.to_vec())
@@ -141,6 +147,9 @@ pub fn record(
         if first
             .get(&position.name)
             .is_some_and(|&at| at < position.position)
+            && definitions
+                .get(&position.name)
+                .is_none_or(|&at| at >= position.position)
             && activated.insert(position.name.as_slice())
         {
             prepared
@@ -172,4 +181,93 @@ fn sort(prepared: &mut PreparedLink<'_>) {
                 .then_with(|| a.name.cmp(&b.name))
         });
     }
+}
+
+/// Preserve positional definitions and LLD symbol-table wrapping at resolution.
+pub fn adjusted(
+    args: &LinkArgs<'_, '_>,
+    files: &[bald_input_types::FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    early_defined: Option<&Vec<Defined>>,
+) -> Option<bald_args_elf::ElfArgs> {
+    let mut wrap_args = None;
+    if args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty() {
+        let mut elf = args.elf.clone();
+        elf.dynamic.wrap.retain(|name| {
+            files.iter().any(|file| {
+                file.symbols[file.first_global..]
+                    .iter()
+                    .any(|sym| file.sym_name(sym) == name.as_bytes())
+            }) || dsos.iter().any(|dso| {
+                dso.defs.contains_key(name.as_bytes())
+                    || dso.refs.iter().any(|r| r.name == name.as_bytes())
+            })
+        });
+        for name in &elf.dynamic.wrap {
+            let wrapper = format!("__wrap_{name}");
+            let assigned = elf.dynamic.defsyms.iter().any(|(n, _)| *n == wrapper)
+                || elf
+                    .dynamic
+                    .defsym_aliases
+                    .iter()
+                    .any(|(n, _)| *n == wrapper)
+                || elf.script.script_sections.as_ref().is_some_and(|script| {
+                    script
+                        .symbols()
+                        .iter()
+                        .any(|(n, ..)| *n == wrapper.as_bytes())
+                });
+            let defined = files.iter().any(|file| {
+                file.symbols[file.first_global..]
+                    .iter()
+                    .any(|sym| !sym.is_undef() && file.sym_name(sym) == name.as_bytes())
+            });
+            if let Some(script) = &mut elf.script.script_sections {
+                std::sync::Arc::make_mut(script).edit_commands(|commands| {
+                    for command in commands {
+                        if let bald_script_sections::Command::Assign(a) = command
+                            && a.provide
+                            && a.name.as_bytes() == wrapper.as_bytes()
+                        {
+                            if defined {
+                                a.name = name.as_str().into();
+                            } else {
+                                a.provide = false;
+                            }
+                        }
+                    }
+                });
+            }
+            if assigned
+                && !defined
+                && !dsos
+                    .iter()
+                    .any(|dso| dso.defs.contains_key(name.as_bytes()))
+            {
+                elf.dynamic.defsyms.push((name.clone(), 0));
+            }
+        }
+        wrap_args = Some(elf);
+    }
+    if !args.elf.linking.ld_lld
+        && early_defined.is_some_and(|facts| {
+            facts
+                .iter()
+                .any(|f| f.kind == bald_script_early::FactKind::Provide && f.value)
+        })
+    {
+        let elf = wrap_args.get_or_insert_with(|| args.elf.clone());
+        if let Some(script) = &mut elf.script.script_sections {
+            std::sync::Arc::make_mut(script).edit_commands(|commands| {
+                for command in commands {
+                    if let bald_script_sections::Command::Assign(a) = command {
+                        if bald_script_early::input_provided(early_defined, a.id) {
+                            a.provide = false;
+                        }
+                    }
+                }
+            });
+        }
+    }
+    wrap_args
 }
