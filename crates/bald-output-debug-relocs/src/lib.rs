@@ -52,7 +52,11 @@ impl Tombstones {
                 & bald_input_types::symbol_flags::UNBOUND_IMPORT
                 != 0
         };
-        (unbound
+        ((layout.symbol_flags[job.section.file().index()][symbol]
+            & bald_input_types::symbol_flags::DISCARDED
+            != 0
+            && bald_output_apply_routing::kept_twin(obj, layout, job, symbol).is_none())
+            || unbound
             || (self.folded
                 && bald_output_apply_routing::discarded::folded_target(
                     obj, layout, resolution, job, symbol,

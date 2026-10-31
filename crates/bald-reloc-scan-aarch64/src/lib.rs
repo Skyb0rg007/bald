@@ -303,13 +303,19 @@ impl RelocScan for Aarch64<'_> {
                     && (shared || s.dso().is_none())
                     && s.interposable().is_some()
                     && (self.lld
-                        || !s.gidx().is_some_and(|g| {
+                        || !(target_is_absolute(
+                            s.cx.obj,
+                            s.cx.common.resolution,
+                            s.flags(),
+                            s.gidx(),
+                            s.si(),
+                        ) || s.gidx().is_some_and(|g| {
                             matches!(
                                 s.cx.common.resolution.globals[g.index()].def,
                                 bald_resolve_types::Definition::Absolute { .. }
                                     | bald_resolve_types::Definition::LinkerDefined
                             )
-                        }))
+                        })))
                     && s.flags() & GF_RELAXABLE == 0 =>
             {
                 return Err(pc_relative_error(*s, shared));

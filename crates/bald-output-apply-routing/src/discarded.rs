@@ -1,12 +1,7 @@
-//! Cold recovery for relocations whose original target was discarded.
-
 use anyhow::Result;
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
-
-/// Diagnose allocated dead targets after DISCARDED validation. Debug references
-/// follow a kept twin or take the configured tombstone independently of A.
 #[cold]
 #[inline(never)]
 pub fn value(
@@ -35,13 +30,6 @@ pub fn value(
     }
     Ok(value)
 }
-
-/// The value ld writes for a non-allocated section's reference to a
-/// discarded section: 1 in `.debug_ranges` and DWARF 4 `.debug_loc` (as lld
-/// does) so a range or location list does not end early at a 0,0 pair, else
-/// 0. lld's `-z dead-reloc-in-nonalloc=GLOB=VALUE` chooses the value
-/// instead, the last rule matching the section's name. A legacy
-/// `.zdebug_X` section is matched as the `.debug_X` it decompresses to.
 #[cold]
 pub fn tombstone(
     obj: &ObjectFile<'_>,
@@ -51,7 +39,6 @@ pub fn tombstone(
 ) -> Option<u64> {
     named_tombstone(obj.section_name(&obj.sections[section]), dead_reloc, lld)
 }
-
 fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> Option<u64> {
     let renamed;
     let name = match raw.strip_prefix(b".zdebug_") {
@@ -77,9 +64,6 @@ fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> Optio
         u64::from(name == b".debug_ranges" || lld && name == b".debug_loc")
     })
 }
-
-/// ICF aliases keep their runtime address but LLD clears their debug ranges.
-/// Global relocations can name a definition in another input file.
 pub fn folded_target(
     obj: &ObjectFile<'_>,
     layout: &RelocationLayout<'_, '_>,
@@ -107,14 +91,10 @@ pub fn folded_target(
     };
     section.is_some_and(|section| layout.icf_folded.contains(&section))
 }
-
-/// GNU's ignored metadata references may follow a kept COMDAT twin or tombstone.
 pub fn gnu_ignored(name: &[u8]) -> bool {
     bald_layout_bin_names::gnu_debugging_section(name)
         || matches!(name, b".eh_frame" | b".gcc_except_table" | b".sframe")
 }
-
-/// Validate a discarded reference and report whether to clear its whole S+A.
 pub fn check(
     obj: &ObjectFile<'_>,
     job: &Job,
@@ -136,15 +116,12 @@ pub fn check(
             return Err(error);
         }
     }
-    // GNU undefined globals retain A; a discarded local clears the full field.
     Ok(crate::opd_tombstone(obj, section)
         || !layout.lld && (ignored || recovered && symbol < obj.first_global))
 }
-
 #[cfg(test)]
 mod tests {
     use super::named_tombstone;
-
     #[test]
     fn zdebug_sections_take_their_debug_tombstones() {
         assert_eq!(named_tombstone(b".zdebug_ranges", &[], true), Some(1));
@@ -159,4 +136,21 @@ mod tests {
         assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), Some(42));
         assert_eq!(named_tombstone(b".foo", &rules, true), None);
     }
+}
+/// After absolute/DTPREL tombstone stores, LLD evaluates other fields with S=0.
+#[cold]
+pub fn nonalloc_value(
+    job: &Job,
+    obj: &ObjectFile<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    symbol: usize,
+    offset: u64,
+    addend: i64,
+) -> Result<u64> {
+    if layout.lld && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC == 0 {
+        return Ok(crate::kept_twin(obj, layout, job, symbol)
+            .unwrap_or(0)
+            .wrapping_add_signed(addend));
+    }
+    value(job, obj, layout, symbol, offset, addend)
 }

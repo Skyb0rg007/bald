@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-layout-records = { path = "../bald-layout-records" }
 bald-reloc-scan-ppc64 = { path = "../bald-reloc-scan-ppc64" }

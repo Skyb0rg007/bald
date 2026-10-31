@@ -179,11 +179,15 @@ pub fn apply_section<'link, const BE: bool>(
             bail!("{}: relocation references bad symbol index {i}", obj.name);
         }
         if symbol_flags[i] & bald_input_types::symbol_flags::DISCARDED != 0 {
-            return Ok(
-                (bald_output_apply_routing::discarded::value(job, obj, layout, i, 0, addend)?
-                    as i64)
-                    .wrapping_sub(addend),
-            );
+            return Ok((bald_output_apply_routing::discarded::nonalloc_value(
+                job,
+                obj,
+                layout,
+                i,
+                0,
+                addend,
+            )? as i64)
+                .wrapping_sub(addend));
         }
         if addend != 0
             && symbol_flags

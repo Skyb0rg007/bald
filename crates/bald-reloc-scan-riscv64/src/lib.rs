@@ -370,11 +370,10 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                 }
                 let deferred = PIC
                     && rtype == R_RISCV_32
-                    && s.cx.common.scripted
                     && s.gidx().is_some_and(|g| {
                         matches!(
                             s.cx.common.resolution.globals[g.index()].def,
-                            Definition::LinkerDefined
+                            Definition::LinkerDefined | Definition::Absolute { .. }
                         )
                     });
                 if !deferred {

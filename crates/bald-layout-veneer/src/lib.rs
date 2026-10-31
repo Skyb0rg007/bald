@@ -15,9 +15,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
-/// Routing retries branches skipped by the conservative near-range margin.
 const NEAR_SLACK_SHIFT: u32 = 3;
-/// Validate the one-based `planned` group for an out-of-range call.
 fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> {
     let group = (planned as usize)
         .checked_sub(1)
@@ -41,7 +39,6 @@ fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> 
     }
     Ok(group)
 }
-/// An executable output section with island-free group positions and capacities.
 #[derive(Clone)]
 struct IslandSection {
     output: OutputSectionId,
@@ -51,26 +48,20 @@ struct IslandSection {
     anchors: Vec<Option<(usize, usize, u64)>>,
 }
 impl IslandSection {
-    /// Each group's position and the bytes it takes (see `group_bytes`).
     fn spans(&self, stride: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let groups = self.positions.iter().zip(&self.counts);
         groups.map(move |(&at, &count)| (at, group_bytes(at | self.phase, count, stride)))
     }
 }
-/// The injectable thunk groups for one layout pass.
 #[derive(Clone, Default)]
 pub struct Islands {
     range: i64,
     sections: Vec<IslandSection>,
-    /// Bytes per thunk slot.
     stride: u64,
-    /// ppc64 variable-sized thunk slots.
     ppc64: bool,
-    /// BTI landing pads; at an input boundary they follow any thunk group.
     pads: Pads,
 }
 impl Islands {
-    /// Each thunk group's output section and island-free position.
     pub fn groups(&self) -> Vec<(OutputSectionId, u64)> {
         (self.sections.iter())
             .flat_map(|s| {
@@ -82,9 +73,6 @@ impl Islands {
             .filter_map(|(output, (&position, &count))| (count > 0).then_some((output, position)))
             .collect()
     }
-
-    /// Each of a group's thunks' offsets from the group at `base`, in slot
-    /// order, and the slots they take.
     fn slot_offsets(
         &self,
         base: u64,
@@ -106,10 +94,6 @@ impl Islands {
             .collect();
         (offsets, slots as usize)
     }
-
-    /// Open each thunk group, then any pad group, before the input section at
-    /// its boundary, found by binary search rather than by walking every
-    /// placement.
     pub fn apply(&self, bin: &mut Bin) {
         let pad_outputs = self.pads.sections().iter().map(|pads| pads.output);
         let mut outputs: Vec<OutputSectionId> = self
@@ -134,10 +118,6 @@ impl Islands {
             if total == 0 {
                 continue;
             }
-            // Thunks first, then pads: the replayed script body makes room
-            // for both where they sit, or it puts an input section back on
-            // top of them. Replaying it then sizes the section, which a
-            // trailing `. = ALIGN(n)` may not grow.
             let groups = thunks.iter().flat_map(|s| s.spans(self.stride));
             let mut scripted = true;
             for (i, (position, bytes)) in groups.enumerate() {
@@ -168,7 +148,6 @@ impl Islands {
             if scripted {
                 continue;
             }
-            // A group after the last section starts at its next word.
             let size = bin.outsecs.secs[output].size;
             let padding = thunks
                 .and_then(|section| section.positions.last())
@@ -176,8 +155,6 @@ impl Islands {
             bin.outsecs.secs[output].size += total + padding;
         }
     }
-
-    /// Thunk bytes at or before island-free `offset` of `output`.
     fn thunk_shift(&self, output: OutputSectionId, offset: u64) -> u64 {
         (self
             .sections
@@ -185,15 +162,10 @@ impl Islands {
             .find(|section| section.output == output))
         .map_or(0, |section| preceding_shift(section, offset, self.stride))
     }
-
-    /// The address in `outsecs`, a layout these islands were applied to, of
-    /// island-free `offset` of `output` (the start of anything there).
     fn address(&self, outsecs: &[OutputSection], output: OutputSectionId, offset: u64) -> u64 {
         let pads = self.pads.shift(output, offset, true);
         outsecs[output].addr + offset + self.thunk_shift(output, offset) + pads
     }
-
-    /// Each pad's target address and its own, in `outsecs`.
     fn pad_addresses(&self, outsecs: &[OutputSection]) -> FxHashMap<u64, u64> {
         let mut addresses = FxHashMap::default();
         for section in self.pads.sections() {
@@ -205,8 +177,12 @@ impl Islands {
         }
         addresses
     }
-
-    fn group_addr(&self, outsecs: &[OutputSection], island: IslandRef) -> anyhow::Result<u64> {
+    fn group_addr(
+        &self,
+        outsecs: &[OutputSection],
+        placements: &[&mut [bald_layout_placement::Placement]],
+        island: IslandRef,
+    ) -> anyhow::Result<u64> {
         let section = self.sections.get(island.section).ok_or_else(|| {
             bald_error::internal("aarch64 thunk route names a missing output section")
         })?;
@@ -214,6 +190,24 @@ impl Islands {
             .positions
             .get(island.group)
             .ok_or_else(|| bald_error::internal("aarch64 thunk route names a missing group"))?;
+        if let Some((file, index, delta)) = section.anchors[island.group] {
+            let placement = placements[file][index];
+            // Input placement already includes shifts surviving script replay.
+            // A zero-delta island precedes that input, so undo its own bytes.
+            let before = if delta == 0 {
+                group_bytes(
+                    section.positions[island.group] | section.phase,
+                    section.counts[island.group],
+                    self.stride,
+                )
+            } else {
+                0
+            };
+            return Ok(
+                (outsecs[section.output].addr + placement.offset + delta - before)
+                    .next_multiple_of(4),
+            );
+        }
         let shift: u64 = section
             .spans(self.stride)
             .take(island.group)
@@ -223,10 +217,6 @@ impl Islands {
         let start = (outsecs[section.output].addr + position).next_multiple_of(4);
         Ok(start + shift + pads)
     }
-
-    /// Whether the entries the exact route leaves unused are too few to
-    /// repay another layout: under 1/256 of the thunked sections' size
-    /// (Chrome and Firefox ARM64 leave 0.01-0.2%). They stay as padding.
     pub fn slack_is_negligible(&self, route: &Route, outsecs: &[OutputSection]) -> bool {
         let reserved: usize = self.sections.iter().flat_map(|s| s.counts.iter()).sum();
         let needed: usize = route.counts.iter().flatten().sum();
@@ -239,8 +229,6 @@ impl Islands {
             .sum();
         unused.saturating_mul(256) <= sections
     }
-    /// Return a layout with unused pessimistic entries removed. `None` means
-    /// the exact scan filled every reservation and no second build is needed.
     pub fn shrink_to(&self, route: &Route) -> anyhow::Result<Option<Self>> {
         if self.sections.len() != route.counts.len() {
             return Err(bald_error::internal(
@@ -274,10 +262,8 @@ struct IslandRef {
     section: usize,
     group: usize,
 }
-/// Pessimistic grow plan and the group selected for each branch relocation.
 pub struct Plan {
     islands: Islands,
-    /// Index of each file's first branch, then the total; routing checks
     /// that every file still has as many.
     bases: Vec<usize>,
     /// The far branches in relocation order, by file, when each one's origin
@@ -867,7 +853,7 @@ pub fn route(
         .collect();
     for group in &groups {
         counts[group.island.section][group.island.group] = if islands.ppc64 {
-            let base = islands.group_addr(layout.outsecs, group.island)?;
+            let base = islands.group_addr(layout.outsecs, layout.placements, group.island)?;
             // Cleanup changes cache-line phase too: retain bounds for live keys.
             group
                 .targets
@@ -899,6 +885,7 @@ type GroupRoutes = (Vec<(u64, u64)>, Vec<Veneer>);
 /// the planner's capacity bound are checked before anything is emitted.
 pub fn finalize(
     outsecs: &[OutputSection],
+    placements: &[&mut [bald_layout_placement::Placement]],
     veneers: &mut Vec<Veneer>,
     veneer_route: &mut CallRoutes,
     islands: &Islands,
@@ -915,7 +902,17 @@ pub fn finalize(
     let groups = route
         .groups
         .par_iter()
-        .map(|group| group_routes(outsecs, islands, group, range, &pads, route.ppc64))
+        .map(|group| {
+            group_routes(
+                outsecs,
+                placements,
+                islands,
+                group,
+                range,
+                &pads,
+                route.ppc64,
+            )
+        })
         .collect::<Vec<_>>();
     let mut redirects = Vec::with_capacity(groups.len());
     let mut aliased = Vec::new();
@@ -954,6 +951,7 @@ pub fn finalize(
 /// a target in `pads` branches to its pad instead.
 fn group_routes(
     outsecs: &[OutputSection],
+    placements: &[&mut [bald_layout_placement::Placement]],
     islands: &Islands,
     group: &RoutedGroup,
     range: i64,
@@ -964,12 +962,18 @@ fn group_routes(
         return Ok((Vec::new(), Vec::new()));
     }
     let capacity = islands.sections[group.island.section].counts[group.island.group];
-    let base = islands.group_addr(outsecs, group.island)?;
+    let base = islands.group_addr(outsecs, placements, group.island)?;
     let (offsets, used) = islands.slot_offsets(base, &group.targets, policy);
     if used > capacity {
         return Err(bald_error::internal(format!(
             "thunk group reserved {capacity} entries but needs more"
         )));
+    }
+    let output = &outsecs[islands.sections[group.island.section].output];
+    if base + used as u64 * islands.stride > output.addr + output.size {
+        return Err(bald_error::internal(
+            "thunk group extends beyond its output section",
+        ));
     }
     let slots: FxHashMap<u64, u64> = (group.targets.iter().copied())
         .zip(offsets.iter().map(|offset| base + offset))

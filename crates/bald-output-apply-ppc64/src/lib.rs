@@ -168,7 +168,7 @@ impl Section<'_, '_> {
             .unwrap_or(0);
         if flags & (DISCARDED | MERGE) != 0 {
             if flags & DISCARDED != 0 {
-                return Ok(bald_output_apply_routing::discarded::value(
+                return Ok(bald_output_apply_routing::discarded::nonalloc_value(
                     self.job,
                     self.obj,
                     self.layout,

@@ -6618,6 +6618,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-records",
  "bald-parallel-write",
  "bald-rayon",

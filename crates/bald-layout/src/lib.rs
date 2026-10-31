@@ -184,7 +184,6 @@ fn compute_untyped<'link>(
     let relr = relr.filter(|_| pack_relative_relocs);
     settle(diagnostics, cache, &plan, resolution, l0, relr)
 }
-/// out again (from scratch: pass 1 consumed `pre`) until they fit.
 fn settle<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -523,6 +522,7 @@ fn thunk_layout<'link>(
     }
     veneer::finalize(
         &layout.sections.outsecs,
+        &layout.sections.placements,
         &mut layout.relocations.veneers,
         &mut layout.relocations.veneer_route,
         &islands,

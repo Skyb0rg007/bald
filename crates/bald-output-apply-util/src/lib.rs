@@ -233,16 +233,57 @@ pub fn discarded_field(
     off: usize,
     value: i64,
 ) -> anyhow::Result<bool> {
-    if lld || arch != bald_elf_types::Arch::X86_64 {
+    if lld {
         return Ok(false);
     }
-    if rtype == R_X86_64_TLSDESC_CALL {
+    if arch == bald_elf_types::Arch::X86_64 && rtype == R_X86_64_TLSDESC_CALL {
         return Ok(true); // No relocation field in the call marker.
     }
-    let width = reloc_width(rtype);
+    use bald_elf_types::Arch;
+    let width = match arch {
+        Arch::X86_64 => reloc_width(rtype),
+        Arch::X86 => match rtype {
+            20 | 21 => 2,
+            22 | 23 => 1,
+            _ => 4,
+        },
+        Arch::Aarch64 | Arch::Aarch64Be => match rtype {
+            257 | 260 => 8,
+            259 | 262 => 2,
+            _ => 4,
+        },
+        _ => return Ok(false),
+    };
     let field = dst
         .get_mut(off..off + width)
         .ok_or_else(|| anyhow::anyhow!("discarded relocation outside section"))?;
-    field.copy_from_slice(&value.to_le_bytes()[..width]);
+    if arch.big_endian() {
+        field.copy_from_slice(&value.to_be_bytes()[8 - width..]);
+    } else {
+        field.copy_from_slice(&value.to_le_bytes()[..width]);
+    }
     Ok(true)
+}
+
+#[cfg(test)]
+mod discarded_tests {
+    use super::discarded_field;
+    use bald_elf_types::Arch;
+    #[test]
+    fn target_width_and_byte_order() {
+        for (arch, rtype, width) in [
+            (Arch::X86, 2, 4),
+            (Arch::Aarch64, 260, 8),
+            (Arch::Aarch64Be, 260, 8),
+            (Arch::Aarch64, 262, 2),
+        ] {
+            let mut bytes = [0xaa; 12];
+            assert!(discarded_field(arch, false, rtype, &mut bytes, 2, 1).unwrap());
+            let mut expected = [0xaa; 12];
+            expected[2..2 + width].fill(0);
+            expected[if arch.big_endian() { 1 + width } else { 2 }] = 1;
+            assert_eq!(bytes, expected);
+            assert!(!discarded_field(arch, true, rtype, &mut bytes, 2, 1).unwrap());
+        }
+    }
 }

@@ -22,9 +22,6 @@ pub(super) struct ApplyInput<'a, 'link> {
     pub thread_pointer: i64,
 }
 
-/// Apply one 32-bit ARM relocation: find its GOT slot, TLS descriptor mode,
-/// PLT or thunk route and branch-target state, then hand the arithmetic to
-/// the ARM crate. Inlining keeps this out of the other instantiations.
 #[inline(always)]
 pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     use bald_elf_arm::{
@@ -62,8 +59,6 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     };
     let global = (sym_idx >= obj.first_global)
         .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
-    // The scan's choice: kept in a shared library, initial-exec for a
-    // thread-local the loader places, local-exec otherwise.
     let tls_desc = match rtype {
         R_ARM_TLS_GOTDESC | R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL if layout.shared => {
             TlsDesc::Keep(slot_of(GotEntry::TlsDesc)?)
@@ -87,9 +82,6 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             | bald_elf_arm::R_ARM_THM_JUMP19
             | R_ARM_THM_JUMP24
     );
-    // A call to a preemptible export of this library goes through its PLT
-    // entry; the addend keeps the assembler's pipeline bias. So does an
-    // unwind table's reference to its personality routine.
     let mut s = symbol;
     if (branch || rtype == bald_elf_arm::R_ARM_PREL31)
         && let Some(dynamic) = shared_dyn
@@ -149,6 +141,14 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         sym_idx,
     )
     .map(|caller| caller && branch::place_state::<BE>(dst, off, rtype));
+    let place_state = if layout.lld
+        && rtype == bald_elf_arm::R_ARM_THM_CALL
+        && branch::BranchContext::no_blx(layout.arm_cpu_arch, layout.arm.fix_arm1176)
+    {
+        None
+    } else {
+        place_state
+    };
     let thumb_target = !plt_entry && branch::target_is_thumb(s as u64, place_state);
     bald_output_apply_arm::apply::<BE>(
         dst,

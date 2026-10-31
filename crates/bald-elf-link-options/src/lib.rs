@@ -538,9 +538,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && !args.elf.linking.ld_lld
         && let Some(exec) = args.elf.layout.execstack
     {
-        let first_missing = files
-            .first()
-            .is_some_and(|file| file.section_features.stack_note().is_none());
+        let first_missing = matches!(arch, Arch::Aarch64 | Arch::Aarch64Be)
+            || files
+                .first()
+                .is_some_and(|file| file.section_features.stack_note().is_none());
         let mut stack = bald_elf_stack_policy::gnu(files, arch.e_machine(), 0, true);
         stack.exec |= first_missing && exec;
         stack.header |= first_missing;
