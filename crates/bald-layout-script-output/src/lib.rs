@@ -238,7 +238,6 @@ fn data_writes_for(
     Ok(out)
 }
 
-/// Smallest offset at least `min` congruent to `addr` modulo the page size.
 pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {
     let want = addr & (page - 1);
     let floor = min & !(page - 1);
@@ -246,7 +245,6 @@ pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {
     if cand >= min { cand } else { cand + page }
 }
 
-/// Write script data and padding into a relocatable output.
 pub fn write_relocatable_bytes(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -266,7 +264,6 @@ pub fn write_relocatable_bytes(
     apply_relocatable_bytes(outsecs, (&data, fills), starts, big_endian, out)
 }
 
-/// Resolve partial-link data before opening or mutating the destination file.
 pub fn relocatable_data_writes(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -296,7 +293,6 @@ pub fn relocatable_data_writes(
     )
 }
 
-/// Apply prepared partial-link data and fills without reevaluating expressions.
 pub fn apply_relocatable_bytes(
     outsecs: &[OutputSection],
     (data, fills): (&[ScriptWrite], &[ScriptWrite]),
