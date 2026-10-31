@@ -565,12 +565,18 @@ fn try_persist(
                 if foreground && !note.racy && note.data.len() > FOREGROUND_HASH_LIMIT {
                     return UNKNOWN_CONTENT_HASH;
                 }
-                let hash = retained
-                    .as_ref()
-                    .filter(|_| !note.racy)
-                    .and_then(|r| r.content_hash(&note.path, note.size, note.time))
-                    .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
-                    .filter(|_| !note.stable || current())
+                let probed = read
+                    .probe_digests()
+                    .and_then(|d| d.get(&source_path(read, &note.path), note.data, note.time));
+                let hash = probed
+                    .or_else(|| {
+                        retained
+                            .as_ref()
+                            .filter(|_| !note.racy)
+                            .and_then(|r| r.content_hash(&note.path, note.size, note.time))
+                            .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
+                            .filter(|_| !note.stable || current())
+                    })
                     .unwrap_or_else(|| probe_hash(note.data));
                 if note.stable
                     || current()

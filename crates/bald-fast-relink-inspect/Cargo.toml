@@ -8,6 +8,7 @@ license-file.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-input-probe-digests = { path = "../bald-input-probe-digests" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }

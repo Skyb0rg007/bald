@@ -24,6 +24,7 @@ pub type Build<'a, P> = dyn Fn(&FileCheck<'_>, InputBytes, u64, Option<NoteTime>
 /// Bounded changed-input reads, mapped rather than copied when `map`.
 #[derive(Clone, Copy)]
 pub struct Reads<'proof> {
+    pub digests: Option<&'proof bald_input_probe_digests::Digests>,
     pub limit: u64,
     pub map: bool,
     /// Medium-input mapping after a changed prefix, disabled by any repair.
@@ -183,6 +184,7 @@ fn inspect_candidate<P>(
         return Err(FastRelinkMiss::PatchProofFailed);
     }
     let new_content_hash = probe_hash(&data);
+    record_digest(limit, check, &data, new_content_hash);
     if candidate.kind == CandidateKind::SameSize {
         if data.len() as u64 != check.size {
             return Err(FastRelinkMiss::InputProofFailed);
@@ -321,6 +323,7 @@ fn inspect_bulk_rename<P: Send>(
                 return None;
             }
             let content_hash = probe_hash(&data);
+            record_digest(limit, check, &data, content_hash);
             if candidate.kind == CandidateKind::SameSize
                 && data.len() as u64 == check.size
                 && content_hash == check.chash
@@ -363,6 +366,18 @@ fn inspect_bulk_rename<P: Send>(
         .collect();
     result.patch_files = built?;
     Ok(result)
+}
+
+fn record_digest(reads: Reads<'_>, check: &FileCheck<'_>, data: &InputBytes, hash: u64) {
+    if let Some(digests) = reads.digests
+        && (data.starts_with(b"!<arch>\n") || data.starts_with(b"!<thin>\n"))
+    {
+        digests.record(
+            std::path::Path::new(check.disk_path.as_ref()),
+            data.generation(),
+            hash,
+        );
+    }
 }
 
 fn cache_repair(
@@ -469,6 +484,7 @@ mod tests {
             path_field_off: 0,
         };
         let reads = Reads {
+            digests: None,
             limit: 1 << 20,
             map: false,
             map_medium: false,

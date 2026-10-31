@@ -1049,6 +1049,7 @@ dependencies = [
  "bald-cache-metadata-types",
  "bald-input-cache-format",
  "bald-input-name",
+ "bald-input-probe-digests",
  "bald-relink-lazy-layout",
 ]
 
@@ -3009,6 +3010,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-patch-bytes",
+ "bald-input-probe-digests",
  "bald-performance-policy",
  "bald-rayon",
  "tempfile",
@@ -3683,6 +3685,7 @@ dependencies = [
  "bald-input-file-name",
  "bald-input-name",
  "bald-input-note",
+ "bald-input-probe-digests",
  "bald-input-snapshots",
  "bald-input-storage",
  "bald-input-types",
@@ -4040,6 +4043,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-cache-io",
  "bald-input-name",
+ "bald-input-probe-digests",
  "memmap2",
  "tempfile",
 ]
@@ -4115,6 +4119,14 @@ dependencies = [
  "anyhow",
  "bald-input-cache-state",
  "bald-input-load",
+]
+
+[[package]]
+name = "bald-input-probe-digests"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "tempfile",
 ]
 
 [[package]]
