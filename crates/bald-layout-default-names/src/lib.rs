@@ -306,6 +306,9 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
                 | b".debug_info"
                 | b".debug_abbrev"
                 | b".debug_line"
+                | b".debug_line_end"
+                | b".debug_srcinfo"
+                | b".debug_sfnames"
                 | b".debug_frame"
                 | b".debug_str"
                 | b".debug_loc"
@@ -325,6 +328,8 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
                 | b".debug_str_offsets"
                 | b".debug_sup"
         )
+        || name.starts_with(b".debug_line.")
+        || name.starts_with(b".gnu_extab")
         || name.starts_with(b".gnu.linkonce.")
         || name.starts_with(b".gnu.lto_")
         || name.starts_with(b".gnu.warning")
@@ -382,4 +387,37 @@ pub fn named_by_relocatable_script(name: &[u8]) -> bool {
         }
     }
     named_by_default_script(name)
+}
+
+/// Additional GNU default-script wildcards that do not use dot-prefix naming.
+pub fn gnu_extra_output_name(name: &[u8]) -> &[u8] {
+    if name.starts_with(b".debug_line.") || name == b".debug_line_end" {
+        b".debug_line"
+    } else if name.starts_with(b".gnu_extab") {
+        b".gnu_extab"
+    } else {
+        name
+    }
+}
+
+/// LLD legacy constructor list boundaries, using the input basename.
+pub fn lld_crt_rank(path: &str) -> u8 {
+    let path = path
+        .strip_suffix(')')
+        .and_then(|p| p.rsplit_once('(').map(|(_, member)| member))
+        .unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let Some(base) = name.strip_suffix(".o") else {
+        return 1;
+    };
+    for (stem, rank) in [("crtbegin", 0), ("crtend", 2)] {
+        if base.strip_prefix(stem).is_some_and(|tail| tail.len() <= 1)
+            || base
+                .strip_prefix("clang_rt.")
+                .is_some_and(|base| base.starts_with(stem))
+        {
+            return rank;
+        }
+    }
+    1
 }

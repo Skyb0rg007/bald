@@ -682,9 +682,9 @@ pub fn apply_script_order(
                     if Some(rank) == common_rank {
                         items.push(ScriptItem::Commons { align: 1, size: 0 });
                     }
-                    if !(sc.lld && spec.sections.len() > 1)
-                        && sc.sort_kind(rank) == SortKind::None
-                        && sc.file_sort(rank) == FileSort::None
+                    if sc.lld
+                        || (sc.sort_kind(rank) == SortKind::None
+                            && sc.file_sort(rank) == FileSort::None)
                     {
                         order_groups.push(ScriptOrderGroup::Unsorted(begin..items.len()));
                     } else if linker_made.iter().any(|(_, candidate)| *candidate == rank) {

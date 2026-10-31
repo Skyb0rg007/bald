@@ -49,3 +49,20 @@ fn lld_signed_decimal_last_component() {
     assert!(priority(b".ctors.-2147483648") == priority(b".init_array.-2147418113"));
     assert!(priority(b".ctors.2147483647") < priority(b".init_array.0"));
 }
+
+#[test]
+fn gnu_zero_empty_and_invalid_priorities() {
+    use std::cmp::Ordering;
+    let p = |name: &[u8]| init_priority(name, b".init_array", false);
+    assert_eq!(
+        p(b".init_array.0").gnu_compare(p(b".ctors.65535")),
+        Some(Ordering::Equal)
+    );
+    assert_eq!(
+        p(b".init_array.0").gnu_compare(p(b".init_array.1")),
+        Some(Ordering::Less)
+    );
+    assert_eq!(p(b".init_array.").gnu_compare(p(b".init_array.1")), None);
+    assert_eq!(p(b".ctors.65536").gnu_compare(p(b".init_array.1")), None);
+    assert!(p(b".init_array.") < p(b".init_array"));
+}

@@ -1,9 +1,6 @@
 pub mod gnu_text;
 pub mod section_order;
 use anyhow::Result;
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_call_graph_sort as cgsort;
 use bald_call_graph_types::{CallGraphProfileSort, NamedCallGraphEdge};
 use bald_input_types::{FileRef, InputSectionId};
@@ -16,7 +13,8 @@ use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
 use bald_resolve_types::{Definition, Resolution};
-
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 pub fn sort_init_priority(
     files: &[FileRef],
     (relocatable, scripted, lld, sort_names): (bool, bool, bool, bool),
@@ -74,19 +72,9 @@ pub fn sort_init_priority(
                     for &(section, _) in &contribs {
                         let rank = &mut ranks[section.file().index()];
                         if *rank == u8::MAX {
-                            let path = files[section.file().index()].name;
-                            let path = path
-                                .strip_suffix(')')
-                                .and_then(|p| p.rsplit_once('(').map(|(_, member)| member))
-                                .unwrap_or(path);
-                            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-                            *rank = if name.ends_with(".o") && name.starts_with("crtbegin") {
-                                0
-                            } else if name.ends_with(".o") && name.starts_with("crtend") {
-                                2
-                            } else {
-                                1
-                            };
+                            *rank = bald_layout_default_names::lld_crt_rank(
+                                files[section.file().index()].name,
+                            );
                         }
                         boundaries |= *rank != 1;
                     }
@@ -100,7 +88,7 @@ pub fn sort_init_priority(
                     let file = files[section.file().index()];
                     file.section_name(&file.sections[section.section().index()])
                 };
-                contribs.sort_by(|&(a, pa), &(b, pb)| {
+                let compare = |&(a, pa): &(InputSectionId, bald_layout_bin_names::InitPriority), &(b, pb): &(InputSectionId, bald_layout_bin_names::InitPriority)| {
                     pa.gnu_compare(pb)
                         .unwrap_or_else(|| name(a).cmp(name(b)))
                         .then_with(|| {
@@ -120,7 +108,14 @@ pub fn sort_init_priority(
                             }
                         })
                         .then_with(|| a.cmp(&b))
-                });
+                };
+                // The comparator is non-total only for invalid suffixed priorities.
+                // Keep the ordinary, fully numeric path O(n log n).
+                if contribs.iter().any(|&(_, p)| p.gnu_compare(p).is_none()) {
+                    bald_layout_script_input_order::tree_order(&mut contribs, compare);
+                } else {
+                    contribs.sort_by(compare);
+                }
             }
             // No code goes here: nothing takes a slot.
             outsecs.secs[output_section].size = lay_out(
@@ -133,7 +128,6 @@ pub fn sort_init_priority(
         }
     }
 }
-
 /// Default scripts place read-only small-data prefixes before writable data.
 pub fn sort_small_data(
     files: &[FileRef],
@@ -182,7 +176,6 @@ pub fn sort_small_data(
         None,
     );
 }
-
 /// gold's `--section-ordering-file`: an input section a line names (exactly,
 /// or else by the first glob that matches it) goes after the sections no
 /// line names, in its output section, in the order of the lines.
@@ -226,7 +219,6 @@ pub fn apply_section_ordering(
         incremental,
     );
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "symbol ordering keeps phase state and independent policies explicit"
@@ -322,7 +314,6 @@ pub fn apply_symbol_order(
     }
     Ok(())
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "call-graph ordering keeps phase state and independent policies explicit"
@@ -413,7 +404,6 @@ pub fn apply_call_graph_order(
     }
     Ok(())
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "section ordering keeps phase state and independent policies explicit"
@@ -548,7 +538,6 @@ pub fn apply_section_order(
         }
     }
 }
-
 #[expect(clippy::wildcard_enum_match_arm)]
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 pub fn apply_link_order(
@@ -631,7 +620,6 @@ pub fn apply_link_order(
             .collect();
         for out_idx in outs {
             let mut contribs = by_out.remove(&out_idx).unwrap();
-
             if total[&out_idx] != contribs.len() {
                 // Mixed outputs are rare: keep the ordinary hot path's
                 // compact recorded list, and gather all pieces only here.
@@ -807,7 +795,6 @@ pub fn apply_link_order(
     }
     link_order_targets
 }
-
 /// A seeded shuffle: the same seed gives the same link, so a program that
 /// misbehaves under one can be relinked exactly. splitmix64 over (seed,
 /// section, position): no state to thread, and deterministic per element.
@@ -819,7 +806,6 @@ fn shuffle<T>(list: &mut [T], seed: u64, output_section: OutputSectionId) {
         list.swap(i, j);
     }
 }
-
 fn place_ranked(
     wanted: &[InputSectionId],
     plans: &mut [ScriptSecPlan],

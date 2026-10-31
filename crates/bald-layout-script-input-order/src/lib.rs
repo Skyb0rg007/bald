@@ -551,10 +551,8 @@ pub fn init_priority_of(name: &[u8]) -> Option<u32> {
     } else {
         value
     };
-    // GNU ld's 0 is its "no priority": such a name sorts by name too.
-    u32::try_from(value)
-        .ok()
-        .filter(|&v| v != 0 && v <= i32::MAX as u32)
+    // Only invalid or out-of-range priorities fall back to names.
+    u32::try_from(value).ok().filter(|&v| v <= i32::MAX as u32)
 }
 
 fn lld_priority(name: &[u8]) -> i64 {
@@ -897,11 +895,11 @@ mod tests {
     use super::init_priority_of;
 
     #[test]
-    fn a_zero_priority_is_no_priority() {
+    fn zero_is_numeric_and_invalid_priorities_fall_back_to_names() {
         assert_eq!(init_priority_of(b".init_array.00101"), Some(101));
         assert_eq!(init_priority_of(b".ctors.00100"), Some(65435));
-        assert_eq!(init_priority_of(b".init_array.0"), None);
-        assert_eq!(init_priority_of(b".ctors.65535"), None);
+        assert_eq!(init_priority_of(b".init_array.0"), Some(0));
+        assert_eq!(init_priority_of(b".ctors.65535"), Some(0));
         assert_eq!(init_priority_of(b".ctors.70000"), None);
         assert_eq!(init_priority_of(b".init_array"), None);
     }

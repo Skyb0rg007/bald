@@ -171,21 +171,26 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
         incremental,
     );
-    ordering::apply_symbol_order(
-        diagnostics,
-        files,
-        resolution,
-        relocatable,
-        scripted,
-        opts.lld,
-        if opts.lld { &mut script_plans } else { &mut [] },
-        opts.symbol_order,
-        opts.warn_symbol_ordering,
-        deletions,
-        &mut outsecs,
-        &mut placements,
-        incremental,
-    )?;
+    let symbol_order = |outsecs: &mut _, placements: &mut [_], script_plans: &mut [_]| {
+        ordering::apply_symbol_order(
+            diagnostics,
+            files,
+            resolution,
+            relocatable,
+            scripted,
+            opts.lld,
+            if opts.lld { script_plans } else { &mut [] },
+            opts.symbol_order,
+            opts.warn_symbol_ordering,
+            deletions,
+            outsecs,
+            placements,
+            incremental,
+        )
+    };
+    if !opts.balanced_order.enabled() {
+        symbol_order(&mut outsecs, &mut placements, &mut script_plans)?;
+    }
     if !opts.balanced_order.orders_code() {
         ordering::apply_call_graph_order(
             diagnostics,
@@ -204,37 +209,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             &mut placements,
             incremental,
         )?;
-    }
-    if opts.balanced_order.enabled() && !relocatable {
-        anyhow::ensure!(
-            opts.symbol_order.is_empty(),
-            "balanced section ordering cannot be combined with a symbol-ordering file"
-        );
-        anyhow::ensure!(
-            *opts.section_order == bald_args_elf::SectionOrder::Input,
-            "balanced section ordering cannot be combined with reverse or shuffled section ordering"
-        );
-        let mut order = bald_balanced_order::order(bald_balanced_order::Input {
-            files,
-            resolution,
-            placements: &placements,
-            outsecs: &outsecs.secs,
-            options: opts.balanced_order,
-            diagnostics,
-        })?;
-        bald_balanced_order::placement::place(
-            &mut order,
-            files,
-            deletions,
-            &mut placements,
-            &mut outsecs.secs,
-            &mut script_plans,
-            &link_order_inputs,
-            incremental,
-        )?;
-        if let Some(path) = opts.print_symbol_order {
-            write_symbol_order(path, output_transaction, &order, files, resolution)?;
-        }
     }
     ordering::apply_section_order(
         diagnostics,
@@ -260,6 +234,32 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
         incremental,
     );
+    if opts.balanced_order.enabled() && !relocatable {
+        let mut order = bald_balanced_order::order(bald_balanced_order::Input {
+            files,
+            resolution,
+            placements: &placements,
+            outsecs: &outsecs.secs,
+            options: opts.balanced_order,
+            diagnostics,
+        })?;
+        bald_balanced_order::placement::place(
+            &mut order,
+            files,
+            deletions,
+            &mut placements,
+            &mut outsecs.secs,
+            &mut script_plans,
+            &link_order_inputs,
+            incremental,
+        )?;
+        if let Some(path) = opts.print_symbol_order {
+            write_symbol_order(path, output_transaction, &order, files, resolution)?;
+        }
+    }
+    if opts.balanced_order.enabled() {
+        symbol_order(&mut outsecs, &mut placements, &mut script_plans)?;
+    }
     let link_order_targets = ordering::apply_link_order(
         diagnostics,
         files,

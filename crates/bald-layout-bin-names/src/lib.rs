@@ -123,6 +123,11 @@ pub fn orphan_output_name<'link>(
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
+    let name = if lld {
+        name
+    } else {
+        bald_layout_default_names::gnu_extra_output_name(name)
+    };
     if lld && name.get(1) == Some(&b'l') && section_prefix(name, b".ltext") {
         if keep_text_prefix {
             for stem in [
@@ -256,7 +261,7 @@ impl InitPriority {
         if self.0 == u32::MAX || other.0 == u32::MAX {
             return Some(self.cmp(&other));
         }
-        if self.0 == u32::MAX - 1 || other.0 == u32::MAX - 1 || self.0 == 0 || other.0 == 0 {
+        if self.0 == u32::MAX - 1 || other.0 == u32::MAX - 1 {
             None
         } else {
             Some(self.cmp(&other))
@@ -329,10 +334,12 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
             .ok()
             .and_then(|s| priority_number(s, lld))
             .map_or(suffixed, |n| {
-                InitPriority::numbered(65535u32.saturating_sub(n))
+                65535u32
+                    .checked_sub(n)
+                    .map_or(suffixed, InitPriority::numbered)
             });
     }
-    if in_name.len() > out_name.len() + 1 && in_name[out_name.len()] == b'.' {
+    if in_name.len() >= out_name.len() + 1 && in_name[out_name.len()] == b'.' {
         std::str::from_utf8(&in_name[out_name.len() + 1..])
             .ok()
             .and_then(|s| priority_number(s, lld))
