@@ -1,13 +1,10 @@
-//! Windows module-definition parser retaining byte-string export identities.
-
 use anyhow::{Context, Result, bail, ensure};
 use bald_pe_definition_types::{DefImport, ModuleDefinition};
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_types::ExportRenames;
 use bstr::{BStr, BString, ByteSlice};
-
+mod dotted;
 mod statements;
-/// The `IMPORTS` entries of one line.
 fn import_specs(source: &str, line: usize, tokens: &[Token]) -> Result<Vec<DefImport>> {
     let mut imports = Vec::new();
     let mut at = 0;
@@ -63,7 +60,6 @@ fn import_specs(source: &str, line: usize, tokens: &[Token]) -> Result<Vec<DefIm
     }
     Ok(imports)
 }
-
 #[derive(Clone, Copy, Debug)]
 enum Token<'a> {
     Word {
@@ -71,11 +67,9 @@ enum Token<'a> {
         quoted: bool,
     },
     Equal,
-    /// `==`, as LLVM's and GNU ld's lexers read two adjacent `=`.
     EqualEqual,
     Comma,
 }
-
 impl Token<'_> {
     fn word(&self) -> Option<(&BStr, bool)> {
         match self {
@@ -83,8 +77,6 @@ impl Token<'_> {
             Token::Equal | Token::EqualEqual | Token::Comma => None,
         }
     }
-
-    /// The token as written, a quoted word without its quotes.
     fn text(&self) -> &BStr {
         match self {
             Token::Word { text, .. } => text,
@@ -94,8 +86,6 @@ impl Token<'_> {
         }
     }
 }
-
-// LLVM's DEF lexer treats VT as a separator and FF as identity content.
 const fn separator(byte: u8, gnu: bool) -> bool {
     if gnu {
         byte.is_ascii_whitespace() || byte == 0x0b
@@ -103,7 +93,6 @@ const fn separator(byte: u8, gnu: bool) -> bool {
         matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b)
     }
 }
-
 const WORD_END: [[bool; 256]; 2] = {
     let mut table = [[false; 256]; 2];
     let mut frontend = 0;
@@ -120,7 +109,6 @@ const WORD_END: [[bool; 256]; 2] = {
     table
 };
 type LexedLine<'a> = (Vec<(usize, Token<'a>)>, usize, usize);
-
 fn lex_line<'a>(
     source: &str,
     mut line_number: usize,
@@ -196,19 +184,11 @@ fn lex_line<'a>(
     }
     Ok((tokens, at, line_number))
 }
-
-/// Whether `token` is `keyword`. Statement keywords are case sensitive in
-/// MSVC's, LLVM's and GNU's grammars: `name` or `data` in an EXPORTS block
-/// is an export.
 fn is_keyword(token: &Token, keyword: &str) -> bool {
     token
         .word()
         .is_some_and(|(word, quoted)| !quoted && word == keyword)
 }
-
-/// A `.def` number as its reader takes it: GNU ld's through `strtoul(n,
-/// 0, 0)` ([`gnu_number`]), lld-link 23's through LLVM's auto-sensed radix
-/// (`0x`, `0b`, `0o`, or `0` for octal), so `010` is 8 in both.
 fn parse_number(source: &str, line: usize, what: &str, text: &BStr, gnu: bool) -> Result<u64> {
     let text = text
         .to_str()
@@ -217,14 +197,12 @@ fn parse_number(source: &str, line: usize, what: &str, text: &BStr, gnu: bool) -
         gnu_number(text.as_bytes())
     } else {
         let (radix, digits) = bald_args_spelling::auto_radix_digits(text);
-        // from_str_radix takes a sign; LLVM's reading does not.
         (!digits.starts_with(['+', '-']))
             .then(|| u64::from_str_radix(digits, radix).ok())
             .flatten()
     };
     parsed.with_context(|| format!("{source}:{line}: invalid {what} `{text}`"))
 }
-
 fn size_pair(
     source: &str,
     line: usize,
@@ -263,7 +241,6 @@ fn size_pair(
     };
     Ok((reserve, commit))
 }
-
 fn merge_commit(
     previous: Option<(u64, Option<u64>)>,
     mut next: (u64, Option<u64>),
@@ -274,7 +251,6 @@ fn merge_commit(
     }
     next
 }
-
 fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Result<(u16, u16)> {
     let Some((version, _)) = tokens.first().and_then(Token::word) else {
         bail!("{source}:{line}: VERSION number expected");
@@ -288,7 +264,6 @@ fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Resu
     let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
     let parse = |part: &str| {
         let value = if gnu {
-            // Preserve the existing GNU policy independently of LLVM's reader.
             part.parse::<u16>().ok()
         } else {
             bald_args_spelling::numbers::decimal_version(part)
@@ -297,8 +272,6 @@ fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Resu
     };
     Ok((parse(major)?, parse(minor)?))
 }
-
-/// The keywords that start a statement.
 const STATEMENTS: [&str; 15] = [
     "SECTIONS",
     "SEGMENTS",
@@ -316,10 +289,6 @@ const STATEMENTS: [&str; 15] = [
     "EXETYPE",
     "EXCLUDE_SYMBOLS",
 ];
-
-/// Whether `token` is the export attribute `keyword`: lld-link reads only
-/// the upper-case spelling, GNU ld that or the lower-case one; any other
-/// spelling is the next export's name.
 #[inline]
 fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
     token.word().is_some_and(|(word, quoted)| {
@@ -333,9 +302,6 @@ fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
                         .eq(keyword.bytes().map(|byte| byte.to_ascii_lowercase()))))
     })
 }
-
-/// Fast lowering of conservative unquoted names/aliases through the same
-/// checked export model. Other spellings must use the full DEF lexer.
 pub fn simple_gnu_export(source: &str, value: &[u8]) -> Option<Result<ExportRequest>> {
     let (name, target) = match value.iter().position(|&b| b == b'=') {
         Some(at) => (&value[..at], Some(&value[at + 1..])),
@@ -364,8 +330,6 @@ pub fn simple_gnu_export(source: &str, value: &[u8]) -> Option<Result<ExportRequ
         None => export_spec(source, &[(1, word(name))], &mut at, true),
     })
 }
-
-/// Located EXPORTS tokens: each non-attribute word starts the next export.
 fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Vec<ExportRequest>> {
     let mut specs = Vec::new();
     let mut at = 0;
@@ -374,14 +338,12 @@ fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Ve
     }
     Ok(specs)
 }
-
 /// Whether GNU ld's lexer reads `word` as an ordinal's: `@` alone or before
 /// a digit. Any other `@` word, a fastcall `@name@N`, is a name.
 fn gnu_ordinal(word: &[u8]) -> bool {
     word.strip_prefix(b"@")
         .is_some_and(|rest| rest.is_empty() || rest.first().is_some_and(u8::is_ascii_digit))
 }
-
 /// GNU ld's reading of a number: its lexer's digits (hex digits and `x`)
 /// through `strtoul(digits, 0, 0)`, so `0x10` is 16 and `010` is 8, and
 /// reading stops at the first character the base has no digit for.
@@ -404,7 +366,6 @@ fn gnu_number(text: &[u8]) -> Option<u64> {
     }
     u64::from_str_radix(&digits[..end], radix).ok()
 }
-
 #[derive(Debug)]
 struct ExportOrdinalError(String);
 impl std::fmt::Display for ExportOrdinalError {
@@ -417,7 +378,6 @@ impl std::error::Error for ExportOrdinalError {}
 pub fn invalid_export_ordinal(error: &anyhow::Error) -> bool {
     error.downcast_ref::<ExportOrdinalError>().is_some()
 }
-
 /// Only the next export follows GNU ld's `== name`: an ordinal, attribute
 /// or comma is its syntax error.
 #[cold]
@@ -438,7 +398,6 @@ fn follows_gnu_rename(source: &str, line: usize, next: &Token) -> Result<()> {
     }
     Ok(())
 }
-
 fn export_spec(
     source: &str,
     tokens: &[(usize, Token)],
@@ -628,7 +587,6 @@ fn export_spec(
         }),
     })
 }
-
 fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
     let (name, _) = tokens
         .first()
@@ -673,13 +631,19 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         .context("non-UTF-8 section names are unsupported")?;
     Ok(format!("/section:{name},{flags}"))
 }
-
 /// Parse the `.def` constructs whose semantics the PE backend can currently
 /// preserve. Unsupported image-setting directives are diagnosed rather than
 /// silently ignored.
 ///
 /// `gnu`: read export attributes as GNU ld does rather than lld-link.
 pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<ModuleDefinition> {
+    let normalized;
+    let data = if gnu && data.iter().any(|b| matches!(b, b'"' | b'\'')) {
+        normalized = dotted::normalize(data);
+        normalized.as_slice()
+    } else {
+        data
+    };
     let mut text = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     if !gnu {
         while text
