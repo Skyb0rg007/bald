@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 type Map = FxHashMap<InputSectionId, InputSectionId>;
 // The outer index already identifies the source file.
 type FileMap = FxHashMap<SectionId, InputSectionId>;
-type SymbolNames<'link> = FxHashMap<usize, Vec<&'link [u8]>>;
+type SymbolNames<'link> = FxHashMap<usize, Vec<(&'link [u8], u8, u8)>>;
 
 // The parsed keyed hash supplies the table hash as well as signature identity.
 // Retain the direct member slice so file-map construction needs no extra lookup.
@@ -102,12 +102,6 @@ impl<'link> TwinIndex<'link> {
                             &|file, section| self.is_dropped(file, section),
                             &mut map,
                         );
-                        if !self.lld {
-                            map.retain(|a, b| {
-                                self.names(a.file().index(), a.section().index())
-                                    == self.names(b.file().index(), b.section().index())
-                            });
-                        }
                         map
                     })
                 })?
@@ -115,17 +109,19 @@ impl<'link> TwinIndex<'link> {
         })
     }
 
-    fn names(&self, file: usize, section: usize) -> &[&'link [u8]] {
+    fn names(&self, file: usize, section: usize) -> &[(&'link [u8], u8, u8)] {
         let map = self.symbol_names[file].get_or_init(|| {
             let object = self.files[file];
-            let mut map: FxHashMap<usize, Vec<&'link [u8]>> = FxHashMap::default();
+            let mut map: FxHashMap<usize, Vec<(&'link [u8], u8, u8)>> = FxHashMap::default();
             for (index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.sym_type() != bald_elf_types::STT_SECTION
                     && let Some(section) = object.sym_real_section(index)
                 {
-                    map.entry(section.index())
-                        .or_default()
-                        .push(object.sym_name(symbol));
+                    map.entry(section.index()).or_default().push((
+                        object.sym_name(symbol),
+                        symbol.st_info,
+                        symbol.st_other,
+                    ));
                 }
             }
             for names in map.values_mut() {

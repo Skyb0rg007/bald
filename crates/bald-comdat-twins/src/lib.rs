@@ -81,6 +81,7 @@ pub fn twins<'link>(
                         && !dropped(kf, k)
                         && survivor.section_name(&survivor.sections[k]) == name
                         && survivor.section_geometry(k).0 == size
+                        && (lld || matching_symbols(obj, m, survivor, k))
                 });
                 if let Some(&twin) = twin {
                     found.insert(
@@ -94,16 +95,6 @@ pub fn twins<'link>(
     if files.iter().any(|obj| obj.section_features.has_linkonce()) {
         legacy::extend(files, &wanted, &dropped, &mut found);
     }
-    if !lld {
-        found.retain(|a, b| {
-            matching_symbols(
-                files[a.file().index()],
-                a.section().index(),
-                files[b.file().index()],
-                b.section().index(),
-            )
-        });
-    }
     found
 }
 
@@ -111,7 +102,7 @@ pub mod placed;
 
 /// BFD follows discarded copies only when their defined symbol names agree.
 pub fn matching_symbols(a: FileRef<'_>, ai: usize, b: FileRef<'_>, bi: usize) -> bool {
-    fn names(file: FileRef<'_>, section: usize) -> Vec<&[u8]> {
+    fn names(file: FileRef<'_>, section: usize) -> Vec<(&[u8], u8, u8)> {
         let mut names: Vec<_> = file
             .symbols
             .iter()
@@ -122,7 +113,7 @@ pub fn matching_symbols(a: FileRef<'_>, ai: usize, b: FileRef<'_>, bi: usize) ->
                         .sym_real_section(*i)
                         .is_some_and(|s| s.index() == section)
             })
-            .map(|(_, sym)| file.sym_name(sym))
+            .map(|(_, sym)| (file.sym_name(sym), sym.st_info, sym.st_other))
             .collect();
         names.sort_unstable();
         names

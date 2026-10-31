@@ -107,3 +107,71 @@ fn check_index(objects: &[FileRef<'_>]) {
         assert_eq!(lazy.len(), eager.len());
     }
 }
+#[test]
+fn gnu_group_symbol_attributes_and_linkonce_names() {
+    let temp = tempfile::tempdir().unwrap();
+    for (section, expected) in [
+        (".text.f,\"axG\",@progbits,f,comdat", false),
+        (".gnu.linkonce.t.f,\"ax\",@progbits", true),
+    ] {
+        for change in [
+            ".hidden f",
+            ".type f,@function",
+            ".local label",
+            ".weak label",
+            "rename",
+            "",
+        ] {
+            let mut bytes = Vec::new();
+            for index in 0..2 {
+                let extra = if index == 1 { change } else { "" };
+                let binding = if extra.ends_with("label") {
+                    ""
+                } else {
+                    ".globl label"
+                };
+                let mut source = format!(
+                    ".section {section}\n.globl f\n{binding}\nf: nop\nlabel: ret\n{extra}\n"
+                );
+                if extra == "rename" {
+                    source = source.replace("label", "other").replace("rename", "");
+                }
+                let input = temp.path().join(format!("{index}.s"));
+                let output = temp.path().join(format!("{index}.o"));
+                fs::write(&input, source).unwrap();
+                assert!(
+                    Command::new("clang")
+                        .args(["--target=x86_64-linux-gnu", "-c"])
+                        .arg(&input)
+                        .arg("-o")
+                        .arg(&output)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                bytes.push(fs::read(output).unwrap());
+            }
+            let storage = LinkStorage::new();
+            let files: Vec<FileRef<'_>> = bytes
+                .iter()
+                .map(|data| &*parse_object(&storage, "test", data).unwrap())
+                .collect();
+            let section = files[1]
+                .sections
+                .iter()
+                .position(|s| {
+                    files[1].section_name(s).starts_with(b".text.f")
+                        || files[1].section_name(s).starts_with(b".gnu.linkonce.")
+                })
+                .unwrap();
+            let twins = TwinIndex::new(&files, false, |file, _| file == 1);
+            assert_eq!(
+                twins
+                    .get(&InputSectionId::from_usize_unchecked(1, section))
+                    .is_some(),
+                expected || change.is_empty(),
+                "{section} {change}"
+            );
+        }
+    }
+}
