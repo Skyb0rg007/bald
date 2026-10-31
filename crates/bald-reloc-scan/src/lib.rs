@@ -525,13 +525,12 @@ pub fn gotpcrel_relaxable(
         Some(flags) => {
             flags & (GF_RELAXABLE | GF_INTERPOSABLE) == GF_RELAXABLE
                 && (!pic || flags & GF_BASE_REL != 0)
-                && !(pic && ifuncs && flags & GF_IFUNC != 0)
+                && !(ifuncs && flags & GF_IFUNC != 0)
         }
         None => {
             !local.is_undef()
-                && !(pic
-                    && (local.is_abs()
-                        || (ifuncs && local.sym_type() == bald_elf_types::STT_GNU_IFUNC)))
+                && !(pic && local.is_abs()
+                    || ifuncs && local.sym_type() == bald_elf_types::STT_GNU_IFUNC)
         }
     }
 }

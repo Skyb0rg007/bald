@@ -56,15 +56,16 @@ fn clear<const SPARC: bool, const M68K: bool>(
             bald_input_types::SymbolId::from_u32(rela.sym()),
         );
         let recorded = if unapplied.apply_relative {
-            bald_reloc::symbolic_word_gidx(
-                obj,
-                resolution,
-                (dynamic.preemptible, layout.global_flags),
-                section.index(),
-                target,
-                layout.pie || bald_reloc_scan::nopie_weak_words(layout.arch, layout.lld),
-            )
-            .is_some()
+            !bald_reloc::base_relative_target_cached(obj, resolution, layout.global_flags, target)
+                && bald_reloc::symbolic_word_gidx(
+                    obj,
+                    resolution,
+                    (dynamic.preemptible, layout.global_flags),
+                    section.index(),
+                    target,
+                    layout.pie || bald_reloc_scan::nopie_weak_words(layout.arch, layout.lld),
+                )
+                .is_some()
         } else if bald_reloc::base_relative_site(
             obj,
             resolution,

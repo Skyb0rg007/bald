@@ -320,7 +320,7 @@ pub fn got_addr_offset(
             return Ok(offset.get() as u64);
         }
     }
-    if layout.pie
+    if (layout.pie || !layout.lld)
         && let Some(slot) = ifunc_address_slot(obj, resolution, layout, target)?
     {
         return Ok(slot.wrapping_sub(layout.got_addr));

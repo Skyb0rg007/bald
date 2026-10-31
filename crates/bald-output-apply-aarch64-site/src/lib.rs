@@ -145,7 +145,7 @@ pub fn apply_site<const BE: bool>(
             let offset = layout.got.get(&GotEntry::Addr(target));
             match offset {
                 Some(offset) => Some(layout.got_addr + offset),
-                None if layout.pie => bald_output_apply_routing::ifunc_address_slot(
+                None if layout.pie || !layout.lld => bald_output_apply_routing::ifunc_address_slot(
                     obj, resolution, layout, target_id,
                 )?,
                 None => None,

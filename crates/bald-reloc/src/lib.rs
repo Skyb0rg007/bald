@@ -83,7 +83,7 @@ pub fn build_global_flags(
                 if !s.is_abs() {
                     f |= GF_BASE_REL;
                 }
-                if s.sym_type() == STT_GNU_IFUNC && !preempt {
+                if s.sym_type() == STT_GNU_IFUNC && (!preempt || glob.visibility() == 3) {
                     f |= GF_IFUNC;
                 }
                 if !preempt || glob.visibility() == 3 {
@@ -260,7 +260,7 @@ pub fn base_relative_site(
     let i = target.sym.index();
     if i >= obj.symbols.len()
         || bald_reloc_scan::tp_word(arch, rtype)
-        || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1)
+        || (arch.is_aarch64() || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1))
             && irelative_site(obj, resolution, (global_flags, canonical), target).is_some()
             && addend == 0
     {

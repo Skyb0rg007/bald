@@ -141,12 +141,13 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     counts.symbolic += 1;
                     true
                 } else if pic
-                    && matches!(
-                        arch,
-                        bald_elf_types::Arch::X86
-                            | bald_elf_types::Arch::X86_64
-                            | bald_elf_types::Arch::Ppc64V1
-                    )
+                    && (arch.is_aarch64()
+                        || matches!(
+                            arch,
+                            bald_elf_types::Arch::X86
+                                | bald_elf_types::Arch::X86_64
+                                | bald_elf_types::Arch::Ppc64V1
+                        ))
                     && irelative_site(
                         object,
                         resolution,

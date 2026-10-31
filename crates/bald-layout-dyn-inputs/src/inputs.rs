@@ -74,6 +74,7 @@ pub fn collect(
     got.size = reserved * got.word;
     let mut iplt = IpltTable::default();
     let mut ifunc_aliases = FxHashMap::default();
+    let mut direct_ifuncs = rustc_hash::FxHashSet::default();
     let mut largest_got: &[bald_got_types::GotEntry] = &[];
     for scan in &per_file_got {
         if scan.got.len() > largest_got.len() {
@@ -81,10 +82,40 @@ pub fn collect(
         }
         if let Some(targets) = &scan.canonical_ifuncs {
             for &target in targets.iter() {
+                direct_ifuncs.insert(target);
+                if !scan_options.prepare.lld_exports {
+                    continue;
+                }
                 iplt.canonical.insert(target);
                 if let bald_got_types::GotTarget::Global(global) = target {
                     global_flags[global.index()] &= !bald_reloc_scan::GF_IFUNC;
                 }
+            }
+        }
+        for &target in &scan.ifunc_targets {
+            if !scan_options.prepare.lld_exports
+                && let bald_got_types::GotTarget::Global(global) = target
+                && let Definition::Section(reference) = resolution.globals[global.index()].def
+            {
+                let object = &files[reference.file.index()];
+                let symbol = &object.symbols[reference.sym.index()];
+                let identity = (
+                    reference.file,
+                    object.sym_real_section(reference.sym.index()),
+                    symbol.st_value,
+                );
+                if let Some(&slot) = ifunc_aliases.get(&identity) {
+                    iplt.slots.insert(target, slot);
+                    continue;
+                }
+                if !iplt.try_add(target) {
+                    return Err(bald_error::unsupported("too many IPLT slots"));
+                }
+                ifunc_aliases.insert(identity, iplt.slots[&target]);
+                continue;
+            }
+            if !iplt.try_add(target) {
+                return Err(bald_error::unsupported("too many IPLT slots"));
             }
         }
     }
@@ -133,6 +164,12 @@ pub fn collect(
         file.section_features
             .has_excluded(scan_options.prepare.lld_exports)
     });
+    if let Some(ranks) = &symbol_order {
+        bald_layout_import_flags::order::iplt(&mut iplt, ranks);
+    }
+    if scan_options.prepare.lld_exports {
+        bald_layout_ifunc_aliases::canonicalize(resolution, &mut iplt, &mut global_flags);
+    }
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
         got.no_relaxable_addresses &= !scan.relaxable_got;
         crate::eligibility::retain_local_targets(
@@ -177,22 +214,14 @@ pub fn collect(
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
         for key in scan.got {
-            if (scan_options.prepare.lld_exports
-                && scan_options.arch == bald_elf_types::Arch::X86_64
-                || !scan_options.prepare.lld_exports
-                    && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()))
-                && (scan_options.pie || scan_options.prepare.shared)
-                && let bald_got_types::GotEntry::Addr(target) = key
-                && match target {
-                    bald_got_types::GotTarget::Global(global) => {
-                        global_flags[global.index()] & bald_reloc_scan::GF_IFUNC != 0
-                    }
-                    bald_got_types::GotTarget::Local(file, symbol) => {
-                        files[file.index()].symbols[symbol.index()].sym_type()
-                            == bald_elf_types::STT_GNU_IFUNC
-                            && !iplt.canonical.contains(&target)
-                    }
-                }
+            if let bald_got_types::GotEntry::Addr(target) = key
+                && bald_layout_ifunc_aliases::is_ifunc(files, &global_flags, &iplt, target)
+                && bald_layout_ifunc_aliases::resolver_got(
+                    scan_options.arch,
+                    scan_options.prepare.lld_exports,
+                    scan_options.pie || scan_options.prepare.shared,
+                    direct_ifuncs.contains(&target),
+                )
             {
                 continue;
             }
@@ -223,35 +252,6 @@ pub fn collect(
                 got.add(key);
             }
         }
-        for target in scan.ifunc_targets {
-            if !scan_options.prepare.lld_exports
-                && let bald_got_types::GotTarget::Global(global) = target
-                && let Definition::Section(reference) = resolution.globals[global.index()].def
-            {
-                let object = &files[reference.file.index()];
-                let symbol = &object.symbols[reference.sym.index()];
-                let identity = (
-                    reference.file,
-                    object.sym_real_section(reference.sym.index()),
-                    symbol.st_value,
-                );
-                if let Some(&slot) = ifunc_aliases.get(&identity) {
-                    iplt.slots.insert(target, slot);
-                    continue;
-                }
-                if !iplt.try_add(target) {
-                    return Err(bald_error::unsupported("too many IPLT slots"));
-                }
-                ifunc_aliases.insert(identity, iplt.slots[&target]);
-                continue;
-            }
-            if !iplt.try_add(target) {
-                return Err(bald_error::unsupported("too many IPLT slots"));
-            }
-        }
-    }
-    if let Some(ranks) = &symbol_order {
-        bald_layout_import_flags::order::iplt(&mut iplt, ranks);
     }
     // Symbol-table-only strong references retain as-needed providers separately
     // from relocation imports. Under GC only live relocations import a symbol:

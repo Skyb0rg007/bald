@@ -331,9 +331,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
     }
     pub fn script_ifunc_resolver(&self, name: &[u8]) -> Option<u64> {
-        (!self.lld && (self.prep.arch.is_aarch64() || self.prep.arch.is_riscv()))
-            .then(|| self.symbols.script_syms.get(name).copied())
-            .flatten()
+        (!self.lld
+            && (self.prep.arch.is_aarch64()
+                || self.prep.arch.is_riscv()
+                || matches!(self.prep.arch, Arch::X86_64 | Arch::X86)))
+        .then(|| self.symbols.script_syms.get(name).copied())
+        .flatten()
     }
     pub fn tls_vaddr(&self) -> u64 {
         self.prep.tls_vaddr

@@ -202,10 +202,11 @@ pub fn write_symbols<'link>(
             .globals
             .get(gidx.index())
             .internal_context("internal error: dynamic symbol references missing global")?;
-        let script_resolver = (layout.pic
+        let script_resolver = ((layout.pic || !layout.lld)
             && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
                 || !layout.lld && (layout.arch.is_aarch64() || layout.arch.is_riscv()))
-            && matches!(g.def, Definition::LinkerDefined))
+            && matches!(g.def, Definition::LinkerDefined)
+            && !(layout.lld && dynamic.iplt.canonical.contains(&GotTarget::global(gidx))))
         .then(|| {
             dynamic
                 .iplt
