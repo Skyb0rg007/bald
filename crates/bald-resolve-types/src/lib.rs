@@ -812,7 +812,7 @@ pub fn build_wrap_rename<'link>(
         let wrapped: &'link [u8] = storage.retain(format!("__wrap_{w}").into_bytes());
         let real: &'link [u8] = storage.retain(format!("__real_{w}").into_bytes());
         rename.insert(orig, wrapped);
-        rename.insert(real, orig);
+        rename.entry(real).or_insert(orig);
     }
     let (lengths, max_len) = rename.keys().fold((0u64, 0usize), |(bits, max), name| {
         (bits | (1 << (name.len() % 64)), max.max(name.len()))

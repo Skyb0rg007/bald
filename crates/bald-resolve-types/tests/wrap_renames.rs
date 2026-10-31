@@ -23,7 +23,7 @@ fn length_rejections_preserve_exact_wraps_and_removals() {
             let wrapped = format!("__wrap_{name}").into_bytes();
             queries.extend([original.clone(), real.clone(), wrapped.clone()]);
             expected.insert(original.clone(), wrapped);
-            expected.insert(real, original);
+            expected.entry(real).or_insert(original);
         }
         queries.extend([b"not_wrapped".to_vec(), vec![0xff; 64]]);
         let check = |actual: &bald_resolve_types::WrapRenames<'_>,
@@ -43,5 +43,18 @@ fn length_rejections_preserve_exact_wraps_and_removals() {
             expected.remove(query);
             check(&actual, &expected);
         }
+    }
+}
+
+#[test]
+fn explicit_wrap_precedes_real_alias_in_either_order() {
+    for wraps in [["__real_x", "x"], ["x", "__real_x"]] {
+        let storage = LinkStorage::new();
+        let names = wraps.map(str::to_owned);
+        let renames = build_wrap_rename(&storage, &names);
+        assert_eq!(
+            renames.get(b"__real_x").copied(),
+            Some(b"__wrap___real_x".as_slice())
+        );
     }
 }
