@@ -56,15 +56,10 @@ fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
     name == prefix
         || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
 }
-/// Where a section goes, given the file it came from.
-///
-/// Only `.ctors`/`.dtors` need to know: they fold into `.init_array` and
-/// `.fini_array`, which is what makes a legacy constructor run at all — the
-/// C runtime only walks the arrays. The crt files are the exception, as they
-/// are in ld's own script: their `.ctors` holds the terminators of the old
-/// list, and folding those in would put a 0 and a -1 among the function
-/// pointers.
-#[inline(always)]
+/// Route inputs using both section and file names.
+/// GNU legacy constructors fold into init/fini arrays walked by the C runtime.
+/// crtbegin/crtend terminators stay in legacy lists, as in GNU's script,
+/// so null and -1 sentinels never become array function pointers.
 pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8] {
     let legacy = match name.get(1) {
         Some(b'c') => section_prefix(name, b".ctors"),
@@ -80,10 +75,8 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
     }
     output_name(name)
 }
-/// crtbegin/crtend, whose `.ctors`/`.dtors` are list terminators rather than
-/// constructor pointers (ld's default script excludes exactly these). The
-/// relink probe asks too: renaming a file into or out of this set reroutes
-/// its sections.
+/// crtbegin/crtend list terminators, excluded by GNU's default script.
+/// Relink checks this because renaming a file changes its section routing.
 pub fn is_crt_list_file(obj_name: &str) -> bool {
     let base = obj_name.rsplit('/').next().unwrap_or(obj_name);
     let base = base.rsplit('(').next().unwrap_or(base);
@@ -98,13 +91,9 @@ pub fn is_crt_list_file(obj_name: &str) -> bool {
                 .is_some_and(|prefix| prefix.ends_with(name))
     })
 }
-/// The section names GNU ld's built-in linker script places by name, taken
-/// from `ld --verbose`. Everything else is an ORPHAN — a section the script
-/// never mentions, which ld places by guessing from its flags.
-///
-/// This exists for bare `--unique`, whose whole definition is "every orphan
-/// input section gets an output section of its own". Without a script of its
-/// own a link still has ld's, and this is it.
+/// GNU built-in script names from `ld --verbose`; others are flag-placed orphans.
+/// Bare `--unique` creates separate outputs for these orphans even without an
+/// explicit script, since GNU's default script still defines normal placement.
 pub fn named_by_default_script(name: &[u8]) -> bool {
     bald_layout_default_names::named_by_default_script(name)
 }
@@ -351,8 +340,6 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
         default
     }
 }
-/// Linker-owned intermediate-representation sections that are never copied
-/// into a final output.
 /// Which non-allocated debug inputs reach the output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DebugOutput {
