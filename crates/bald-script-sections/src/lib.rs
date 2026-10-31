@@ -144,7 +144,12 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
                 for (ii, c) in os.body.iter().enumerate() {
                     if let SecCommand::Input(spec) = c {
                         // Later class references share the first unconditional selector in each override tier.
-                        if classes && os.only_if_write.is_none() && !unconditional.insert((os.overwrite, spec.rank)) { continue; }
+                        if classes
+                            && os.only_if_write.is_none()
+                            && !unconditional.insert((os.overwrite, spec.rank))
+                        {
+                            continue;
+                        }
                         sensitive |= spec.file_sensitive();
                         common |= spec.common;
                         idx.add(

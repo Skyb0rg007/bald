@@ -14,12 +14,18 @@ use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_regions::{
     RegionChecks, contains_address, declared_in, insert_dot, insert_entry, needs_region, replay,
 };
-use bald_layout_script_state::{Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions};
-use bald_layout_script_types::{ReplayOut, ScriptSecPlan, region_slot}; use bald_script_env::SectionRef;
+use bald_layout_script_state::{
+    Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions,
+};
+use bald_layout_script_types::{ReplayOut, ScriptSecPlan, region_slot};
+use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_assignment;
 use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
-use bald_script_symbol_types::{offsets::DotSections, snapshots::{LoadTracking, Overlay, Region}};
+use bald_script_symbol_types::{
+    offsets::DotSections,
+    snapshots::{LoadTracking, Overlay, Region},
+};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 pub struct Walker<'pass, 'script, 'out, 'link> {
@@ -118,7 +124,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.inputs.plans.get(self.plan_indices[section])
     }
     pub fn run(mut self, defer_regions: bool, arch: bald_elf_types::Arch) -> Result<PassResult> {
-        let events = events(arch,
+        let events = events(
+            arch,
             self.inputs.layout.sections,
             self.inputs.layout.order,
             self.outsecs,
@@ -214,7 +221,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.place_section(index, command)?;
                 }
                 let resumes = self.inputs.resumes_counter(index, self.outsecs);
-                if self.inputs.resume_empty_output(&self.outsecs[index], self.plan(index)) {
+                if self
+                    .inputs
+                    .resume_empty_output(&self.outsecs[index], self.plan(index))
+                {
                     self.ignored_dot = ignored;
                     self.section_resume = ignored.or(self.section_resume);
                 }
@@ -335,7 +345,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.empty.remember(
                     &output.name,
                     (body_dot, align),
-                    inputs.lld || has_assignments || self.inputs.empty_retention.address_referenced(inputs.layout.sections, index),
+                    inputs.lld
+                        || has_assignments
+                        || self
+                            .inputs
+                            .empty_retention
+                            .address_referenced(inputs.layout.sections, index),
                 );
                 let load = at.or_else(|| {
                     output.lma_region.as_deref().and_then(|name| {
@@ -675,7 +690,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        let tail = self.inputs.injected_tails.get(section).copied().unwrap_or(0);
+        let tail = self
+            .inputs
+            .injected_tails
+            .get(section)
+            .copied()
+            .unwrap_or(0);
         self.inputs
             .update_output_size(plan, self.outsecs, &output, tail);
         self.absorbed.extend(
@@ -840,10 +860,18 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if let Some(index) = lma_region
             && size != 0
             && (self.inputs.lld || contains_address(&self.regions[index], lma))
-            && (!self.outsecs[section].is_nobits() || self.inputs.lld || output.is_some_and(|o| o.align_with_input))
+            && (!self.outsecs[section].is_nobits()
+                || self.inputs.lld
+                || output.is_some_and(|o| o.align_with_input))
         {
             let shared = self.inputs.lld && lma_region == vma_region;
-            self.regions[index].cursor = lma.saturating_add(if shared || !self.inputs.lld && is_tbss(&self.outsecs[section]) { 0 } else { size });
+            self.regions[index].cursor = lma.saturating_add(
+                if shared || !self.inputs.lld && is_tbss(&self.outsecs[section]) {
+                    0
+                } else {
+                    size
+                },
+            );
             self.region_checks
                 .check(&self.regions[index], index, &self.outsecs[section].name);
         }
@@ -855,7 +883,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             script.lld,
             overlay_group.is_some(),
         )?;
-        if overlay_group.is_some() && !in_overlay { self.overlay.explicit_lma = at_value.is_some() || output.is_some_and(|o| o.lma_region.is_some()); }
+        if overlay_group.is_some() && !in_overlay {
+            self.overlay.explicit_lma =
+                at_value.is_some() || output.is_some_and(|o| o.lma_region.is_some());
+        }
         bald_layout_script_output::advance_cursor(
             &mut self.overlay,
             &mut self.dot,

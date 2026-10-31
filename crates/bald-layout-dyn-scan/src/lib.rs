@@ -691,7 +691,11 @@ pub fn scan_pre(
             for id in local {
                 // IFUNC + INTERPOSABLE: local GOT loads, symbolic data words.
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
-                    | if opts.arch == Arch::X86_64 { GF_INTERPOSABLE } else { 0 }
+                    | if opts.arch == Arch::X86_64 {
+                        GF_INTERPOSABLE
+                    } else {
+                        0
+                    }
                     | bald_reloc_scan::GF_IFUNC
                     | bald_reloc_scan::GF_RELAXABLE;
             }

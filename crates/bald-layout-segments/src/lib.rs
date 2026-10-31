@@ -991,8 +991,7 @@ mod tests {
 
 pub fn execute_only(segments: &mut [Segment], headers_size: u64) {
     for segment in segments {
-        if segment.flags == PF_R | PF_X
-            && !(segment.offset == 0 && segment.filesz >= headers_size)
+        if segment.flags == PF_R | PF_X && !(segment.offset == 0 && segment.filesz >= headers_size)
         {
             segment.flags = PF_X;
         }

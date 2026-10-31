@@ -172,7 +172,8 @@ pub fn load_address(
         || in_overlay
             && !lld
             && (overlay.interrupted
-                || !overlay.explicit_lma && vma_region.is_some()
+                || !overlay.explicit_lma
+                    && vma_region.is_some()
                     && at.is_none()
                     && output.is_none_or(|o| o.lma_region.is_none()))
     {

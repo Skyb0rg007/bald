@@ -4,7 +4,8 @@ use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
 use bald_elf_memory::{
-    build_primed_route_pool, live_file_section_bytes, live_output_bytes, live_unmerged_section_bytes,
+    build_primed_route_pool, live_file_section_bytes, live_output_bytes,
+    live_unmerged_section_bytes,
 };
 use bald_elf_post::post_process_debug;
 use bald_error::implementation::integer_context as int_context;
@@ -214,11 +215,15 @@ pub fn finish_link_expanded<'link>(
         undefined,
         args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty(),
     );
-    let undefined = bald_elf_partial_policy::used_roots(args, &files, bald_script_wrap::roots::wrap_roots(
-        undefined,
-        &args.elf.dynamic.wrap,
-        args.elf.linking.ld_lld,
-    ));
+    let undefined = bald_elf_partial_policy::used_roots(
+        args,
+        &files,
+        bald_script_wrap::roots::wrap_roots(
+            undefined,
+            &args.elf.dynamic.wrap,
+            args.elf.linking.ld_lld,
+        ),
+    );
     let arch = opts.target.arch;
     if !args.elf.linking.ld_lld && bald_elf_link_options::ignores_byte_order(args.elf, arch) {
         diagnostics.warn(format_args!(
@@ -378,8 +383,12 @@ pub fn finish_link_expanded<'link>(
                 icf: post_resolution::IcfOptions {
                     binding: BindingPolicy::from_args(args.elf, &excluded_lto_symbols),
                     reuse: icf_reuse.as_deref(),
-                    merge_prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::merge_prescan),
-                    prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::class),
+                    merge_prescan: pre_core
+                        .as_ref()
+                        .and_then(bald_layout_bin_types::PreLayout::merge_prescan),
+                    prescan: pre_core
+                        .as_ref()
+                        .and_then(bald_layout_bin_types::PreLayout::class),
                     stats: args.common.stats,
                     mode: args.common.icf,
                     relocatable: args.elf.output_kind.is_relocatable(),
@@ -512,7 +521,11 @@ pub fn finish_link_expanded<'link>(
             )?),
             None => None,
         };
-        bald_elf_partial_align::addresses(&mut bin, &args.elf.layout.section_start, args.elf.linking.ld_lld);
+        bald_elf_partial_align::addresses(
+            &mut bin,
+            &args.elf.layout.section_start,
+            args.elf.linking.ld_lld,
+        );
         if let Some(symbols) = &script_symbols {
             symbols.apply_types(script, &files, &mut resolution);
             for message in &symbols.warnings {

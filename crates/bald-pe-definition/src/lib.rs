@@ -63,10 +63,7 @@ fn import_specs(source: &str, line: usize, tokens: &[Token]) -> Result<Vec<DefIm
 }
 #[derive(Clone, Copy, Debug)]
 enum Token<'a> {
-    Word {
-        text: &'a BStr,
-        quoted: bool,
-    },
+    Word { text: &'a BStr, quoted: bool },
     Equal,
     EqualEqual,
     Comma,

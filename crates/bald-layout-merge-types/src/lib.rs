@@ -153,12 +153,14 @@ impl OutputSection {
     }
 
     pub fn script_index(&self) -> Option<usize> {
-        self.script_command.filter(|command| command.get() & (1 << 31) == 0)
+        self.script_command
+            .filter(|command| command.get() & (1 << 31) == 0)
             .map(|command| (command.get() - 1) as usize)
     }
     /// Combined payloads retain independent writer spans without another ELF header.
     pub fn combined_host(&self) -> Option<OutputSectionId> {
-        self.script_command.filter(|id| id.get() & (1 << 31) != 0)
+        self.script_command
+            .filter(|id| id.get() & (1 << 31) != 0)
             .map(|id| OutputSectionId::from_usize_unchecked(((id.get() & !(1 << 31)) - 1) as usize))
     }
     pub fn combine_with(&mut self, host: OutputSectionId, tail: bool) {
@@ -977,9 +979,16 @@ const _: [(); 88] = [(); std::mem::size_of::<OutputSection>()];
 
 /// Give backend payloads the addresses of their shared output-section span.
 pub fn place_combined(outsecs: &mut [OutputSection]) {
-    for index in 0..outsecs.len() { if let Some(host) = outsecs[index].combined_host() {
-        let within = if outsecs[index].inputs.combined_tail() { outsecs[host].size - outsecs[index].size } else { 0 };
-        outsecs[index].addr = outsecs[host].addr + within; outsecs[index].lma = outsecs[host].lma + within;
-        outsecs[index].offset = outsecs[host].offset + within;
-    }}
+    for index in 0..outsecs.len() {
+        if let Some(host) = outsecs[index].combined_host() {
+            let within = if outsecs[index].inputs.combined_tail() {
+                outsecs[host].size - outsecs[index].size
+            } else {
+                0
+            };
+            outsecs[index].addr = outsecs[host].addr + within;
+            outsecs[index].lma = outsecs[host].lma + within;
+            outsecs[index].offset = outsecs[host].offset + within;
+        }
+    }
 }

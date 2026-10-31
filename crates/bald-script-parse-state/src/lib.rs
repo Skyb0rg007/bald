@@ -214,9 +214,9 @@ impl Acc {
             // symbols. Nothing is placed, so it behaves like an INSERT with
             // no anchor — the layout is the linker's, and the values come
             // from the walk over it.
-            let overwrite_only = self.commands.iter().any(|command| {
-                matches!(command, Command::Output(output) if output.overwrite_orphan)
-            });
+            let overwrite_only = self.commands.iter().any(
+                |command| matches!(command, Command::Output(output) if output.overwrite_orphan),
+            );
             let inserts = if self.saw_sections || memory_only || overwrite_only {
                 self.inserts
             } else {

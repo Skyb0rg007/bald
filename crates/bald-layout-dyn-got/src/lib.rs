@@ -128,7 +128,11 @@ pub fn configure_got_section(
     // TOC-relative references reach from there, so a link with either has a
     // GOT, writable to sit with `.toc`.
     let toc = toc_base || resolution.lookup(b".TOC.").is_some();
-    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc && !force {
+    if got.entries.is_empty()
+        && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
+        && !toc
+        && !force
+    {
         return None;
     }
     let flags = if dynamic || toc {

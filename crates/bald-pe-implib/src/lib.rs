@@ -21,8 +21,8 @@ use std::collections::HashMap;
 use std::io::Write;
 mod compat;
 mod descriptor;
-use bald_pe_implib_names::renames;
 use bald_pe_implib_names::lld_link_import_symbol;
+use bald_pe_implib_names::renames;
 
 /// A `.def` file for `exports`, naming the DLL `dll_name`; an executable's
 /// (`None`) lists only its exports, as GNU ld and lld write it. With
@@ -179,9 +179,7 @@ pub fn lld_link_definition_file(exports: &[ExportSymbol]) -> Vec<u8> {
 enum Naming {
     /// lld-link's `/implib`, whose exports name MSVC symbols (MinGW ones
     /// under `-lldmingw`).
-    Msvc {
-        mingw: bool,
-    },
+    Msvc { mingw: bool },
     /// GNU ld linking against a DLL directly (`pe_implied_import_dll`):
     /// each export name is the symbol, with i386's leading underscore
     /// unless it starts with `@`.

@@ -155,7 +155,13 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
                 rank.get()
             ))
         })?;
-        if std::mem::replace(slot, true) && !sc.classes.as_deref().is_some_and(|classes| classes.values().any(|c| c.inputs.iter().any(|i| i.rank == rank))) {
+        if std::mem::replace(slot, true)
+            && !sc.classes.as_deref().is_some_and(|classes| {
+                classes
+                    .values()
+                    .any(|c| c.inputs.iter().any(|i| i.rank == rank))
+            })
+        {
             return Err(bald_error::internal(format!(
                 "internal error: script input-spec rank {} is duplicated",
                 rank.get()
@@ -644,9 +650,18 @@ pub fn apply_script_order(
                             .find(|c| c.inputs.iter().any(|i| i.rank == spec.rank))
                     });
                     if class.is_some() {
-                        items.push(ScriptItem::ClassSlot { rank: spec.rank, end: false });
+                        items.push(ScriptItem::ClassSlot {
+                            rank: spec.rank,
+                            end: false,
+                        });
                     }
-                    if class.is_some() && !emitted_classes.insert(spec.rank) { items.push(ScriptItem::ClassSlot { rank: spec.rank, end: true }); continue; }
+                    if class.is_some() && !emitted_classes.insert(spec.rank) {
+                        items.push(ScriptItem::ClassSlot {
+                            rank: spec.rank,
+                            end: true,
+                        });
+                        continue;
+                    }
                     let begin = items.len();
                     let run = &contribs[spec_range(spec.rank)];
                     kept_inputs |= spec.keep && !run.is_empty();
@@ -710,7 +725,12 @@ pub fn apply_script_order(
                             keys,
                         })));
                     }
-                    if class.is_some() { items.push(ScriptItem::ClassSlot { rank: spec.rank, end: true }); }
+                    if class.is_some() {
+                        items.push(ScriptItem::ClassSlot {
+                            rank: spec.rank,
+                            end: true,
+                        });
+                    }
                 }
             }
         }
@@ -724,7 +744,15 @@ pub fn apply_script_order(
         .find(|n| *n == os.name.as_bytes())
             && !claims_relocations
             && !bald_layout_script_types::metadata_name(own)
-            && !items.iter().any(|i| matches!(i, ScriptItem::Data { .. } | ScriptItem::Align(_) | ScriptItem::Advance(_) | ScriptItem::SetDot { .. }))
+            && !items.iter().any(|i| {
+                matches!(
+                    i,
+                    ScriptItem::Data { .. }
+                        | ScriptItem::Align(_)
+                        | ScriptItem::Advance(_)
+                        | ScriptItem::SetDot { .. }
+                )
+            })
         {
             bald_layout_script_input_order::own::own_contents_first(
                 &mut items,

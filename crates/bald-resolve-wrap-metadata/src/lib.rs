@@ -68,7 +68,9 @@ pub fn apply(
 /// LLD transfers the binding of a real-name reference before merging definitions.
 pub fn real_bindings(files: &[FileRef], wrap: &[String]) -> rustc_hash::FxHashMap<Vec<u8>, bool> {
     let mut bindings = rustc_hash::FxHashMap::default();
-    if wrap.is_empty() { return bindings; }
+    if wrap.is_empty() {
+        return bindings;
+    }
     let wrapped: rustc_hash::FxHashSet<&[u8]> = wrap.iter().map(|n| n.as_bytes()).collect();
     for file in files {
         for sym in &file.symbols[file.first_global..] {
@@ -76,7 +78,8 @@ pub fn real_bindings(files: &[FileRef], wrap: &[String]) -> rustc_hash::FxHashMa
                 && let Some(original) = file.sym_name(sym).strip_prefix(b"__real_")
                 && wrapped.contains(original)
             {
-                *bindings.entry(original.to_vec()).or_insert(false) |= sym.binding() != bald_elf_types::STB_WEAK;
+                *bindings.entry(original.to_vec()).or_insert(false) |=
+                    sym.binding() != bald_elf_types::STB_WEAK;
             }
         }
     }

@@ -119,8 +119,9 @@ pub fn closure<'a>(
         if !seen.insert(name) {
             continue;
         }
-        let answers =
-            |dso: &&SharedObject| !dso.indirect && (dso.soname.as_slice() == name || dso.name.as_bytes() == name);
+        let answers = |dso: &&SharedObject| {
+            !dso.indirect && (dso.soname.as_slice() == name || dso.name.as_bytes() == name)
+        };
         let mut answering = (dsos.iter().enumerate()).filter(|(_, dso)| answers(dso));
         if let Some((first, _)) = answering.next() {
             let kept_already = kept.line[first] || answering.any(|(index, _)| kept.line[index]);

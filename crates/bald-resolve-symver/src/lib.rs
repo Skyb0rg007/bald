@@ -430,7 +430,8 @@ pub fn fold_versions<'link>(
             };
             let assigned = explicit_names.contains(base)
                 || matches!(globals[target.index()].def, Definition::LinkerDefined);
-            if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)) {
+            if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2))
+            {
                 continue;
             }
             // Only the first provider matters, and only its default version

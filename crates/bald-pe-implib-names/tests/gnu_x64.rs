@@ -5,9 +5,16 @@ use std::collections::HashSet;
 #[test]
 fn fixup_bound_x64_import_offers_decorated_symbol_even_when_exported_too() {
     let export = ExportSymbol {
-        name: "sf".into(), symbol: Some("sf@8".into()), ordinal: 1,
-        explicit_ordinal: false, is_data: false, noname: false, private: false,
-        is_constant: false, forwarder: None, renames: None,
+        name: "sf".into(),
+        symbol: Some("sf@8".into()),
+        ordinal: 1,
+        explicit_ordinal: false,
+        is_data: false,
+        noname: false,
+        private: false,
+        is_constant: false,
+        forwarder: None,
+        renames: None,
     };
     let names = HashSet::from([b"sf".as_slice(), b"sf@8".as_slice()]);
     let (symbol, kind) = import_symbol(bald_coff_types::IMAGE_FILE_MACHINE_AMD64, &export, &names);

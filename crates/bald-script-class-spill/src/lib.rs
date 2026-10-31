@@ -17,7 +17,9 @@ pub fn spill(
     };
     for class in classes.values() {
         for pair in class.outputs.windows(2) {
-            if pair[0] == pair[1] { continue; }
+            if pair[0] == pair[1] {
+                continue;
+            }
             let Some(source) = plans
                 .iter()
                 .position(|p| sections[p.out_sec].name.as_ref() == pair[0].as_bytes())
@@ -53,7 +55,8 @@ pub fn spill(
             let mut kept = Vec::new();
             for item in std::mem::take(&mut plans[source].items) {
                 if let ScriptItem::ClassSlot { rank, end } = &item {
-                    active = (!end && class.inputs.iter().any(|spec| spec.rank == *rank)).then_some(*rank);
+                    active = (!end && class.inputs.iter().any(|spec| spec.rank == *rank))
+                        .then_some(*rank);
                 }
                 if active.is_some()
                     && let ScriptItem::Input {

@@ -636,7 +636,9 @@ impl ScriptBindings {
                     if let bald_script_sections::SecCommand::Input(spec) = item {
                         let index = spec.rank.get() as usize;
                         bindings.resize(bindings.len().max(index + 1), usize::MAX);
-                        if bindings[index] == usize::MAX { bindings[index] = command; }
+                        if bindings[index] == usize::MAX {
+                            bindings[index] = command;
+                        }
                     }
                 }
             }

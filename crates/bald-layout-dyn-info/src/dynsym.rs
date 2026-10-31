@@ -1,13 +1,13 @@
 use anyhow::{Context, Result};
-use bald_error::implementation::integer_context as int_context;
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
 use bald_args_elf::HashStyle;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
 use bald_layout_types::{CopyRelocation, DynStringOffset, DynamicSymbolHash, DynsymMap, GlobalSet};
 use bald_parallel_write::{UninitVec, prefetch_read};
 use bald_resolve_types::Resolution;
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 pub(super) struct BuiltSymbols {
     pub dynsyms: Vec<GlobalId>,
     pub hashes: Vec<DynamicSymbolHash>,

@@ -784,7 +784,11 @@ pub fn apply_implicit_scripts(
         layout.lld = elf.linking.ld_lld;
         if layout.lld && elf.script.defsyms_only {
             let end = layout.commands().len();
-            for insert in layout.inserts.iter_mut().filter(|insert| insert.section.is_empty()) {
+            for insert in layout
+                .inserts
+                .iter_mut()
+                .filter(|insert| insert.section.is_empty())
+            {
                 insert.end = end;
             }
         }

@@ -20,7 +20,8 @@ pub fn events(
         .iter()
         .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan))
     {
-        bald_layout_script_orphans::empty_overwrite_positions(arch,
+        bald_layout_script_orphans::empty_overwrite_positions(
+            arch,
             sections,
             outsecs,
             &crate::fed_sections(outsecs, placements),

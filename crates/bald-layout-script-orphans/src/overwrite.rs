@@ -298,7 +298,12 @@ fn plan(
 /// has meaning on x86-64; other supported ELF targets do not use it here.
 /// Under `-z norelro` no section ranks as RELRO; under `-z now` `.got.plt`
 /// does.
-fn rank(section: &OutputSection, arch: bald_elf_types::Arch, script: &Sections, addressed: bool) -> u32 {
+fn rank(
+    section: &OutputSection,
+    arch: bald_elf_types::Arch,
+    script: &Sections,
+    addressed: bool,
+) -> u32 {
     let z = script.z;
     let mut rank = if addressed { 0 } else { 1 << 27 };
     if section.flags & SHF_ALLOC == 0 {

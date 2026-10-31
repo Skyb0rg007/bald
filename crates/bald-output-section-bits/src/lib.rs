@@ -8,8 +8,12 @@ pub struct HostedInputs(u8);
 
 impl HostedInputs {
     pub const NONE: Self = Self(0);
-    pub fn set_combined_tail(&mut self, tail: bool) { self.0 = (self.0 & !128) | (u8::from(tail) << 7); }
-    pub const fn combined_tail(self) -> bool { self.0 & 128 != 0 }
+    pub fn set_combined_tail(&mut self, tail: bool) {
+        self.0 = (self.0 & !128) | (u8::from(tail) << 7);
+    }
+    pub const fn combined_tail(self) -> bool {
+        self.0 & 128 != 0
+    }
     /// A distinct orphan output created for a unique input.
     pub fn set_unique(&mut self) {
         self.0 |= 64;

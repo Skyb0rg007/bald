@@ -93,8 +93,18 @@ pub fn assign_refined(
                 extras,
                 arch,
             )?;
-            if assigned.plan.regions.iter().all(|r| r.used <= r.length) { return Ok(assigned); }
-            if geometry.is_none() { geometry = Some(prepare_replay(arch, inputs.sections, outsecs, plans, placements)?); }
+            if assigned.plan.regions.iter().all(|r| r.used <= r.length) {
+                return Ok(assigned);
+            }
+            if geometry.is_none() {
+                geometry = Some(prepare_replay(
+                    arch,
+                    inputs.sections,
+                    outsecs,
+                    plans,
+                    placements,
+                )?);
+            }
             let geometry = geometry.as_ref().unwrap();
             if !bald_script_class_spill::spill(
                 inputs.sections,
@@ -450,8 +460,7 @@ pub fn assign(
                 && let Some(bounds) = live_relro
                 && let Some(segment) = pass.segments.iter_mut().find(|s| {
                     let end = s.vaddr + s.memsz;
-                    s.vaddr <= bounds.start
-                        && bounds.content_end <= end
+                    s.vaddr <= bounds.start && bounds.content_end <= end
                 })
             {
                 segment.memsz = segment.memsz.max(bounds.region_end - segment.vaddr);

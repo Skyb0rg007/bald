@@ -241,7 +241,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 .map_or(0, |section| self.layout.sections.outsecs[section].addr),
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
-            b"__bss_start" if self.lld => self.bounds(self.prep.bss_section(&self.symbols.by_name), false).0,
+            b"__bss_start" if self.lld => {
+                self.bounds(self.prep.bss_section(&self.symbols.by_name), false)
+                    .0
+            }
             b"__bss_start" => self.prep.bss_start,
             b"_end" | b"end" => bald_layout_symbol_range::end_value(
                 self.prep.image_end,
@@ -611,8 +614,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     symbol: Sym {
                         st_name: 0,
                         st_info: plain_binding(
-                            ((if self.lld { global.unresolved_binding() } else { STB_WEAK }) << 4)
-                                | if global.lost_copy == bald_resolve_types::LostCopy::None { STT_NOTYPE } else { global.unresolved_type() },
+                            ((if self.lld {
+                                global.unresolved_binding()
+                            } else {
+                                STB_WEAK
+                            }) << 4)
+                                | if global.lost_copy == bald_resolve_types::LostCopy::None {
+                                    STT_NOTYPE
+                                } else {
+                                    global.unresolved_type()
+                                },
                             self.gnu_unique,
                         ),
                         st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
@@ -703,7 +714,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .find(|copy| copy.global == global_id)
                     {
                         global.value = SymbolValue::resolved(copy.address);
-                        copied = true; if !self.lld { weak = copy.weak; }
+                        copied = true;
+                        if !self.lld {
+                            weak = copy.weak;
+                        }
                     }
                     if !dynamic.metadata.dynsym_undef_overrides.is_empty()
                         && let Some(&(t, s)) =
@@ -796,7 +810,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .sections
                         .order
                         .iter()
-                        .find(|s| self.layout.sections.outsecs[**s].flags & if ehdr { SHF_ALLOC } else { SHF_TLS } != 0)
+                        .find(|s| {
+                            self.layout.sections.outsecs[**s].flags
+                                & if ehdr { SHF_ALLOC } else { SHF_TLS }
+                                != 0
+                        })
                         .map(|s| {
                             symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
                         })
@@ -862,7 +880,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         symbol: Sym {
                             st_name: index,
                             st_info: (original.map_or(
-                                if script_hidden || global.name == b"_TLS_MODULE_BASE_"
+                                if script_hidden
+                                    || global.name == b"_TLS_MODULE_BASE_"
                                     || toc
                                     || ehdr
                                     || !self.lld

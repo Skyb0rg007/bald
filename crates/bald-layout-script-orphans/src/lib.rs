@@ -146,8 +146,11 @@ pub fn positions(
         .iter()
         .enumerate()
         .filter(|(_, output)| {
-            output.flags & SHF_ALLOC != 0 && output.combined_host().is_none()
-                && !output.script_index().is_some_and(|index| !sc.dropped(index))
+            output.flags & SHF_ALLOC != 0
+                && output.combined_host().is_none()
+                && !output
+                    .script_index()
+                    .is_some_and(|index| !sc.dropped(index))
                 && !script_names(&output.name)
                 && sc.claim_linker_made(&output.name).is_none()
         })
@@ -158,9 +161,14 @@ pub fn positions(
     // BFD creates .dynamic before its backend's GOT tables. Placeholder
     // sections must not reverse that order within the writable orphan class.
     if let (Some(dynamic), Some(got)) = (
-        orphans.iter().position(|(_, o)| o.name.as_ref() == b".dynamic"),
-        orphans.iter().position(|(_, o)| matches!(o.name.as_ref(), b".got" | b".got.plt")),
-    ) && dynamic > got {
+        orphans
+            .iter()
+            .position(|(_, o)| o.name.as_ref() == b".dynamic"),
+        orphans
+            .iter()
+            .position(|(_, o)| matches!(o.name.as_ref(), b".got" | b".got.plt")),
+    ) && dynamic > got
+    {
         orphans[got..=dynamic].rotate_right(1);
     }
     // Property-note hosts retain NOTE type even after leading script data.
@@ -205,11 +213,15 @@ pub fn positions(
                 | Command::Assert(..) => return None,
             },
         };
-        let named = if name == b".sdata" { CONTENTS | ALLOC | LOAD } else { CLASSES
-            .iter()
-            .filter_map(|class| class.anchor())
-            .find(|(anchor, _)| *anchor == name)
-            .map_or(0, |(_, flags)| flags) };
+        let named = if name == b".sdata" {
+            CONTENTS | ALLOC | LOAD
+        } else {
+            CLASSES
+                .iter()
+                .filter_map(|class| class.anchor())
+                .find(|(anchor, _)| *anchor == name)
+                .map_or(0, |(_, flags)| flags)
+        };
         let unplaced = Statement {
             flags: named & !CONTENTS,
             sh_type: None,
@@ -242,7 +254,8 @@ pub fn positions(
                 inputs: true,
             });
         }
-        if named != 0 && !fed.get(oi).copied().unwrap_or(false)
+        if named != 0
+            && !fed.get(oi).copied().unwrap_or(false)
             && !body.iter().any(|c| matches!(c, SecCommand::Data(_)))
             && !o.backend_metadata.produced()
         {

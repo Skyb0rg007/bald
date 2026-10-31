@@ -492,12 +492,28 @@ pub fn build_dynamic_shape(
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
-    let got_sec = configure_got_section(outsecs, &got, access.get(), writable, toc_base, !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()));
+    let got_sec = configure_got_section(
+        outsecs,
+        &got,
+        access.get(),
+        writable,
+        toc_base,
+        !opts.output.lld
+            && dyn_info.is_some()
+            && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
+    );
     if dyn_info.is_none()
         && got_sec.is_some()
-        && (!opts.output.lld && opts.output.arch.is_riscv() || opts.script.is_some() || access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
+        && (!opts.output.lld && opts.output.arch.is_riscv()
+            || opts.script.is_some()
+            || access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
     {
-        bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.output.arch, !opts.output.lld, opts.script);
+        bald_layout_dyn_plt::configure_reserved_got_plt(
+            outsecs,
+            opts.output.arch,
+            !opts.output.lld,
+            opts.script,
+        );
     }
     if opts.script.is_some()
         && !opts.output.lld
@@ -530,7 +546,9 @@ pub fn build_dynamic_shape(
             info.layout.relacount = 0;
         }
     }
-    if !opts.output.lld && let (Some(script), Some(info)) = (opts.script, dyn_info.as_ref()) {
+    if !opts.output.lld
+        && let (Some(script), Some(info)) = (opts.script, dyn_info.as_ref())
+    {
         bald_layout_dyn_claims::combine_orphan_relocations(script, outsecs, info);
     }
     Ok(DynShape {

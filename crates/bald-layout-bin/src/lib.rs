@@ -124,7 +124,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             diagnostics,
             files,
             &placements,
-            opts.orphan_handling, opts.relocatable,
+            opts.orphan_handling,
+            opts.relocatable,
         )?;
     }
     let relocatable = opts.relocatable;

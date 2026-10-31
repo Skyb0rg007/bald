@@ -189,8 +189,10 @@ mod tests {
     fn narrow_i386_addends_obey_lld_signed_and_unsigned_boundaries() {
         use bald_elf_types::{R_386_8, R_386_16, R_386_PC8, R_386_PC16};
         for (rtype, width, min, max) in [
-            (R_386_8, 1, -128, 255), (R_386_PC8, 1, -128, 127),
-            (R_386_16, 2, -32768, 65535), (R_386_PC16, 2, -32768, 32767),
+            (R_386_8, 1, -128, 255),
+            (R_386_PC8, 1, -128, 127),
+            (R_386_16, 2, -32768, 65535),
+            (R_386_PC16, 2, -32768, 32767),
         ] {
             for value in [min, 0, max] {
                 assert!(check_narrow_i386(rtype, width, value, b".text").is_ok());
@@ -200,5 +202,4 @@ mod tests {
             }
         }
     }
-
 }

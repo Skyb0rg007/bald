@@ -283,10 +283,11 @@ impl RelocScan for Aarch64<'_> {
                         matches!(
                             s.cx.common.resolution.globals[g.index()].def,
                             bald_resolve_types::Definition::LinkerDefined
-                        ) || !self.lld && matches!(
-                            s.cx.common.resolution.globals[g.index()].def,
-                            bald_resolve_types::Definition::Absolute { .. }
-                        )
+                        ) || !self.lld
+                            && matches!(
+                                s.cx.common.resolution.globals[g.index()].def,
+                                bald_resolve_types::Definition::Absolute { .. }
+                            )
                     });
                 if !deferred {
                     out.absolute_field(s, self.pic, rtype_name)?;

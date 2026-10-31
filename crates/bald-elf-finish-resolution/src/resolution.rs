@@ -219,7 +219,11 @@ pub fn run<'link>(
                 gc.version_script,
             )?;
         }
-        bald_resolve_dso_types::apply_common_provides(&mut result, &script_symbols, resolve.symbols.ld_lld);
+        bald_resolve_dso_types::apply_common_provides(
+            &mut result,
+            &script_symbols,
+            resolve.symbols.ld_lld,
+        );
         if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
             resolve_types::redirect_wrapped_definitions(files, &mut result, resolve.wrap);
         }

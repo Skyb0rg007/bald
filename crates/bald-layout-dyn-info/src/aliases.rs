@@ -116,11 +116,12 @@ pub(super) fn build_copy_aliases<'link>(
         if let Some(addresses) = by_dso.get_mut(&dso) {
             for (ordinal, (&name, &symbol)) in source.defs.iter().enumerate() {
                 if symbol.sym_type == STT_OBJECT
-                && !symbol.protected
-                && let Some(aliases) = addresses.get_mut(&symbol.value)
-                && !is_version_lookup_key(name, symbol.version)
-                && !aliases.copied_names.iter().any(|&(copied, version)|
-                    copied == name && (!policy.lld || version == symbol.version))
+                    && !symbol.protected
+                    && let Some(aliases) = addresses.get_mut(&symbol.value)
+                    && !is_version_lookup_key(name, symbol.version)
+                    && !aliases.copied_names.iter().any(|&(copied, version)| {
+                        copied == name && (!policy.lld || version == symbol.version)
+                    })
                 {
                     aliases.records.push((
                         name,

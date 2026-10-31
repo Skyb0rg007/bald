@@ -453,19 +453,35 @@ pub fn bind_weak<'link>(
         return;
     }
     // Tiny provider tables can reject most names before hashing them.
-    let bounds: Vec<_> = libraries.iter().map(|library| {
-        if library.defs.len() <= 16 {
-            library.defs.keys().map(|name| name.len()).fold((usize::MAX, 0),
-                |(min, max), len| (min.min(len), max.max(len)))
-        } else { (0, usize::MAX) }
-    }).collect();
+    let bounds: Vec<_> = libraries
+        .iter()
+        .map(|library| {
+            if library.defs.len() <= 16 {
+                library
+                    .defs
+                    .keys()
+                    .map(|name| name.len())
+                    .fold((usize::MAX, 0), |(min, max), len| {
+                        (min.min(len), max.max(len))
+                    })
+            } else {
+                (0, usize::MAX)
+            }
+        })
+        .collect();
     let mut weak = rustc_hash::FxHashSet::default();
     for file in files {
         for (index, symbol) in file.symbols[file.first_global..].iter().enumerate() {
             if symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK {
-                let name = file.gsym_meta.get(index).and_then(|meta| {
-                    file.strtab.get(symbol.st_name as usize..)?.get(..meta.len as usize)
-                }).unwrap_or_else(|| file.sym_name(symbol));
+                let name = file
+                    .gsym_meta
+                    .get(index)
+                    .and_then(|meta| {
+                        file.strtab
+                            .get(symbol.st_name as usize..)?
+                            .get(..meta.len as usize)
+                    })
+                    .unwrap_or_else(|| file.sym_name(symbol));
                 if libraries.iter().zip(&bounds).any(|(library, &(min, max))| {
                     (min..=max).contains(&name.len()) && library.defs.contains_key(name)
                 }) {
@@ -474,7 +490,9 @@ pub fn bind_weak<'link>(
             }
         }
     }
-    if weak.is_empty() { return; }
+    if weak.is_empty() {
+        return;
+    }
     for file in files {
         for symbol in &file.symbols[file.first_global..] {
             if symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK {
@@ -482,7 +500,9 @@ pub fn bind_weak<'link>(
             }
         }
     }
-    if weak.is_empty() { return; }
+    if weak.is_empty() {
+        return;
+    }
     for library in libraries {
         let mut provider = library.clone();
         provider.defs.retain(|name, _| weak.contains(name));

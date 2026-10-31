@@ -207,7 +207,15 @@ fn scan_sections<'link>(
         }
         if !options.lld && shdr.sh_addralign & shdr.sh_addralign.wrapping_sub(1) != 0 {
             let sections = alignment::normalize(storage, headers.sections);
-            return scan_sections(storage, name, Headers { sections, ..headers }, options);
+            return scan_sections(
+                storage,
+                name,
+                Headers {
+                    sections,
+                    ..headers
+                },
+                options,
+            );
         }
         if shdr.sh_name as usize >= headers.shstrtab.len()
             || shdr.sh_addralign > u64::from(u32::MAX)

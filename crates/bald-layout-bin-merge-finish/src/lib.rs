@@ -1,6 +1,6 @@
 //! Final SHF_MERGE liveness filtering, rebasing, and write planning.
-use bald_gc_edges::merge::MergeRoot;
 use anyhow::{Result, bail};
+use bald_gc_edges::merge::MergeRoot;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
