@@ -20,6 +20,14 @@ image. After a re-placing patch only the re-placing patch applies until the
 next full link: the in-place patch's records describe the image as the full
 link wrote it.
 
+Re-placement requires a complete global symbol table: links using
+`--retain-symbols-file` fall back to a full link when in-place patching fails.
+GC images containing link-order sections or allocated identifier-named tables
+also require a full link at that point. The cache does not retain root provenance
+for unchanged contributions, so re-placement cannot safely preserve table
+membership when an edit removes the last reference, even transitively. Ordinary
+GC code and data images retain the re-placement path.
+
 ## Room to grow
 
 An `--incremental` full link leaves four unused `PT_NULL` program headers

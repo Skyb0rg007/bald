@@ -1,48 +1,40 @@
 //! The re-placing ELF patch (`docs/elf-incremental.md`): lay the changed
 //! objects out again in segments added to the image, relocate them, and
-//! bring the image's tables up to date.
-
 mod apply;
 use bald_elf_replace_headers as headers;
 pub mod layout;
 mod symtab;
 mod tables;
-
 use bald_elf_replace_elf::Writes;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Cursor, Old};
 use bald_elf_replace_state::{Area, State};
 use bald_elf_types::EM_X86_64;
-
 pub struct Changed<'a> {
     pub key: String,
     pub hash: u64,
     pub object: Object<'a>,
     pub old: Old,
 }
-
 pub struct Options {
     pub gc: bool,
     pub relax: bool,
     pub lld: bool,
     pub unused: rustc_hash::FxHashSet<Vec<u8>>,
 }
-
 pub struct Patched {
     pub writes: Writes,
     pub length: u64,
     pub build_id: Option<(u64, usize)>,
     pub state: State,
 }
-
 fn cursor(area: Area) -> Cursor {
     Cursor {
         next: area.vaddr + area.used,
         end: area.end(),
     }
 }
-
 pub fn patch(
     data: &[u8],
     state: Option<State>,
@@ -56,6 +48,18 @@ pub fn patch(
     }
     if image.symtab.is_none() {
         return Err("the image has no symbol table".into());
+    }
+    if options.gc
+        && image.elf.sections.iter().enumerate().any(|(i, section)| {
+            let name = image.elf.section_name(i).unwrap_or_default();
+            section.flags & bald_elf_types::SHF_LINK_ORDER != 0
+                || (section.flags & bald_elf_types::SHF_ALLOC != 0
+                    && !name.is_empty()
+                    && (name[0].is_ascii_alphabetic() || name[0] == b'_')
+                    && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_'))
+        })
+    {
+        return Err("GC table membership requires a full liveness pass".into());
     }
     let first = state.is_none();
     if first && image.spare_segments().len() < 3 {
@@ -86,7 +90,6 @@ pub fn patch(
         &options,
         &mut writes,
     )?;
-    // What the patch leaves for the next one, and its section headers say.
     state.code.used = areas.code.next - state.code.vaddr;
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
@@ -111,8 +114,6 @@ pub fn patch(
     let headers = headers::rewrite(&image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
-        // An object that went away leaves an empty record: the cache still
-        // has the one its full link made.
         state.objects.push(apply::record(changed, &plan, k, debug));
     }
     let length = state.end().max(data.len() as u64);

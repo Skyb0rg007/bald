@@ -63,7 +63,6 @@ fn load_state(cache: CacheRead<'_>) -> Option<State> {
 pub fn active(cache: CacheRead<'_>) -> bool {
     load_state(cache).is_some()
 }
-
 /// The relink's changed inputs, if the in-place patch declined in a way the
 /// re-placing patch may handle; else why not, when it is worth saying.
 pub fn prepare(
@@ -105,6 +104,9 @@ pub fn prepare(
         return Err(Some(
             "its output kind, script, map or ICF is not re-placed".into(),
         ));
+    }
+    if elf.linking.retain_symbols.is_some() {
+        return Err(Some("re-placement requires an unfiltered global symbol table".into()));
     }
     let mut required = rustc_hash::FxHashSet::default();
     if matches!(
@@ -164,7 +166,6 @@ pub fn prepare(
         ForeignVerdict::Null(_) => Err(None),
     }
 }
-
 /// Commit the cache for `changes`, whose output the patch rewrote at `dirty`.
 fn commit(cache: CacheCommit<'_>, changes: &ForeignChanges, dirty: &[std::ops::Range<usize>]) {
     match &changes.churn {
@@ -172,7 +173,6 @@ fn commit(cache: CacheCommit<'_>, changes: &ForeignChanges, dirty: &[std::ops::R
         None => bald_fast_relink_commit::commit_foreign(cache, changes, dirty),
     }
 }
-
 /// Patch the output and commit, or say why the link must run in full.
 pub fn run(
     attempt: &Attempt,
@@ -238,7 +238,6 @@ pub fn run(
     }
     timer.phase("replace-inputs");
     if inputs.is_empty() {
-        // The changed inputs hold the objects the image has: it stays.
         drop(map);
         commit(cache, &attempt.changes, &[]);
         if let Some(mut state) = state {
