@@ -20,7 +20,8 @@ fn run_here(t: &TestDir, program: &[&str]) -> String {
 /// A symbol a script assigns inside an output section moves with the image:
 /// the library exports it in that section, not SHN_ABS, so `dlsym` finds
 /// its loaded address, and the library's own GOT slot for it is the
-/// loader's to fill. A fixed value stays absolute. As lld and GNU ld do.
+/// loader's to fill. LLD keeps a fixed GOT value absolute; GNU -Bsymbolic
+/// gives script-assigned absolute GOT values moving provenance.
 #[test]
 fn section_relative_script_symbols_are_relocated() {
     if !elf_x86_64_host() {
@@ -40,39 +41,51 @@ fn section_relative_script_symbols_are_relocated() {
     .unwrap();
     std::fs::write(
         t.path("dl.c"),
-        "#include <dlfcn.h>\n#include <stdio.h>\n\
+        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdio.h>\n\
          int main(int c, char **v) { void *h = dlopen(v[1], RTLD_NOW);\n\
          char *(*g)(void) = dlsym(h, \"get\"), *(*p)(void) = dlsym(h, \"get_pv\");\n\
          char *(*ph)(void) = dlsym(h, \"get_ph\"), *(*f)(void) = dlsym(h, \"get_fixed\");\n\
          void *md = dlsym(h, \"md\");\n\
-         printf(\"%d %d %d %d %d\\n\", dlsym(h, \"vis_sym\") == md, g() == md, p() == md,\n\
-                ph() == md, f() == (char *)0x1234); return 0; }\n",
+         Dl_info info; dladdr(md, &info);\n\
+         printf(\"%d %d %d %d %d %d\\n\", dlsym(h, \"vis_sym\") == md, g() == md, p() == md,\n\
+                ph() == md, f() == (char *)0x1234, f() == (char *)info.dli_fbase + 0x1234); return 0; }\n",
     )
     .unwrap();
-    for (lib, extra) in [("l.so", None), ("ls.so", Some("-Wl,-Bsymbolic"))] {
-        let mut args = vec!["-O1", "-fPIC", "-shared", "l.c", "-Wl,-T,s.lds", "-o", lib];
-        args.extend(extra);
-        with_bald_in_dir(&t, "gcc", &args);
-        let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path(lib));
-        let field = |name: &str| {
-            let line = (dynsym.lines())
-                .find(|l| l.split_whitespace().nth(7) == Some(name))
-                .unwrap_or_else(|| panic!("no {name}:\n{dynsym}"));
-            line.split_whitespace().nth(6).unwrap().to_string()
-        };
-        assert_ne!(field("vis_sym"), "ABS", "{dynsym}");
-        assert_eq!(field("vis_sym"), field("md"), "{dynsym}");
-        assert_eq!(field("fixed"), "ABS", "{dynsym}");
-        checked(
-            Command::new("gcc")
-                .current_dir(t.dir.path())
-                .args(["dl.c", "-o", "dl", "-ldl"]),
-        );
-        assert_eq!(
-            run_here(&t, &["dl", &format!("./{lib}")]),
-            "1 1 1 1 1\n",
-            "{lib}"
-        );
+    for lld in [false, true] {
+        for (lib, extra) in [("l.so", None), ("ls.so", Some("-Wl,-Bsymbolic"))] {
+            let mut args = vec!["-O1", "-fPIC", "-shared", "l.c", "-Wl,-T,s.lds", "-o", lib];
+            args.extend(extra);
+            output_ok(
+                personality_driver(&t, "gcc", lld)
+                    .args(&args)
+                    .current_dir(t.dir.path()),
+                "link script symbols",
+            );
+            let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path(lib));
+            let field = |name: &str| {
+                let line = (dynsym.lines())
+                    .find(|l| l.split_whitespace().nth(7) == Some(name))
+                    .unwrap_or_else(|| panic!("no {name}:\n{dynsym}"));
+                line.split_whitespace().nth(6).unwrap().to_string()
+            };
+            assert_ne!(field("vis_sym"), "ABS", "{dynsym}");
+            assert_eq!(field("vis_sym"), field("md"), "{dynsym}");
+            assert_eq!(field("fixed"), "ABS", "{dynsym}");
+            checked(
+                Command::new("gcc")
+                    .current_dir(t.dir.path())
+                    .args(["dl.c", "-o", "dl", "-ldl"]),
+            );
+            assert_eq!(
+                run_here(&t, &["dl", &format!("./{lib}")]),
+                if !lld && extra.is_some() {
+                    "1 1 1 1 0 1\n"
+                } else {
+                    "1 1 1 1 1 0\n"
+                },
+                "{lib} lld={lld}"
+            );
+        }
     }
     // An executable exporting one with -E gives the loader its run-time
     // address too.

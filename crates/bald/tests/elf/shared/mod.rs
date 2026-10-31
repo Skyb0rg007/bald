@@ -78,3 +78,22 @@ fn run_against(t: &TestDir, mainsrc: &Path, lib: &str) -> Output {
     );
     run_with_library_path(&exe, dir)
 }
+
+/// Select the personality explicitly when GNU ld and LLD differ.
+fn personality_linker(t: &TestDir, lld: bool) -> PathBuf {
+    let path = t.path(if lld { "ld.lld" } else { "ld" });
+    if !path.exists() {
+        bald_test_support_base::fs::make_file_link(bald_executable(), &path).unwrap();
+    }
+    path
+}
+fn personality_driver(t: &TestDir, driver: &str, lld: bool) -> Command {
+    personality_linker(t, lld);
+    let mut command = Command::new(driver);
+    command.arg(format!("-B{}", t.dir.path().display()));
+    command.arg(if lld { "-fuse-ld=lld" } else { "-fuse-ld=bfd" });
+    if !lld && !t.path("ld.bfd").exists() {
+        bald_test_support_base::fs::make_file_link(bald_executable(), t.path("ld.bfd")).unwrap();
+    }
+    command
+}
