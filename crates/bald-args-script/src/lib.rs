@@ -790,10 +790,8 @@ pub fn apply_implicit_scripts(
         layout.lld = elf.linking.ld_lld;
         if layout.lld && elf.script.defsyms_only {
             let end = layout.commands().len();
-            for insert in &mut layout.inserts {
-                if insert.section.is_empty() {
-                    insert.end = end;
-                }
+            for insert in layout.inserts.iter_mut().filter(|insert| insert.section.is_empty()) {
+                insert.end = end;
             }
         }
         layout.default_bounds_provided = elf.output_kind.is_shared();
