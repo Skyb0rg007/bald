@@ -585,7 +585,7 @@ pub fn apply_script_order(
         }
         if let Some(e) = &os.align
             && let Ok(a) = bald_script_expr::eval(e, &cenv)
-            && (lld || subalign.is_none())
+            && (lld || subalign.is_none() || outsecs.secs[idx].flags & bald_elf_types::SHF_TLS != 0)
         {
             sec_align = sec_align.max(output_alignment(a, lld)?);
         }
@@ -724,6 +724,7 @@ pub fn apply_script_order(
         .find(|n| *n == os.name.as_bytes())
             && !claims_relocations
             && !bald_layout_script_types::metadata_name(own)
+            && !items.iter().any(|i| matches!(i, ScriptItem::Data { .. } | ScriptItem::Align(_) | ScriptItem::Advance(_) | ScriptItem::SetDot { .. }))
         {
             bald_layout_script_input_order::own::own_contents_first(
                 &mut items,

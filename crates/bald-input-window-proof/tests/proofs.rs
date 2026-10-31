@@ -53,7 +53,15 @@ fn every_table_byte_and_every_window_byte_binds_the_immutable_hash() {
         proofs.probe(2, Arch::X86_64, SHF_ALLOC | SHF_WRITE, body, records)
     };
     let result = hit(&fixture.body, &fixture.records).unwrap();
-    assert_eq!(result.windows, fixture.windows);
+    assert_eq!(
+        result
+            .windows
+            .view()
+            .iter()
+            .map(|w| (w.start, w.end))
+            .collect::<Vec<_>>(),
+        fixture.windows
+    );
     assert_eq!(result.winhash, 0x1234_5678);
     assert!(!result.size_relocations);
     for &(lo, _) in &fixture.windows {
@@ -240,6 +248,14 @@ fn uniform_nonzero_words_are_proved_without_assuming_rela_fields_are_zero() {
             &fixture.records,
         )
         .unwrap();
-    assert_eq!(reused.windows, fixture.windows);
+    assert_eq!(
+        reused
+            .windows
+            .view()
+            .iter()
+            .map(|w| (w.start, w.end))
+            .collect::<Vec<_>>(),
+        fixture.windows
+    );
     assert_eq!(reused.winhash, 0x1234_5678);
 }

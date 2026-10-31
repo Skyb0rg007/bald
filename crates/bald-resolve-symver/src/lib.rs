@@ -87,7 +87,7 @@ pub fn fold_versions<'link>(
         })
         .partition(|&(_, name, at, ..)| name.get(at + 1) == Some(&b'@'));
     // Build once rather than compare every version with every --defsym.
-    let explicit_names: FxHashSet<&[u8]> = if defaults.is_empty() {
+    let explicit_names: FxHashSet<&[u8]> = if defsyms.is_empty() && defsym_aliases.is_empty() {
         FxHashSet::default()
     } else {
         defsyms
@@ -413,9 +413,11 @@ pub fn fold_versions<'link>(
             global.visibility = STV_HIDDEN;
         }
     }
-    if !lld_duplicates {
+    if !lld_duplicates || !explicit_names.is_empty() {
         for source in 0..globals.len() {
-            if globals[source].rank != RANK_UNDEF {
+            if globals[source].rank != RANK_UNDEF
+                && !matches!(globals[source].def, Definition::Dynamic { .. })
+            {
                 continue;
             }
             let name = globals[source].name;
@@ -426,7 +428,9 @@ pub fn fold_versions<'link>(
             let Some(target) = lookup_gidx(shards, name_hash_keys, base) else {
                 continue;
             };
-            if globals[target.index()].rank == RANK_UNDEF {
+            let assigned = explicit_names.contains(base)
+                || matches!(globals[target.index()].def, Definition::LinkerDefined);
+            if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)) {
                 continue;
             }
             // Only the first provider matters, and only its default version
@@ -434,14 +438,21 @@ pub fn fold_versions<'link>(
             let default = dsos
                 .iter()
                 .find_map(|dso| {
-                    let versioned = dso.defs.get(name)?;
-                    Some(dso.defs.get(base).is_some_and(|plain| {
+                    let versioned = dso.definition(name)?;
+                    Some(dso.definition(base).is_some_and(|plain| {
                         plain.version == versioned.version && plain.value == versioned.value
                     }))
                 })
                 .unwrap_or(false);
-            if default {
+            if default || assigned {
                 let source = GlobalId::from_usize_unchecked(source);
+                if let Some(reference) = globals[source.index()].strong_ref {
+                    globals[target.index()].strong_ref = Some(reference);
+                    if let Definition::Dynamic { weak, .. } = &mut globals[target.index()].def {
+                        *weak = false;
+                    }
+                }
+                globals[source.index()].strong_ref = None;
                 aliases.insert(source, target, globals, files);
                 globals[source.index()].version_alias = true;
                 intern_alias(shards, name_hash_keys, name, target);

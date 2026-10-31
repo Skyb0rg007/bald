@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-provide-facts = { path = "../bald-elf-provide-facts" }
+bald-elf-needed = { path = "../bald-elf-needed" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-script-wrap = { path = "../bald-script-wrap" }
 bald-input-script = { path = "../bald-input-script" }

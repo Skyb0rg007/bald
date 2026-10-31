@@ -75,11 +75,22 @@ fn order_sections(
         section_start,
         ..
     } = *opts;
-    let text_start = script.is_none() && section_start.iter().any(|(name, _)| name == ".text");
+    let text_start = script.is_none()
+        && section_start
+            .iter()
+            .any(|(name, _)| name == ".text" || !opts.lld && name == ".lrodata");
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type))
             as u16;
+        // Non-PowerPC TOC names are writable GNU orphans, outside RELRO.
+        if !opts.lld
+            && osec.rank == 34
+            && ((osec.name.as_ref() == b".toc" && !opts.arch.is_ppc64())
+                || (osec.name.as_ref() == b".got2" && opts.arch != Arch::Ppc32))
+        {
+            osec.rank = 37;
+        }
         if !opts.lld
             && script.is_none()
             && !osec.inputs.unique()
@@ -109,33 +120,23 @@ fn order_sections(
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
         }
         script => {
-            bald_layout_builtin_order::sort(
-                outsecs,
-                &mut order,
-                opts.lld,
-                script.is_some(),
-                opts.arch.e_machine(),
-            );
-            if opts.lld
-                && !opts.headerless
-                && order.iter().any(|&id| {
-                    outsecs[id].flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE | SHF_EXECINSTR
-                })
-            {
-                order.sort_by_key(|&id| {
-                    let section = &outsecs[id];
-                    if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
-                        == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
-                    {
-                        27
-                    } else {
-                        bald_layout_script_order::rank::section_rank(
-                            &section.name,
-                            section.flags,
-                            section.sh_type,
-                        )
-                    }
-                });
+            if !opts.lld {
+                bald_layout_builtin_order::sort(
+                    outsecs,
+                    &mut order,
+                    false,
+                    script.is_some(),
+                    opts.arch.e_machine(),
+                );
+            }
+            if opts.lld {
+                bald_layout_builtin_order::sort_lld(
+                    outsecs,
+                    &mut order,
+                    opts.arch.e_machine(),
+                    opts.headerless,
+                    |s| bald_layout_builtin_segments::in_relro_for(s, opts.now, true),
+                );
             }
             if opts.lld && opts.headerless {
                 order.sort_by_key(|&id| {
@@ -359,6 +360,7 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
+    bald_layout_script_input_order::own::script_hosts(&mut outsecs, &mut script_plans);
     let (emit_reloc_secs, mut named) = bald_layout_emit_relocs::plan_sections(
         (opts.emit_relocs, opts.lld),
         arch,
@@ -495,6 +497,16 @@ pub fn prepare<'link>(
         &merge,
         &script_merge,
     );
+    for symbol in script_objsyms.values_mut() {
+        if let bald_layout_script_state::ObjSym::Sec {
+            input, val, off, ..
+        } = symbol
+        {
+            let relaxed = deletions.remap(*input, *val);
+            *off = off.wrapping_sub(*val).wrapping_add(relaxed);
+            *val = relaxed;
+        }
+    }
     if let Some(dynamic) = &dyn_info {
         let section = |name: &[u8]| by_name.get(name).copied();
         bald_layout_script_imports::add(
@@ -648,7 +660,7 @@ pub fn prepare<'link>(
             opts.magic,
             opts.rosegment,
             opts.section_start,
-            (opts.execute_only, opts.lld),
+            (false, opts.lld),
             (script_plan.is_some(), gnu_insert, opts.script.is_none()),
         ),
     };
@@ -695,6 +707,7 @@ pub fn prepare<'link>(
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
+    let builtin_execute_only = opts.execute_only && script_plan.is_none() && ordered.is_none();
     let AssignedAddresses {
         headers_addr,
         adjusted_phnum,
@@ -752,6 +765,9 @@ pub fn prepare<'link>(
             script_fills,
         )?,
     };
+    if builtin_execute_only {
+        bald_layout_segments::execute_only(&mut segments, headers_size);
+    }
     let phnum = adjusted_phnum.unwrap_or(phnum);
     validate_elf_program_header_count(phnum)?;
     let slack = opts.incremental && opts.script.is_none();
@@ -763,11 +779,7 @@ pub fn prepare<'link>(
         script.script_phdrs.as_mut(),
     )?;
     let base = headers_addr.unwrap_or(base);
-    if !opts.lld
-        && opts.script.is_none()
-        && requested_image_base & (page - 1) != 0
-        && requested_image_base != base
-    {
+    if !opts.lld && opts.script.is_none() && requested_image_base != base {
         script_syms.insert(b"__executable_start".to_vec(), requested_image_base);
     }
     let unmapped_phdr = phdr_counted

@@ -28,7 +28,7 @@ pub fn bind(
         if !matches!(global.def, Definition::Common { .. }) {
             continue;
         }
-        let Some(symbol) = provider.defs.get(global.name) else {
+        let Some(symbol) = provider.definition(global.name) else {
             continue;
         };
         if global.visibility() != 0 || symbol.size == 0 || !provider.displaces_common(symbol) {

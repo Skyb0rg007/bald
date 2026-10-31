@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::{Arch, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
-use bald_input_types::{FileRef, GlobalId};
+use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_types::{CopyRelocation, GlobalSet, PltSlotId};
 use bald_resolve_types::{Definition, Resolution};
@@ -26,6 +26,7 @@ struct ImportCandidate<'a> {
 
 #[derive(Clone, Copy)]
 pub struct ImportPolicy<'a> {
+    pub retained_dsos: &'a [DsoId],
     pub ignore_data_address_equality: bool,
     pub ignore_function_address_equality: bool,
     pub arch: Arch,
@@ -85,7 +86,7 @@ pub fn classify(
             let mut flags = import_flags[&global_index];
             if flags.0 & RefFlags::NOTEXT_DIRECT != 0
                 && (!policy.lld && protected::gnu(policy.arch).copy_with_warning
-                    || protected_dso(dsos, resolution, effective, global_index).is_none())
+                    || protected_dso(dsos, resolution, effective, global_index, policy).is_none())
             {
                 // `ImportKind::NotextDirect`: a copy or canonical PLT entry
                 // but for a protected symbol, whose word stays symbolic.
@@ -180,7 +181,7 @@ pub fn classify(
                 && is_import
                 && !(policy.lld && policy.ignore_data_address_equality && symbol_type == STT_OBJECT)
             {
-                refuse_protected_text_word(dsos, resolution, effective, global_index)?;
+                refuse_protected_text_word(dsos, resolution, effective, global_index, policy)?;
             }
             let slot = if policy.shared {
                 classify_shared(global.name, symbol_type, is_import, flags)?
@@ -223,7 +224,7 @@ pub fn classify(
                         if policy.lld
                             && policy.noinhibit_exec
                             && !policy.ignore_data_address_equality
-                            && protected_dso(dsos, resolution, effective, global_index)
+                            && protected_dso(dsos, resolution, effective, global_index, policy)
                                 .is_some() =>
                     {
                         recover_direct(
@@ -317,7 +318,7 @@ pub fn classify(
             Slot::Copy => {
                 if !policy.lld
                     && protected::gnu(policy.arch).copy_with_warning
-                    && protected_dso(dsos, resolution, effective, global_index).is_some()
+                    && protected_dso(dsos, resolution, effective, global_index, policy).is_some()
                     && let Some(diagnostics) = policy.diagnostics
                 {
                     diagnostics.warn(format_args!(
@@ -350,9 +351,10 @@ fn refuse_protected_text_word(
     resolution: &Resolution,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     global_index: GlobalId,
+    policy: ImportPolicy<'_>,
 ) -> Result<()> {
     let name = resolution.globals[global_index.index()].name;
-    if let Some(dso) = protected_dso(dsos, resolution, effective, global_index) {
+    if let Some(dso) = protected_dso(dsos, resolution, effective, global_index, policy) {
         bail!(
             "copy relocation against non-copyable protected symbol `{}' in {}",
             String::from_utf8_lossy(name),
@@ -376,7 +378,7 @@ fn dso_def<'d, 'link>(
     let name = resolution.globals[global_index.index()].name;
     let source = dynamic_metadata(global_index, resolution, effective)?.source;
     let dso = &dsos[source.dso()?.index()];
-    Some((dso, *dso.defs.get(name)?))
+    Some((dso, *dso.definition(name)?))
 }
 
 /// The shared library defining `global_index` if it defines it protected.
@@ -386,9 +388,24 @@ fn protected_dso<'d, 'link>(
     resolution: &Resolution,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     global_index: GlobalId,
+    policy: ImportPolicy<'_>,
 ) -> Option<&'d bald_dynamic::SharedObject<'link>> {
     dso_def(dsos, resolution, effective, global_index)
-        .filter(|(_, symbol)| symbol.protected)
+        .filter(|(_, symbol)| {
+            symbol.protected
+                && (policy.lld
+                    || policy
+                        .retained_dsos
+                        .iter()
+                        .rev()
+                        .filter_map(|dso| {
+                            dsos[dso.index()]
+                                .defs
+                                .get(resolution.globals[global_index.index()].name)
+                        })
+                        .find(|s| s.version.is_some())
+                        .is_none_or(|s| s.protected))
+        })
         .map(|(dso, _)| dso)
 }
 
@@ -420,7 +437,7 @@ fn canonical_unless_protected(
     policy: ImportPolicy<'_>,
 ) -> Result<Slot> {
     let name = resolution.globals[global_index.index()].name;
-    let Some(dso) = protected_dso(dsos, resolution, effective, global_index) else {
+    let Some(dso) = protected_dso(dsos, resolution, effective, global_index, policy) else {
         return Ok(Slot::Plt { canonical: true });
     };
     if policy.lld && policy.ignore_function_address_equality {

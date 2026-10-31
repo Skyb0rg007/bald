@@ -1,4 +1,5 @@
 pub mod cmse;
+pub mod implib;
 
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
@@ -91,6 +92,7 @@ fn build_gdb_index<'a>(
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
     image: &[u8],
     storage: &'a LinkStorage,
+    range_tombstone: Option<u64>,
 ) -> Result<Option<bald_output_gdb_reuse::Payload<'a>>> {
     let [
         info,
@@ -113,6 +115,7 @@ fn build_gdb_index<'a>(
         pubnames,
         pubtypes,
         zero_is_mapped,
+        range_tombstone,
     };
     if sections.info.is_empty() {
         diagnostics.warn(format_args!(
@@ -194,6 +197,7 @@ fn add_gdb_index_in_place(
     build_id: Option<RetainedBuildId>,
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
     storage: &LinkStorage,
+    range_tombstone: Option<u64>,
 ) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -242,6 +246,7 @@ fn add_gdb_index_in_place(
         reuse,
         &image,
         storage,
+        range_tombstone,
     );
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
@@ -424,12 +429,28 @@ pub fn post_process_debug(
 ) -> Result<()> {
     let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-debug-index")
         .map(|session| (session, stats));
+    let range_tombstone = args
+        .linking
+        .z_flags
+        .dead_reloc
+        .iter()
+        .rev()
+        .find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, b".debug_ranges"))
+        .map(|(_, value)| *value);
     let add_gdb_index = args.diagnostics.gdb_index;
     let separate_debug_file = args.diagnostics.separate_debug_file.as_deref();
     // The output is still at its working file until the link publishes it.
     let output = &*output_transaction.resolve(output);
     if add_gdb_index && !args.diagnostics.debug_names && separate_debug_file.is_none() {
-        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id, reuse, storage);
+        return add_gdb_index_in_place(
+            diagnostics,
+            output,
+            input_pubs,
+            build_id,
+            reuse,
+            storage,
+            range_tombstone,
+        );
     }
     let mut image = std::fs::read(output).map_err(|error| {
         io_msg(
@@ -457,6 +478,7 @@ pub fn post_process_debug(
             reuse,
             &image,
             storage,
+            range_tombstone,
         )?
         .map(bald_output_gdb_reuse::Payload::into_vec)
     {

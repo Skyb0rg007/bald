@@ -160,3 +160,52 @@ mod tests {
         assert_eq!(unwind_place(b".rodata", false), None);
     }
 }
+
+/// Keep ordinary links on the compact built-in key; only a RELRO NOBITS
+/// tail requires grouping file-backed RELRO sections across their ABI ranks.
+pub fn sort_lld(
+    sections: &[OutputSection],
+    order: &mut [OutputSectionId],
+    machine: u16,
+    headerless: bool,
+    relro: impl Fn(&OutputSection) -> bool,
+) {
+    let wax = !headerless
+        && order.iter().any(|&id| {
+            sections[id].flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
+                == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
+        });
+    let tail = order
+        .iter()
+        .any(|&id| sections[id].is_nobits() && relro(&sections[id]));
+    if !wax && !tail {
+        sort(sections, order, true, false, machine);
+        return;
+    }
+    let key = |id: OutputSectionId| {
+        let section = &sections[id];
+        let mut key = key_for(section, true, machine);
+        if wax
+            && section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
+                == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
+        {
+            key.0 = 27;
+        }
+        key
+    };
+    if !tail {
+        order.sort_by_key(|&id| key(id));
+    } else {
+        order.sort_by_key(|&id| {
+            let section = &sections[id];
+            let key = key(id);
+            if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR) == SHF_ALLOC | SHF_WRITE
+                && relro(section)
+            {
+                (30, section.is_nobits(), key)
+            } else {
+                (key.0, false, key)
+            }
+        });
+    }
+}

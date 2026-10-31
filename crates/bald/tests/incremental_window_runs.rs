@@ -36,7 +36,11 @@ fn dense_field_runs_patch_the_gap_and_refuse_paired_window_edits() {
     let hash = fingerprint(&base).unwrap().secs[index].winhash;
     let retained = bald_input_fingerprint::fingerprint_for_patch(&base, &|_| false).unwrap();
     assert_eq!(
-        retained.patch_windows.unwrap()[index],
+        retained.patch_windows.unwrap()[index]
+            .view()
+            .iter()
+            .map(|w| (w.start, w.end))
+            .collect::<Vec<_>>(),
         [(0, 4104), (4105, 4113)]
     );
     let mut gap = base.clone();

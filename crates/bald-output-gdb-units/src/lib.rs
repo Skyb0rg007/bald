@@ -22,6 +22,8 @@ pub struct DebugSections<'a> {
     /// Code can sit at address 0, so a range starting there is real rather
     /// than a discarded function's tombstone.
     pub zero_is_mapped: bool,
+    /// Configured discarded-address marker in legacy range lists.
+    pub range_tombstone: Option<u64>,
 }
 
 /// A unit header, as far as the index cares about it.
@@ -266,6 +268,7 @@ fn decoded_ranges(
                 base,
                 unit.addr_size,
                 sections.endian,
+                sections.range_tombstone,
                 trace,
             )
         };
@@ -314,6 +317,7 @@ pub fn read_ranges(
         base,
         addr_size,
         endian,
+        None,
         &mut |_, _, _, _| {},
     )
 }
@@ -323,6 +327,7 @@ fn traced_ranges(
     mut base: u64,
     addr_size: u8,
     endian: Endian,
+    tombstone: Option<u64>,
     trace: &mut impl FnMut(u8, usize, usize, bool),
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
@@ -334,6 +339,9 @@ fn traced_ranges(
     } else {
         u64::from(u32::MAX)
     };
+    if tombstone.is_some_and(|v| base == (v & all_ones)) {
+        base = all_ones;
+    }
     let mut terminated = false;
     while r.left() >= usize::from(addr_size) * 2 {
         let (start, end) = if addr_size == 8 {
@@ -345,8 +353,19 @@ fn traced_ranges(
             terminated = true;
             break;
         }
+        // A linker-written -1 is a dead range, not a base selection.
+        if tombstone.is_some_and(|v| {
+            let marker = v & all_ones;
+            start == marker && (start != all_ones || end == marker)
+        }) {
+            continue;
+        }
         if start == all_ones {
-            base = end;
+            base = if tombstone.is_some_and(|v| end == (v & all_ones)) {
+                all_ones
+            } else {
+                end
+            };
             continue;
         }
         if end > start && !dead_address(base, addr_size) && !dead_address(start, addr_size) {

@@ -199,3 +199,25 @@ b: .asciz "same"
         assert_eq!(run(&image).status.code(), Some(1), "{mode}");
     }
 }
+
+#[test]
+fn comdat_and_plain_code_fold() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile("groups.s", ".text\n.globl _start\n_start: ret\n.section .text.a,\"axG\",@progbits,a,comdat\n.globl a\na: mov $42,%eax; ret\n.section .text.b,\"ax\",@progbits\n.globl b\nb: mov $42,%eax; ret\n.data\n.globl probes\nprobes: .quad a,b\n", &[]);
+    for mode in ["--icf=all"] {
+        let image = t.path("groups");
+        output_ok(
+            Command::new(bald_executable())
+                .args(["--no-fork", mode])
+                .arg(&object)
+                .arg("-o")
+                .arg(&image),
+            "link group ICF",
+        );
+        let pointers = read_at_va(&image, sym_addr(&image, "probes"), 16);
+        assert_eq!(&pointers[..8], &pointers[8..]);
+    }
+}
