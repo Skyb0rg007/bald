@@ -372,9 +372,17 @@ impl<'link> Search<'_, 'link> {
             data,
             false,
         );
-        let Ok(library) = parsed else {
+        let Ok(mut library) = parsed else {
             return Ok(self.unusable(file));
         };
+        if context.wraps_shared_references() {
+            for reference in &mut library.refs {
+                reference.name = context.shared_reference(reference.name);
+            }
+            for (name, _) in &mut library.strong_undefs {
+                *name = context.shared_reference(name);
+            }
+        }
         if (library.e_machine, library.elf32, library.big_endian) != self.target {
             return Ok(self.unusable(file));
         }

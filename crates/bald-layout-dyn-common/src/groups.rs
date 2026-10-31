@@ -2,21 +2,18 @@
 use bald_dynamic::SharedObject;
 use bald_input_types::{DsoId, FileRef};
 use rustc_hash::FxHashMap;
-
 /// A real input position or the boundary after all inputs.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum InputBoundary {
     At(usize),
     End,
 }
-
 pub enum Event {
     Begin,
     Library(usize),
     /// Consume the group's remaining regular inputs before reconsidering DSOs.
     Advance(InputBoundary),
 }
-
 /// The callback returns retained dependencies and a DSO-undefined generation. A rescan ends
 /// once no library joins that monotonically growing set. Ordinary links do
 /// no group planning when no as-needed DSO shares an input rank.
@@ -85,7 +82,6 @@ pub fn walk(
         first = end;
     }
 }
-
 pub fn identities(dsos: &[SharedObject]) -> Vec<DsoId> {
     // Repeated SONAMEs share one DT_NEEDED identity; a later occurrence may activate an earlier one.
     let mut identity_by_soname = FxHashMap::default();

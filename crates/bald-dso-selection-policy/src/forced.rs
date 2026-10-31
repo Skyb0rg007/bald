@@ -6,9 +6,9 @@ pub fn files<'a>(
 ) -> rustc_hash::FxHashMap<&'a [u8], usize> {
     let mut map = rustc_hash::FxHashMap::default();
     for (index, o) in files.iter().enumerate() {
-        for s in &o.symbols[o.first_global..] {
+        for (si, s) in o.symbols[o.first_global..].iter().enumerate() {
             if s.is_undef() && s.binding() != bald_elf_types::STB_WEAK {
-                let name = o.sym_name(s);
+                let name = resolution.globals[resolution.file_globals[index][si].index()].name;
                 if resolution
                     .lookup(name)
                     .is_some_and(|g| g.strong_reference() == Some(StrongReference::Forced))

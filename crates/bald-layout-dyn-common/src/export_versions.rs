@@ -18,6 +18,15 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
         && let Some(&canonical) = (r.sym.index())
             .checked_sub(files[r.file.index()].first_global)
             .and_then(|index| resolution.file_globals[r.file.index()].get(index))
+        && matches!(resolution.globals[canonical.index()].def, Definition::Section(other) if other == r)
+        && resolution.globals[canonical.index()]
+            .name
+            .split(|&b| b == b'@')
+            .next()
+            == resolution.globals[gidx.index()]
+                .name
+                .split(|&b| b == b'@')
+                .next()
     {
         return canonical;
     }

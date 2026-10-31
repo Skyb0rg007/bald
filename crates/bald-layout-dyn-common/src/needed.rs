@@ -2,15 +2,12 @@
 //! link keeps: ldelf.c's `ldelf_handle_dt_needed` walks the entries of the
 //! libraries it keeps in load order, passes over a name it has already
 //! looked for, and loads what the search finds.
-
 use bald_dynamic::SharedObject;
 use bald_input_types::DsoId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
-
 /// Keeps a warning, by its order, for a null or patch relink to repeat.
 pub type ReplayWarning<'a> = dyn Fn(usize, &str) + Sync + 'a;
-
 /// What the search found for one DT_NEEDED entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
@@ -21,7 +18,6 @@ pub enum Found {
     /// Nothing: GNU ld warns of it once it keeps the library that needs it.
     Missing,
 }
-
 #[derive(Default)]
 pub struct NeededLibraries<'link> {
     /// Each library loaded, once, in load order. Each one's `soname` is the

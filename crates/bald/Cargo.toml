@@ -490,3 +490,7 @@ path = "tests/elf/plain_cie_reuse.rs"
 [[test]]
 name = "embedded"
 path = "tests/embedded.rs"
+
+[[test]]
+name = "elf_wrap_backlog"
+path = "tests/elf/wrap_backlog.rs"

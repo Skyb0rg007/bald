@@ -1,7 +1,4 @@
-//! The directory lists GNU ld searches for a DT_NEEDED entry, spelled as
-//! ldelf.c builds them: colon-separated strings, `$ORIGIN` and `$LIB`
-//! expanded in each candidate, and the sysroot put in front of absolute
-//! directories where GNU ld puts it there.
+//! GNU DT_NEEDED search paths, with `$ORIGIN`, `$LIB`, and sysroot expansion.
 use bald_elf_types::Arch;
 use bald_input_cache_notes::directory::Listing;
 use bald_input_file_name::restore;
@@ -311,11 +308,9 @@ pub fn expand_native(
     }
     Ok(filename)
 }
-
 #[cfg(test)]
 mod tests {
     use super::{expand_native, matches, native_list};
-
     #[test]
     fn tokens_expand_as_ldelf_does() {
         for (input, expected) in [
@@ -331,7 +326,6 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn sysroot_prefixes_absolute_entries() {
         assert_eq!(
@@ -343,7 +337,6 @@ mod tests {
             [std::path::PathBuf::from("/a")]
         );
     }
-
     #[test]
     fn globs_match_like_fnmatch() {
         assert!(matches(b"*.conf", b"libc.conf").unwrap());
@@ -398,7 +391,6 @@ mod tests {
             [Path::new("/sys/alpha"), Path::new("/sys/beta")]
         );
     }
-
     #[test]
     #[cfg(unix)]
     fn native_config_include_and_origin_bytes_are_not_replacement_aliases() {
@@ -442,7 +434,6 @@ mod tests {
             origin.join("lib64/libx.so")
         );
     }
-
     #[test]
     fn include_limits_are_diagnostic_and_shallow_chains_exceed_old_limit() {
         use bald_input_cache_state::CacheHandles;

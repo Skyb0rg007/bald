@@ -58,17 +58,6 @@ pub fn finish_link_expanded<'link>(
         elf,
     });
     let args = local_args.as_ref().unwrap_or(args);
-    if !args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty() {
-        let rename =
-            bald_resolve_types::build_wrap_rename(input_context.storage(), &args.elf.dynamic.wrap);
-        for dso in &mut dsos {
-            for reference in &mut dso.refs {
-                if let Some(&name) = rename.get(reference.name) {
-                    reference.name = name;
-                }
-            }
-        }
-    }
     if args.elf.linking.ld_lld {
         bald_layout_common_storage::large::lld_symbols(input_context.storage(), &mut files);
     }

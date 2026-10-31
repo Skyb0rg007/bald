@@ -11,7 +11,6 @@ bald_id::define_u32_id! {
     pub struct InputSpecId;
 }
 use bald_script_sort_kind::{FileSort, SortKind};
-/// One `*(...)` input section description.
 #[derive(Clone, Debug)]
 pub struct InputSpec {
     /// Script-wide encounter order across files, preserving hot/cold pattern order.

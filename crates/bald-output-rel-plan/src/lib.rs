@@ -205,11 +205,7 @@ pub fn plan<'link>(
                     continue;
                 }
             }
-            // GCC names a group whose members define a C5/D5 constructor or
-            // destructor pair with a local symbol defined in the group
-            // section itself. That section is rewritten rather than placed,
-            // so the symbol keeps only its name, which is all a signature is
-            // read for.
+            // Group-local signatures retain only their names.
             let in_group = obj
                 .sym_real_section(i)
                 .and_then(|section| obj.sections.get(section.index()))
@@ -345,6 +341,10 @@ pub fn plan<'link>(
         for (fi, obj) in files.iter().enumerate() {
             for (si, symbol) in obj.symbols.iter().enumerate().skip(obj.first_global) {
                 if symbol.is_undef()
+                    || resolution.globals
+                        [resolution.file_globals[fi][si - obj.first_global].index()]
+                    .name
+                        != obj.sym_name(symbol)
                     || resolution.globals
                         [resolution.file_globals[fi][si - obj.first_global].index()]
                     .lost_copy

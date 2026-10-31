@@ -154,7 +154,7 @@ fn collect_initial_demands<'link>(
                 schedule
                     .events
                     .push((position, RegularEvent::Demand(global.name, diagnostic)));
-            } else if bald_dso_selection_policy::regular_demand(global, files) {
+            } else if bald_dso_selection_policy::regular_demand(global, files, resolution) {
                 state.unresolved.entry(global.name).or_default().regular = true;
             }
         }
@@ -189,7 +189,7 @@ fn collect_initial_demands<'link>(
                 order.file_positions.get(file).copied().unwrap_or(0),
                 RegularEvent::Demand(global.name, false),
             ));
-        } else if bald_dso_selection_policy::regular_demand(global, files) {
+        } else if bald_dso_selection_policy::regular_demand(global, files, resolution) {
             state.unresolved.entry(global.name).or_default().regular = true;
         }
     }

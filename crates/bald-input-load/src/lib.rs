@@ -27,6 +27,7 @@ pub type Remap<'a> = Box<dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync +
 pub struct InputContext<'a> {
     opened: OpenedInputs<'a>,
     lld: bool,
+    wrap: Option<Box<bald_resolve_types::WrapRenames<'a>>>,
     cache_paths: Option<Box<bald_cache_path_policy::CachePaths>>,
     script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
     script_memory: Option<Box<bald_script_types::memory::Order>>,
@@ -75,6 +76,7 @@ impl<'a> InputContext<'a> {
         Self {
             opened: Default::default(),
             lld: false,
+            wrap: None,
             cache_paths: None,
             script_pages: None,
             script_memory: None,
@@ -206,6 +208,20 @@ impl<'a> InputContext<'a> {
     pub fn with_lld(mut self, lld: bool) -> Self {
         self.lld = lld;
         self
+    }
+    pub fn with_wrap(mut self, wrap: &[String]) -> Self {
+        self.wrap = (!self.lld && !wrap.is_empty())
+            .then(|| Box::new(bald_resolve_types::build_wrap_rename(self.storage, wrap)));
+        self
+    }
+    pub fn wraps_shared_references(&self) -> bool {
+        self.wrap.is_some()
+    }
+    pub fn shared_reference(&self, name: &'a [u8]) -> &'a [u8] {
+        self.wrap
+            .as_ref()
+            .and_then(|map| map.get(name).copied())
+            .unwrap_or(name)
     }
     pub fn with_script_pages(mut self, pages: (Option<u64>, Option<u64>)) -> Self {
         self.script_pages = (pages != (None, None)).then(|| Box::new(pages));

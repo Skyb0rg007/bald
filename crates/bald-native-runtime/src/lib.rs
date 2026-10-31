@@ -636,6 +636,7 @@ fn run(
             }),
         )
         .with_lld(parsed.elf.linking.ld_lld)
+        .with_wrap(&parsed.elf.dynamic.wrap)
         .with_literal_input_mode(parsed.elf.script.literal_input_mode)
         .with_script_pages((
             parsed.elf.layout.max_page_size,

@@ -36,6 +36,14 @@ pub fn expand_shared_object<'link>(
     if !context.lld() && dso.is_pie {
         bail!("cannot use executable file '{path}' as input to a link");
     }
+    if context.wraps_shared_references() {
+        for reference in &mut dso.refs {
+            reference.name = context.shared_reference(reference.name);
+        }
+        for (name, _) in &mut dso.strong_undefs {
+            *name = context.shared_reference(name);
+        }
+    }
     dso.copy_needed = copy_needed;
     (dso.rank, dso.grouped) = (rank, grouped);
     if let Some(native) = native {

@@ -3944,6 +3944,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-resolve-types",
  "bald-script-targets",
  "bald-script-text",
  "bald-script-types",
