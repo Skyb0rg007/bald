@@ -72,6 +72,11 @@ impl Fixups {
         // Plain definitions alone cannot request a fixup. Avoid reading every
         // symbol name in the ordinary x64 path, including import-slot users.
         if self.x64
+            && objects.iter().any(|object| {
+                object.symbols.iter().any(|symbol| {
+                    symbol.section_number > 0 && object.symbol_name(symbol) == entry.as_bytes()
+                })
+            })
             && exports.clone().next().is_none()
             && !objects.iter().any(|object| {
                 object.symbols.iter().any(|symbol| {
@@ -85,6 +90,7 @@ impl Fixups {
             return Ok(None);
         }
         if self.x64
+            && !entry.contains('@')
             && !exports.clone().any(|name| name.contains(&b'@'))
             && !imports.iter().any(|import| import.name.contains(&b'@'))
             && !objects.iter().any(|object| {
@@ -159,7 +165,7 @@ impl Fixups {
         for name in externals(true)
             .chain(exports.iter().map(Vec::as_slice))
             .chain(roots)
-            .chain(self.undecorated_only.then_some(entry.as_bytes()))
+            .chain(std::iter::once(entry.as_bytes()))
         {
             if !self.undecorated_only && name.starts_with(b"__imp_")
                 || defined.binary_search(&name).is_ok()

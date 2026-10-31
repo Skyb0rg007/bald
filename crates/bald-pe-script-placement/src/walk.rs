@@ -14,7 +14,7 @@ use bald_script_expr::{
     eval::{SymbolSection, eval_data, eval_dot, eval_in_section},
 };
 use bald_script_sections::{Command, SecCommand};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Program<'a> {
     pub assignments: Vec<Assignment<'a>>,
@@ -31,6 +31,37 @@ pub fn run<'a>(
     strict: bool,
 ) -> Result<Program<'a>> {
     let script = opts.script_sections.as_ref().context("missing PE script")?;
+    let mut script_names = FxHashSet::default();
+    for command in script.commands() {
+        match command {
+            Command::Assign(a) => {
+                script_names.insert(a.name.as_bytes());
+            }
+            Command::Output(o) => {
+                for body in &o.body {
+                    if let SecCommand::Assign(a) = body {
+                        script_names.insert(a.name.as_bytes());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut initial_defined = FxHashSet::default();
+    if let Some(symbols) = symbols {
+        for name in symbols.absolutes.keys() {
+            if !script_names.contains(name) {
+                initial_defined.insert(name.to_vec());
+            }
+        }
+    }
+    for object in objects {
+        for symbol in &object.symbols {
+            if symbol.storage_class == 2 && symbol.section_number != 0 {
+                initial_defined.insert(object.symbol_name(symbol).to_vec());
+            }
+        }
+    }
     let mut values = FxHashMap::default();
     let limit = script.commands().len()
         + script
@@ -43,6 +74,7 @@ pub fn run<'a>(
     let mut settled = false;
     for pass in 0..limit {
         let previous = values.clone();
+        let mut defined = initial_defined.clone();
         let final_pass = pass == limit - 1;
         let mut program = Program {
             assignments: Vec::new(),
@@ -57,6 +89,7 @@ pub fn run<'a>(
             .collect();
         for command in script.commands() {
             let env = Environment {
+                defined: &defined,
                 dot,
                 current,
                 base: opts.image_base,
@@ -84,6 +117,7 @@ pub fn run<'a>(
                         &mut program,
                     )? {
                         values.insert(a.name.as_bytes().to_vec(), value);
+                        defined.insert(a.name.as_bytes().to_vec());
                     }
                 }
                 Command::Assert(expr, message) => {
@@ -140,6 +174,7 @@ pub fn run<'a>(
                     );
                     for body in &output.body {
                         let env = Environment {
+                            defined: &defined,
                             dot: start + cursor,
                             current: Some(id),
                             base: opts.image_base,
@@ -179,6 +214,7 @@ pub fn run<'a>(
                                     &mut program,
                                 )? {
                                     values.insert(a.name.as_bytes().to_vec(), value);
+                                    defined.insert(a.name.as_bytes().to_vec());
                                 }
                             }
                             SecCommand::Fill(pattern) => fill = pattern.bytes.clone(),

@@ -610,7 +610,7 @@ pub fn section_characteristics(chars: u32) -> u32 {
     f |= code;
     if chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
         f |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
-    } else if code == 0 || chars & IMAGE_SCN_CNT_INITIALIZED_DATA != 0 {
+    } else if chars & IMAGE_SCN_CNT_INITIALIZED_DATA != 0 {
         f |= IMAGE_SCN_CNT_INITIALIZED_DATA;
     }
     f
@@ -619,6 +619,13 @@ pub fn section_characteristics(chars: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_readonly_contents_need_no_data_type_bit() {
+        assert_eq!(section_characteristics(0x40000000), 0x40000000);
+        assert_eq!(section_characteristics(0x60000020), 0x60000020);
+        assert_eq!(section_characteristics(0xc0000040), 0xc0000040);
+    }
 
     fn inputs<'a>(
         options: HeaderOptions,

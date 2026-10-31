@@ -109,7 +109,8 @@ pub fn load<'link>(
     } else {
         "mainCRTStartup"
     };
-    let mut defaulted_entry = !request.entry_explicit && requested_entry == "_start";
+    let mut defaulted_entry =
+        !request.entry_explicit && (requested_entry == "_start" || requested_entry == "start");
     let mut requested_entry = requested_entry.to_owned();
     let mut directive_entries = rustc_hash::FxHashSet::default();
     let mut settings;

@@ -2,13 +2,14 @@ use bald_pe_image_layout::symbols::Symbols;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use bald_script_env::{BaseEnv, SectionRef};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Value {
     pub value: u64,
     pub out: Option<OutputSectionId>,
 }
 pub struct Environment<'a, 'p> {
+    pub defined: &'a FxHashSet<Vec<u8>>,
     pub dot: u64,
     pub current: Option<OutputSectionId>,
     pub base: u64,
@@ -18,6 +19,16 @@ pub struct Environment<'a, 'p> {
     pub values: &'a FxHashMap<Vec<u8>, Value>,
 }
 impl BaseEnv for Environment<'_, '_> {
+    fn defined(&self, name: &[u8]) -> bool {
+        self.defined.contains(name)
+            || matches!(
+                name,
+                b"__image_base__"
+                    | b"__ImageBase"
+                    | b"__section_alignment__"
+                    | b"__file_alignment__"
+            )
+    }
     fn dot(&self) -> u64 {
         self.dot
     }

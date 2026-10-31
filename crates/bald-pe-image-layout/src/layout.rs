@@ -384,7 +384,11 @@ pub fn numeric_entry(opts: &bald_pe_write_plan::PeOptions) -> Option<u64> {
         Some(text) if i386 => text,
         _ => opts.entry.as_str(),
     };
-    let address = parse_c_number(text)?;
+    let address = if text.is_empty() {
+        0
+    } else {
+        parse_c_number(text)?
+    };
     Some(if address == 0 {
         0
     } else {
@@ -423,6 +427,9 @@ mod tests {
         assert_eq!(entry(&mut opts, "0x140001010"), Some(0x1010));
         assert_eq!(entry(&mut opts, "0x10"), Some(0xc000_0010));
         assert_eq!(entry(&mut opts, "0"), Some(0));
+        assert_eq!(entry(&mut opts, ""), Some(0));
+        opts.machine = bald_coff_types::IMAGE_FILE_MACHINE_I386;
+        assert_eq!(entry(&mut opts, "_"), Some(0));
         assert_eq!(entry(&mut opts, "main"), None);
         opts.entry_fallback = None;
         assert_eq!(entry(&mut opts, "0x140001010"), None);
