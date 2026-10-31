@@ -101,7 +101,6 @@ pub fn drop_unneeded_exports(
         bindings,
     );
 }
-
 pub fn scan_prepare(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -138,6 +137,11 @@ pub fn scan_prepare(
             script_defined.remove(resolution.globals[id.index()].name);
         }
     }
+    let gnu_executable_tls = bald_layout_gnu_got_exports::gnu_executable_tls(
+        files,
+        !lld_exports && !shared,
+        pie_loader || !dsos.is_empty(),
+    );
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
     let mut exports: Vec<GlobalId> = Vec::new();
@@ -176,7 +180,6 @@ pub fn scan_prepare(
             {
                 return false;
             }
-
             match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
@@ -205,6 +208,11 @@ pub fn scan_prepare(
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
+                Definition::WeakUndef
+                    if gnu_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 =>
+                {
+                    matches!(g.visibility(), 0 | 3)
+                }
                 Definition::LinkerDefined
                 | Definition::WeakUndef
                 | Definition::DeferredUndef
@@ -301,7 +309,6 @@ pub fn scan_prepare(
             }
         }
     }
-
     if shared {
         let declared = |version: &[u8]| {
             version.is_empty()
@@ -336,9 +343,7 @@ pub fn scan_prepare(
             .into_anyhow());
         }
     }
-
     explicit_ver.retain(|_, (version, _)| !version.is_empty());
-
     if let Some(script) = version_script {
         bald_layout_version_checks::check(
             script,
@@ -484,11 +489,6 @@ pub fn scan_prepare(
         lld: lld_exports,
         excluded_lto_symbols,
     };
-    let gnu_executable_tls = !lld_exports
-        && !shared
-        && files
-            .iter()
-            .any(|file| file.e_machine == bald_elf_types::EM_X86_64);
     let preempt_exports = binding.may_preempt_any(files);
     let preemptible = if preempt_exports || gnu_executable_tls {
         let classify = |&gidx: &GlobalId| {
@@ -496,6 +496,9 @@ pub fn scan_prepare(
                 || gnu_executable_tls
                     && matches!(resolution.globals[gidx.index()].def,
                     Definition::Section(r) if files[r.file.index()].symbols[r.sym.index()].sym_type() == bald_elf_types::STT_TLS)
+                || gnu_executable_tls
+                    && resolution.globals[gidx.index()].is_undefined_weak()
+                    && resolution.globals[gidx.index()].tls & bald_resolve_types::TLS_REFERENCE != 0
         };
         let indices: Vec<GlobalId> =
             if bald_performance_policy::symbols::PRODUCTION.parallel_export_filter(exports.len()) {

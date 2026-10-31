@@ -25,21 +25,46 @@ pub fn append(
     excluded_lto_symbols: &FxHashSet<Vec<u8>>,
     (exports, library_exports, export_node, explicit_ver): Tables<'_>,
 ) {
-    let mut seen: FxHashSet<_> = exports.iter().copied().collect();
+    let mut seen: FxHashSet<_> = exports[..*library_exports].iter().copied().collect();
     let mut added = Vec::new();
     for entry in per_file_got.iter().flat_map(|scan| &scan.got) {
-        let bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::Global(id)) = *entry else {
+        let (bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::Global(id))
+        | bald_got_types::GotEntry::TpOff(bald_got_types::GotTarget::Global(id))
+        | bald_got_types::GotEntry::TlsIndex(bald_got_types::GotTarget::Global(id))) = *entry
+        else {
             continue;
         };
         let g = &resolution.globals[id.index()];
-        if g.visibility() != 0
-            || !matches!(g.def, Definition::Section(_) | Definition::Common { .. })
-            || !seen.insert(id)
+        if matches!(g.visibility(), 1 | 2)
+            || !matches!(
+                g.def,
+                Definition::Section(_)
+                    | Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+            )
+            || seen.contains(&id)
+        {
+            continue;
+        }
+        if matches!(
+            g.def,
+            Definition::Absolute {
+                sym_type: bald_elf_types::STT_GNU_IFUNC,
+                ..
+            }
+        ) || matches!(g.def, Definition::LinkerDefined)
+            && resolution
+                .script_symbol(id)
+                .is_some_and(|sym| sym.sym_type == bald_elf_types::STT_GNU_IFUNC)
         {
             continue;
         }
         if let Definition::Section(r) = g.def {
             let obj = files[r.file.index()];
+            if obj.symbols[r.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC {
+                continue;
+            }
             if archive_member_is_excluded(
                 obj.name,
                 obj.origin.archive_name_len(),
@@ -63,9 +88,19 @@ pub fn append(
         if let Some((version, default)) = split_symver(g.name).1 {
             explicit_ver.insert(id, (version.to_vec(), default));
         }
+        seen.insert(id);
         added.push(id);
     }
     let count = added.len();
+    // Promote DSO nominations into the unconditional prefix without duplicates.
+    if count != 0 && *library_exports < exports.len() {
+        let mut index = 0;
+        exports.retain(|id| {
+            let keep = index < *library_exports || !seen.contains(id);
+            index += 1;
+            keep
+        });
+    }
     exports.splice(*library_exports..*library_exports, added);
     *library_exports += count;
 }
@@ -154,9 +189,12 @@ pub fn drop_unneeded_exports(
         );
     }
     if exports.len() != export_count
-        && files
-            .iter()
-            .any(|file| file.e_machine == bald_elf_types::EM_X86_64)
+        && files.iter().any(|file| {
+            matches!(
+                file.e_machine,
+                bald_elf_types::EM_X86_64 | bald_elf_types::EM_386
+            )
+        })
     {
         localize_dropped_tls(exports, resolution.globals.len(), bindings);
     }
@@ -184,4 +222,19 @@ fn localize_dropped_tls(
         .collect();
     *preemptible = GlobalSet::from_indices(retained, globals);
     imports.retain(|id| !localized.contains(id));
+}
+
+pub fn gnu_executable_tls(
+    files: &[bald_input_types::FileRef],
+    executable: bool,
+    loader: bool,
+) -> bool {
+    executable
+        && loader
+        && files.iter().any(|file| {
+            matches!(
+                file.e_machine,
+                bald_elf_types::EM_X86_64 | bald_elf_types::EM_386
+            )
+        })
 }

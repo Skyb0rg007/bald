@@ -439,7 +439,7 @@ impl RelocScan for Aarch64<'_> {
             // preemptible thread-local needs a dynsym entry in either mode:
             // symbolic R_AARCH64_TLSDESC in a library, or
             // R_AARCH64_TLS_TPREL64 in an executable.
-            R_AARCH64_TLSDESC_ADR_PAGE21 => out.tls_descriptor(s),
+            R_AARCH64_TLSDESC_ADR_PAGE21 => tls_descriptor(s, out, self.lld),
             R_AARCH64_TLSDESC_LD64_LO12 | R_AARCH64_TLSDESC_ADD_LO12 | R_AARCH64_TLSDESC_CALL => {}
             // GNU ld alone (not lld) takes the tiny and large TLSDESC
             // models and the GOT-offset loads (bald-output-apply-aarch64-rare).
@@ -449,7 +449,7 @@ impl RelocScan for Aarch64<'_> {
             | rare::R_AARCH64_TLSDESC_OFF_G0_NC
                 if !self.lld =>
             {
-                out.tls_descriptor(s);
+                tls_descriptor(s, out, self.lld);
             }
             rare::R_AARCH64_TLSDESC_LDR | rare::R_AARCH64_TLSDESC_ADD if !self.lld => {}
             rare::R_AARCH64_MOVW_GOTOFF_G0_NC
@@ -638,4 +638,22 @@ fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
         );
     }
     Ok(consumed)
+}
+
+// GNU preserves descriptors for undefined weak TLS: the loader's undefweak
+// resolver returns a null address, which an initial-exec slot cannot express.
+fn tls_descriptor(s: &Site<'_>, out: &mut Demands, lld: bool) {
+    if !lld
+        && s.interposable().is_some()
+        && s.gidx()
+            .is_some_and(|id| s.cx.common.resolution.globals[id.index()].is_undefined_weak())
+    {
+        out.slot(
+            GotEntry::TlsDesc(s.got_target()),
+            s.interposable(),
+            ImportKind::Tls,
+        );
+    } else {
+        out.tls_descriptor(s);
+    }
 }

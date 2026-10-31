@@ -163,10 +163,14 @@ pub fn apply_site<const BE: bool>(
         | R_AARCH64_TLSDESC_CALL => {
             // GNU ld addresses a kept descriptor itself, without the addend
             // its dynamic R_AARCH64_TLSDESC lacks too; lld adds it.
-            if layout.shared && !layout.lld {
+            if !layout.lld && (layout.shared || kept_descriptor(&site)?) {
                 addend = 0;
             }
-            layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
+            if kept_descriptor(&site)? {
+                Some(layout.got_slot(obj, resolution, target_id, GotEntry::TlsDesc)?)
+            } else {
+                layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
+            }
         }
         R_AARCH64_TLSGD_ADR_PREL21
         | R_AARCH64_TLSGD_ADR_PAGE21
@@ -262,7 +266,7 @@ pub fn apply_site<const BE: bool>(
             addend: branch_addend,
             place,
             thread_pointer,
-            shared: layout.shared,
+            shared: layout.shared || kept_descriptor(&site)?,
             got_slot,
             got_addr: layout.got_addr,
         },
@@ -372,7 +376,11 @@ fn rare_form(
     let got_slot = if rtype < rare::R_AARCH64_TLSDESC_LD_PREL19 {
         Some(layout.got_slot(obj, resolution, target_id, GotEntry::Addr)?)
     } else {
-        layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
+        if kept_descriptor(site)? {
+            Some(layout.got_slot(obj, resolution, target_id, GotEntry::TlsDesc)?)
+        } else {
+            layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
+        }
     };
     let input = aarch64::ApplyInput {
         offset: rela.r_offset as usize,
@@ -388,7 +396,7 @@ fn rare_form(
         },
         place: (job.addr + rela.r_offset) as i64,
         thread_pointer: layout.tp_addr as i64,
-        shared: layout.shared,
+        shared: layout.shared || kept_descriptor(site)?,
         got_slot,
         got_addr: layout.got_addr,
     };
@@ -439,4 +447,14 @@ fn apply_authenticated<'link>(
         ));
     }
     Ok(false)
+}
+
+fn kept_descriptor(site: &Site<'_, '_>) -> Result<bool> {
+    let rtype = site.rela.rtype();
+    if !(560..=569).contains(&rtype) {
+        return Ok(false);
+    }
+    let symbol = InputSymbolId::new(site.job.section.file(), SymbolId::from_u32(site.rela.sym()));
+    let target = got_target(site.obj, site.resolution, symbol)?;
+    Ok(site.layout.got.get(&GotEntry::TlsDesc(target)).is_some())
 }

@@ -419,3 +419,218 @@ fn gnu_symbolic_tls_binding_follows_backend() {
         }
     }
 }
+
+fn compile_target(t: &TestDir, target: &str, source: &str) -> PathBuf {
+    std::fs::write(t.path("case.c"), source).unwrap();
+    let out = Command::new("clang")
+        .args(["-target", target, "-fPIC", "-O1", "-c"])
+        .arg(t.path("case.c"))
+        .arg("-o")
+        .arg(t.path("case.o"))
+        .output()
+        .unwrap();
+    success(&out);
+    t.path("case.o")
+}
+
+#[test]
+fn exported_executable_tls_requires_loader_and_uses_ie_on_both_x86_backends() {
+    let t = TestDir::new();
+    for target in ["x86_64-linux-gnu", "i386-linux-gnu"] {
+        let obj = compile_target(&t, target, "__thread int tv=9; int get(void){return tv;}");
+        for loader in [false, true] {
+            let mut args = vec!["-E", "-e", "get"];
+            if loader {
+                args.extend(["-pie", "--dynamic-linker=/lib/ld.so"]);
+            }
+            success(&link(&t, false, "tls-exe", &args, &[&obj]));
+            let rels = readelf_stdout(&["-rW"], &t.path("tls-exe"));
+            assert_eq!(rels.contains("tv"), loader, "{target}: {rels}");
+            if !loader {
+                let dis = Command::new("objdump")
+                    .arg("-d")
+                    .arg(t.path("tls-exe"))
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8_lossy(&dis.stdout);
+                assert!(!text.contains("__tls_get_addr"), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn exported_weak_tls_is_loader_bound_on_x86() {
+    let t = TestDir::new();
+    for target in ["x86_64-linux-gnu", "i386-linux-gnu"] {
+        let obj = compile_target(
+            &t,
+            target,
+            "extern __thread int tv __attribute__((weak)); int *get(void){return &tv;}",
+        );
+        let list = t.path("tls.list");
+        std::fs::write(&list, "{ tv; };").unwrap();
+        let dynamic_list = format!("--dynamic-list={}", list.display());
+        for flag in ["", "-E", "--export-dynamic-symbol=tv", &dynamic_list] {
+            let mut args = vec!["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so"];
+            if !flag.is_empty() {
+                args.push(flag);
+            }
+            success(&link(&t, false, "weak-tls", &args, &[&obj]));
+            let rels = readelf_stdout(&["-rW"], &t.path("weak-tls"));
+            assert_eq!(rels.contains("tv"), !flag.is_empty(), "{target}: {rels}");
+        }
+    }
+}
+
+#[test]
+fn aarch64_gnu_weak_tls_keeps_descriptor() {
+    let t = TestDir::new();
+    for weak in [true, false] {
+        let source = if weak {
+            "extern __thread int tv __attribute__((weak)); int *get(void){return &tv;}"
+        } else {
+            "__thread int tv=3; int *get(void){return &tv;}"
+        };
+        let obj = compile_target(&t, "aarch64-linux-gnu", source);
+        for lld in [false, true] {
+            success(&link(
+                &t,
+                lld,
+                "desc",
+                &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so"],
+                &[&obj],
+            ));
+            let rels = readelf_stdout(&["-rW"], &t.path("desc"));
+            assert_eq!(rels.contains("R_AARCH64_TLSDESC"), weak && !lld, "{rels}");
+        }
+    }
+}
+
+#[test]
+fn riscv_got_exports_cover_tls_protected_and_script_definitions() {
+    let t = TestDir::new();
+    let obj = compile_target(
+        &t,
+        "riscv64-linux-gnu",
+        "void *__tls_get_addr(void *p){return p;} __thread int tv=7; __attribute__((tls_model(\"initial-exec\"))) __thread int ie=8; __attribute__((visibility(\"protected\"))) int gv=3; extern int al; int *get(void){int *p; __asm__(\"la %0, gv\":\"=r\"(p));return p;} int *alias(void){return &al;} int tls(void){return tv+ie;}",
+    );
+    let script = t.path("alias.lds");
+    for alias in ["--defsym=al=gv", "al = gv;", "PROVIDE(al = gv);"] {
+        let flag = if alias.starts_with("--") {
+            alias.to_owned()
+        } else {
+            std::fs::write(&script, alias).unwrap();
+            script.to_str().unwrap().to_owned()
+        };
+        success(&link(
+            &t,
+            false,
+            "exports",
+            &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so", &flag],
+            &[&obj],
+        ));
+        let syms = dynsym(&t, "exports");
+        for name in ["tv", "ie", "gv", "al"] {
+            assert!(
+                syms.lines()
+                    .any(|l| l.split_whitespace().last() == Some(name)),
+                "{alias} {name}: {syms}"
+            );
+        }
+    }
+}
+
+#[test]
+fn riscv_got_exports_survive_as_needed_and_exclude_ifunc() {
+    let t = TestDir::new();
+    let libobj = compile_target(&t, "riscv64-linux-gnu", "int gv; int use(void){return gv;}");
+    let lib = shared(&t, "unused.so", &libobj);
+    let obj = compile_target(
+        &t,
+        "riscv64-linux-gnu",
+        "int gv=5; static int impl(void){return 1;} static void *res(void){return impl;} int fun(void) __attribute__((ifunc(\"res\"))); int *get(void){return &gv;} void *fn(void){return fun;}",
+    );
+    for export in [false, true] {
+        let mut args = vec![
+            "-pie",
+            "-e",
+            "get",
+            "--dynamic-linker=/lib/ld.so",
+            "--as-needed",
+        ];
+        if export {
+            args.push("-E");
+        }
+        success(&link(&t, false, "got", &args, &[&obj, &lib]));
+        let syms = dynsym(&t, "got");
+        assert!(
+            syms.lines()
+                .any(|l| l.split_whitespace().last() == Some("gv")),
+            "{syms}"
+        );
+        assert_eq!(
+            syms.lines()
+                .any(|l| l.split_whitespace().last() == Some("fun")),
+            export,
+            "{syms}"
+        );
+        let dynamic = readelf_stdout(&["-dW"], &t.path("got"));
+        assert!(!dynamic.contains("unused.so"), "{dynamic}");
+    }
+}
+
+#[test]
+fn x86_static_exported_tls_and_preloaded_exported_weak_tls_run() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let driver = t.path("driver");
+    std::fs::create_dir(&driver).unwrap();
+    std::os::unix::fs::symlink(bald_executable(), driver.join("ld")).unwrap();
+    let provider = t.obj("provider.c", "__thread int tv=42;", &["-fPIC"]);
+    let library = shared(&t, "provider.so", &provider);
+    for weak in [false, true] {
+        let main = t.obj("main.c", if weak {
+            "extern int *get(void); int main(void){return *get()!=42;}"
+        } else {
+            "__thread int tv=9; extern int *get(void); int main(void){return *get()!=9 || get()!=&tv;}"
+        }, &["-O2"]);
+        for dialect in [
+            "-ftls-model=initial-exec",
+            "-ftls-model=global-dynamic",
+            "-mtls-dialect=gnu2",
+        ] {
+            let getter = t.obj(
+                "getter.c",
+                if weak {
+                    "extern __thread int tv __attribute__((weak)); int *get(void){return &tv;}"
+                } else {
+                    "extern __thread int tv; int *get(void){return &tv;}"
+                },
+                &["-O2", "-fPIC", dialect],
+            );
+            let out = Command::new("cc")
+                .arg(format!("-B{}", driver.display()))
+                .args([
+                    "-Wl,--no-fork",
+                    "-Wl,-E",
+                    if weak { "-pie" } else { "-static" },
+                ])
+                .arg(&main)
+                .arg(&getter)
+                .arg("-o")
+                .arg(t.path("run"))
+                .output()
+                .unwrap();
+            success(&out);
+            let mut cmd = Command::new(t.path("run"));
+            if weak {
+                cmd.env("LD_PRELOAD", &library);
+            }
+            let result = cmd.output().unwrap();
+            assert!(result.status.success(), "weak={weak} {dialect}: {result:?}");
+        }
+    }
+}

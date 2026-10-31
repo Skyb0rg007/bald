@@ -113,7 +113,9 @@ pub fn build_global_flags(
                 if loader_weak != 0
                     && !(glob.lost_copy == bald_resolve_types::LostCopy::Strong
                         && glob.strong_ref.is_none())
-                    && !(local_weak_tls && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
+                    && !(local_weak_tls
+                        && !preempt
+                        && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
                     && glob.visibility() == 0
                     && (loader_strong_undefs || glob.strong_ref.is_none()) =>
             {
@@ -446,7 +448,6 @@ pub fn symbol_size(
         | Definition::DiscardedCommon { .. } => 0,
     }
 }
-
 /// S has already moved with relaxed code. A section symbol's A still names
 /// an input offset, so move S+A together; other symbols retain arithmetic A.
 #[inline]
@@ -469,7 +470,6 @@ pub fn relaxed_addend(
     }
     addend
 }
-
 /// Whether an absolute site holds its symbol's size, not its address: it
 /// never takes a RELATIVE record, and takes a symbolic one of its own type
 /// whenever the loader binds the symbol — even to the executable's copy or
@@ -483,7 +483,6 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
         _ => false,
     }
 }
-
 /// A site the loader fills with a record of its own type, rather than a
 /// word relocation: a SIZE one ([`size_site`]), an i386 PIE's R_386_PC32 naming
 /// a library's function ([`bald_reloc_scan::dynamic_pc32`]), and the
@@ -502,7 +501,6 @@ pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
         || arch == Arch::S390x && rtype == bald_elf_s390x::R_390_PC64
         || bald_reloc_scan::loader_type_word(arch, rtype)
 }
-
 /// The `Z` a SIZE relocation writes in place, or `None` where a symbolic
 /// dynamic record of the same type carries it instead: an allocated
 /// reference to a symbol a shared library defines, or that this library
@@ -523,7 +521,6 @@ pub fn size_in_place(
         });
     (!loader_bound).then(|| symbol_size(files, obj, resolution, target, Some(deletions)))
 }
-
 /// An unconditional jump instruction starts at `start`: x86-64 `jmp rel32`
 /// or AArch64 `b` (little-endian on aarch64_be too).
 #[expect(clippy::wildcard_enum_match_arm)]

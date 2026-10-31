@@ -204,7 +204,7 @@ fn cross_target_weak_tls_slots_name_the_runtime_symbol() {
     let source = t.path("weak.c");
     std::fs::write(&source, GETTER).unwrap();
     for (target, model, record) in [
-        ("aarch64-linux-gnu", "global-dynamic", "TLS_TPREL"),
+        ("aarch64-linux-gnu", "global-dynamic", "TLSDESC"),
         ("aarch64-linux-gnu", "initial-exec", "TLS_TPREL"),
         ("i386-linux-gnu", "initial-exec", "TLS_TPOFF"),
         ("armv7-linux-gnueabihf", "initial-exec", "TLS_TPOFF32"),
