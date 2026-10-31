@@ -20,6 +20,7 @@ pub fn sort_init_priority(
     (relocatable, scripted, lld, sort_names): (bool, bool, bool, bool),
     deletions: &Deletions,
     priority_inputs: &[InputSectionId],
+    script_plans: &[ScriptSecPlan],
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
 ) {
@@ -35,6 +36,7 @@ pub fn sort_init_priority(
             // would resize the section from a contributor list the script's own routing never filled.
             !relocatable
                 && !scripted
+                && !script_plans.iter().any(|plan| plan.out_sec == section)
                 && (matches!(n.as_ref(), b".init_array" | b".fini_array")
                     || lld && matches!(n.as_ref(), b".ctors" | b".dtors"))
         })

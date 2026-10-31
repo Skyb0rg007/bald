@@ -134,6 +134,7 @@ pub fn default_discard(
     files: &[bald_input_types::FileRef<'_>],
     relocatable: bool,
     discarded: &[Option<Vec<bool>>],
+    script: Option<&Sections>,
 ) -> Vec<Option<Vec<bool>>> {
     files
         .iter()
@@ -143,7 +144,11 @@ pub fn default_discard(
                 .clone()
                 .unwrap_or_else(|| vec![false; file.sections.len()]);
             for (index, section) in file.sections.iter().enumerate().skip(1) {
-                if !default_named(file.section_name(section), relocatable, file.e_machine) {
+                if !default_named(file.section_name(section), relocatable, file.e_machine)
+                    && script.is_none_or(|script| {
+                        script.place(file.name, file.section_name(section), section.sh_flags).is_none()
+                    })
+                {
                     mask[index] = true;
                 }
             }

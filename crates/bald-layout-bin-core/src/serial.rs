@@ -230,7 +230,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 name = into;
                 rank = ContribRank::named(r)?;
             }
-            if (!relocatable || opts.relocatable_merge_sections) && script.is_none() {
+            if (!relocatable || opts.relocatable_merge_sections)
+                && script.is_none_or(|script| !script.owns_addresses())
+                && script_place.is_none()
+            {
                 let init_name = if !relocatable {
                     name
                 } else {
@@ -246,19 +249,17 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 link_order_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
             }
             let orphan = || {
-                if script.is_some() {
+                if script.is_some_and(|script| script.owns_addresses()) {
                     script_place.is_none()
                 } else {
-                    opts.mode.lld()
-                        || !if relocatable {
-                            bald_layout_bin_names::named_by_relocatable_script(in_name)
-                        } else {
-                            named_by_default_script(in_name)
-                                || bald_layout_default_names::emulation_named(
-                                    in_name,
-                                    obj.e_machine,
-                                )
-                        }
+                    script_place.is_none()
+                        && (opts.mode.lld()
+                            || !if relocatable {
+                                bald_layout_bin_names::named_by_relocatable_script(in_name)
+                            } else {
+                                named_by_default_script(in_name)
+                                    || bald_layout_default_names::emulation_named(in_name, obj.e_machine)
+                            })
                 }
             };
             let unique = (group_member[shndx] && rank.spec().is_none())

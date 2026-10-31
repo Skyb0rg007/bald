@@ -300,3 +300,81 @@ fn gnu_default_bounds_follow_insert_dot_statements() {
         assert_eq!(sym_addr_opt(&image, bound), sym_addr_opt(&image, "after"));
     }
 }
+
+#[test]
+fn insert_keeps_default_constructor_priorities() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("priorities.s", ".globl _start,early,late,normal\n.text\n_start: ret\n.section .init_array.300,\"aw\",@init_array\nlate: .quad _start\n.section .init_array,\"aw\",@init_array\nnormal: .quad _start\n.section .init_array.101,\"aw\",@init_array\nearly: .quad _start\n", &[]);
+    let script = t.path("insert.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .ins : { BYTE(3) } } INSERT AFTER .data;",
+    )
+    .unwrap();
+    let image = t.path("image");
+    for lld in [false, true] {
+        let linker = t.path(if lld { "ld.lld" } else { "ld" });
+        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+        output_ok(
+            Command::new(linker)
+                .arg("-T")
+                .arg(&script)
+                .arg(&object)
+                .arg("-o")
+                .arg(&image),
+            "INSERT priority link",
+        );
+        assert!(sym_addr_opt(&image, "early").unwrap() < sym_addr_opt(&image, "late").unwrap());
+        assert!(sym_addr_opt(&image, "late").unwrap() < sym_addr_opt(&image, "normal").unwrap());
+    }
+}
+
+#[test]
+fn insert_relocatable_orphans_use_default_script_names() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("orphans.s", ".text\nnop\n.section .text.hot,\"ax\"\nret\n.section .rodata.k,\"a\"\n.byte 1\n.data\n.quad 3\n.bss\n.zero 4\n.section .foo,\"aw\"\n.quad 1\n", &[]);
+    let script = t.path("insert.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .data;",
+    )
+    .unwrap();
+    for policy in ["--unique", "--orphan-handling=discard"] {
+        let mut reports = Vec::new();
+        for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
+            let image = t.path("image.o");
+            output_ok(
+                Command::new(linker)
+                    .args(["-r", policy])
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&image),
+                "INSERT orphan link",
+            );
+            let result = Command::new("readelf")
+                .arg("-SW")
+                .arg(image)
+                .output()
+                .unwrap();
+            let text = String::from_utf8(result.stdout).unwrap();
+            reports.push(
+                [".text", ".data", ".bss", ".text.hot", ".rodata.k", ".foo"].map(|name| {
+                    text.lines()
+                        .filter(|line| line.split_whitespace().any(|word| word == name))
+                        .count()
+                }),
+            );
+        }
+        assert_eq!(reports[0], reports[1], "{policy}");
+    }
+}
+

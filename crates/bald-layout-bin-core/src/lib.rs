@@ -41,17 +41,20 @@ pub fn bin_core<'link>(
     prescanned: Option<MergePreparation<'_, 'link>>,
 ) -> Result<BinCore<'link>> {
     let orphan_discard;
-    let (discarded, pre, prescanned) =
-        if opts.orphan_policy.discard() && !opts.mode.lld() && opts.script.is_none() {
-            orphan_discard = bald_layout_orphan_diagnostics::default_discard(
-                files,
-                opts.mode.relocatable(),
-                discarded,
-            );
-            (orphan_discard.as_slice(), None, None)
-        } else {
-            (discarded, pre, prescanned)
-        };
+    let (discarded, pre, prescanned) = if opts.orphan_policy.discard()
+        && !opts.mode.lld()
+        && opts.script.is_none_or(|script| !script.owns_addresses())
+    {
+        orphan_discard = bald_layout_orphan_diagnostics::default_discard(
+            files,
+            opts.mode.relocatable(),
+            discarded,
+            opts.script,
+        );
+        (orphan_discard.as_slice(), None, None)
+    } else {
+        (discarded, pre, prescanned)
+    };
     if opts.mode.lld() {
         bald_elf_section_contracts::validate_lld(
             files,

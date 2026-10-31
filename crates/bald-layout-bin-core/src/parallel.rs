@@ -1,4 +1,3 @@
-//! Parallel classify/fold/scatter implementation.
 use crate::{BinOptions, MergePreparation};
 use anyhow::{Context, Result};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
@@ -110,13 +109,11 @@ pub(super) fn bin<'link>(
         outsecs.secs.reserve(maximum_file_names.next_power_of_two());
         outsecs.by_name.reserve(maximum_file_names);
     }
-    // Fold chunks in file order. A fixed pointer cache resolves canonical names without hashing; per-file custom names never recur in it.
     let mut has_eh_frame = false;
     let mut chunk_places: Vec<&'link mut [(OutputSectionId, u64)]> =
         Vec::with_capacity(files.len());
     let mut fold_chunks = |scripted: bool| -> Result<()> {
-        let mut sec_cache: [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS] =
-            [(0, 0, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
+        let mut sec_cache = [(0usize, 0usize, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
         for (fi, fb) in file_bins.iter().enumerate() {
             let chunks = fb.chunks.as_slice();
             let places = storage
