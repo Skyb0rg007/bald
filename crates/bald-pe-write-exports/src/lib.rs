@@ -133,7 +133,7 @@ pub fn plan(
     let mut replace_directives = rustc_hash::FxHashSet::default();
     if opts.all_symbols && opts.filter.lld && !input_edata {
         replace_directives.extend(requests[..directives].iter().map(|r| r.name.clone()));
-        for request in &opts.requests[..] {
+        for request in opts.requests {
             replace_directives.remove(&request.name);
         }
     }
