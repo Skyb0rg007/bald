@@ -63,8 +63,10 @@ pub fn handle(
             bail!("lld-link /lib librarian mode is not supported; use llvm-lib");
         }
         "out" => {
-            state.common.output = required()?.into();
-            state.common.output_explicit = true;
+            state.common.output = value
+                .ok_or_else(|| msg(format!("{arg} requires a value")))?
+                .into();
+            state.common.output_explicit = !state.common.output.as_os_str().is_empty();
         }
         "entry" => {
             state.common.entry = required()?.into();
@@ -111,13 +113,11 @@ pub fn handle(
         }
         "subsystem" => {
             let (name, version) = bald_args_pe_values::subsystem(required()?)?;
-            // A later bare /subsystem resets the earlier version.
             state.pe.subsystem = name;
             state.pe.subsystem_version = version.unwrap_or((6, 0));
         }
         "osversion" => state.pe.os_version = version_pair(required()?)?,
         "version" => state.pe.image_version = version_pair(required()?)?,
-        // `/BASE:address[,size]`: lld-link ignores the size.
         "base" => {
             state.common.image_base = Some(bald_args_pe_values::numbers(required()?, false)?.0);
         }
@@ -128,7 +128,6 @@ pub fn handle(
             } else {
                 (&mut state.pe.heap_reserve, &mut state.pe.heap_commit)
             };
-            // A later bare /stack or /heap resets the earlier commit size.
             *reserve_field = reserve;
             *commit_field = commit.unwrap_or(0x1000);
         }

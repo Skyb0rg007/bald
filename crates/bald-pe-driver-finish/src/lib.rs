@@ -60,7 +60,6 @@ pub fn finish<'link>(
                 .module_definition
                 .as_ref()
                 .is_some_and(|definition| definition.library);
-    // lld-link writes an import library for an exporting executable too.
     let default_implib = (pe_args.lld_link && !pe_args.lld_mingw && !dll)
         .then(|| output.with_extension("lib"))
         .filter(|path| path != output && !pe_args.no_implib && pe_args.out_implib.is_none());
@@ -115,7 +114,6 @@ pub fn finish<'link>(
             }
         }
     }
-    // Input .def names the import library; lld-link's export directory uses the output.
     let output_name = name.file_name().map_or_else(
         || BString::from("a.dll"),
         |name| BString::from(name.as_encoded_bytes()),
@@ -347,6 +345,7 @@ pub fn finish<'link>(
             Vec::new()
         },
         entry,
+        gnu_dll_only: pe_args.gnu_dll_only,
         entry_fallback: (!pe_args.lld_link && !ld_lld)
             .then_some(request.entry_explicit || requested_entry != "_start"),
         dll,
@@ -412,7 +411,7 @@ pub fn finish<'link>(
         function_pad_min,
         dependent_load_flags: pe_args.dependent_load_flags,
         force_unresolved: pe_args.force_unresolved || noinhibit_exec,
-        force_multiple: pe_args.force_multiple,
+        force_multiple: pe_args.force_multiple || noinhibit_exec,
         duplicate_weak: (pe_args.lld_link
             && !pe_args.allow_duplicate_weak.unwrap_or(pe_args.lld_mingw))
         .then_some(pe_args.force_multiple),

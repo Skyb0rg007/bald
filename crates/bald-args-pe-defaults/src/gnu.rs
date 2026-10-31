@@ -9,6 +9,17 @@ pub fn option<'a>(
     arg: &str,
     mut next: impl FnMut() -> Option<&'a str>,
 ) -> Result<bool> {
+    if state.common.lld && matches!(arg, "-o" | "--output") {
+        let output = next().ok_or_else(|| message(format!("{arg}: missing argument")))?;
+        state.common.output = output.into();
+        state.common.output_explicit = !output.is_empty();
+        return Ok(true);
+    }
+    if state.common.lld && arg == "--output=" {
+        state.common.output = "".into();
+        state.common.output_explicit = false;
+        return Ok(true);
+    }
     if arg == "--dll" {
         if !state.common.lld && state.common.relocatable {
             return Err(literal("-r and --dll may not be used together"));
@@ -36,6 +47,13 @@ pub fn option<'a>(
 }
 
 pub fn finish(state: &mut ParseState<'_>) {
+    if state.common.lld
+        && !state.common.output_explicit
+        && state.common.output.as_os_str().is_empty()
+    {
+        super::apply(state);
+        state.common.output_explicit = true;
+    }
     if !state.common.output_explicit {
         state.common.output = if state.common.lld && state.common.shared {
             "a.dll"

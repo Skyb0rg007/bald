@@ -482,7 +482,7 @@ pub fn load<'link>(
         pe_args.lto_adapter.clone(),
         (
             !pe_args.lld_link || pe_args.lld_mingw,
-            pe_args.force_multiple || allow_multiple_definition,
+            pe_args.force_multiple || allow_multiple_definition || request.noinhibit_exec,
         ),
     )
     .with_gnu_comdats(!pe_args.lld_link && !request.ld_lld)
@@ -492,8 +492,8 @@ pub fn load<'link>(
     inputs::unique_whole_imports(
         &mut whole_imports,
         (
-            pe_args.force_multiple || allow_multiple_definition,
-            pe_args.force_multiple,
+            pe_args.force_multiple || allow_multiple_definition || request.noinhibit_exec,
+            pe_args.force_multiple || request.noinhibit_exec,
         ),
         &mut warnings,
     )?;
@@ -711,7 +711,7 @@ pub fn load<'link>(
                 continue;
             }
         }
-        if pe_args.lld_link
+        if (pe_args.lld_link || request.ld_lld)
             && !pe_args.no_entry
             && (!defaulted_entry || dll)
             && let Some(mangled) = mangled_entry(&entry, i386, &extraction_cache)
@@ -941,7 +941,7 @@ pub fn load<'link>(
         .collect();
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
-    if pe_args.force_multiple || request.allow_multiple_definition {
+    if pe_args.force_multiple || request.allow_multiple_definition || request.noinhibit_exec {
         warnings.append(&mut comdats.duplicates);
         warnings.append(&mut comdats.strong.warnings);
     }

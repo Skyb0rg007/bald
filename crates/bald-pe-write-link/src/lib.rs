@@ -385,6 +385,9 @@ fn link_output<'a>(
             )
         }) {
         Some(rva) => rva,
+        None if opts.dll && opts.gnu_dll_only => {
+            layout::fallback_entry(&prepared, opts, &mut warnings)?
+        }
         None if opts.dll && !opts.require_entry => layout::numeric_entry(opts).unwrap_or(0),
         None if opts.dll => bail!("undefined symbol: {}", opts.entry),
         None => layout::fallback_entry(&prepared, opts, &mut warnings)?,
