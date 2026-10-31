@@ -281,7 +281,6 @@ pub fn assign_addresses<'link>(
             resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None
         });
     let relocation_needed = if gc_undefined || all_relocation_needed {
-        // Script assignments with undefined sections also consult this map;
         // preserve the full walk for them and for relocation-retention modes.
         let candidates =
             (!all_relocation_needed && resolution.undefined_assigned.is_empty()).then(|| {
