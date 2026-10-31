@@ -53,8 +53,6 @@ pub fn check_default_path(
         .map_err(|error| io_context_message(error, format!("cannot find linker script {path}")))?;
     Ok(())
 }
-/// `-R PATH` names a symbol donor if it is a file, otherwise an rpath.
-/// Hash that stat result so creating or removing a file invalidates reuse.
 pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool {
     let file = chroot(root, path).is_file();
     *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
