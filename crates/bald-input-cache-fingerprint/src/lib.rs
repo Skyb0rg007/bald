@@ -2,10 +2,13 @@ pub mod fields;
 pub mod geometry;
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf_types::Arch;
-use bald_input_cache_types::patch_header::{PATCH_BLOB_HEADER_LEN, PatchBlobHeader};
+use bald_input_cache_types::patch_header::{
+    PATCH_BLOB_HEADER_LEN, PATCH_MODE_OFFSET, PATCH_WINDOW_PROOFS, PatchBlobHeader,
+};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_fingerprint::{Fingerprint, SectionCheck};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
+use bald_input_window_proof::WindowProofs;
 use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct PatchBlobInputs<'a> {
@@ -38,6 +41,7 @@ struct PatchBlobLayout {
     jobs: usize,
     deletions: usize,
     snapshots: usize,
+    proofs: usize,
     encoded_len: usize,
 }
 
@@ -67,6 +71,12 @@ impl<'a> PatchBlobPlan<'a> {
             ..
         } = input;
         let nsec = fp.secs.len();
+        if !fp.window_proofs.is_empty() {
+            let (prefix, _) = WindowProofs::split(&fp.window_proofs, nsec)?;
+            if !prefix.is_empty() {
+                return None;
+            }
+        }
         let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
         let eh = fp.eh.as_ref().filter(|_| incremental);
         let nfdes = eh.map_or(0, |value| value.fdes.len());
@@ -167,6 +177,7 @@ impl<'a> PatchBlobPlan<'a> {
         let deletions_offset = take(&mut cursor, deletion_table)?;
         cursor = cursor.checked_next_multiple_of(8)?;
         let snapshots = take(&mut cursor, snapshot_len)?;
+        let proofs = take(&mut cursor, fp.window_proofs.len())?;
         if cursor > u32::MAX as usize {
             return None;
         }
@@ -176,6 +187,7 @@ impl<'a> PatchBlobPlan<'a> {
             shdr_hash: fp.shdr_hash,
             strtab_hash: fp.strtab_hash,
             incremental,
+            has_window_proofs: !fp.window_proofs.is_empty(),
             has_dynsym,
             arch: fp.arch,
             symtab_idx: fp.symtab_idx,
@@ -208,6 +220,7 @@ impl<'a> PatchBlobPlan<'a> {
                 jobs: jobs_offset,
                 deletions: deletions_offset,
                 snapshots,
+                proofs,
                 encoded_len: cursor,
             },
         })
@@ -374,7 +387,10 @@ impl<'a> PatchBlobPlan<'a> {
                 &rl.to_le_bytes(),
             )?;
         }
-        (snapshot_offset == self.layout.encoded_len).then_some(())
+        if snapshot_offset != self.layout.proofs {
+            return None;
+        }
+        write(buf, self.layout.proofs, &fp.window_proofs)
     }
 }
 
@@ -387,6 +403,7 @@ pub struct FdeBlobRec {
 }
 
 pub struct PatchBlobView<'a> {
+    pub window_proofs: WindowProofs<'a>,
     /// `aggregate_hash` of the sections whose check is `Aggregate`.
     pub aggregate_hash: u64,
     pub branch_hash: u64,
@@ -537,9 +554,18 @@ fn read_stored(blob: &[u8], off: usize, slots: &[Option<u32>], stored: usize) ->
         .collect()
 }
 
+fn legacy_payload(blob: &[u8], sections: usize) -> Option<(&[u8], WindowProofs<'_>)> {
+    if blob.get(PATCH_MODE_OFFSET)? & PATCH_WINDOW_PROOFS != 0 {
+        WindowProofs::split(blob, sections)
+    } else {
+        Some((blob, WindowProofs::default()))
+    }
+}
+
 pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     let header = PatchBlobHeader::decode(blob)?;
     let nsec = header.section_count;
+    let (blob, window_proofs) = legacy_payload(blob, nsec)?;
     let flags = bald_binary_read::slice(blob, PATCH_BLOB_HEADER_LEN, nsec)?;
     // Every read below must be inside the blob before it happens: this
     // decoder runs on an on-disk file where torn writes are a fact of
@@ -674,6 +700,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         }
     }
     Some(PatchBlobView {
+        window_proofs,
         aggregate_hash: header.aggregate_hash,
         branch_hash: header.branch_hash,
         arch: header.arch,

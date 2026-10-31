@@ -9,6 +9,7 @@ fn patch_blob_header_round_trips_typed_fields() {
         shdr_hash: 11,
         strtab_hash: 13,
         incremental: true,
+        has_window_proofs: false,
         has_dynsym: true,
         arch: Arch::Aarch64,
         symtab_idx: Some(SectionId::from_u32(2)),
@@ -27,6 +28,11 @@ fn patch_blob_header_round_trips_typed_fields() {
     let bytes = header.encode();
     assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);
     assert_eq!(PatchBlobHeader::decode(&bytes), Some(header));
+    let flagged = PatchBlobHeader {
+        has_window_proofs: true,
+        ..header
+    };
+    assert_eq!(PatchBlobHeader::decode(&flagged.encode()), Some(flagged));
     let mut legacy = bytes;
     legacy[24] &= 1;
     assert_eq!(PatchBlobHeader::decode(&legacy), None);
@@ -69,6 +75,7 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
             check: SectionCheck::Hashed,
         }],
         patch_windows: None,
+        window_proofs: Vec::new(),
         rela_target: vec![None],
     };
     let (fingerprint, riscv) = (make(Arch::X86_64), make(Arch::Riscv64));

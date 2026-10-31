@@ -15,6 +15,7 @@ pub struct Ordinary<'a> {
 impl<'a> Ordinary<'a> {
     pub fn decode(bytes: &'a [u8]) -> Option<Self> {
         let h = PatchBlobHeader::decode(bytes)?;
+        let (bytes, _) = super::legacy_payload(bytes, h.section_count)?;
         if h.arch != Arch::X86_64
             || h.incremental
             || h.has_dynsym

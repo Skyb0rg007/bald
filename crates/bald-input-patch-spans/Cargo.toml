@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-input-types = { path = "../bald-input-types" }
 
 [lints]

@@ -3551,6 +3551,7 @@ dependencies = [
  "bald-input-cache-types",
  "bald-input-fingerprint",
  "bald-input-types",
+ "bald-input-window-proof",
  "rustc-hash",
 ]
 
@@ -3847,7 +3848,9 @@ dependencies = [
  "bald-elf-types",
  "bald-elf-x86-64",
  "bald-elf64-view",
+ "bald-input-patch-spans",
  "bald-input-types",
+ "bald-input-window-proof",
  "bytemuck",
  "twox-hash",
 ]
@@ -4058,6 +4061,10 @@ dependencies = [
 name = "bald-input-patch-spans"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
+ "bald-elf-ppc64",
+ "bald-elf-types",
+ "bald-elf-x86-64",
  "bald-input-types",
 ]
 
@@ -4238,6 +4245,15 @@ dependencies = [
  "bald-section-class",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-window-proof"
+version = "1.0.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-elf-types",
+ "twox-hash",
 ]
 
 [[package]]

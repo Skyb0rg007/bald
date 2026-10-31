@@ -126,6 +126,7 @@ mod tests {
         ] {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
+        bytes[24] = 2; // required empty/NOLOAD placement proof
         bytes[25] = 2; // x86-64, ordinary, no dynsym
         bytes[26..28].copy_from_slice(&u16::MAX.to_le_bytes());
         bytes[96..98].copy_from_slice(&[16, 8]);
@@ -197,6 +198,7 @@ mod hashed_geometry_tests {
             shdr_hash: 1,
             strtab_hash: 2,
             incremental: false,
+            has_window_proofs: false,
             has_dynsym: false,
             arch: bald_elf_types::Arch::X86_64,
             symtab_idx: None,

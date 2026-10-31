@@ -5,6 +5,9 @@ use bald_input_types::SectionId;
 /// snapshots, symbol/FDE placements, copy jobs and RISC-V deletions. All tables
 /// are 8-aligned; sizes are mutable and track the last committed input bodies.
 pub const PATCH_BLOB_HEADER_LEN: usize = 96;
+/// Optional immutable window-proof suffix, after all legacy tables/snapshots.
+pub const PATCH_WINDOW_PROOFS: u8 = 4;
+pub const PATCH_MODE_OFFSET: usize = 24;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PatchBlobHeader {
@@ -13,6 +16,7 @@ pub struct PatchBlobHeader {
     pub shdr_hash: u64,
     pub strtab_hash: u64,
     pub incremental: bool,
+    pub has_window_proofs: bool,
     pub has_dynsym: bool,
     pub arch: Arch,
     pub symtab_idx: Option<SectionId>,
@@ -38,10 +42,11 @@ impl PatchBlobHeader {
         let strtab_hash = cursor.read_u64_le()?;
         let mode = cursor.read_u8()?;
         // Bit 1 proves that empty and NOLOAD placements were recorded.
-        if mode & 2 == 0 {
+        if mode & 2 == 0 || mode & !(1 | 2 | PATCH_WINDOW_PROOFS) != 0 {
             return None;
         }
         let incremental = mode & 1 != 0;
+        let has_window_proofs = mode & PATCH_WINDOW_PROOFS != 0;
         let flags = cursor.read_u8()?;
         let arch = match flags >> 1 {
             1 => Arch::X86_64,
@@ -75,6 +80,7 @@ impl PatchBlobHeader {
             shdr_hash,
             strtab_hash,
             incremental,
+            has_window_proofs,
             has_dynsym: flags & 1 != 0,
             arch,
             symtab_idx,
@@ -108,7 +114,13 @@ impl PatchBlobHeader {
         put!(self.job_count as u32);
         put!(self.shdr_hash);
         put!(self.strtab_hash);
-        bytes[offset] = self.incremental as u8 | 2;
+        bytes[offset] = self.incremental as u8
+            | 2
+            | if self.has_window_proofs {
+                PATCH_WINDOW_PROOFS
+            } else {
+                0
+            };
         offset += 1;
         let arch_tag = match self.arch {
             Arch::X86_64 => 1,

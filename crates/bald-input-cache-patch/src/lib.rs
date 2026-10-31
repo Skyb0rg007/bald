@@ -17,7 +17,9 @@ use bald_elf_types::{
     R_X86_64_PC64, R_X86_64_PLT32,
 };
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
-use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch};
+use bald_input_fingerprint::{
+    Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch_reusing,
+};
 use bald_input_patch_bytes::InputBytes;
 use bald_input_patch_compare::{Comparison, compare_output};
 use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, windows_from_union};
@@ -373,9 +375,11 @@ pub fn build_patch_file(
         return None;
     }
     let pb = decode_patch_blob(cached.patch)?;
-    let mut fp = fingerprint_for_patch(&data, &|i| {
-        pb.check(SectionId::from_usize_unchecked(i)) == SectionCheck::Output
-    })?;
+    let mut fp = fingerprint_for_patch_reusing(
+        &data,
+        &|i| pb.check(SectionId::from_usize_unchecked(i)) == SectionCheck::Output,
+        &pb.window_proofs,
+    )?;
     if fp.arch != pb.arch
         || fp.secs.len() != pb.sechash.len()
         || fp.shdr_hash != pb.shdr_hash
