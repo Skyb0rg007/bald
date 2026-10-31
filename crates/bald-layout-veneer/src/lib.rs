@@ -48,6 +48,7 @@ struct IslandSection {
     positions: Vec<u64>,
     counts: Vec<usize>,
     phase: u64,
+    anchors: Vec<Option<(usize, usize, u64)>>,
 }
 impl IslandSection {
     /// Each group's position and the bytes it takes (see `group_bytes`).
@@ -139,7 +140,16 @@ impl Islands {
             // trailing `. = ALIGN(n)` may not grow.
             let groups = thunks.iter().flat_map(|s| s.spans(self.stride));
             let mut scripted = true;
-            for (position, bytes) in groups.chain(pads.iter().flat_map(|pads| pads.groups())) {
+            for (i, (position, bytes)) in groups.enumerate() {
+                let anchor = thunks.and_then(|s| s.anchors[i]);
+                scripted &= bytes == 0
+                    || if let Some(anchor) = anchor {
+                        bin.insert_at_input(output, anchor, bytes)
+                    } else {
+                        bin.insert_in_script(output, position, bytes)
+                    };
+            }
+            for (position, bytes) in pads.iter().flat_map(|pads| pads.groups()) {
                 scripted &= bytes == 0 || bin.insert_in_script(output, position, bytes);
             }
             bin.placements.par_iter_mut().for_each(|placements| {
@@ -229,7 +239,6 @@ impl Islands {
             .sum();
         unused.saturating_mul(256) <= sections
     }
-
     /// Return a layout with unused pessimistic entries removed. `None` means
     /// the exact scan filled every reservation and no second build is needed.
     pub fn shrink_to(&self, route: &Route) -> anyhow::Result<Option<Self>> {
@@ -260,13 +269,11 @@ impl Islands {
         Ok(changed.then_some(shrunk))
     }
 }
-
 #[derive(Clone, Copy)]
 struct IslandRef {
     section: usize,
     group: usize,
 }
-
 /// Pessimistic grow plan and the group selected for each branch relocation.
 pub struct Plan {
     islands: Islands,
@@ -284,20 +291,17 @@ pub struct Plan {
     /// One plus the index in `groups` of each call's group, or zero.
     routes: Vec<u32>,
 }
-
 impl Plan {
     pub fn islands(&self) -> &Islands {
         &self.islands
     }
 }
-
 fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
     let spans = groups
         .spans(stride)
         .take_while(|&(position, _)| position <= offset);
     spans.map(|(_, bytes)| bytes).sum()
 }
-
 /// Build a grow-only thunk plan in a single forward scan of each executable
 /// output section. A real link keeps 1 MiB for each group's entries; the
 /// synthetic small-range tests reserve half their range instead.
@@ -413,7 +417,6 @@ fn plan_spaced(
     };
     let allocated = bald_veneer_ranges::AllocatedRanges::new(layout.outsecs);
     outputs.sort_unstable_by_key(|output| output.get());
-
     let arch = layout.arch_name();
     let range = spacing as u64;
     let margin = REAL_THUNK_MARGIN.min(range / 2);
@@ -423,7 +426,6 @@ fn plan_spaced(
     let mut groups = Vec::new();
     let mut sections = Vec::new();
     let bins = bald_veneer_bins::Bins::new(&by_file, &outputs, layout.outsecs);
-
     for output in outputs {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
@@ -431,6 +433,7 @@ fn plan_spaced(
             output,
             positions: Vec::new(),
             counts: Vec::new(),
+            anchors: Vec::new(),
         };
         let section_index = sections.len();
         let stubs = stub_ends.iter().filter(|&&(o, _)| o == output);
@@ -449,7 +452,6 @@ fn plan_spaced(
         }
         // Calls below this offset belong to groups already placed.
         let mut lower = 0u64;
-
         loop {
             // The earliest remaining call, ties broken by relocation order.
             let first = bins.from(output, lower).find_map(|bin| {
@@ -483,7 +485,6 @@ fn plan_spaced(
                         first.target & !(1u64 << 63),
                     )
                 })?;
-
             let mut batch_end = if layout.arm.is_some() {
                 group_position.saturating_add(leading_reach)
             } else {
@@ -581,6 +582,10 @@ fn plan_spaced(
                     section: section_index,
                     group: section.positions.len(),
                 };
+                section.anchors.push(
+                    osec.script_index()
+                        .and_then(|_| layout.insertion_anchor(output, group_position)),
+                );
                 section.positions.push(group_position);
                 section.counts.push(count);
                 groups.push(island);
@@ -597,7 +602,6 @@ fn plan_spaced(
             sections.push(section);
         }
     }
-
     Ok(Some(Plan {
         islands: Islands {
             range: range as i64,
@@ -618,7 +622,6 @@ fn plan_spaced(
         routes: planned_routes,
     }))
 }
-
 /// Exact routing result for a concrete layout.
 pub struct Route {
     ppc64: bald_elf_ppc64::ThunkPolicy,
@@ -627,7 +630,6 @@ pub struct Route {
     /// The pads some veneer goes through.
     pads: Pads,
 }
-
 /// One planned thunk group's out-of-range (site, target) branches, in
 /// relocation order across `parts`, and its targets in order of first use.
 struct RoutedGroup {
@@ -635,7 +637,6 @@ struct RoutedGroup {
     parts: Vec<Vec<(u64, u64)>>,
     targets: Vec<u64>,
 }
-
 /// Each chunk's out-of-range branches by planned group, walking every
 /// branch relocation of `layout`; `None` if one skipped as near left the
 /// range.
@@ -689,7 +690,6 @@ fn walk_parts(
         })
         .collect()
 }
-
 /// Each file's first index among the far branches planning kept, then their
 /// total, when routing may take those alone: every branch's origin is
 /// known, and no address moved far enough to take a branch skipped as near
@@ -739,7 +739,6 @@ fn far_bases(
     bases.push(total);
     Some(bases)
 }
-
 /// [`walk_parts`] for the far branches alone, each found again in `layout`
 /// from its origin.
 fn far_parts(
@@ -812,10 +811,8 @@ fn far_parts(
         })
         .collect()
 }
-
 /// Each planned group's out-of-range (site, target) branches from one chunk.
 type Buckets = Vec<Vec<(u64, u64)>>;
-
 /// Scan a concrete layout and retain only branches that are actually out of
 /// range. Each one uses the forward group chosen during pessimistic planning.
 /// `None` means a branch the plan skipped as near went out of range.
@@ -871,9 +868,12 @@ pub fn route(
     for group in &groups {
         counts[group.island.section][group.island.group] = if islands.ppc64 {
             let base = islands.group_addr(layout.outsecs, group.island)?;
-            islands
-                .slot_offsets(base, &group.targets, layout.ppc64_thunks)
-                .1
+            // Cleanup changes cache-line phase too: retain bounds for live keys.
+            group
+                .targets
+                .iter()
+                .map(|&key| thunk_slots_bound(base, key, layout.ppc64_thunks) as usize)
+                .sum()
         } else {
             group.targets.len()
         };
@@ -892,10 +892,8 @@ pub fn route(
         pads,
     }))
 }
-
 /// One thunk group's (site, veneer) redirects and its veneers by target.
 type GroupRoutes = (Vec<(u64, u64)>, Vec<Veneer>);
-
 /// Materialize the exact veneer tables and site-to-veneer redirects for the
 /// final layout. Unused capacity is harmless padding; exact reachability and
 /// the planner's capacity bound are checked before anything is emitted.
@@ -952,7 +950,6 @@ pub fn finalize(
     *veneer_route = CallRoutes::from_parts(&redirects).with_aliased(aliased);
     Ok(())
 }
-
 /// A group's targets take slots in order of their first branch; a veneer to
 /// a target in `pads` branches to its pad instead.
 fn group_routes(

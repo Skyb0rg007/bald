@@ -60,6 +60,25 @@ impl VeneerLayout<'_, '_> {
                 .any(|c| c.target.abs_diff(c.site) >= 1 << 31)
     }
 
+    /// Anchor an insertion independently of provisional script offsets.
+    pub fn insertion_anchor(
+        &self,
+        output: OutputSectionId,
+        position: u64,
+    ) -> Option<(usize, usize, u64)> {
+        self.placements
+            .iter()
+            .enumerate()
+            .flat_map(|(file, placements)| {
+                placements.iter().enumerate().filter_map(move |(index, p)| {
+                    (p.out_sec.output_section() == Some(output) && p.offset <= position)
+                        .then_some((p.offset, file, index))
+                })
+            })
+            .max_by_key(|&(offset, _, _)| offset)
+            .map(|(offset, file, index)| (file, index, position - offset))
+    }
+
     /// Where the last input section of `output` ends (or the section, with
     /// none): a group after it goes there, ahead of what a script's trailing
     /// commands add (`. = ALIGN(8); _etext = .`), as GNU ld places its stubs.
@@ -398,6 +417,13 @@ pub fn file_calls(
                                     place_state::<false>(bytes, at, rela.rtype())
                                 }
                         });
+                    let place =
+                        if layout.lld && arm.no_blx && rela.rtype() == bald_elf_arm::R_ARM_THM_CALL
+                        {
+                            None
+                        } else {
+                            place
+                        };
                     let undef_weak = value == 0
                         && sym >= obj.first_global
                         && layout.resolution.is_some_and(|resolution| {
@@ -472,6 +498,18 @@ pub fn aarch64_target(
         && let Some(entry) = weak_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
         return Some(entry.wrapping_add_signed(addend) & !3);
+    }
+    // Unbound weak branches become NOPs; ignored strong LLD branches
+    // target the next instruction. Neither needs a range thunk.
+    if value == 0
+        && sym >= obj.first_global
+        && layout.resolution.is_some_and(|resolution| {
+            let global = resolution.file_globals[file_idx][sym - obj.first_global];
+            let global = &resolution.globals[global.index()];
+            global.is_unbound_weak() || (layout.lld && global.is_undefined_weak())
+        })
+    {
+        return None;
     }
     Some(value.wrapping_add_signed(addend) & !3)
 }
