@@ -62,6 +62,29 @@ def darwin_process_group_exists(process_group: int) -> bool | None:
     except ValueError:
         return None
 
+def linux_process_group_has_work(process_group: int) -> bool | None:
+    """Ignore exited zombies when a container's init does not reap them.
+
+    A zombie cannot execute or retain mappings/file descriptors. Unreadable
+    process tables are not evidence of completion; retain the killpg fallback.
+    """
+    try:
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdecimal():
+                continue
+            try:
+                # comm can contain spaces and parentheses; fields after its
+                # final ')' start at state, ppid, pgrp.
+                fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            except FileNotFoundError:
+                continue  # Process exited during the snapshot.
+            if int(fields[2]) == process_group and fields[0] not in ("Z", "X"):
+                return True
+    except (OSError, ValueError, IndexError):
+        return None
+    return False
+
+
 def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
     """Wait for post-parent-exit descendants so samples cannot overlap."""
     deadline = time.monotonic() + timeout
@@ -78,6 +101,9 @@ def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
                 return True
             if exists is None:
                 return False
+        if sys.platform.startswith("linux"):
+            if linux_process_group_has_work(process_group) is False:
+                return True
         time.sleep(0.0005)
     return False
 

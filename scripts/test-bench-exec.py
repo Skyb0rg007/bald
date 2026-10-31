@@ -71,6 +71,37 @@ class DarwinDrainTests(unittest.TestCase):
         self.assertFalse(self.wait_with_ps("", returncode=1))
 
 
+class LinuxDrainTests(unittest.TestCase):
+    def group_has_work(self, records):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for pid, record in enumerate(records, 1):
+                entry = root / str(pid)
+                entry.mkdir()
+                (entry / 'stat').write_text(record)
+            with mock.patch.object(bench_exec, 'Path', return_value=root):
+                return bench_exec.linux_process_group_has_work(4321)
+
+    def test_zombies_do_not_keep_a_group_active(self):
+        self.assertFalse(self.group_has_work(['1 (name with ) spaces) Z 1 4321 0']))
+
+    def test_live_descendant_keeps_a_group_active(self):
+        self.assertTrue(self.group_has_work([
+            '1 (exited) Z 1 4321 0', '2 (worker) S 1 4321 0',
+        ]))
+
+    def test_other_groups_do_not_keep_a_group_active(self):
+        self.assertFalse(self.group_has_work(['1 (worker) R 1 9876 0']))
+
+    def test_malformed_snapshot_does_not_prove_completion(self):
+        self.assertIsNone(self.group_has_work(['invalid stat']))
+
+    def test_missing_proc_does_not_prove_completion(self):
+        with mock.patch.object(bench_exec, 'Path') as path:
+            path.return_value.iterdir.side_effect = PermissionError
+            self.assertIsNone(bench_exec.linux_process_group_has_work(4321))
+
+
 class OutputVerificationTests(unittest.TestCase):
     def test_verified_run_requires_both_success_and_drained_descendants(self):
         for code, drained, valid, expected in [(0, True, True, True), (1, True, True, False),
