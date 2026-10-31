@@ -101,9 +101,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             inputs,
         })
     }
-    fn plan(&self, section: usize) -> Option<&'script ScriptSecPlan> {
-        self.inputs.plans.get(self.plan_indices[section])
-    }
+    fn plan(&self, section: usize) -> Option<&'script ScriptSecPlan> { self.inputs.plans.get(self.plan_indices[section]) }
     pub fn run(mut self, defer_regions: bool, arch: bald_elf_types::Arch) -> Result<PassResult> {
         let events = events(
             arch,
@@ -120,11 +118,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 upcoming.next();
             }
             self.empty.next_section = upcoming.peek().map(|&(_, index)| index);
-            self.handle_event(event)?;
+            self.handle_event(event, arch)?;
         }
         self.finish(defer_regions, arch)
     }
-    fn handle_event(&mut self, event: Event) -> Result<()> {
+    fn handle_event(&mut self, event: Event, arch: bald_elf_types::Arch) -> Result<()> {
         let inputs = self.inputs;
         provide::enter(
             self.default_cursor.as_ref(),
@@ -162,11 +160,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.section_resume = None;
                     let sizing = self.dot;
                     self.dot = dot;
-                    self.handle_command(index)?;
+                    self.handle_command(index, arch)?;
                     self.ignored_dot = Some(self.dot);
                     self.dot = sizing;
                     if matches!(&script.commands()[index],Command::Assign(a) if a.is_dot()) {
-                        self.handle_command(index)?;
+                        self.handle_command(index, arch)?;
                     }
                     return Ok(());
                 }
@@ -183,7 +181,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         Command::Discard(_) => {}
                     }
                 }
-                self.handle_command(index)
+                self.handle_command(index, arch)
             }
             Event::Section(index, command) => {
                 let ignored = self.ignored_dot.take();
@@ -226,7 +224,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
         }
     }
-    fn handle_command(&mut self, index: usize) -> Result<()> {
+    fn handle_command(&mut self, index: usize, arch: bald_elf_types::Arch) -> Result<()> {
         let inputs = self.inputs;
         if inputs.layout.sections.dropped(index) {
             if inputs.layout.sections.lld && inputs.layout.sections.constraints_after_gc() {
@@ -282,6 +280,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.dot = result.0;
                     bald_layout_script_defaults::insert_bounds(
                         inputs,
+                        arch,
                         self.outsecs,
                         index,
                         self.dot,

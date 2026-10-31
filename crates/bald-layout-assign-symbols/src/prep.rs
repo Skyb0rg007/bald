@@ -25,6 +25,7 @@ pub fn missing_section(name: &[u8]) -> anyhow::Error {
 pub struct GlobalPrep {
     pub merge_section_globals: std::sync::atomic::AtomicBool,
     pub arch: Arch,
+    pub insert_bounds: Option<Box<bald_layout_insert_contract::bounds::Bounds>>,
     /// Exact owners selected while synthesizing image/file/BSS/code bounds.
     pub crossref_bounds: [Option<OutputSectionId>; 4],
     pub image_end: u64,
@@ -351,17 +352,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 section.addr + section.size
             });
     }
-    if !lld
-        && (bss_placed
-            || arch.is_riscv()
-                && image.iter().any(|section| {
-                    inserted_at(section)
-                        .is_some_and(|(position, after)| position == bss_statement && !after)
-                }))
-        && script.is_none_or(|s| s.insert().is_some())
-    {
-        bss_start = file_backed_end;
-    }
+    if !lld && bss_placed && script.is_none_or(|s| s.insert().is_some()) { bss_start = file_backed_end; }
     // The default end assignment follows even an empty BSS description.
     // Explicit statements after BSS keep their own cursor, including low VMAs.
     let before_bss = |section: &&&OutputSection| {
@@ -386,6 +377,14 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .filter(|s| matches!(s.name.as_ref(), b".lrodata" | b".ldata"))
             .map(end_of)
             .fold(address, u64::max);
+    }
+    let insert_bounds = (!lld).then(|| bald_layout_insert_contract::bounds::evaluate(
+        script, outsecs, order, arch, (base, empty_data_alignment, empty_data_skew),
+    )).flatten();
+    if let Some(bounds) = &insert_bounds {
+        file_backed_end = bounds.file;
+        bss_start = bounds.bss;
+        image_end = bounds.image;
     }
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
@@ -567,6 +566,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     GlobalPrep {
         merge_section_globals: std::sync::atomic::AtomicBool::new(false),
         arch,
+        insert_bounds,
         crossref_bounds,
         image_end,
         file_backed_end,

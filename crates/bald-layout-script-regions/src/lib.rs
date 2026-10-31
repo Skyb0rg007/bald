@@ -483,6 +483,7 @@ pub fn insert_entry(
 
     let transition = match insert.section.as_bytes() {
         b".text" => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_EXECINSTR == 0),
+        b".rodata" if !insert.after => false,
         b".rodata" | b".eh_frame" => {
             inputs.layout.segments.separate_code
                 && previous.is_some_and(|s| s.flags & bald_elf_types::SHF_EXECINSTR != 0)

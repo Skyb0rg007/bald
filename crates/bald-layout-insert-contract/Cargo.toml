@@ -7,6 +7,7 @@ include.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-script-sections = { path = "../bald-script-sections" }

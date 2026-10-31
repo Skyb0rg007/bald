@@ -101,7 +101,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
         }
     }
     let mut inserts = std::mem::take(&mut before.inserts);
-    let previous_end = inserts.last().map_or(0, |insert| insert.end);
+    let previous_end = inserts.last().map_or(offset, |insert| insert.end);
     for (index, mut insert) in std::mem::take(&mut after.inserts).into_iter().enumerate() {
         if insert.section.is_empty() {
             continue;
@@ -136,6 +136,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
         .cli_defined
         .append(std::mem::take(&mut after.cli_defined));
     combined.seed_assignments(selection);
+    combined.pending_inserts = before.pending_inserts || after.pending_inserts;
     combined.default_precedes = before.default_precedes;
     combined.common_before_default = before.common_before_default;
     combined.check_assignment_arithmetic =

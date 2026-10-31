@@ -7,6 +7,7 @@ use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use bald_script_sections::Command;
 mod environment;
+mod statements;
 pub mod synthetic;
 mod walk;
 
@@ -50,21 +51,26 @@ pub fn place(
             if group.is_empty() {
                 continue;
             }
-            let anchor = *prepared
-                .out_index
-                .get(insert.section.as_bytes())
-                .context("PE INSERT anchor section does not exist")?;
+            let anchor = prepared.out_index.get(insert.section.as_bytes()).copied();
             ensure!(
-                !group.contains(&anchor),
+                anchor.is_none_or(|anchor| !group.contains(&anchor)),
                 "PE INSERT cannot anchor a section to itself"
             );
             prepared.order.retain(|id| !group.contains(id));
-            let at = prepared
-                .order
-                .iter()
-                .position(|&id| id == anchor)
-                .context("PE INSERT anchor is not emitted")?
-                + usize::from(insert.after);
+            let at = if let Some(at) = prepared.order.iter().position(|id| Some(*id) == anchor) {
+                at + usize::from(insert.after)
+            } else {
+                let rank = statements::rank(insert.section.as_bytes())
+                    .context("PE INSERT anchor section does not exist")?;
+                prepared
+                    .order
+                    .iter()
+                    .position(|id| {
+                        statements::rank(&prepared.outsecs[id.index()].name)
+                            .is_some_and(|next| next > rank)
+                    })
+                    .unwrap_or(prepared.order.len())
+            };
             prepared.order.splice(at..at, group);
         }
     }
@@ -121,7 +127,10 @@ pub fn define<'a>(
         }
         symbols.absolutes.remove(assignment.name);
         symbols.unresolved.remove(assignment.name);
-        if let Some(out) = assignment.out.filter(|_| assignment.value >= opts.image_base) {
+        if let Some(out) = assignment
+            .out
+            .filter(|_| assignment.value >= opts.image_base)
+        {
             symbols.replace_definition(
                 assignment.name,
                 Def::synthetic(assignment.value - opts.image_base, out),

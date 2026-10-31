@@ -131,3 +131,29 @@ fn script_unwind_terminator_follows_extracted_archive_frames() {
     let bytes = pe_section(&exe, b".frames").1;
     assert_eq!(&bytes[..12], &[1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
 }
+
+#[test]
+fn gnu_pe_insert_accepts_empty_default_output_statements() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.assemble(
+        "empty-anchor",
+        "x86_64-windows-gnu",
+        ".text\n.globl entry\nentry: ret\n.section .mine,\"dr\"\n.long 42\n",
+    );
+    for anchor in [".debug_types", ".stab", ".edata", ".debug_info", ".reloc"] {
+        for direction in ["BEFORE", "AFTER"] {
+            let script = t.path("insert.ld");
+            std::fs::write(
+                &script,
+                format!("SECTIONS {{ .added : {{ *(.mine) }} }} INSERT {direction} {anchor};"),
+            )
+            .unwrap();
+            let image = t.path("insert.exe");
+            run(bald("entry", &image).arg(&object).arg("-T").arg(&script));
+            assert_eq!(pe_section(&image, b".added").1[..4], 42u32.to_le_bytes());
+        }
+    }
+}

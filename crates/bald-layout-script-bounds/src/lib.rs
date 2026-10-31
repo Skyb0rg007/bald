@@ -160,21 +160,20 @@ pub fn for_script(
     script: &bald_script_sections::Sections,
 ) -> Option<Bound> {
     let original = bound(name, outputs, base)?;
-    if original != Bound::FileBackedEnd
-        || script.lld
-        || !script
-            .insert_groups()
-            .any(|(i, _)| !i.after && i.section.as_bytes() == b".bss")
-    {
-        return Some(original);
-    }
+    let follows_edata = |section: &[u8], after: bool| {
+        let rank = bald_layout_insert_contract::default_order(section, 0, 0);
+        let data1 = bald_layout_insert_contract::default_order(b".data1", 0, 0);
+        rank > data1 || rank == data1 && after
+    };
+    if original != Bound::FileBackedEnd || script.lld
+        || !script.insert_groups().any(|(insert, _)| follows_edata(insert.section.as_bytes(), insert.after))
+    { return Some(original); }
     Some(
         allocated(outputs)
             .filter(|(_, output)| {
                 !output.is_nobits()
                     && !script.insert_groups().any(|(insert, range)| {
-                        !insert.after
-                            && insert.section.as_bytes() == b".bss"
+                        follows_edata(insert.section.as_bytes(), insert.after)
                             && output.script_index().is_some_and(|ci| range.contains(&ci))
                     })
             })

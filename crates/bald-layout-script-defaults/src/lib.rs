@@ -42,7 +42,8 @@ impl DefaultCursor {
         self.entry.commands = script
             .commands()
             .iter()
-            .enumerate().map(|(index, command)| match command {
+            .enumerate()
+            .map(|(index, command)| match command {
                 Command::Output(output) => {
                     self.entry.has_output = true;
                     EntryCommand::Output {
@@ -408,6 +409,7 @@ pub fn starting_dot(inputs: &bald_layout_script_state::PassInputs<'_>) -> anyhow
 /// Built-in assignments following an inserted group's final dot statement.
 pub fn insert_bounds(
     inputs: &bald_layout_script_state::PassInputs<'_>,
+    arch: bald_elf_types::Arch,
     outputs: &[OutputSection],
     command: usize,
     dot: u64,
@@ -435,13 +437,18 @@ pub fn insert_bounds(
     };
     let data = default_order(b".data", 0, 0);
     let bss = default_order(b".bss", 0, 0);
-    let (names, limit): (&[&[u8]], u16) = if rank >= data && rank < bss && after {
-        (&[b"_edata", b"edata"], default_order(b".data1", 0, 0))
-    } else if rank >= bss && after {
-        (&[b"_end", b"end"], default_order(b".lbss", 0, 0))
-    } else {
-        return;
-    };
+    let data1 = default_order(b".data1", 0, 0);
+    let (names, limit): (&[&[u8]], u16) =
+        if rank >= data && (rank < data1 || rank == data1 && !after) {
+            (&[b"_edata", b"edata"], default_order(b".data1", 0, 0))
+        } else if rank >= bss && after {
+            let names: &[&[u8]] = if arch.is_riscv() { &[b"_end", b"end", b"__BSS_END__"] }
+                else if arch.is_aarch64() { &[b"_end", b"end", b"__end__"] }
+                else { &[b"_end", b"end"] };
+            (names, default_order(b".lbss", 0, 0))
+        } else {
+            return;
+        };
     let value = outputs
         .iter()
         .filter(|output| {
@@ -450,6 +457,11 @@ pub fn insert_bounds(
         })
         .map(|output| output.addr + output.size)
         .fold(dot, u64::max);
+    let value = if rank >= bss {
+        value.next_multiple_of(arch.word_size())
+    } else {
+        value
+    };
     for &name in names {
         if name[0] == b'_'
             || !script

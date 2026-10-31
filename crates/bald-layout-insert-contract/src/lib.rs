@@ -1,4 +1,5 @@
 //! Exact default output descriptions for an INSERT group's own anchor.
+pub mod bounds;
 use bald_elf_types::Arch;
 use bald_script_sections::{Command, Sections};
 use std::ops::Range;
@@ -303,6 +304,8 @@ const STATEMENTS: &[&[u8]] = &[
     b".got.plt",
     b".data",
     b".data1",
+    b".sdata",
+    b".sbss",
     b".bss",
     b".lbss",
     b".lrodata",

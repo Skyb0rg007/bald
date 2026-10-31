@@ -47,10 +47,9 @@ pub fn build_load_segments(
             let grouping_perm = gnu_insert
                 .filter(|_| outsecs[i].script_index().is_some())
                 .map_or(perm, |script| {
-                    let rank =
-                        bald_layout_builtin_segments::insert_position(script, &outsecs[i], outsecs)
-                            .0;
-                    bald_layout_builtin_segments::insert_perm(rank)
+                    let (rank, after) =
+                        bald_layout_builtin_segments::insert_position(script, &outsecs[i], outsecs);
+                    bald_layout_builtin_segments::insert_perm(rank, after)
                 });
             // A section placed by hand starts its own LOAD segment even when
             // its permissions match the previous one.

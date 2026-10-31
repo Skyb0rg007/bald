@@ -678,7 +678,6 @@ fn shared_page_offset(
         (offset >= segment.offset.checked_add(segment.filesz)?).then_some(offset)
     })
 }
-
 pub fn headers_apart(
     segments: &[Segment],
     outsecs: &[OutputSection],
@@ -763,7 +762,6 @@ pub fn headers_apart(
         && addr & !(page - 1) >= page
         && (section_start.iter()).all(|(n, other)| *other >= addr || !mapped(n))
 }
-
 fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Option<(u64, usize)> {
     (1..placed.len())
         .filter(|&i| !detached[i])
@@ -884,7 +882,6 @@ pub fn insert_data_prefix(
             })
     })
 }
-
 pub fn insert_position(
     script: &bald_script_sections::Sections,
     section: &OutputSection,
@@ -943,7 +940,10 @@ fn insert_data_base(
         base + (previous & (page - 1))
     }
 }
-pub fn insert_perm(rank: u16) -> u32 {
+pub fn insert_perm(rank: u16, after: bool) -> u32 {
+    if !after && rank == default_order(b".rodata", 0, 0) {
+        return PF_R | PF_X;
+    }
     if rank >= data_rank() {
         PF_R | PF_W
     } else if rank >= default_order(b".rodata", 0, 0) {
@@ -954,7 +954,6 @@ pub fn insert_perm(rank: u16) -> u32 {
         PF_R
     }
 }
-
 pub fn has_ld_relro(outsecs: &[OutputSection], now: bool) -> bool {
     outsecs.iter().any(|section| {
         section.flags & bald_elf_types::SHF_ALLOC != 0

@@ -225,9 +225,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         if let Some(&(value, _)) = self.alias_targets.get(name) {
             return Ok(value);
         }
+        if let Some(value) = self.prep.insert_bounds.as_ref().and_then(|bounds| bounds.value(name)) { return Ok(value); }
         if let Some((section, end)) = bald_elf_reserved_symbols::gnu_bound(name) {
-            let bounds = self.init_array_bounds(section);
-            let value = if end { bounds.1 } else { bounds.0 };
+            let value = match self.init_array_bounds(section) { (start, stop) => if end { stop } else { start } };
             return Ok(if end && section == b".bss" {
                 value.next_multiple_of(self.prep.arch.word_size())
             } else {

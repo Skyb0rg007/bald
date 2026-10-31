@@ -5845,6 +5845,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-types",
+ "bald-layout-merge-types",
  "bald-script-decls",
  "bald-script-sections",
 ]
@@ -6028,6 +6029,7 @@ name = "bald-layout-script-bounds"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-script-sections",
 ]

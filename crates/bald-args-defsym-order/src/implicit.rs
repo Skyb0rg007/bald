@@ -371,7 +371,7 @@ impl OrderedCommands {
         if let Some(positions) = &mut self.positions {
             positions.extend(std::iter::repeat_n(position, commands.len()));
         }
-        if source {
+        if source && (self.lld || self.boundaries[start] == 0) {
             self.boundaries[start] = self.commands.len();
         }
         for (index, command) in commands.iter().enumerate() {

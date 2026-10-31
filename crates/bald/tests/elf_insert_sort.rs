@@ -378,3 +378,215 @@ fn insert_relocatable_orphans_use_default_script_names() {
     }
 }
 
+#[test]
+fn gnu_insert_trailing_cli_dot_is_before_default_sections() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "dot.s",
+        ".globl _start\n.text\n_start: ret\n.data\n.quad 1\n",
+        &[],
+    );
+    let script = t.path("insert.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .ins : { BYTE(1) } } INSERT AFTER .text;",
+    )
+    .unwrap();
+    for (expr, expected) in [("v=.", 0), ("v=ALIGN(32)", 0), ("v=.+0x10", 16)] {
+        let image = t.path("image");
+        output_ok(
+            Command::new(bald_executable())
+                .arg("-T")
+                .arg(&script)
+                .arg(&object)
+                .arg("--defsym")
+                .arg(expr)
+                .arg("-o")
+                .arg(&image),
+            "trailing CLI dot",
+        );
+        assert_eq!(sym_addr_opt(&image, "v"), Some(expected), "{expr}");
+    }
+}
+
+#[test]
+fn gnu_assignments_between_inserts_move_with_following_group() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "multi.s",
+        ".globl _start,b\n.text\n_start: ret\nb: ret\n.data\n.quad a\n",
+        &[],
+    );
+    let script = t.path("i.ld");
+    std::fs::write(&script,"SECTIONS { .ins : { LONG(a) } } INSERT AFTER .text; a = 7; SECTIONS { .in2 : { LONG(2) } } INSERT AFTER .data;").unwrap();
+    for rhs in ["a=0x10", "a=b"] {
+        let image = t.path("image");
+        output_ok(
+            Command::new(bald_executable())
+                .arg("-T")
+                .arg(&script)
+                .arg("--defsym")
+                .arg(rhs)
+                .arg(&object)
+                .arg("-o")
+                .arg(&image),
+            "multiple INSERT assignment",
+        );
+        assert_eq!(sym_addr_opt(&image, "a"), Some(7));
+    }
+}
+
+#[test]
+fn gnu_writable_insert_before_rodata_keeps_relro() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object=t.obj("before-rodata.s", ".globl _start,inserted,ro\n.text\n_start: ret\n.section .rodata,\"a\"\nro: .quad 5\n.section .data.rel.ro,\"aw\"\n.quad _start\n.section .custom,\"aw\"\ninserted: .quad 7\n.data\n.quad 9\n", &[]);
+    let script = t.path("i.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .ins : { *(.custom) } } INSERT BEFORE .rodata;",
+    )
+    .unwrap();
+    for mode in ["-pie", "-shared", "-no-pie"] {
+        let image = t.path("image");
+        output_ok(
+            Command::new(bald_executable())
+                .arg(mode)
+                .arg("-T")
+                .arg(&script)
+                .arg(&object)
+                .arg("-o")
+                .arg(&image),
+            "before rodata link",
+        );
+        assert!(sym_addr_opt(&image, "inserted").unwrap() < sym_addr_opt(&image, "ro").unwrap());
+        let output = Command::new("readelf")
+            .arg("-lW")
+            .arg(&image)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("GNU_RELRO"), "{text}");
+        assert!(
+            text.lines()
+                .any(|l| l.contains("LOAD") && l.contains("RWE")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn gnu_insert_trailing_dot_replays_default_bound_alignment() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object=t.obj("align.s", ".globl _start\n.text\n_start: ret\n .data\n.globl data_v\ndata_v: .byte 7\n.bss\n.zero 3\n.section .foo,\"aw\"\n.globl ins_v\nins_v: .byte 1\n", &[]);
+    for (anchor, expression, bound) in [
+        (".data1", ". = ALIGN(0x1000);", "_edata"),
+        (".bss", ". += 0x101;", "_end"),
+    ] {
+        let script = t.path("i.ld");
+        std::fs::write(
+            &script,
+            format!("SECTIONS {{ .ins : {{ *(.foo) }} {expression} }} INSERT AFTER {anchor};"),
+        )
+        .unwrap();
+        let mut values = Vec::new();
+        for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
+            let image = t.path("image");
+            output_ok(
+                Command::new(linker)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&image),
+                "trailing dot bound",
+            );
+            let value = sym_addr_opt(&image, bound).unwrap();
+            if bound == "_edata" {
+                values.push(value - sym_addr_opt(&image, "data_v").unwrap());
+            } else {
+                assert_eq!(value, (sym_addr_opt(&image, "ins_v").unwrap() + 1 + 0x101).next_multiple_of(8));
+                values.push(value % 8);
+            }
+        }
+        assert_eq!(values[0], values[1], "{anchor} {bound}");
+    }
+}
+
+#[test]
+fn gnu_insert_can_anchor_to_a_later_fragment() {
+    if !elf_x86_64_host() { return; }
+    let mut t=TestDir::new();
+    let object=t.obj("later.s", ".globl _start\n.text\n_start: ret\n.section .foo,\"aw\"\n.quad 7\n.section .bar,\"a\"\n.byte 3\n", &[]);
+    let base=t.path("base.ld"); let first=t.path("first.ld"); let later=t.path("later.ld");
+    std::fs::write(&base,"SECTIONS { . = 0x100000; .text : { *(.text) } .data : { *(.data) } }").unwrap();
+    std::fs::write(&first,"SECTIONS { .bar : { *(.bar) } } INSERT AFTER .foo;").unwrap();
+    std::fs::write(&later,"SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;").unwrap();
+    for positional in [false,true] {
+        let image=t.path("image"); let mut c=Command::new(bald_executable());
+        c.arg("-T").arg(&base);
+        for script in [&first,&later] { if !positional {c.arg("-T");} c.arg(script); }
+        output_ok(c.arg(&object).arg("-o").arg(&image),"forward INSERT anchor");
+    }
+}
+
+#[test]
+fn gnu_small_data_and_bss_bounds_follow_insert_statement_phases() {
+    if !elf_x86_64_host() { return; }
+    let t=TestDir::new();
+    for (triple,emulation,end_name) in [("riscv64-linux-gnu","elf64lriscv","__BSS_END__"),("aarch64-linux-gnu","aarch64linux","__end__")] {
+        for small in [false,true] {
+            let source=t.path("cross.s"); let object=t.path("cross.o");
+            let small_sections=if small { ".section .sdata,\"aw\"\n.quad 5\n.globl sdata_end\nsdata_end:\n.section .sbss,\"aw\",@nobits\n.zero 8\n" } else { "" };
+            std::fs::write(&source,format!(".globl _start\n.text\n_start: ret\n.data\n.quad __bss_start,{end_name}\n{}\n.bss\n.zero 8\n.section .custom,\"aw\"\n.globl ins_start,ins_end\nins_start: .quad 7\nins_end:\n",small_sections)).unwrap();
+            output_ok(Command::new("clang").args(["-target",triple,"-c"]).arg(&source).arg("-o").arg(&object),"assemble bound matrix");
+            let anchors=if triple.starts_with("riscv") {vec![("BEFORE",".sbss"),("AFTER",".sbss"),("AFTER",".sdata"),("AFTER",".bss")]} else {vec![("AFTER",".bss")]};
+            for (direction,anchor) in anchors {
+                let script=t.path("i.ld");let image=t.path("image");
+                std::fs::write(&script,format!("SECTIONS {{ .ins : {{ *(.custom) }} }} INSERT {direction} {anchor};")).unwrap();
+                output_ok(Command::new(bald_executable()).args(["-m",emulation]).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),"cross bound INSERT");
+                let start=sym_addr_opt(&image,"ins_start").unwrap();let end=sym_addr_opt(&image,"ins_end").unwrap();
+                if anchor==".bss" {assert_eq!(sym_addr_opt(&image,end_name),Some(end.next_multiple_of(8)));}
+                if anchor==".sbss" && direction=="BEFORE" {assert_eq!(sym_addr_opt(&image,"__bss_start"),Some(end));}
+                if anchor==".sbss" && direction=="AFTER" && !small {assert_eq!(sym_addr_opt(&image,"__bss_start"),Some(start));}
+                if anchor==".sdata" && small {assert_eq!(sym_addr_opt(&image,"_edata"),sym_addr_opt(&image,"sdata_end"));}
+            }
+        }
+    }
+}
+
+#[test]
+fn gnu_gc_empty_data_cursors_include_late_inserted_writable_sections() {
+    if !elf_x86_64_host() { return; }
+    let mut t=TestDir::new();
+    let object=t.obj("gc-cursor.s", ".globl _start\n.text\n_start: lea _edata(%rip),%rdi\nlea _end(%rip),%rcx\n1: cmp %rcx,%rdi\njae 2f\nmovb $0,(%rdi)\ninc %rdi\njmp 1b\n2: mov $60,%eax\nxor %edi,%edi\nsyscall\n.section .data.unused,\"aw\"\n.quad 1\n.section .bss.unused,\"aw\",@nobits\n.zero 32\n.section .foo,\"aw\"\n.quad 7\n", &[]);
+    for direction in ["BEFORE","AFTER"] {
+        let script=t.path("i.ld");let image=t.path("image");
+        std::fs::write(&script,format!("SECTIONS {{ .foo : {{ KEEP(*(.foo)) }} }} INSERT {direction} .bss;")).unwrap();
+        output_ok(Command::new(bald_executable()).arg("--gc-sections").arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),"GC cursor link");
+        assert!(Command::new(&image).status().unwrap().success());
+    }
+}
+
+#[test]
+fn gnu_missing_sdata_assignment_keeps_its_statement_cursor() {
+    if !elf_x86_64_host() { return; }
+    let t=TestDir::new(); let source=t.path("s.s");let object=t.path("s.o");
+    std::fs::write(&source,".globl _start\n.text\n_start: ret\n.data\n.quad __SDATA_BEGIN__\n.section .custom,\"aw\"\n.globl ins_end\n.quad 7\nins_end:\n.bss\n.zero 8\n").unwrap();
+    output_ok(Command::new("clang").args(["-target","riscv64-linux-gnu","-c"]).arg(&source).arg("-o").arg(&object),"assemble missing sdata");
+    let script=t.path("i.ld");let image=t.path("image");
+    std::fs::write(&script,"SECTIONS { .ins : { *(.custom) } } INSERT AFTER .data;").unwrap();
+    output_ok(Command::new(bald_executable()).args(["-m","elf64lriscv"]).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),"missing sdata cursor");
+    assert_eq!(sym_addr_opt(&image,"__SDATA_BEGIN__"),sym_addr_opt(&image,"ins_end"));
+}

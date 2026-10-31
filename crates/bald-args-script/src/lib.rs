@@ -10,7 +10,7 @@ impl<'arg> LinkConfiguration<'_, 'arg> {
         }
     }
 }
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
 use bald_args_values::fnv1a;
@@ -298,15 +298,13 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         || state
             .sections
             .as_ref()
-            .is_some_and(|old| old.inserts.is_empty());
+            .is_some_and(|old| old.inserts.is_empty() || old.pending_inserts);
     state.search_dirs.1 |= !script.sections.as_ref().is_some_and(inserting);
     if !state.insert_text.text.is_empty()
         && state.sections.as_ref().is_some()
         && script.sections.is_some()
     {
-        // GNU ld applies each script's INSERTs in turn: the scripts read
-        // as one, each INSERT moving the commands since the last, into
-        // the built-in layout or into the SECTIONS of a script after them.
+        // Parse all fragments together; defer INSERT moves until every anchor exists.
         let earlier = std::mem::take(state.insert_text);
         text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
@@ -328,13 +326,17 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         .map_err(|error| {
             boundary_context_message(error, format!("failed to parse linker script {path}"))
         })?;
+        let prefix = state.sections.as_ref().map(|old| {
+            if old.inserts.is_empty() { old.commands().len() }
+            else { old.inserts.first().map_or(0, |insert| insert.start) }
+        }).unwrap_or(0);
         script.sections = joined.sections;
         if full
             && !state.lld
             && let Some(sections) = script.sections.as_mut()
         {
-            bald_script_inserts::apply(sections)
-                .with_context(|| format!("linker script {path}"))?;
+            if let Some(first) = sections.inserts.first_mut() { first.start = prefix; }
+            sections.pending_inserts = true;
         }
         *state.sections = None;
     }
@@ -845,9 +847,7 @@ fn replace_layout(
             }
             let full = previous.insert().is_none() || layout.insert().is_none();
             layout = bald_script_append::append(previous, layout);
-            if full {
-                bald_script_inserts::apply(&mut layout)?;
-            }
+            if full { layout.pending_inserts = true; }
         } else {
             let assigns = previous
                 .commands()
