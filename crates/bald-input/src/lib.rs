@@ -17,7 +17,6 @@ use bald_input_types::{ExpandedInputs, RawInput};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-/// Expand libraries and archives after `preceding`, keeping its DSO identities. A non-as-needed repeat can make an earlier DSO required by the loader.
 pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
@@ -40,7 +39,6 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     })
     .with_kind(ErrorKind::MalformedInput)
 }
-/// Expand inputs and retain their object-like byte volume for routing.
 pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
@@ -75,7 +73,6 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     )
     .with_kind(ErrorKind::MalformedInput)
 }
-/// ELF's opt-in cold format records; ordinary expansion keeps the empty path.
 pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
@@ -105,7 +102,6 @@ struct ExpansionPath<'link> {
     binary: bool,
     lazy: bool,
     link_static: bool,
-    /// The input's place in the archive scan (`Origin::rank`).
     rank: u32,
     grouped: bool,
     checks_entries: bool,
@@ -433,7 +429,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         scripts,
     })
 }
-/// Resolve paths and flags, shared by parallel loading and script retries.
 #[inline(always)]
 fn resolve_input<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,

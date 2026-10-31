@@ -525,7 +525,6 @@ pub fn mmap_resolved_input<'link>(
 ) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl::<false>(context, path, prefer_known_len, None, named, position)
 }
-
 /// Archive members retain their archive-owned paths under both GNU and LLVM remap rules.
 pub fn mmap_archive_member<'link>(
     context: &InputContext<'link>,
@@ -535,7 +534,6 @@ pub fn mmap_archive_member<'link>(
 ) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl::<false>(context, path, false, size, false, position)
 }
-
 fn mmap_input_meta_impl<'link, const REMAP: bool>(
     context: &InputContext<'link>,
     path: &Path,
@@ -682,7 +680,6 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         },
     ))
 }
-
 /// Apply positional remaps before opening; dependency/diagnostic names stay logical until chroot.
 fn remapped<'a>(context: &InputContext<'_>, path: &'a Path, position: usize) -> Cow<'a, Path> {
     match context
