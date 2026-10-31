@@ -386,6 +386,11 @@ impl BaseEnv for At<'_, '_, '_> {
     fn dot(&self) -> u64 {
         self.probe.base
     }
+    fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
+        // A top-level LLD dot is relative to the current output section,
+        // just as in the layout evaluator; its identity need not be known yet.
+        (self.probe.lld.then_some(SectionRef::Output(u32::MAX)), false)
+    }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         if let Some(indices) = self.probe.history.get(name) {
             // A read sees the preceding assignment, or a forward definition

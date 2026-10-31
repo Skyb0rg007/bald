@@ -109,31 +109,33 @@ fn order_sections(
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
         }
         script => {
-            bald_layout_builtin_order::sort(
-                outsecs,
-                &mut order,
-                opts.lld,
-                script.is_some(),
-                opts.arch.e_machine(),
-            );
-            if opts.lld
-                && !opts.headerless
-                && order.iter().any(|&id| {
-                    outsecs[id].flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE | SHF_EXECINSTR
-                })
-            {
+            if !opts.lld {
+                bald_layout_builtin_order::sort(
+                    outsecs,
+                    &mut order,
+                    false,
+                    script.is_some(),
+                    opts.arch.e_machine(),
+                );
+            }
+            if opts.lld {
                 order.sort_by_key(|&id| {
                     let section = &outsecs[id];
-                    if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
-                        == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
+                    let mut key =
+                        bald_layout_builtin_order::key_for(section, true, opts.arch.e_machine());
+                    if !opts.headerless
+                        && section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
+                            == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
                     {
-                        27
+                        key.0 = 27;
+                    }
+                    if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
+                        == SHF_ALLOC | SHF_WRITE
+                        && bald_layout_builtin_segments::in_relro_for(section, opts.now, true)
+                    {
+                        (30, section.is_nobits(), key)
                     } else {
-                        bald_layout_script_order::rank::section_rank(
-                            &section.name,
-                            section.flags,
-                            section.sh_type,
-                        )
+                        (key.0, false, key)
                     }
                 });
             }
@@ -648,7 +650,7 @@ pub fn prepare<'link>(
             opts.magic,
             opts.rosegment,
             opts.section_start,
-            (opts.execute_only, opts.lld),
+            (false, opts.lld),
             (script_plan.is_some(), gnu_insert, opts.script.is_none()),
         ),
     };
@@ -695,6 +697,7 @@ pub fn prepare<'link>(
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
+    let builtin_execute_only = opts.execute_only && script_plan.is_none() && ordered.is_none();
     let AssignedAddresses {
         headers_addr,
         adjusted_phnum,
@@ -752,6 +755,15 @@ pub fn prepare<'link>(
             script_fills,
         )?,
     };
+    if builtin_execute_only {
+        for segment in &mut segments {
+            if segment.flags == bald_elf_types::PF_R | bald_elf_types::PF_X
+                && !(segment.offset == 0 && segment.filesz >= headers_size)
+            {
+                segment.flags = bald_elf_types::PF_X;
+            }
+        }
+    }
     let phnum = adjusted_phnum.unwrap_or(phnum);
     validate_elf_program_header_count(phnum)?;
     let slack = opts.incremental && opts.script.is_none();
