@@ -6,8 +6,8 @@ pub mod aliases;
 
 use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
 use bald_elf_types::{
-    EM_X86_64, ET_REL, SHF_ALLOC, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,
-    SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
+    EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY,
+    SHT_NOTE, SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
 };
 
 pub struct Object<'a> {
@@ -231,6 +231,17 @@ impl<'a> Object<'a> {
         roots: impl IntoIterator<Item = usize>,
         skip: &dyn Fn(usize) -> bool,
     ) -> Vec<bool> {
+        // Index reverse sh_link edges once, rather than scanning all headers
+        // for every newly marked section.
+        let mut dependents = vec![Vec::new(); self.elf.sections.len()];
+        for (i, header) in self.elf.sections.iter().enumerate() {
+            if header.flags & SHF_LINK_ORDER != 0
+                && let Some(targets) = dependents.get_mut(header.link as usize)
+            {
+                targets.push(i);
+            }
+        }
+        let mut expanded_groups = vec![false; self.groups.len()];
         let mut live = vec![false; self.elf.sections.len()];
         let mut pending: Vec<usize> = Vec::new();
         for root in roots {
@@ -242,6 +253,18 @@ impl<'a> Object<'a> {
             }
         }
         while let Some(section) = pending.pop() {
+            let siblings = self.group_of[section]
+                .filter(|&group| !std::mem::replace(&mut expanded_groups[group], true));
+            for target in dependents[section].iter().copied().chain(
+                siblings
+                    .into_iter()
+                    .flat_map(|group| self.groups[group].members.iter().copied()),
+            ) {
+                if !skip(target) && !live[target] {
+                    live[target] = true;
+                    pending.push(target);
+                }
+            }
             for rela in self.relocations_of(section) {
                 let Some(symbol) = self.symbols.get(rela.sym as usize) else {
                     continue;
@@ -268,6 +291,31 @@ impl<'a> Object<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closure_follows_groups_and_reverse_link_order_transitively() {
+        let mut object = Object::parse(empty()).unwrap();
+        object.elf.sections = vec![bald_elf_replace_elf::Section::default(); 6];
+        object.elf.sections[3].flags = SHF_LINK_ORDER;
+        object.elf.sections[3].link = 2;
+        object.elf.sections[4].flags = SHF_LINK_ORDER;
+        object.elf.sections[4].link = 3;
+        object.groups = vec![Group {
+            signature: b"g",
+            comdat: true,
+            members: vec![1, 2],
+        }];
+        object.group_of = vec![None, Some(0), Some(0), None, None, None];
+        object.relocations = vec![None; 6];
+        assert_eq!(
+            object.live([1], &|_| false),
+            [false, true, true, true, true, false]
+        );
+        assert_eq!(
+            object.live([1], &|i| i == 3),
+            [false, true, true, false, false, false]
+        );
+    }
 
     #[test]
     fn rejects_invalid_local_section_before_live_roots() {
