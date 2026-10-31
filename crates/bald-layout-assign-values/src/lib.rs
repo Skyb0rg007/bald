@@ -644,7 +644,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             Definition::Dynamic {
                 sym_type,
                 size,
-                weak,
+                mut weak,
                 source,
             } => {
                 if source.dso().is_none() && self.unused_discarded_copy(global_index, global) {
@@ -705,7 +705,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .find(|copy| copy.global == global_id)
                     {
                         global.value = SymbolValue::resolved(copy.address);
-                        copied = true;
+                        copied = true; if !self.lld { weak = copy.weak; }
                     }
                     if !dynamic.metadata.dynsym_undef_overrides.is_empty()
                         && let Some(&(t, s)) =
@@ -784,12 +784,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let original = self
                     .rejected
                     .get(&GlobalId::from_usize_unchecked(global_index));
-                let (shndx, index) = if ehdr {
+                let (shndx, index) = if ehdr || (!self.lld && global.name == b"_TLS_MODULE_BASE_") {
                     self.layout
                         .sections
                         .order
                         .iter()
-                        .find(|s| self.layout.sections.outsecs[**s].flags & SHF_ALLOC != 0)
+                        .find(|s| self.layout.sections.outsecs[**s].flags & if ehdr { SHF_ALLOC } else { SHF_TLS } != 0)
                         .map(|s| {
                             symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
                         })
@@ -855,7 +855,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         symbol: Sym {
                             st_name: index,
                             st_info: (original.map_or(
-                                if script_hidden
+                                if script_hidden || global.name == b"_TLS_MODULE_BASE_"
                                     || toc
                                     || ehdr
                                     || !self.lld

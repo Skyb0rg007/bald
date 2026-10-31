@@ -107,6 +107,7 @@ pub fn hide_excluded(
 }
 
 pub struct Roots<'a> {
+    pub lld: bool,
     pub entry: &'a [u8],
     pub undefined: &'a [bald_script_name::Name],
     pub header_roots: &'a [&'a str],
@@ -128,7 +129,21 @@ pub fn collect(
         return Ok(());
     }
     let owners = bald_layout_common_storage::owners(files, resolution);
-    let mut live = vec![false; files.len()];
+    let slot = |id: bald_input_types::GlobalId, owner: &bald_input_types::InputSymbolId| {
+        if roots.lld {
+            id.index()
+        } else {
+            owner.file.index()
+        }
+    };
+    let mut live = vec![
+        false;
+        if roots.lld {
+            resolution.globals.len()
+        } else {
+            files.len()
+        }
+    ];
     for (&id, owner) in &owners {
         let global = &resolution.globals[id.index()];
         let file = files[owner.file.index()];
@@ -150,7 +165,7 @@ pub fn collect(
                     matches!(c, SecCommand::Input(s) if s.keep && s.common && s.matches_common_file(source) && s.matches_flags(0))))))
         });
         if exported || kept {
-            live[owner.file.index()] = true;
+            live[slot(id, owner)] = true;
         }
     }
     for name in std::iter::once(roots.entry)
@@ -160,17 +175,17 @@ pub fn collect(
         if let Some(id) = resolution.lookup_idx(name)
             && let Some(owner) = owners.get(&id)
         {
-            live[owner.file.index()] = true;
+            live[slot(id, owner)] = true;
         }
     }
     for &id in resolution.dso_name_globals.iter().flatten() {
         if let Some(owner) = owners.get(&id)
             && matches!(resolution.globals[id.index()].visibility(), 0 | 3)
         {
-            live[owner.file.index()] = true;
+            live[slot(id, owner)] = true;
         }
     }
-    if owners.values().all(|owner| live[owner.file.index()]) {
+    if owners.iter().all(|(&id, owner)| live[slot(id, owner)]) {
         return Ok(());
     }
     for (index, file) in files.iter().enumerate() {
@@ -192,18 +207,18 @@ pub fn collect(
                     && let Some(&id) = resolution.file_globals[index].get(local)
                     && let Some(owner) = owners.get(&id)
                 {
-                    live[owner.file.index()] = true;
+                    live[slot(id, owner)] = true;
                 }
             }
         }
     }
-    for (id, _) in owners.iter().filter(|(_, owner)| !live[owner.file.index()]) {
+    for (id, _) in owners.iter().filter(|(id, owner)| !live[slot(**id, owner)]) {
         let global = &mut resolution.globals[id.index()];
         if let Definition::Common { size, .. } = global.def {
             global.def = Definition::DiscardedCommon { size };
         }
     }
-    resolution.has_common = owners.values().any(|owner| live[owner.file.index()]);
+    resolution.has_common = owners.iter().any(|(&id, owner)| live[slot(id, owner)]);
     Ok(())
 }
 
