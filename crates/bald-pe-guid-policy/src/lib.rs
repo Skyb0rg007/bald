@@ -32,6 +32,7 @@ impl Hasher for PolicyHash {
 /// image/PDB contents; mutable version-script memo tables are not hashed.
 pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
     let PeOptions {
+        script_sections,
         command_absolute_values,
         replan: _,
         auto_import,
@@ -142,6 +143,9 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         map_demangle: _,
     } = opts;
     let mut hash = PolicyHash(GuidHash::new());
+    if let Some(script) = script_sections {
+        format!("{:?}{:?}", script.commands(), script.inserts).hash(&mut hash);
+    }
     if !section_starts.is_empty() {
         "section-starts".hash(&mut hash);
         section_starts.hash(&mut hash);

@@ -84,6 +84,7 @@ impl Prepared<'_> {
         objects: &[CoffObject<'_>],
     ) -> bool {
         opts.incremental
+        && opts.script_sections.is_none()
         && opts.section_starts.is_empty()
         && opts.incremental_record
         // Private ABS and section defaults publish an exact owner/election
@@ -117,6 +118,7 @@ impl Prepared<'_> {
 }
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub script_sections: Option<&'a bald_script_sections::Sections>,
     pub command_absolute_values: &'a [u64],
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     /// Objects receiving incremental growth slots, if enabled.
@@ -229,6 +231,7 @@ pub fn prepare_timed<'a>(
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
+            script_sections: opts.script_sections,
             command_absolute_values: opts.command_absolute_values,
             gnu_ld: opts.gnu_ld,
             i386,

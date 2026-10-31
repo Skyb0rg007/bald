@@ -213,6 +213,7 @@ pub struct ArchiveRecord {
 }
 
 pub struct PeOptions {
+    pub script_sections: Option<bald_script_sections::Sections>,
     /// Full command-line absolute values, in the synthetic object's symbol order.
     /// Empty when every value fits its ordinary COFF record.
     pub command_absolute_values: Vec<u64>,
@@ -398,6 +399,7 @@ pub struct PeOptions {
 impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
+            script_sections: None,
             command_absolute_values: Vec::new(),
             replan: None,
             auto_import: false,

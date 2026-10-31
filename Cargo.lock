@@ -13021,6 +13021,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-script-placement"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-pe-image-layout",
+ "bald-pe-input-policy",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
+ "bald-script-env",
+ "bald-script-expr",
+ "bald-script-sections",
+ "bald-script-sort-kind",
+]
+
+[[package]]
 name = "bald-pe-section-discovery"
 version = "1.0.0"
 dependencies = [
@@ -13052,6 +13069,7 @@ dependencies = [
  "bald-pe-write-types",
  "bald-rayon",
  "bald-relink-reuse",
+ "bald-script-sections",
  "bstr",
  "rustc-hash",
 ]
@@ -13300,6 +13318,7 @@ dependencies = [
  "bald-pe-local-imports",
  "bald-pe-map",
  "bald-pe-pdb",
+ "bald-pe-script-placement",
  "bald-pe-section-discovery",
  "bald-pe-section-plan",
  "bald-pe-security",
@@ -13311,8 +13330,10 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-types",
  "bald-rayon",
+ "bald-script-parse",
  "bald-timing",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -13334,6 +13355,7 @@ dependencies = [
  "bald-pe-write-types",
  "bald-rayon",
  "bald-relink-reuse",
+ "bald-script-sections",
  "bald-version-script",
  "bstr",
  "rustc-hash",
@@ -13367,6 +13389,7 @@ dependencies = [
  "bald-pe-write-symbols",
  "bald-pe-write-types",
  "bald-relink-reuse",
+ "bald-script-sections",
  "bstr",
  "rustc-hash",
 ]

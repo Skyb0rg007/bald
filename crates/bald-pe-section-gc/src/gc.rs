@@ -13,6 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy, Debug)]
 pub struct GcOptions<'a> {
+    pub script_sections: Option<&'a bald_script_sections::Sections>,
     pub command_absolute_values: &'a [u64],
     pub entry: &'a str,
     pub gnu_ld: bool,
@@ -293,8 +294,22 @@ pub fn retain_reachable_reusing<'a>(
             if let Some(Comdat::Associative { parent }) = role {
                 next[oi][si] = first[oi][parent.index()];
                 first[oi][parent.index()] = si as u32;
-            } else if role.is_none()
-                && (!options.gnu_ld || crate::gnu::keep(objects[oi].section_name_at(si)))
+            }
+            if options.script_sections.is_some_and(|script| {
+                script
+                    .commands()
+                    .iter()
+                    .flat_map(bald_script_sections::Command::input_specs)
+                    .any(|spec| {
+                        spec.keep
+                            && spec.matches(
+                                objects[oi].name.as_str().into(),
+                                objects[oi].section_name_at(si),
+                                0,
+                            )
+                    })
+            }) || (role.is_none()
+                && (!options.gnu_ld || crate::gnu::keep(objects[oi].section_name_at(si))))
             {
                 enqueue(
                     InputSectionRef::from_indices_unchecked(oi, si),
@@ -699,6 +714,7 @@ mod tests {
             let roles = vec![vec![None]; objects.len()];
             let mut kept = vec![vec![true]; objects.len()];
             let options = GcOptions {
+                script_sections: None,
                 command_absolute_values: &[],
                 gnu_ld: false,
                 prefer_nonzero_weak: false,

@@ -2603,16 +2603,19 @@ string table is written only when there is a long name or a symbol table.
 GNU-style PE scripts accept exact `OUTPUT_FORMAT(pei-*)` and
 `OUTPUT_ARCH` target constraints and check them against the input machine.
 `INPUT`/`GROUP` scripts can carry these constraints. An `INSERT`-style
-`SECTIONS` fragment is accepted when it only selects absent input sections,
-including Go's `.debug_gdb_scripts` NOLOAD fragment. A fragment matching real
-input sections, generating bytes, defining symbols, or declaring memory or
-program headers is refused; general PE linker-script placement is unsupported.
-This includes GNU ld's default `i386pep` script from `ld --verbose` and
-`INSERT AFTER .data` fragments collecting actual `.mydata` inputs between
-start/end symbols. Use the built-in PE layout without those scripts, or use
-GNU ld when script-defined placement or boundary symbols are required. F1147
-covers only the absent-section and target-constraint subset; F1645 records
-this remaining limitation.
+`SECTIONS` fragment may select absent sections, including Go's
+`.debug_gdb_scripts` NOLOAD fragment. Real-input fragments can describe an
+existing output section, select all its contributions in their existing order,
+define `symbol = .` boundaries, and place that section BEFORE or AFTER an existing
+anchor. KEEP rules retain matching input sections under `--gc-sections`.
+`BLOCK(__section_alignment__)` and compatible section alignments are accepted.
+
+Full replacement scripts, including GNU ld's default `i386pep` script, remain
+unimplemented. Input renaming/repartitioning, sorted input rules, generated data,
+arbitrary assignments, and ICF with real-input scripts are also unfinished.
+Unsupported effects are rejected. Scripted images do not record native incremental
+proofs. F1645 remains open; F1147 is a partial repair. Use GNU ld for the remaining
+script forms until their placement and symbol semantics are implemented.
 
 GNU-style links define the symbols GNU ld's PE script and emulation do:
 `__data_start__`/`__data_end__`, `__bss_start__`/`__bss_end__`,

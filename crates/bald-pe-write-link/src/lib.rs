@@ -7,6 +7,7 @@ use bald_pe_image_layout::{layout, symbols};
 use bald_pe_image_metadata::metadata;
 use bald_pe_image_relocations::{pseudo_reloc, relocations};
 use bald_pe_incremental::incremental;
+use bald_pe_script_placement as script;
 use bald_pe_section_plan::attributes as section_attributes;
 use bald_pe_security as security;
 use bald_pe_write_exports::ExportOptions;
@@ -73,6 +74,7 @@ fn link_output<'a>(
         "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
     );
     let prepare_options = PrepareOptions {
+        script_sections: opts.script_sections.as_ref(),
         command_absolute_values: &opts.command_absolute_values,
         reuse: opts.replan.as_deref(),
         one_hop_alternates: !opts.gnu_ld,
@@ -218,6 +220,7 @@ fn link_output<'a>(
         );
     }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
+    let script_symbols = script::place(&mut prepared, objects, opts)?;
     phase("pe-security-reserve");
     let image_layout = layout::place_sections_at(
         &mut prepared,
@@ -234,6 +237,7 @@ fn link_output<'a>(
     let import_addresses = symbols::import_addresses(&prepared);
     let mut symbols = symbols::resolve_with_synthetics(objects, opts, &prepared, |symbols| {
         bald_pe_gnu_symbols::define_all(symbols, objects, &prepared, &import_addresses, opts);
+        script::define(symbols, &prepared, &script_symbols);
         security.resolve(objects, &prepared, symbols, &import_addresses)
     })?;
     let mut warnings = std::mem::take(&mut prepared.warnings);

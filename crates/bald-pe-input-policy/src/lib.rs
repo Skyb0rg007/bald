@@ -131,7 +131,11 @@ pub fn script(
         );
     }
     if let Some(sections) = sections {
-        empty_fragment(sections, objects)?;
+        // Real INSERT fragments are interpreted by the image writer.
+        // Full replacement scripts still require a placement implementation.
+        if sections.inserts.is_empty() {
+            empty_fragment(sections, objects)?;
+        }
     }
     Ok(())
 }

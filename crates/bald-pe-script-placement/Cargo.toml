@@ -1,0 +1,24 @@
+[package]
+name = "bald-pe-script-placement"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-image-layout = { path = "../bald-pe-image-layout" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-env = { path = "../bald-script-env" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-script-sort-kind = { path = "../bald-script-sort-kind" }
+bald-pe-input-policy = { path = "../bald-pe-input-policy" }
+
+[lints]
+workspace = true

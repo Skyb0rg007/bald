@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-sections = { path = "../bald-script-sections" }
 bstr.workspace = true
 bald-pe-auto-export = { path = "../bald-pe-auto-export" }
 bald-pe-weak = { path = "../bald-pe-weak" }
