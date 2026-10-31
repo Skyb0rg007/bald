@@ -62,7 +62,6 @@ impl ScriptDataSite {
         }
     }
 }
-
 /// Capacity and consumption of one linker-script `MEMORY` region.
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,10 +313,8 @@ pub struct LinkerMade {
     pub align: u64,
     pub flags: u64,
 }
-
 #[cfg(target_pointer_width = "64")]
 const _: [(); 56] = [(); std::mem::size_of::<LinkerMade>()];
-
 /// What replaying a section's body produced.
 #[derive(Default)]
 pub struct ReplayOut {
@@ -341,17 +338,14 @@ pub struct ReplayOut {
     /// The section's size.
     pub size: u64,
 }
-
 /// Output-name bindings used by binning and script expressions.
 pub type SectionNames = hashbrown::HashMap<Box<[u8]>, OutputSectionId, rustc_hash::FxBuildHasher>;
-
 #[derive(Clone, Default)]
 pub struct OutSecs {
     pub secs: Vec<OutputSection>,
     pub by_name: SectionNames,
     pub by_command: FxHashMap<usize, OutputSectionId>,
 }
-
 impl OutSecs {
     /// Retain distinct descriptions and the primary name binding for expressions.
     pub fn get_script_sec(
@@ -382,7 +376,6 @@ impl OutSecs {
         self.by_command.insert(command, index);
         index
     }
-
     /// Keep COMDAT output members distinct under -r, retaining SHF_GROUP.
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.secs.push(empty_section(
@@ -400,7 +393,6 @@ impl OutSecs {
         self.secs.last_mut().unwrap().inputs.set_unique();
         OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
     }
-
     /// Another output section of `name` (SHF_LINK_ORDER sections under -r,
     /// one per section they describe): the first takes the name binding.
     pub fn add_another(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
@@ -410,12 +402,10 @@ impl OutSecs {
             self.get_sec(name, flags, sh_type)
         }
     }
-
     #[inline(always)]
     pub fn get_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.get_sec_for(name, flags, sh_type, false)
     }
-
     #[inline(always)]
     pub fn get_sec_for(
         &mut self,
@@ -440,7 +430,11 @@ impl OutSecs {
         default: bool,
     ) -> OutputSectionId {
         // Legacy .ctors folded into .init_array inherit its array type.
-        let sh_type = array_type(name, sh_type);
+        let sh_type = if lld {
+            sh_type
+        } else {
+            array_type(name, sh_type)
+        };
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
@@ -456,6 +450,12 @@ impl OutSecs {
                     ) || default && bald_layout_section_init::default_statement(name)
                 })
         {
+            if lld
+                && self.secs[index].script_index().is_none()
+                && self.secs[index].sh_type != sh_type
+            {
+                self.secs[index].sh_type = SHT_PROGBITS;
+            }
             return index;
         }
         let index = match self.by_name.entry_ref(name) {
@@ -489,18 +489,13 @@ impl OutSecs {
         {
             return self.orphan_class(name, flags, sh_type);
         }
-        if self.secs[index].script_index().is_some()
-            && self.secs[index].is_nobits()
-            && sh_type != bald_elf_types::SHT_NOBITS
+        if lld && self.secs[index].script_index().is_none() && self.secs[index].sh_type != sh_type
+            || !default && (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE)
         {
-            self.secs[index].sh_type = sh_type;
-        }
-        if !default && (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
             self.secs[index].sh_type = SHT_PROGBITS;
         }
         index
     }
-
     /// Keep the primary name binding for script expressions when classes differ.
     #[cold]
     fn orphan_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
@@ -513,7 +508,6 @@ impl OutSecs {
         }
         self.add_unique(name, flags, sh_type)
     }
-
     /// A separately aligned payload inside a scripted section of its name.
     /// Ordinary links retain the existing single output record.
     pub fn get_payload_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {

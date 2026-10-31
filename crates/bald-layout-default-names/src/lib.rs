@@ -391,7 +391,9 @@ pub fn named_by_relocatable_script(name: &[u8]) -> bool {
 
 /// Additional GNU default-script wildcards that do not use dot-prefix naming.
 pub fn gnu_extra_output_name(name: &[u8]) -> &[u8] {
-    if name.starts_with(b".debug_line.") || name == b".debug_line_end" {
+    if name == b".stub" {
+        b".text"
+    } else if name.starts_with(b".debug_line.") || name == b".debug_line_end" {
         b".debug_line"
     } else if name.starts_with(b".gnu_extab") {
         b".gnu_extab"
@@ -420,4 +422,21 @@ pub fn lld_crt_rank(path: &str) -> u8 {
         }
     }
     1
+}
+
+/// Extra names owned by the GNU emulation's default script.
+pub fn emulation_named(name: &[u8], machine: u16) -> bool {
+    name == b".stub"
+        || machine == bald_elf_types::EM_AARCH64 && name == b".note.gnu.arm.ident"
+        || machine == bald_elf_types::EM_RISCV
+            && (matches!(name, b".sdata2" | b".sbss2" | b".scommon" | b".dynsbss")
+                || section_prefix(name, b".sdata")
+                || section_prefix(name, b".sbss")
+                || [
+                    b".srodata".as_slice(),
+                    b".gnu.linkonce.s.",
+                    b".gnu.linkonce.sb.",
+                ]
+                .iter()
+                .any(|p| name.starts_with(p)))
 }

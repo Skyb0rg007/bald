@@ -143,7 +143,7 @@ pub fn default_discard(
                 .clone()
                 .unwrap_or_else(|| vec![false; file.sections.len()]);
             for (index, section) in file.sections.iter().enumerate().skip(1) {
-                if !default_named(file.section_name(section), relocatable) {
+                if !default_named(file.section_name(section), relocatable, file.e_machine) {
                     mask[index] = true;
                 }
             }
@@ -166,7 +166,7 @@ pub fn report_default(
     for (file, placed) in files.iter().zip(placements) {
         for (index, section) in file.sections.iter().enumerate().skip(1) {
             if placed[index].out_sec == bald_layout_placement::DROPPED
-                || default_named(file.section_name(section), relocatable)
+                || default_named(file.section_name(section), relocatable, file.e_machine)
             {
                 continue;
             }
@@ -205,10 +205,11 @@ impl CorePolicy {
     }
 }
 
-fn default_named(name: &[u8], relocatable: bool) -> bool {
+fn default_named(name: &[u8], relocatable: bool, machine: u16) -> bool {
     if relocatable {
         bald_layout_bin_names::named_by_relocatable_script(name)
     } else {
         bald_layout_bin_names::named_by_default_script(name)
+            || bald_layout_default_names::emulation_named(name, machine)
     }
 }

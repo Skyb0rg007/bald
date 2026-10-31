@@ -66,3 +66,12 @@ fn gnu_zero_empty_and_invalid_priorities() {
     assert_eq!(p(b".ctors.65536").gnu_compare(p(b".init_array.1")), None);
     assert!(p(b".init_array.") < p(b".init_array"));
 }
+
+#[test]
+fn gnu_nested_suffix_uses_last_dot_without_legacy_inversion() {
+    let p = |name: &[u8]| init_priority(name, b".init_array", false);
+    assert!(p(b".init_array.1.2") == p(b".init_array.2"));
+    assert!(p(b".init_array.x.5") == p(b".init_array.5"));
+    assert!(p(b".ctors.a.300") == p(b".init_array.300"));
+    assert!(p(b".ctors.300") == p(b".init_array.65235"));
+}

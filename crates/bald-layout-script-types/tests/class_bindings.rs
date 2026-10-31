@@ -3,7 +3,7 @@ use bald_layout_script_types::ScriptBindings;
 #[test]
 fn repeated_class_selectors_keep_the_first_storage_owner() {
     let script = bald_script_parse::parse_linking_for(
-        "SECTIONS { CLASS(c) { *(.a*) } .one : { CLASS(c) } .two : { CLASS(c) } }",
+        "SECTIONS { CLASS(c) { *(.a*) } .one : { KEEP(CLASS(c)) } .two : { CLASS(c) } }",
         None,
         false,
         true,

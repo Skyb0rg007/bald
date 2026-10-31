@@ -27,3 +27,13 @@ fn before_tdata_skips_only_absent_writable_unwind_descriptions() {
         Some((DATA_START_ORDER, true))
     );
 }
+
+#[test]
+fn ppc32_always_creates_glink_and_got2_anchors() {
+    use bald_elf_types::Arch;
+    use bald_layout_insert_contract::lld_synthetic;
+    for anchor in [b".glink".as_slice(), b".got2"] {
+        assert!(lld_synthetic(Arch::Ppc32, anchor));
+        assert!(!lld_synthetic(Arch::X86_64, anchor));
+    }
+}

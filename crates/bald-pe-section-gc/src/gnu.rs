@@ -1,5 +1,10 @@
 //! Input roots from GNU PE's built-in script; associative COMDATs keep owners.
-pub(super) fn keep(name: &[u8]) -> bool {
+pub(super) fn keep(name: &[u8], replacement: bool) -> bool {
+    if replacement {
+        return [b".ctors".as_slice(), b".dtors", b".vectors"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+    }
     if name.starts_with(b".text") {
         return false;
     }
@@ -44,7 +49,7 @@ mod tests {
             b".text$unused",
             b".bss$x",
         ] {
-            assert!(!keep(name));
+            assert!(!keep(name, false));
         }
         for name in [
             b".CRT$XCU".as_slice(),
@@ -55,7 +60,27 @@ mod tests {
             b".pdata$f",
             b".xdata$f",
         ] {
-            assert!(keep(name));
+            assert!(keep(name, false));
+        }
+    }
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    #[test]
+    fn replacement_script_owns_keep_policy() {
+        for name in [
+            b".CRT$XIU".as_slice(),
+            b".tls$AAA",
+            b".eh_frame",
+            b".pdata",
+            b".idata$5",
+        ] {
+            assert!(super::keep(name, false));
+            assert!(!super::keep(name, true));
+        }
+        for name in [b".ctors".as_slice(), b".dtors.extra", b".vectors.extra"] {
+            assert!(super::keep(name, true));
         }
     }
 }

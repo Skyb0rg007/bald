@@ -39,3 +39,22 @@ fn check_notes(count: usize) {
         }
     }
 }
+
+#[test]
+fn lld_array_names_preserve_input_types_and_merge_mixed_types() {
+    for name in [b".init_array".as_slice(), b".fini_array", b".preinit_array"] {
+        for padding in [0, 256] {
+            let mut sections = OutSecs::default();
+            for n in 0..padding {
+                sections.get_sec(format!(".pad{n}").as_bytes(), SHF_ALLOC, SHT_PROGBITS);
+            }
+            let id = sections.get_sec_for(name, SHF_ALLOC, SHT_PROGBITS, true);
+            assert_eq!(sections.secs[id].sh_type, SHT_PROGBITS);
+            assert_eq!(
+                sections.get_sec_for(name, SHF_ALLOC, bald_elf_types::SHT_INIT_ARRAY, true),
+                id
+            );
+            assert_eq!(sections.secs[id].sh_type, SHT_PROGBITS);
+        }
+    }
+}

@@ -255,6 +255,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
                             bald_layout_bin_names::named_by_relocatable_script(in_name)
                         } else {
                             named_by_default_script(in_name)
+                                || bald_layout_default_names::emulation_named(
+                                    in_name,
+                                    obj.e_machine,
+                                )
                         }
                 }
             };

@@ -175,7 +175,6 @@ pub fn kept_metadata_targets(
                         })
                 };
                 if let Some(target) = target
-                    && files[target.file().index()].sec_class[target.section().index()].alloc()
                     && !discarded[target.file().index()]
                         .as_ref()
                         .is_some_and(|mask| mask[target.section().index()])

@@ -169,6 +169,14 @@ pub fn apply<'a>(
                                     .get(pi)
                                     .map_or(spec.sort, |&(kind, _)| kind);
                                 sort::inputs(objects, &mut matched, kind, spec.file_sort);
+                                // The unwind terminator must follow every FDE, including archive inputs.
+                                matched.sort_by_key(|&(oi, si)| {
+                                    let object = &objects[oi];
+                                    object.section_name_at(si) == b".eh_frame"
+                                        && object
+                                            .section_data(&object.sections[si])
+                                            .starts_with(&[0, 0, 0, 0])
+                                });
                                 for (oi, si) in matched {
                                     claimed[oi][si] = true;
                                     let header = &objects[oi].sections[si];

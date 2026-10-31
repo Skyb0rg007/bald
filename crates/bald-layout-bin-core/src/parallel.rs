@@ -49,7 +49,6 @@ pub(super) fn bin<'link>(
     let mut link_order_inputs = Vec::new();
     let mut link_warnings = Vec::new();
     let file_bins: Vec<&'link mut FileBin<'link>> = match pre {
-        // Classified earlier; only the packing runs here, against the current discard masks, which may include gc-sections' additions.
         Some(p) => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
             let pf = p.per_file[fi];
             pack_file(
@@ -109,8 +108,6 @@ pub(super) fn bin<'link>(
     if script.is_none()
         && bald_performance_policy::merge::PRODUCTION.reserve_outputs(maximum_file_names)
     {
-        // With no script, chunk keys differ only by name. This live per-file maximum is a lower bound on the final unique output-name count.
-        // Keep Vec's normal power-of-two capacity so later growth is unchanged.
         outsecs.secs.reserve(maximum_file_names.next_power_of_two());
         outsecs.by_name.reserve(maximum_file_names);
     }

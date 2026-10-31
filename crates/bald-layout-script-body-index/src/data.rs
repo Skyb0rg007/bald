@@ -67,7 +67,8 @@ pub fn implicit_region(
 }
 
 /// Constants and section-address queries retain the final emission fast path.
-pub fn needs_capture(expr: &Expr, lld: bool) -> bool {
+pub fn needs_capture(expr: &Expr, lld: bool, nobits: bool) -> bool {
+    if lld && nobits { return false; }
     expr.any(&|node| matches!(node, Expr::Defined(_)) || !lld && matches!(node, Expr::Sym(_)))
 }
 

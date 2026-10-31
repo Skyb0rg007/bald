@@ -309,7 +309,13 @@ pub fn retain_reachable_reusing<'a>(
                             )
                     })
             }) || (role.is_none()
-                && (!options.gnu_ld || crate::gnu::keep(objects[oi].section_name_at(si))))
+                && (!options.gnu_ld
+                    || crate::gnu::keep(
+                        objects[oi].section_name_at(si),
+                        options
+                            .script_sections
+                            .is_some_and(|s| s.insert().is_none() && !s.default_precedes),
+                    )))
             {
                 enqueue(
                     InputSectionRef::from_indices_unchecked(oi, si),

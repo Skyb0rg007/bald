@@ -140,6 +140,17 @@ impl<'a> ExprParser for Parser<'a> {
     }
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
+        if self.st.lld && self.eat("KEEP") {
+            self.expect("(")?;
+            let inner = self.pos;
+            if self.unquoted_word_is("CLASS") {
+                self.pos = inner;
+                self.section_body_commands(out)?;
+                self.expect(")")?;
+                return Ok(());
+            }
+            self.pos = save;
+        }
         let raw = self.wild_slice()?;
         match std::str::from_utf8(raw).unwrap_or("") {
             "CLASS" if self.st.lld && self.src[self.pos - 1] != b'"' => {
@@ -192,9 +203,7 @@ impl<'a> ExprParser for Parser<'a> {
                 bytes.push(0);
                 self.string_bytes(&bytes, out);
             }
-            // GNU ld writes its version string here only when
-            // `--enable-linker-version` came before the script, and nothing
-            // otherwise.
+            // GNU ld writes its version string here only when `--enable-linker-version` came before the script, and nothing otherwise.
             "LINKER_VERSION" if self.src[self.pos - 1] != b'"' => {
                 self.eat(";");
                 if self.st.linker_version {
@@ -277,8 +286,7 @@ impl<'a> ExprParser for Parser<'a> {
                 if self.st.lld {
                     return Err("filename sorting wrappers are not supported by LLD".into());
                 }
-                // SORT_BY_NAME(file)(sections): the files are put in order,
-                // and the section order applies within each one.
+                // SORT_BY_NAME(file)(sections): the files are put in order, and the section order applies within each one.
                 let (chain, names) =
                     bald_script_parse_selectors::sort_group(self, w.to_owned(), true)?;
                 let [
@@ -509,9 +517,7 @@ impl<'a> ExprParser for Parser<'a> {
             self.expect(";")
         }
     }
-    /// Parse the `= expr;` half of an assignment. Returns None (leaving the
-    /// cursor where it was) when what follows is not an assignment operator,
-    /// which is how an output section description is told from a symbol.
+    /// Parse the `= expr;` half of an assignment. Returns None (leaving the / cursor where it was) when what follows is not an assignment operator, / which is how an output section description is told from a symbol.
     #[inline]
     fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>> {
         Ok(match self.assignment_or_name(name, provide, hidden)? {
@@ -658,8 +664,7 @@ impl<'a> ExprParser for Parser<'a> {
     fn expr(&mut self) -> Result<Expr> {
         let mut c = self.binary(0)?;
         if self.eat("?") {
-            // The arms recurse through `expr`, not `unary`: count them as a
-            // level too, or a chain of `?:` nests without bound.
+            // The arms recurse through `expr`, not `unary`: count them as a level too, or a chain of `?:` nests without bound.
             if self.st.expr_depth >= MAX_EXPR_DEPTH {
                 return Err(format!(
                     "expression nested more than {MAX_EXPR_DEPTH} levels deep {}",
@@ -695,9 +700,7 @@ impl<'a> ExprParser for Parser<'a> {
         self.expect(")")?;
         Ok((a, b))
     }
-    /// Precedence-climbing over the C operator set ld's expressions use.
-    /// The operators this level takes apply left to right, so they collect
-    /// into one flat [`Expr::Chain`] rather than a tree as deep as the run.
+    /// Precedence-climbing over the C operator set ld's expressions use. / The operators this level takes apply left to right, so they collect / into one flat [`Expr::Chain`] rather than a tree as deep as the run.
     fn binary(&mut self, min_prec: u8) -> Result<Expr> {
         let lhs = self.unary()?;
         let mut rest = Vec::new();
@@ -730,9 +733,7 @@ impl<'a> ExprParser for Parser<'a> {
             _ => Expr::Chain(Box::new(lhs), rest),
         })
     }
-    /// Every level of nesting — a parenthesis, a function's operand, a
-    /// unary operator — passes through here, so this is where the depth is
-    /// bounded: parsing, folding and evaluating all recurse once per level.
+    /// Every level of nesting — a parenthesis, a function's operand, a / unary operator — passes through here, so this is where the depth is / bounded: parsing, folding and evaluating all recurse once per level.
     fn unary(&mut self) -> Result<Expr> {
         if self.st.expr_depth >= MAX_EXPR_DEPTH {
             return Err(format!(
@@ -929,8 +930,7 @@ impl<'a> ExprParser for Parser<'a> {
                 self.expect(",")?;
                 let d = self.expr()?;
                 self.expect(")")?;
-                // LLD forwards the default ExprValue, including its provenance
-                // and type, even when an explicit segment address exists.
+                // LLD forwards the default ExprValue, including its provenance and type, even when an explicit segment address exists.
                 if self.st.lld {
                     Ok(d)
                 } else {

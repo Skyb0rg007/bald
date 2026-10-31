@@ -217,6 +217,9 @@ pub fn lld_synthetic(arch: Arch, anchor: &[u8]) -> bool {
     if anchor == b".ARM.exidx" {
         return arch.e_machine() == bald_elf_types::EM_ARM;
     }
+    if arch.e_machine() == bald_elf_types::EM_PPC && matches!(anchor, b".glink" | b".got2") {
+        return true;
+    }
     if matches!(anchor, b".branch_lt" | b".glink") {
         return arch.is_ppc64();
     }

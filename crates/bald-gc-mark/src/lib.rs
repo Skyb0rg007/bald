@@ -887,17 +887,22 @@ pub fn gc_finish<'link>(
         drain_pre(graph, &live, &mut worklist);
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
-    if let Some(repeated) = &mut repeated {
-        let graph = GcGraphView::new(&pre, &targets, &rings, files);
-        loop {
-            let owners = repeated.activate(|s| live.get(s), |s| live.mark(s));
-            if owners.is_empty() {
-                break;
-            }
-            worklist.extend(owners);
-            drain_pre(graph, &live, &mut worklist);
-            fde_fixpoint(graph, &live, &fdes, &mut worklist);
+    loop {
+        if let Some(repeated) = &mut repeated {
+            worklist.extend(repeated.activate(|s| live.get(s), |s| live.mark(s)));
         }
+        if !lld {
+            let roots = bald_gc_state::kept_metadata_targets(&live, files, resolution, discarded);
+            worklist.extend(roots.into_iter().filter(|&s| live.mark(s)));
+        }
+        if worklist.is_empty() {
+            break;
+        }
+        let graph = GcGraphView::new(&pre, &targets, &rings, files);
+        drain_pre(graph, &live, &mut worklist);
+        fde_fixpoint(graph, &live, &fdes, &mut worklist);
+    }
+    if let Some(repeated) = &repeated {
         whole_marker_targets.extend_from_slice(repeated.retained());
     }
     if !lld {

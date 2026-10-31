@@ -92,3 +92,42 @@ fn implicit_script_errors_and_recursive_inputs_are_reported() {
         "{error}"
     );
 }
+
+#[test]
+fn script_unwind_terminator_follows_extracted_archive_frames() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.assemble(
+        "frames_entry",
+        "x86_64-windows-gnu",
+        ".text\n.globl entry\nentry: jmp answer\n.section .eh_frame,\"dr\"\n.long 1\n",
+    );
+    let end = t.assemble(
+        "frames_end",
+        "x86_64-windows-gnu",
+        ".section .eh_frame,\"dr\"\n.long 0\n",
+    );
+    let member = t.assemble(
+        "frames_member",
+        "x86_64-windows-gnu",
+        ".text\n.globl answer\nanswer: ret\n.section .eh_frame,\"dr\"\n.long 2\n",
+    );
+    t.llvm_ar("libframes.a", &[&member]);
+    let script = t.path("frames.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text : { *(.text) } .frames : { KEEP(*(.eh_frame)) } }",
+    )
+    .unwrap();
+    let exe = t.path("frames.exe");
+    run(bald("entry", &exe)
+        .arg(&entry)
+        .arg(t.path("libframes.a"))
+        .arg(&end)
+        .arg("-T")
+        .arg(script));
+    let bytes = pe_section(&exe, b".frames").1;
+    assert_eq!(&bytes[..12], &[1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+}
