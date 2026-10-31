@@ -75,7 +75,7 @@ pub fn record(
             .map(|a| a.name.as_bytes())
             .collect();
         let mut first = rustc_hash::FxHashMap::<Vec<u8>, usize>::default();
-        for (file, &at) in prepared.files.iter().zip(&prepared.file_indices) {
+        for (file, &at) in prepared.files.iter().zip(&prepared.file_indices).filter(|_| !queried.is_empty()) {
             for (i, sym) in file.symbols.iter().enumerate().skip(file.first_global) {
                 let name = file.sym_name(sym);
                 if file.sym_shndx(i) == 0 && queried.contains(name) {

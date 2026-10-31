@@ -343,7 +343,7 @@ impl BaseEnv for LayoutEnv<'_> {
             .defined_at
             .and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))
         {
-            return value || !self.sc.lld && (self.syms.contains_key(name) || self.body.contains_key(name));
+            return value || !self.sc.lld && (self.syms.contains_key(name) || self.body.contains_key(name) || self.objsyms.contains_key(name));
         }
         self.sc.cli_defined.contains(self.sc.lld, name)
             || self.body.contains_key(name)
