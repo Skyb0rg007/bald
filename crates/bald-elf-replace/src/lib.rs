@@ -1,5 +1,4 @@
-//! The re-placing ELF patch (`docs/elf-incremental.md`): lay the changed
-//! objects out again in segments added to the image, relocate them, and
+//! Re-place changed ELF objects in added image segments; see `docs/elf-incremental.md`.
 mod apply;
 use bald_elf_replace_headers as headers;
 pub mod layout;
@@ -49,6 +48,7 @@ pub fn patch(
     if image.symtab.is_none() {
         return Err("the image has no symbol table".into());
     }
+    // Cached placements cannot prove which observable GC table records died.
     if options.gc
         && image.elf.sections.iter().enumerate().any(|(i, section)| {
             let name = image.elf.section_name(i).unwrap_or_default();
