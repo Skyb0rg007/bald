@@ -209,6 +209,8 @@ pub fn load_address(
                 },
             )
         }
+    } else if lld && previous_load && !named_address {
+        address
     } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
         if !lld && address < last_vma && size != 0 && address + size <= last_vma {
             address
@@ -298,7 +300,7 @@ pub fn finish_empty_load(
         *dot = section.addr + if backend { 0 } else { section.size };
         return true;
     }
-    if backend
+    if backend && section.flags & SHF_ALLOC != 0
         && loads.last[bald_layout_script_types::region_slot(regions.0)]
             .is_none_or(|(previous, _)| section.addr >= previous)
     {

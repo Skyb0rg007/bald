@@ -118,6 +118,7 @@ pub fn layout(
     let mut relro = relro::Run::default();
     let mut padding = policy.relro_padding.filter(|&(from, to)| from < to);
     let mut last_region = None;
+    let mut last_lma_region = None;
     let region_of = |address: u64| {
         (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length)
     };
@@ -144,6 +145,12 @@ pub fn layout(
         } else {
             region_of(o.addr)
         };
+        let lma_region = o.script_index().filter(|_| policy.script.lld).and_then(|index| policy.script.commands()[index].output())
+            .and_then(|description| description.lma_region.as_deref())
+            .map(|name| policy.script.region_of(name));
+        let lma_boundary = policy.script.lld && last.is_some()
+            && last_lma_region != lma_region;
+        last_lma_region = lma_region;
         let loaded = !o.is_nobits() || o.flags & SHF_TLS != 0;
         if let Some((from, to)) = padding.filter(|&(from, _)| o.addr >= from) {
             relro.pad(from, to);
@@ -158,7 +165,7 @@ pub fn layout(
             Some((last_lma, last_vma, last_size, last_loaded)) => {
                 let end = last_lma.wrapping_add(last_size);
                 let next_page = (end.wrapping_add(page - 1) & !(page - 1)).wrapping_add(page);
-                if last_lma.wrapping_sub(last_vma) != o.lma.get().wrapping_sub(o.addr)
+                if lma_boundary || last_lma.wrapping_sub(last_vma) != o.lma.get().wrapping_sub(o.addr)
                     || o.lma.get() < end
                     || end < last_lma
                     || !policy.regions.is_empty() && last_region != region

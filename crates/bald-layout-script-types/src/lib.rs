@@ -238,6 +238,14 @@ pub fn interpreter_section(
     .then_some(id)
 }
 impl ScriptSecPlan {
+    /// No input flags or emitted data give this description an allocation class.
+    pub fn flagless(&self) -> bool {
+        self.items.iter().all(|item| matches!(item,
+            ScriptItem::ClassSlot { .. } | ScriptItem::Align(_) | ScriptItem::SetDot { .. }
+            | ScriptItem::Advance(_) | ScriptItem::Symbol { .. } | ScriptItem::Fill { .. }
+            | ScriptItem::RelocationSlot { .. }))
+    }
+
     /// Input bytes whose provisional output size is not assigned yet.
     pub fn has_input_bytes(&self) -> bool {
         self.items.iter().any(|item| {

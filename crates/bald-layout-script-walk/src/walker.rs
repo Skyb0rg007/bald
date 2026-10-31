@@ -168,8 +168,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     match &script.commands()[index] {
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
                         Command::Output(_) => {
-                            if let Some(resume) = self.section_resume.take()
-                                && !matches!(&script.commands()[index], Command::Output(o) if o.addr.is_some())
+                            if !matches!(&script.commands()[index], Command::Output(o) if o.addr.is_some())
+                                && let Some(resume) = self.section_resume.take()
                             {
                                 self.dot = resume;
                             }
@@ -303,7 +303,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 });
                 let region =
                     bald_layout_script_regions::absent_region(inputs, &self.regions, output)?;
-                let start = if output.overwrite_orphan && output.nonalloc {
+                let default_region = !inputs.lld && !self.regions.is_empty() && region.is_none() && output.addr.is_none() && assigns.clone().next().is_some();
+                let start = if default_region || output.overwrite_orphan && output.nonalloc {
                     0
                 } else if let Some(index) = region {
                     self.regions[index].cursor
@@ -345,12 +346,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.empty
                     .load_addresses
                     .insert(output.name.to_vec(), load.unwrap_or(body_dot));
-                if let Some(load) = load
-                    && has_assignments
-                    && let Some(groups) = self.load_lmas.as_mut()
-                {
-                    groups.absent(inputs.layout.sections, index, body_dot, load);
-                }
                 let section = SectionRef::Name(output.name.clone());
                 let owner = self
                     .default_cursor
@@ -384,13 +379,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     inputs.lld,
                     has_assignments,
                     output.addr.is_some(),
-                    before,
+                    if default_region { body_dot } else { before },
                     body_dot,
                 );
                 if !has_assignments && (inputs.lld || output.addr.is_some()) {
                     self.ignored_dot.get_or_insert(before);
                 }
-                self.section_resume = output.addr.as_ref().map(|_| before);
+                if output.addr.is_some() { self.section_resume.get_or_insert(before); }
             }
             Command::Discard(_) => {}
         }
@@ -441,6 +436,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if vma_region.is_none() && inputs.resume_empty_output(&self.outsecs[section], plan) {
             self.section_resume = Some(before);
         }
+        if !inputs.lld && !self.regions.is_empty() && vma_region.is_none() && description.and_then(Command::output).is_some_and(|o| o.addr.is_none() && o.region.is_none()) && !self.outsecs[section].inputs.any() && plan.is_some_and(ScriptSecPlan::flagless) { self.dot = self.outsecs[section].addr + self.outsecs[section].size; self.section_resume = None; }
         Ok(())
     }
     fn place_vma(
@@ -471,15 +467,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else if let Some(Command::Output(output)) =
             cmd.and_then(|index| script.commands().get(index))
         {
+            let default_region = !inputs.lld && !self.regions.is_empty() && output.region.is_none() && output.addr.is_none() && start.is_none() && !self.outsecs[section].inputs.any() && self.plan(section).is_some_and(ScriptSecPlan::flagless);
             let fixed_address = output.addr.is_some() || start.is_some();
             let explicit_region = declared_in(inputs, &self.regions, output)?;
             let implicit_region =
-                if explicit_region.is_none() && (!fixed_address || inputs.lld && start.is_none()) {
+                if !default_region && explicit_region.is_none() && (!fixed_address || inputs.lld && start.is_none()) {
                     self.implicit_region(section)?
                 } else {
                     None
                 };
-            if explicit_region.is_none()
+            if !default_region && explicit_region.is_none()
                 && implicit_region.is_none()
                 && (!fixed_address || inputs.lld && start.is_none())
                 && !(output.overlay.is_some() && self.overlay.group == output.overlay)
@@ -487,9 +484,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             {
                 bald_layout_script_regions::missing(&self.outsecs[section].name)?;
             }
-            if let Some(start) = start {
-                self.dot = start;
-                vma_region = explicit_region;
+            if default_region {
+                self.dot = 0; vma_region = None;
+            } else if let Some(start) = start {
+                self.dot = start; vma_region = explicit_region;
             } else if let Some(address) = output.addr.as_ref().filter(|_| fixed_address) {
                 self.dot = self.eval_address(address, self.dot)?;
                 vma_region = explicit_region.or(implicit_region);
@@ -808,10 +806,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (padding, declared_align),
         );
         if provisional { self.outsecs[section].lma = Lma::new(lma); return Ok(()); }
+        if inputs.lld && size == 0 { self.loads.last[region_slot(vma_region)] = None; }
         self.outsecs[section].lma = Lma::new(if inputs.lld && inputs.layout.headerless {
             address
         } else {
-            (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma))
+            (self.load_lmas.as_mut()).filter(|_| size != 0).map_or(lma, |groups| groups.place(section, address, lma))
         });
         let outsec = &self.outsecs[section];
         pass::note_input_load(
@@ -837,6 +836,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         let tracked = allocated
+            && (!inputs.lld || size != 0)
             && (inputs.lld || !is_tbss(outsec))
             && (size != 0
                 || last.map_or(address != lma, |(last_vma, _)| address >= last_vma)

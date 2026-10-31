@@ -24,6 +24,16 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
         backend_metadata: BackendMetadata::NONE,
         script_input_policy: ScriptInputPolicy::NONE,
     };
+    // A preceding AT> region resets LLD's offset for every permission class.
+    for flags in [2, 3, 6, 7] {
+        section.flags = flags;
+        assert_eq!(load_address(
+            (&section, None), &Overlay::default(), &[],
+            (None, None, true), (None, Some((0x8000, 0x1001)), None),
+            (false, true), (0, 1),
+        ), section.addr);
+    }
+    section.flags = 3;
     for (address, gnu, lld) in [(0x8008, 0x1010, 0x1009), (0x7ff8, 0x7ff8, 0xff9)] {
         section.addr = address;
         for (flavor, expected) in [(false, gnu), (true, lld)] {
