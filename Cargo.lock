@@ -256,6 +256,7 @@ dependencies = [
  "bald-native-argv",
  "bald-script",
  "bald-script-expr",
+ "bald-script-inserts",
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-targets",
@@ -5805,6 +5806,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-types",
+ "bald-script-decls",
  "bald-script-sections",
 ]
 
@@ -6003,8 +6005,10 @@ dependencies = [
 name = "bald-layout-script-defaults"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-arithmetic",
  "bald-elf-types",
+ "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-layout-script-types",

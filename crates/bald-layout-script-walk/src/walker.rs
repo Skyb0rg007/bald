@@ -70,16 +70,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let regions = layout_regions(&inputs.layout)?;
         let (symbols, symbol_sections) = provide::initial(inputs, default_cursor.as_ref());
         Ok(Self {
-            load_lmas: Lmas::new(sections, outsecs, inputs.layout.order, inputs.relocatable)?,
+            load_lmas: Lmas::for_pass(inputs, outsecs)?,
             loads: LoadTracking::new(regions.len(), inputs.lld && sections.insert().is_some()),
             regions,
             region_checks: RegionChecks::default(),
             body_assignments: body,
             type_choices: RefCell::new(None),
-            plan_indices: bald_layout_script_body_index::plan_indices(
-                inputs.plans.iter().map(|p| p.out_sec.index()),
-                outsecs.len(),
-            ),
+            plan_indices: bald_layout_script_body_index::pass_plan_indices(inputs, outsecs.len()),
             symbols,
             symbol_sections,
             dot_sections: DotSections::default(),
@@ -96,13 +93,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             data_segment: Cell::new(None),
             placed: vec![false; outsecs.len()],
             assertion_failures: RefCell::new(Vec::new()),
-            dot: sections
-                .starting_dot(
-                    inputs.assign_addresses,
-                    inputs.layout.base,
-                    inputs.layout.page * u64::from(!inputs.layout.headerless),
-                )
-                .context("positional default address overflows")?,
+            dot: bald_layout_script_defaults::starting_dot(inputs)?,
             current_region: None,
             overlay: Overlay::default(),
             empty: EmptySections::new(inputs.layout.always_made),
@@ -118,6 +109,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let events = events(
             arch,
             self.inputs.layout.sections,
+            self.inputs.relocatable,
             self.inputs.layout.order,
             self.outsecs,
             self.inputs.anchors,
@@ -181,6 +173,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 if self.section_resume.is_some() {
                     match &script.commands()[index] {
+                        Command::Assign(a)
+                            if inputs.layout.headerless && !inputs.lld && !a.is_dot() => {}
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
                         Command::Output(_) => {
                             if let Some(resume) = self.section_resume.take()
@@ -289,6 +283,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if assignment.is_dot() {
                     self.dot_sections.prefer_next = !inputs.lld || result.0 != self.dot;
                     self.dot = result.0;
+                    bald_layout_script_defaults::insert_bounds(
+                        inputs,
+                        self.outsecs,
+                        index,
+                        self.dot,
+                        &mut self.symbols,
+                    );
                 } else {
                     self.define(&assignment.name, result, None);
                 }
@@ -439,8 +440,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.loads
             .record(section, vma_region, &self.outsecs[section]);
         let plan = self.plan(section);
-        if raw_noload
-            || inputs.empty_backend_orphan(&self.outsecs[section])
+        self.section_resume = raw_noload.then_some(before).or(self.section_resume);
+        if inputs.empty_backend_orphan(&self.outsecs[section])
             || inputs.restore_empty_cursor((section, plan), &self.outsecs[section], |id| {
                 !self.body_assignments.contains_key(&id)
             })

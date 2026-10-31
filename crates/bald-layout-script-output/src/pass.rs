@@ -317,7 +317,7 @@ pub fn finish_empty_load(
         && !inputs.lld
         && (backend || description.is_some_and(|output| output.noload))
     {
-        *dot = section.addr;
+        *dot = section.addr + if backend { 0 } else { section.size };
         return true;
     }
     if backend

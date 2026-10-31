@@ -255,8 +255,8 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         },
         boundaries: vec![0; source_len + 1],
     };
-    // GNU INSERT bodies are part of the default script. CLI definitions
-    // belong to its leading (uninserted) commands, whatever their argv order.
+    // GNU moves preceding definitions with INSERT groups. Later CLI
+    // definitions retain their order against the script's trailing commands.
     let mut leading = Vec::new();
     if !elf.linking.ld_lld
         && order.original_sections.as_ref().is_some_and(|sections| {
@@ -266,12 +266,20 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
                 .any(|insert| !insert.section.is_empty())
         })
     {
+        let mut seen_script = false;
         order.events.retain(|(_, event)| match event {
             CliScriptEvent::Defsym(_) | CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) => {
-                leading.push(event.clone());
-                false
+                if seen_script {
+                    true
+                } else {
+                    leading.push(event.clone());
+                    false
+                }
             }
-            CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_) => true,
+            CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_) => {
+                seen_script = true;
+                true
+            }
         });
     }
     let mut deferred = rustc_hash::FxHashMap::default();
@@ -484,6 +492,11 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         } else if let Some(&end) = ordered.boundaries.get(insert.end) {
             insert.end = end;
         }
+    }
+    if !elf.linking.ld_lld
+        && let Some(insert) = sections.inserts.first_mut()
+    {
+        insert.start = 0;
     }
     let mut next = 0;
     let mut flags = Vec::new();

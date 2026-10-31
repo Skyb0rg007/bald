@@ -462,6 +462,20 @@ pub fn inserted_position(
         }) {
             command = other;
         } else {
+            if !sc.lld && name == b".tdata" && !insert.after {
+                let preceding = [
+                    b".eh_frame".as_slice(),
+                    b".sframe",
+                    b".gnu_extab",
+                    b".gcc_except_table",
+                    b".exception_ranges",
+                ]
+                .into_iter()
+                .filter_map(&existing)
+                .filter(|&rank| rank >= DATA_START_ORDER)
+                .max();
+                return Some((preceding.unwrap_or(DATA_START_ORDER - 1), true));
+            }
             let order = if duplicate_unwind(name) && !insert.after {
                 default_order(name, 0, 0)
             } else {

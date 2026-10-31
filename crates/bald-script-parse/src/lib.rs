@@ -78,6 +78,7 @@ pub fn parse_linking_bytes_with_memory(
             memory,
             classes: None,
             defer_classes: false,
+            defer_inserts: false,
             search_dirs: None,
         },
     )
@@ -90,6 +91,23 @@ pub struct Context<'a> {
     pub memory: Option<&'a bald_script_types::memory::Memory>,
     pub classes: Option<&'a bald_script_sections::Classes>,
     pub defer_classes: bool,
+    pub defer_inserts: bool,
+}
+
+impl<'a> Context<'a> {
+    pub fn deferred(
+        search_dirs: Option<std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>>,
+        memory: Option<&'a bald_script_types::memory::Memory>,
+        classes: Option<&'a bald_script_sections::Classes>,
+    ) -> Self {
+        Self {
+            search_dirs,
+            memory,
+            classes,
+            defer_classes: true,
+            defer_inserts: true,
+        }
+    }
 }
 
 pub fn parse_linking_bytes_with_context(
@@ -157,12 +175,14 @@ fn parse_with_inner(
         memory,
         classes,
         defer_classes,
+        defer_inserts,
         search_dirs,
     } = context;
     let mut state = State {
         search_dirs,
         classes: classes.cloned().unwrap_or_default(),
         defer_classes,
+        defer_inserts,
         pages,
         validate_memory_regions: lld,
         default_max_page_size,

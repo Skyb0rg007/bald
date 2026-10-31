@@ -41,6 +41,18 @@ pub struct LldLoadLmas {
     anchors: Vec<Option<(u64, u64)>>,
 }
 impl LldLoadLmas {
+    pub fn for_pass(
+        inputs: &bald_layout_script_state::PassInputs<'_>,
+        outputs: &[OutputSection],
+    ) -> Result<Option<Box<Self>>> {
+        Self::new(
+            inputs.layout.sections,
+            outputs,
+            inputs.layout.order,
+            inputs.relocatable,
+        )
+    }
+
     pub fn new(
         sc: &Sections,
         outputs: &[OutputSection],

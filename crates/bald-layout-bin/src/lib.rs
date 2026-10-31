@@ -227,7 +227,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                         | bald_args_elf::SectionOrder::SortByAlignment
                 ) || opts
                     .script
-                    .is_some_and(|sc| sc.only_assignments().is_none())),
+                    .is_some_and(|sc| sc.insert().is_none() && sc.only_assignments().is_none())),
         opts.section_order,
         deletions,
         &mut outsecs,

@@ -243,7 +243,11 @@ impl Acc {
                 sections.seed_assignments(st.overlay_selection);
             }
             if st.lld && self.replacing_sections {
-                bald_script_inserts::apply(&mut sections)?;
+                if st.defer_inserts {
+                    sections.pending_inserts = true;
+                } else {
+                    bald_script_inserts::apply(&mut sections)?;
+                }
             }
             sections.classes =
                 (!st.classes.is_empty()).then(|| Box::new(std::mem::take(&mut st.classes)));
@@ -412,6 +416,7 @@ pub struct State {
     pub classes: bald_script_sections::Classes,
     pub class_references: Vec<bald_script_name::Name>,
     pub defer_classes: bool,
+    pub defer_inserts: bool,
     pub next_assign_id: u32,
     pub overlay_selection: bald_script_assignments::parsed::Parsed,
     pub next_data_id: u32,

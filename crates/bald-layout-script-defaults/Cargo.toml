@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
+anyhow.workspace = true
 bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-script-early = { path = "../bald-script-early" }
 rustc-hash.workspace = true

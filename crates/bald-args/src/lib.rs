@@ -192,6 +192,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         }
         state.elf_dynamic.defsyms.push(("_stack".into(), 0x80000));
     }
+    if let Some(sections) = state.script.script_sections.as_mut() {
+        if sections.pending_inserts {
+            bald_script_inserts::apply(sections)?;
+            sections.pending_inserts = false;
+        }
+    }
     let dynamic = &mut state.elf_dynamic;
     bald_args_defsym_order::implicit::snapshot(&state.script.script_sections, dynamic);
     let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(

@@ -139,11 +139,7 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
     Ok(Some(assign))
 }
 
-/// GNU defsym evaluation has a separate zero-based location counter.
-pub fn command_line(expression: bald_script_expr::Expr, lld: bool) -> bald_script_expr::Expr {
-    if !lld && expression.reads_dot() {
-        bald_script_expr::Expr::CommandLine(Box::new(expression))
-    } else {
-        expression
-    }
+/// Preserve the statement cursor when a positional definition reads dot.
+pub fn command_line(expression: bald_script_expr::Expr, _lld: bool) -> bald_script_expr::Expr {
+    expression
 }

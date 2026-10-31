@@ -10,6 +10,7 @@ use rustc_hash::FxHashMap;
 pub fn events(
     arch: bald_elf_types::Arch,
     sections: &Sections,
+    relocatable: bool,
     order: &[OutputSectionId],
     outsecs: &[OutputSection],
     anchors: &[i64],
@@ -200,6 +201,7 @@ pub fn events(
     // Without a replacing SECTIONS block, LLD prepends the complete orphan
     // layout (including INSERT outputs) to its top-level assignment program.
     if sections.lld
+        && !relocatable
         && sections.insert().is_some()
         && result
             .iter()

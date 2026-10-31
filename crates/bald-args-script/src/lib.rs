@@ -221,12 +221,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.lld,
         state.pages,
         state.default_max_page_size,
-        bald_script_parse::Context {
-            search_dirs: Some(parsed_dirs.clone()),
-            memory: memory.as_ref(),
-            classes: state.sections.as_ref().and_then(|s| s.classes.as_deref()),
-            defer_classes: true,
-        },
+        bald_script_parse::Context::deferred(
+            Some(parsed_dirs.clone()),
+            memory.as_ref(),
+            state.sections.as_ref().and_then(|s| s.classes.as_deref()),
+        ),
     );
     if parsed.is_err() && state.lld {
         let (prior, files) = bald_args_script_files::memory::before(
@@ -250,12 +249,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 true,
                 state.pages,
                 state.default_max_page_size,
-                bald_script_parse::Context {
-                    search_dirs: Some(parsed_dirs.clone()),
-                    memory: memory.as_ref(),
-                    classes: state.sections.as_ref().and_then(|s| s.classes.as_deref()),
-                    defer_classes: true,
-                },
+                bald_script_parse::Context::deferred(
+                    Some(parsed_dirs.clone()),
+                    memory.as_ref(),
+                    state.sections.as_ref().and_then(|s| s.classes.as_deref()),
+                ),
             );
         }
     }
@@ -321,18 +319,20 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             state.lld,
             state.pages,
             state.default_max_page_size,
-            bald_script_parse::Context {
-                search_dirs: Some(parsed_dirs.clone()),
-                memory: replay_memory.as_ref(),
-                classes: None,
-                defer_classes: true,
-            },
+            bald_script_parse::Context::deferred(
+                Some(parsed_dirs.clone()),
+                replay_memory.as_ref(),
+                None,
+            ),
         )
         .map_err(|error| {
             boundary_context_message(error, format!("failed to parse linker script {path}"))
         })?;
         script.sections = joined.sections;
-        if full && let Some(sections) = script.sections.as_mut() {
+        if full
+            && !state.lld
+            && let Some(sections) = script.sections.as_mut()
+        {
             bald_script_inserts::apply(sections)
                 .with_context(|| format!("linker script {path}"))?;
         }

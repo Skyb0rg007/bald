@@ -52,3 +52,11 @@ pub fn plan_indices(outputs: impl Iterator<Item = usize>, count: usize) -> Vec<u
     }
     indices
 }
+
+/// Index the output plans retained by this layout pass.
+pub fn pass_plan_indices(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    count: usize,
+) -> Vec<usize> {
+    plan_indices(inputs.plans.iter().map(|p| p.out_sec.index()), count)
+}

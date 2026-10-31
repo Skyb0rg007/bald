@@ -143,7 +143,6 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
             Command::Output(os) => {
                 for (ii, c) in os.body.iter().enumerate() {
                     if let SecCommand::Input(spec) = c {
-                        // Later class references share the first unconditional selector in each override tier.
                         if classes
                             && os.only_if_write.is_none()
                             && !unconditional.insert((os.overwrite, spec.rank))
@@ -379,6 +378,7 @@ pub struct Sections {
     pub classes: Option<Box<Classes>>,
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
+    pub pending_inserts: bool,
     pub noinhibit_exec: bool,
     has_deferred_types: bool,
     /// GNU positional sections follow the built-in descriptions.
@@ -442,6 +442,7 @@ impl Sections {
             discard_orphans: false,
             sane_expr: false,
             lld: false,
+            pending_inserts: false,
             noinhibit_exec: false,
             common_page_size: 0x1000,
             z: Default::default(),
@@ -769,7 +770,6 @@ impl Sections {
         }
         .map(|(_, place)| place)
     }
-
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {
         (self.commands.iter()).filter_map(|c| Some(c.output()?.name.as_bytes()))
     }

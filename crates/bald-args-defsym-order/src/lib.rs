@@ -1,8 +1,8 @@
 //! `--defsym` beside a `-T` script's assignment to the same name.
 //!
 //! Replacing scripts follow command-line order: the later assignment wins.
-//! GNU INSERT scripts are spliced into the default script and run after every
-//! command-line definition. PROVIDE never competes with an explicit definition.
+//! GNU INSERT groups move preceding definitions into the default script; their
+//! trailing commands retain argument order. PROVIDE never competes with an explicit definition.
 
 pub mod implicit;
 pub mod ordered;

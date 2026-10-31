@@ -86,7 +86,8 @@ pub fn build_load_segments(
                 prev.is_nobits()
                     && prev.flags & SHF_TLS == 0
                     && !outsecs[i].is_nobits()
-                    && !(gnu_insert.is_some() && outsecs[i].script_index().is_some())
+                    && !(gnu_insert.is_some()
+                        && (outsecs[i].script_index().is_some() || prev.script_index().is_some()))
             });
             match segments.last_mut() {
                 Some(seg)

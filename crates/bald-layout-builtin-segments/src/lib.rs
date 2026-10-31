@@ -31,8 +31,7 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
             && (name == b".got.plt"
                 || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
 }
-/// Whether `section` needs RELRO space: already read-only sections
-/// (`-z rodynamic`) and the address-free `.tbss` do not.
+/// Read-only sections (`-z rodynamic`) and address-free `.tbss` need no RELRO.
 pub fn in_relro(section: &OutputSection, now: bool) -> bool {
     in_relro_for(section, now, false)
 }
@@ -74,8 +73,7 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub separate: SeparateCode,
     /// The headers get a LOAD of their own (see `headers_apart`).
     pub headers_apart: bool,
-    /// GNU ld's RELRO placement for a raw image: the data segment starts on
-    /// a page, moved up so its RELRO sections end on one.
+    /// GNU raw-image RELRO starts and ends on data-segment pages.
     pub ld_relro: bool,
     pub gnu_insert: Option<&'opts bald_script_sections::Sections>,
     pub vaddr: &'a mut u64,
@@ -111,8 +109,7 @@ pub fn layout_reusing(
         relro_start,
         relro_end,
     } = inputs;
-    // LLD raw images pack segments at each section's natural alignment.
-    // Keep the real page size outside this placement loop for script constants.
+    // Pack LLD raw images naturally; retain real pages for script constants.
     let page = if headerless && control.ld_lld {
         1
     } else {
@@ -464,6 +461,7 @@ pub fn layout_reusing(
                 0
             };
             let mut prev_relro = false;
+            let mut writable_prefix = false;
             let mut wrote_writable =
                 placed_addr.is_some() && outsecs[order[seg.first]].flags & SHF_WRITE != 0;
             let mut tbss_cursor = None;
@@ -539,6 +537,12 @@ pub fn layout_reusing(
                         || in_relro_for(section, now, control.ld_lld),
                         |script| insert_relro(script, section, now, outsecs),
                     );
+                if control.ld_lld && relro && relro_start.is_none() && writable_prefix {
+                    let aligned = align_up(*vaddr, page);
+                    *off += aligned - *vaddr;
+                    *vaddr = aligned;
+                }
+                writable_prefix |= section.size != 0 && section.flags & SHF_WRITE != 0;
                 let section = &mut outsecs[sec];
                 let exact = !control.ld_lld
                     && section_start
@@ -612,13 +616,7 @@ pub fn layout_reusing(
         }
         break headers_taken;
     };
-    // BFD cannot protect the later data statements when an earlier writable
-    // insertion made their LOAD start in the read-only statement region.
-    if data_start.is_some_and(|position| {
-        segments
-            .iter()
-            .any(|segment| segment.first < position && position <= segment.last)
-    }) {
+    if gnu_insert.is_some_and(|script| insert_data_prefix(script, outsecs, order, segments)) {
         *relro_start = None;
         *relro_end = 0;
     }
@@ -880,6 +878,10 @@ pub fn insert_data_prefix(
         segments
             .iter()
             .any(|segment| segment.first < position && position <= segment.last)
+            && order[..position].iter().any(|id| {
+                let section = &outsecs[*id];
+                section.flags & SHF_WRITE != 0 && !in_relro_for(section, true, false)
+            })
     })
 }
 
@@ -941,7 +943,6 @@ fn insert_data_base(
         base + (previous & (page - 1))
     }
 }
-
 pub fn insert_perm(rank: u16) -> u32 {
     if rank >= data_rank() {
         PF_R | PF_W

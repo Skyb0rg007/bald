@@ -457,6 +457,7 @@ pub fn apply_section_order(
                 for (shndx, p) in file.iter().enumerate() {
                     if let Some(output_section) = p.out_sec.output_section()
                         && !fixed(&outsecs.secs[output_section].name)
+                        && (!sort || outsecs.secs[output_section].script_index().is_none())
                     {
                         members
                             .entry(output_section)

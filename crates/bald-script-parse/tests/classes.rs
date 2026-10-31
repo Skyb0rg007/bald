@@ -60,6 +60,7 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
                 memory: None,
                 classes,
                 defer_classes: true,
+                defer_inserts: false,
             },
         )
         .unwrap()
@@ -89,6 +90,7 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
             memory: None,
             classes: definitions.classes.as_deref(),
             defer_classes: true,
+            defer_inserts: false,
         },
     );
     assert!(duplicate.is_err());
