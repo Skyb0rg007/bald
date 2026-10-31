@@ -102,9 +102,13 @@ pub fn bin_core<'link>(
                     },
                 );
                 let mut core = core?;
-                debug_assert_eq!(core.merge_inputs, ps.merge_inputs);
-                core.merge_gc = Some(live?);
-                core.prescanned = Some(ps.dedup);
+                let live = live?;
+                let inputs = &core.merge_inputs;
+                if *inputs == ps.merge_inputs {
+                    core.merge_gc = Some(live);
+                }
+                core.prescanned =
+                    Some(ps.reconcile(storage, cache, files, inputs, opts.naming())?);
                 Ok(core)
             }
             (prescanned @ (None | Some(MergePreparation::Pipeline { .. })), Some(pre)) => {
@@ -137,8 +141,9 @@ pub fn bin_core<'link>(
                 );
                 let mut core = core?;
                 let ps = ps?;
-                debug_assert_eq!(core.merge_inputs, ps.merge_inputs);
-                core.prescanned = Some(ps.dedup);
+                let inputs = &core.merge_inputs;
+                core.prescanned =
+                    Some(ps.reconcile(storage, cache, files, inputs, opts.naming())?);
                 Ok(core)
             }
             (prescanned, pre) => parallel::bin(

@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use bald_elf_types::SHF_ALLOC;
 use bald_input_cache_format::MergeScanSec;
-use bald_input_cache_state::CacheRecorder;
+use bald_input_cache_state::{CacheHandles, CacheRecorder};
 use bald_input_cache_store::record_mergescan_batch;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
@@ -32,6 +32,33 @@ use bald_parallel_write::{SharedInit, UninitVec, assume_init_mut};
 pub struct Prescanned<'link> {
     pub merge_inputs: Vec<InputSectionId>,
     pub dedup: PreDedup<'link>,
+}
+
+impl<'link> Prescanned<'link> {
+    /// Rebuild ordinals after GC removes whole inputs. The original scans
+    /// already recorded cache metadata; recording twice can mix shard widths.
+    pub fn reconcile(
+        self,
+        storage: &'link LinkStorage,
+        cache: CacheRecorder<'link>,
+        files: &[FileRef<'link>],
+        inputs: &[InputSectionId],
+        naming: OrphanNaming,
+    ) -> Result<PreDedup<'link>> {
+        if self.merge_inputs == inputs {
+            return Ok(self.dedup);
+        }
+        drop(self);
+        let scanned = scan_merge_sections_dispatch(storage, cache.read(), files, inputs)?;
+        record_and_dedup(
+            storage,
+            CacheHandles::new(None).recorder(),
+            files,
+            inputs,
+            scanned,
+            naming,
+        )
+    }
 }
 
 /// Index of one canonical output name within an SHF_MERGE dedup pass.
