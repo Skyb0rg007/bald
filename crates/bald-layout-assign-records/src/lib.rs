@@ -381,16 +381,20 @@ fn spelling_delimiter(needle: u8, bytes: &[u8]) -> Option<usize> {
 fn copy_spelling(destination: &mut [u8], source: &[u8]) {
     let length = source.len();
     assert_eq!(destination.len(), length);
-    if length > 8 {
-        destination.copy_from_slice(source);
-    } else if length >= 4 {
-        destination[..4].copy_from_slice(&source[..4]);
-        destination[length - 4..].copy_from_slice(&source[length - 4..]);
-    } else if length >= 2 {
-        destination[..2].copy_from_slice(&source[..2]);
-        destination[length - 2..].copy_from_slice(&source[length - 2..]);
-    } else if length == 1 {
-        destination[0] = source[0];
+    match length {
+        0 => {}
+        1 => destination[0] = source[0],
+        2 => destination.copy_from_slice(source),
+        3 => {
+            destination[..2].copy_from_slice(&source[..2]);
+            destination[2] = source[2];
+        }
+        4 => destination.copy_from_slice(source),
+        5..=8 => {
+            destination[..4].copy_from_slice(&source[..4]);
+            destination[length - 4..].copy_from_slice(&source[length - 4..]);
+        }
+        _ => destination.copy_from_slice(source),
     }
 }
 
