@@ -29,6 +29,7 @@ pub fn finish(
 ) -> Result<layout::RelocLayout> {
     let result = if !sites.is_empty()
         && context.layout.explicit_reloc.is_none()
+        && prepared.script_reloc.is_none()
         && let Some(first) = layout::debug_tail(prepared, context.objects)
     {
         insert(

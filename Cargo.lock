@@ -11641,6 +11641,8 @@ dependencies = [
  "bald-coff-types",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -13101,6 +13103,7 @@ dependencies = [
  "bald-pe-auto-export",
  "bald-pe-comdat",
  "bald-pe-export-request",
+ "bald-pe-gnu-reach",
  "bald-pe-names",
  "bald-pe-weak",
  "bald-pe-write-plan",

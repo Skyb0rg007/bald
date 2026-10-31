@@ -43,8 +43,7 @@ pub fn debug_tail(prepared: &Prepared<'_>, objects: &[bald_coff::CoffObject<'_>]
     {
         return None;
     }
-    // An explicit /MERGE can put loaded data in a debug-named section.
-    // Keep that user-directed geometry; it is not a deferred DWARF tail.
+    // An explicit /MERGE can put loaded data in a debug-named section. Keep that user-directed geometry; it is not a deferred DWARF tail.
     for (object, places) in objects.iter().zip(&prepared.placements) {
         for (si, place) in places.iter().enumerate() {
             if !place.dropped
@@ -192,9 +191,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
         }
         if section.raw_size() != 0 {
             let size = checked_align_up(section.raw_size(), prepared.file_align)?;
-            // Preserve direct mapping for compatible sub-page alignments.
-            // A larger file alignment needs sequential raw blocks to avoid
-            // rounding several RVAs to the same file offset.
+            // Preserve direct mapping for compatible sub-page alignments. A larger file alignment needs sequential raw blocks to avoid rounding several RVAs to the same file offset.
             if prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align {
                 file_offset = section.rva;
             }
@@ -362,9 +359,7 @@ pub fn append_base_relocations(
     })
 }
 
-/// GNU ld's entry for an executable whose entry symbol is undefined: the
-/// start of `.text`, with a warning when `-e` named the symbol. Otherwise
-/// (`entry_fallback` unset, lld-link) it is an error.
+/// GNU ld's entry for an executable whose entry symbol is undefined: the start of `.text`, with a warning when `-e` named the symbol. Otherwise (`entry_fallback` unset, lld-link) it is an error.
 pub fn fallback_entry(
     prepared: &Prepared<'_>,
     opts: &bald_pe_write_plan::PeOptions,
@@ -390,8 +385,7 @@ pub fn fallback_entry(
     Ok(rva)
 }
 
-/// GNU ld's entry named by a number rather than a symbol (`-e 0x140001010`):
-/// that address's RVA, wrapping in 32 bits, or 0 for address 0.
+/// GNU ld's entry named by a number rather than a symbol (`-e 0x140001010`): that address's RVA, wrapping in 32 bits, or 0 for address 0.
 pub fn numeric_entry(opts: &bald_pe_write_plan::PeOptions) -> Option<u64> {
     opts.entry_fallback?;
     let i386 = opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;

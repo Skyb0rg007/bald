@@ -396,7 +396,9 @@ pub fn retain_reachable_reusing<'a>(
         }
     }
     if options.gnu_ld {
-        for target in super::gnu::start_stop(objects, &options) {
+        for target in
+            bald_pe_gnu_reach::start_stop::roots(objects, options.script_sections, options.i386)
+        {
             enqueue(target, &mut live, &mut work);
         }
     }
