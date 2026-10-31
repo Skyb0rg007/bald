@@ -933,8 +933,7 @@ pub fn finish_link_expanded<'link>(
         }
         Some(bald_args_elf_formats::RawFormat::Symbolsrec) => {
             bald_output_records::write_symbols(
-                &staged,
-                &output_name,
+                (&staged, &output_name),
                 &files,
                 outsecs,
                 placements,

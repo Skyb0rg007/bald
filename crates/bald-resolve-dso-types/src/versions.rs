@@ -52,7 +52,7 @@ pub(super) fn filter(
                 ExportVersion::Base => false,
                 ExportVersion::Node(node) => script.nodes[node]
                     .name()
-                    .is_some_and(|name| &name[..] == version),
+                    .is_some_and(|name| name == version),
             };
             if !matches {
                 resolution.dso_name_globals[current] = None;

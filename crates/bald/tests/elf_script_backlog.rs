@@ -782,7 +782,10 @@ fn raw_output_leaves_noload_unallocated_and_explicit_oformat_wins() {
     }
     let cursor_script = "SECTIONS { .text 0x100 : { *(.text) } .nl (NOLOAD) : { . += 0x40; } end = .; .data : { LONG(end) } }";
     assert_linked(&link(&t, &object, cursor_script, &["--oformat", "binary"]));
-    assert_eq!(&std::fs::read(t.path("image")).unwrap()[..5], &[0xc3, 0x41, 1, 0, 0]);
+    assert_eq!(
+        &std::fs::read(t.path("image")).unwrap()[..5],
+        &[0xc3, 0x41, 1, 0, 0]
+    );
     let explicit = "SECTIONS { .text 0x100 : { *(.text) } .nl (NOLOAD) : { . += 0x40; } .data ALIGN(16) : { BYTE(7) } /DISCARD/ : { *(.data) } }";
     assert_linked(&link(&t, &object, explicit, &["--oformat", "binary"]));
     let bytes = std::fs::read(t.path("image")).unwrap();

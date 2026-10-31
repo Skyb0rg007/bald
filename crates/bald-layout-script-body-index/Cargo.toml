@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-empty = { path = "../bald-layout-script-empty" }
+bald-script-type-choices = { path = "../bald-script-type-choices" }
 bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

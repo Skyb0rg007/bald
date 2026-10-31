@@ -867,6 +867,15 @@ pub fn tls_file_size(
         .saturating_sub(start)
 }
 
+pub fn execute_only(segments: &mut [Segment], headers_size: u64) {
+    for segment in segments {
+        if segment.flags == PF_R | PF_X && !(segment.offset == 0 && segment.filesz >= headers_size)
+        {
+            segment.flags = PF_X;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bald_address_domains::FileOffset;
@@ -985,14 +994,5 @@ mod tests {
             super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, false, None)
                 .is_err()
         );
-    }
-}
-
-pub fn execute_only(segments: &mut [Segment], headers_size: u64) {
-    for segment in segments {
-        if segment.flags == PF_R | PF_X && !(segment.offset == 0 && segment.filesz >= headers_size)
-        {
-            segment.flags = PF_X;
-        }
     }
 }

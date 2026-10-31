@@ -202,8 +202,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     file_index: usize,
     object: FileRef<'link>,
     index: usize,
-    value_slot: &mut SymbolValue,
-    merge_slot: &mut MaybeUninit<u8>,
+    (value_slot, merge_slot): (&mut SymbolValue, &mut MaybeUninit<u8>),
     ordinary_section: &mut SectionCursor<'a>,
     anchors: &FxHashSet<usize>,
 ) -> Option<(Sym, &'link [u8])> {
@@ -507,8 +506,7 @@ fn build_object_symbols_inner<
                         file_index,
                         object,
                         1,
-                        &mut file_value,
-                        &mut flag,
+                        (&mut file_value, &mut flag),
                         &mut None,
                         &anchors,
                     )
@@ -617,8 +615,7 @@ fn build_object_symbols_inner<
                         file_index,
                         object,
                         index,
-                        value,
-                        merge_flag,
+                        (value, merge_flag),
                         &mut cursor,
                         &anchors,
                     ) {
@@ -657,8 +654,7 @@ fn build_object_symbols_inner<
                 file_index,
                 object,
                 index,
-                &mut values[index],
-                &mut symbol_flags[index],
+                (&mut values[index], &mut symbol_flags[index]),
                 &mut ordinary_section,
                 &anchors,
             ) else {

@@ -260,10 +260,10 @@ pub fn adjusted(
         if let Some(script) = &mut elf.script.script_sections {
             std::sync::Arc::make_mut(script).edit_commands(|commands| {
                 for command in commands {
-                    if let bald_script_sections::Command::Assign(a) = command {
-                        if bald_script_early::input_provided(early_defined, a.id) {
-                            a.provide = false;
-                        }
+                    if let bald_script_sections::Command::Assign(a) = command
+                        && bald_script_early::input_provided(early_defined, a.id)
+                    {
+                        a.provide = false;
                     }
                 }
             });

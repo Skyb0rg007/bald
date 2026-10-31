@@ -569,7 +569,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 && !self.shared_before(library).any(|(index, earlier)| {
                     self.kept(index, earlier)
                         && earlier
-                            .definition(*name)
+                            .definition(name)
                             .is_some_and(|symbol| earlier.displaces_common(symbol))
                 });
             reference || common

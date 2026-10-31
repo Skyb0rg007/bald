@@ -625,8 +625,7 @@ pub fn resolve_finish<'link>(
     tls_candidates.extend(dynamic_tls_candidates);
     if !tls_candidates.is_empty() {
         bald_resolve_tls::diagnose_tls_mismatches(
-            files,
-            dsos,
+            (files, dsos),
             &globals,
             &file_globals,
             &tls_candidates,

@@ -48,9 +48,8 @@ pub fn displaced_commons(
 /// the whole of it, as GNU ld sizes its copy; the other names share the
 /// slot without a record. A displaced COMMON has a slot of its own.
 pub fn allocate(
-    copies: &mut [CopyRelocation],
+    (copies, aliases): (&mut [CopyRelocation], &mut [CopyAlias]),
     displaced: &FxHashSet<GlobalId>,
-    aliases: &mut [CopyAlias],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     outsecs: &mut OutSecs,

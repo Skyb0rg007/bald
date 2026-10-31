@@ -279,8 +279,7 @@ pub fn write(
 
 /// GNU's symbolsrec target adds a textual symbol prelude to ordinary S-records.
 pub fn write_symbols(
-    path: &Path,
-    name: &str,
+    (path, name): (&Path, &str),
     files: &[FileRef<'_>],
     outsecs: &[OutputSection],
     placements: &[&mut [Placement]],

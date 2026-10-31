@@ -305,7 +305,9 @@ fn patch(
             bald_args_common::InputKind::ScriptFile(f) => {
                 f.path.to_str().map(bald_input_name::stable_input_name)
             }
-            _ => None,
+            bald_args_common::InputKind::NativeFile(_)
+            | bald_args_common::InputKind::Lib(_)
+            | bald_args_common::InputKind::Framework(_) => None,
         })
         .filter(|p| old_direct.contains_key(p.as_ref()))
         .collect();

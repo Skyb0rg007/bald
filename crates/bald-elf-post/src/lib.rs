@@ -91,8 +91,7 @@ fn build_gdb_index<'a>(
     input_pubs: Option<&InputPubs<'a>>,
     size_hint: &(dyn Fn(usize) + Sync),
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
-    image: &[u8],
-    storage: &'a LinkStorage,
+    (image, storage): (&[u8], &'a LinkStorage),
     range_tombstone: Option<u64>,
 ) -> Result<Option<bald_output_gdb_reuse::Payload<'a>>> {
     let [
@@ -245,8 +244,7 @@ fn add_gdb_index_in_place(
         input_pubs,
         &size_hint,
         reuse,
-        &image,
-        storage,
+        (&image, storage),
         range_tombstone,
     );
     // The prepared pages stay in the page cache; the index is written to
@@ -477,8 +475,7 @@ pub fn post_process_debug(
             input_pubs,
             &|_| {},
             reuse,
-            &image,
-            storage,
+            (&image, storage),
             range_tombstone,
         )?
         .map(bald_output_gdb_reuse::Payload::into_vec)

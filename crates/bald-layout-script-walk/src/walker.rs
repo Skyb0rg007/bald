@@ -13,8 +13,10 @@ use bald_layout_script_empty::EmptySections;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_phdr::LldLoadLmas as Lmas;
-use bald_layout_script_regions::{ RegionChecks, declared_in, insert_dot, insert_entry, needs_region, replay, };
-use bald_layout_script_state::{ Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions, };
+use bald_layout_script_regions::{
+    RegionChecks, declared_in, insert_dot, insert_entry, needs_region, replay,
+};
+use bald_layout_script_state::{Event, PassInputs, PassResult, Replayed, layout_regions};
 use bald_layout_script_types::{ReplayOut, ScriptSecPlan, region_slot};
 use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_assignment;
@@ -580,7 +582,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok((declared_align, vma_region, self.dot.wrapping_sub(unaligned)))
     }
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
-        bald_layout_script_body_index::data::implicit_region( self.inputs, &self.regions, &self.outsecs[section], self.plan(section).is_some_and(|p| p.memory_eligible), )
+        bald_layout_script_body_index::data::implicit_region(
+            self.inputs,
+            &self.regions,
+            &self.outsecs[section],
+            self.plan(section).is_some_and(|p| p.memory_eligible),
+        )
     }
     fn replay_body(&mut self, section: usize) -> Result<()> {
         let inputs = self.inputs;
@@ -596,7 +603,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let output = {
             let mut set_dot = |id: AssignId, dot: u64| -> Option<u64> {
                 let (name, expression) = self.body_assignments.get(&id)?;
-                let environment = LayoutEnv {
+                let environment = bald_layout_script_state::LayoutEnv {
                     relocatable: inputs.relocatable,
                     assignment: name.as_deref(),
                     defined_at: inputs.definition_facts(Some(id)),
@@ -694,7 +701,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .filter(|site| site.command == data.id)
                     .map(|_| data_site);
                 if let Some(index) = site {
-                    data_site += 1; if !bald_layout_script_body_index::data::needs_capture(&data.expr, inputs.lld) { continue; }
+                    data_site += 1;
+                    if !bald_layout_script_body_index::data::needs_capture(&data.expr, inputs.lld) {
+                        continue;
+                    }
                     let value = self
                         .eval_in(
                             (&data.expr, None),
@@ -893,33 +903,23 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         section: Option<&SectionRef>,
         data: bool,
     ) -> Result<(u64, SymbolSection)> {
-        let inputs = self.inputs;
-        let environment = LayoutEnv {
-            relocatable: inputs.relocatable,
-            assignment: assignment.map(|assignment| assignment.name.as_bytes()),
-            defined_at: inputs.definition_facts(assignment.map(|a| a.id)),
-            dot_section: self.dot_sections.owner(inputs.lld, self.empty.next_section),
-            sc: inputs.layout.sections,
-            dot,
-            syms: &self.symbols,
-            sym_sections: &self.symbol_sections,
-            previous: inputs.previous_symbols,
-            body: &FxHashMap::default(),
-            asserts: Some(&self.assertion_failures),
-            outsecs: self.outsecs,
-            placed: &self.placed,
-            regions: &self.regions,
-            prev: inputs.previous_sections,
-            objsyms: inputs.layout.object_symbols,
-            relro_end: &self.relro_end,
-            dataseg: &self.data_segment,
-            prev_relro_len: inputs.previous_relro_len,
-            headers_size: inputs.headers_size * u64::from(!inputs.layout.headerless),
-            page: inputs.layout.page,
-            empty: &self.empty,
-        };
-        environment.capture_type_choice(&self.type_choices, assignment.map(|a| a.id), expression);
-        bald_layout_script_body_index::data::evaluate( expression, environment, section, inputs.reuse, assignment.is_some_and(|assignment| assignment.is_dot()), data, )
+        bald_layout_script_body_index::data::evaluate_current(
+            self.inputs,
+            (expression, assignment, dot, section, data),
+            (&self.symbols, &self.symbol_sections),
+            (self.outsecs, &self.placed),
+            (&self.regions, &self.empty),
+            (
+                &self.relro_end,
+                &self.data_segment,
+                &self.assertion_failures,
+            ),
+            (
+                &self.type_choices,
+                self.dot_sections
+                    .owner(self.inputs.lld, self.empty.next_section),
+            ),
+        )
     }
     fn define(
         &mut self,

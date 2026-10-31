@@ -340,7 +340,8 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
     }
     wrap.iter()
         .enumerate()
-        .filter_map(|(i, name)| demanded[i].then(|| name.as_str().into()))
+        .filter(|(i, _)| demanded[*i])
+        .map(|(_, name)| name.as_str().into())
         .collect()
 }
 

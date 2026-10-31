@@ -265,9 +265,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         options.hash_style != bald_args_elf::HashStyle::Gnu,
     );
     bald_layout_dyn_copies::allocate(
-        &mut imports.copies,
+        (&mut imports.copies, &mut copy_aliases),
         &displaced,
-        &mut copy_aliases,
         dsos,
         resolution,
         outsecs,

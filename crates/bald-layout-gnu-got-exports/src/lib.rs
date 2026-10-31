@@ -135,8 +135,7 @@ pub fn enabled(arch: bald_elf_types::Arch, blocked: bool, loader: bool) -> bool 
 }
 
 pub fn drop_unneeded_exports(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
+    (files, dsos): (&[FileRef], &[bald_dynamic::SharedObject]),
     resolution: &Resolution,
     (lld_exports, shared, needed, script): (
         bool,

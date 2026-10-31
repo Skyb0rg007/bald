@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 type Map = FxHashMap<InputSectionId, InputSectionId>;
 // The outer index already identifies the source file.
 type FileMap = FxHashMap<SectionId, InputSectionId>;
+type SymbolNames<'link> = FxHashMap<usize, Vec<&'link [u8]>>;
 
 // The parsed keyed hash supplies the table hash as well as signature identity.
 // Retain the direct member slice so file-map construction needs no extra lookup.
@@ -23,7 +24,7 @@ pub struct TwinIndex<'link> {
     dropped: Vec<Box<[bool]>>,
     maps: Vec<OnceLock<FileMap>>,
     legacy: OnceLock<Map>,
-    symbol_names: Vec<OnceLock<FxHashMap<usize, Vec<&'link [u8]>>>>,
+    symbol_names: Vec<OnceLock<SymbolNames<'link>>>,
     has_linkonce: bool,
     lld: bool,
 }

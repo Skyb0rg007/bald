@@ -339,7 +339,7 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
                     .map_or(suffixed, InitPriority::numbered)
             });
     }
-    if in_name.len() >= out_name.len() + 1 && in_name[out_name.len()] == b'.' {
+    if in_name.len() > out_name.len() && in_name[out_name.len()] == b'.' {
         std::str::from_utf8(&in_name[out_name.len() + 1..])
             .ok()
             .and_then(|s| priority_number(s, lld))

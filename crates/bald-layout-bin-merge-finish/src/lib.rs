@@ -161,9 +161,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     resolution: &Resolution<'link>,
     dropped: &(dyn Fn(usize, usize) -> bool + Sync),
     merge_inputs: &[InputSectionId],
-    script: Option<&bald_script_sections::Sections>,
+    (script, lld): (Option<&bald_script_sections::Sections>, bool),
     merge_roots: Option<&[MergeRoot]>,
-    lld: bool,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let merge_index = MergeIndex::new(
@@ -649,9 +648,8 @@ pub fn gc_prescanned<'link>(
             resolution,
             dropped,
             merge_inputs,
-            script,
+            (script, lld),
             merge_roots,
-            lld,
         ),
         PreDedup::Large(pd) => gc_merge_fragments::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
             pd,
@@ -659,9 +657,8 @@ pub fn gc_prescanned<'link>(
             resolution,
             dropped,
             merge_inputs,
-            script,
+            (script, lld),
             merge_roots,
-            lld,
         ),
     }
 }
@@ -719,9 +716,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                     .is_none_or(|p| p.out_sec == DROPPED)
             },
             merge_inputs,
-            script,
+            (script, lld),
             merge_roots,
-            lld,
         )?,
         None => None,
     };

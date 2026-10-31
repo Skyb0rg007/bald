@@ -610,6 +610,39 @@ pub fn normalize_large_commons<'a>(storage: &'a LinkStorage, symbols: &[Sym]) ->
         .as_slice()
 }
 
+/// LLD drops a default-version suffix on references before symbol resolution.
+pub fn lld_reference_names<'a>(
+    storage: &'a bald_input_storage::LinkStorage,
+    symbols: &'a [Sym],
+    strings: &'a [u8],
+) -> (&'a [Sym], &'a [u8]) {
+    if bald_byte_search::find(b'@', strings).is_none() {
+        return (symbols, strings);
+    }
+    let mut replacements = Vec::new();
+    for (index, symbol) in symbols.iter().enumerate().filter(|(_, s)| s.is_undef()) {
+        let name = bald_input_name::c_str(strings, symbol.st_name);
+        if let Some(at) = name.windows(2).position(|w| w == b"@@") {
+            replacements.push((index, &name[..at]));
+        }
+    }
+    if replacements.is_empty() {
+        return (symbols, strings);
+    }
+    let mut symbols = symbols.to_vec();
+    let mut strings = strings.to_vec();
+    for (index, name) in replacements {
+        symbols[index].st_name =
+            u32::try_from(strings.len()).expect("symbol string table fits u32");
+        strings.extend_from_slice(name);
+        strings.push(0);
+    }
+    (
+        storage.retain(symbols).as_slice(),
+        storage.retain(strings).as_slice(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -812,37 +845,4 @@ mod tests {
         assert_eq!(metadata.len(), 3);
         assert!(scan_gcc_lto_symbols(&storage, keys, &[&first, &[1][..]]).is_none());
     }
-}
-
-/// LLD drops a default-version suffix on references before symbol resolution.
-pub fn lld_reference_names<'a>(
-    storage: &'a bald_input_storage::LinkStorage,
-    symbols: &'a [Sym],
-    strings: &'a [u8],
-) -> (&'a [Sym], &'a [u8]) {
-    if bald_byte_search::find(b'@', strings).is_none() {
-        return (symbols, strings);
-    }
-    let mut replacements = Vec::new();
-    for (index, symbol) in symbols.iter().enumerate().filter(|(_, s)| s.is_undef()) {
-        let name = bald_input_name::c_str(strings, symbol.st_name);
-        if let Some(at) = name.windows(2).position(|w| w == b"@@") {
-            replacements.push((index, &name[..at]));
-        }
-    }
-    if replacements.is_empty() {
-        return (symbols, strings);
-    }
-    let mut symbols = symbols.to_vec();
-    let mut strings = strings.to_vec();
-    for (index, name) in replacements {
-        symbols[index].st_name =
-            u32::try_from(strings.len()).expect("symbol string table fits u32");
-        strings.extend_from_slice(name);
-        strings.push(0);
-    }
-    (
-        storage.retain(symbols).as_slice(),
-        storage.retain(strings).as_slice(),
-    )
 }

@@ -121,7 +121,7 @@ pub fn discard<'link>(
                     }
                 }
             };
-            for (i, row) in bytes.chunks_exact(12).enumerate() {
+            for (i, row) in bytes.as_chunks::<12>().0.iter().enumerate() {
                 let fun = row[4] == 36;
                 let empty = read32(&row[..4]) == 0;
                 if row[4] == 0 {

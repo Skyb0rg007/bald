@@ -414,23 +414,47 @@ pub fn insert_bounds(
 ) {
     use bald_layout_insert_contract::{default_order, inserted_position};
     let script = inputs.layout.sections;
-    if inputs.lld { return; }
-    let Some((_, range)) = script.insert_groups().find(|(_, range)| range.contains(&command)) else { return; };
-    if script.commands()[command + 1..range.end].iter().any(|c| matches!(c, bald_script_sections::Command::Output(_))) { return; }
-    let Some((rank, after)) = inserted_position(script, command, |_| None) else { return; };
+    if inputs.lld {
+        return;
+    }
+    let Some((_, range)) = script
+        .insert_groups()
+        .find(|(_, range)| range.contains(&command))
+    else {
+        return;
+    };
+    if script.commands()[command + 1..range.end]
+        .iter()
+        .any(|c| matches!(c, bald_script_sections::Command::Output(_)))
+    {
+        return;
+    }
+    let Some((rank, after)) = inserted_position(script, command, |_| None) else {
+        return;
+    };
     let data = default_order(b".data", 0, 0);
     let bss = default_order(b".bss", 0, 0);
     let (names, limit): (&[&[u8]], u16) = if rank >= data && rank < bss && after {
         (&[b"_edata", b"edata"], default_order(b".data1", 0, 0))
     } else if rank >= bss && after {
         (&[b"_end", b"end"], default_order(b".lbss", 0, 0))
-    } else { return; };
-    let value = outputs.iter().filter(|output| {
-        let position = default_order(&output.name, output.flags, output.sh_type);
-        output.script_index().is_none() && position > rank && position <= limit
-    }).map(|output| output.addr + output.size).fold(dot, u64::max);
+    } else {
+        return;
+    };
+    let value = outputs
+        .iter()
+        .filter(|output| {
+            let position = default_order(&output.name, output.flags, output.sh_type);
+            output.script_index().is_none() && position > rank && position <= limit
+        })
+        .map(|output| output.addr + output.size)
+        .fold(dot, u64::max);
     for &name in names {
-        if name[0] == b'_' || !script.effective_assignments().any(|assign| assign.name.as_bytes() == name) {
+        if name[0] == b'_'
+            || !script
+                .effective_assignments()
+                .any(|assign| assign.name.as_bytes() == name)
+        {
             values.insert(name.to_vec(), value);
         }
     }

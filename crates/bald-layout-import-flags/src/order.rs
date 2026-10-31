@@ -36,7 +36,12 @@ pub fn gnu_ifuncs_last(
         Definition::LinkerDefined => resolution
             .script_symbol(*id)
             .is_some_and(|s| s.sym_type == bald_elf_types::STT_GNU_IFUNC),
-        _ => false,
+        Definition::Common { .. }
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => false,
     });
 }
 pub fn iplt(iplt: &mut bald_layout_types::IpltTable, ranks: &[usize]) {

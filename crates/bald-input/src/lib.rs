@@ -722,7 +722,16 @@ fn expand_input_script<'link>(
         }
         let at = if grouped { rank } else { *cursor };
         let storage = context.input.storage();
-        let (resolved, dso_name) = if let Some(lib) = (context.input.lld() || !entry.quoted) .then(|| { entry .path .as_os_str() .as_encoded_bytes() .strip_prefix(b"-l") }) .flatten() {
+        let (resolved, dso_name) = if let Some(lib) = (context.input.lld() || !entry.quoted)
+            .then(|| {
+                entry
+                    .path
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .strip_prefix(b"-l")
+            })
+            .flatten()
+        {
             let lib = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(lib);
             let mapped = if context.input.lld() {
                 Cow::Borrowed(Path::new(lib))

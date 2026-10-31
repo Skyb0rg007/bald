@@ -396,10 +396,9 @@ fn apply_in<'link, A: Abi>(
                     s.value_of(rela, sym)? as u64,
                 ) && plan.restore_r2
                     && off + 8 <= dst.len()
+                    && bald_elf_ppc64::field::read32::<A>(dst, off + 4) == bald_elf_ppc64::NOP
                 {
-                    if bald_elf_ppc64::field::read32::<A>(dst, off + 4) == bald_elf_ppc64::NOP {
-                        write32::<A>(dst, off + 4, A::RESTORE_R2);
-                    }
+                    write32::<A>(dst, off + 4, A::RESTORE_R2);
                 }
                 branch14::<A>(
                     dst,

@@ -890,6 +890,18 @@ pub fn sort_gnu_contributions<'link, T: Copy>(
     }
 }
 
+// Alignment ties in GNU's mixed tree follow input-file and section order.
+fn alignment_tie(kind: SortKind, a: (usize, usize), b: (usize, usize)) -> std::cmp::Ordering {
+    if matches!(
+        kind,
+        SortKind::ByAlignment | SortKind::ByAlignmentWithReverse
+    ) {
+        a.cmp(&b)
+    } else {
+        std::cmp::Ordering::Equal
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::init_priority_of;
@@ -902,17 +914,5 @@ mod tests {
         assert_eq!(init_priority_of(b".ctors.65535"), Some(0));
         assert_eq!(init_priority_of(b".ctors.70000"), None);
         assert_eq!(init_priority_of(b".init_array"), None);
-    }
-}
-
-// Alignment ties in GNU's mixed tree follow input-file and section order.
-fn alignment_tie(kind: SortKind, a: (usize, usize), b: (usize, usize)) -> std::cmp::Ordering {
-    if matches!(
-        kind,
-        SortKind::ByAlignment | SortKind::ByAlignmentWithReverse
-    ) {
-        a.cmp(&b)
-    } else {
-        std::cmp::Ordering::Equal
     }
 }

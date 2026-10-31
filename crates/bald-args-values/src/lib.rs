@@ -945,16 +945,6 @@ pub fn check_save_temps_stage(stage: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod input_format_tests {
-    #[test]
-    fn mingw_image_targets_restore_coff_input() {
-        for name in ["pei-x86-64", "pei-i386"] {
-            assert!(!super::check_input_format(name).unwrap());
-        }
-    }
-}
-
 /// Apply GNU's positional strip mode without changing LLD's retain filter.
 pub fn retain_mode(
     common: &mut bald_args_state::CommonState,
@@ -996,4 +986,14 @@ pub fn magic_mode(layout: &mut ElfLayoutState, lld: bool, omagic: bool, enabled:
     } else {
         Magic::Normal
     };
+}
+
+#[cfg(test)]
+mod input_format_tests {
+    #[test]
+    fn mingw_image_targets_restore_coff_input() {
+        for name in ["pei-x86-64", "pei-i386"] {
+            assert!(!super::check_input_format(name).unwrap());
+        }
+    }
 }

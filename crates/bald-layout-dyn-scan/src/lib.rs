@@ -81,8 +81,7 @@ pub struct ScanPrepare {
 }
 mod collected;
 pub fn drop_unneeded_exports(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
+    (files, dsos): (&[FileRef], &[bald_dynamic::SharedObject]),
     resolution: &Resolution,
     opts: &ScanPrepareOptions<'_>,
     used_dsos: &FxHashSet<DsoId>,
@@ -91,8 +90,7 @@ pub fn drop_unneeded_exports(
     bindings: (&mut GlobalSet, &mut [u8], &mut Vec<GlobalId>),
 ) {
     bald_layout_gnu_got_exports::drop_unneeded_exports(
-        files,
-        dsos,
+        (files, dsos),
         resolution,
         (opts.lld_exports, opts.shared, opts.needed, opts.script),
         used_dsos,

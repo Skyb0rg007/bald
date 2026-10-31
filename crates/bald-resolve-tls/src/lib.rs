@@ -23,8 +23,7 @@ struct Mismatch {
 /// Append one diagnostic per global in `candidates` whose definition's TLS
 /// type really disagrees with a reference's.
 pub fn diagnose_tls_mismatches(
-    files: &[FileRef<'_>],
-    dsos: &[SharedObject<'_>],
+    (files, dsos): (&[FileRef<'_>], &[SharedObject<'_>]),
     globals: &[Global<'_>],
     file_globals: &[&mut [GlobalId]],
     candidates: &[GlobalId],

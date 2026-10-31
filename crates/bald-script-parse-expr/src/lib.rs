@@ -452,7 +452,7 @@ impl<'a> ExprParser for Parser<'a> {
             let name = std::str::from_utf8(bytes).ok();
             let named = name
                 .and_then(|name| {
-                    section_flag(name).or_else(|| match name {
+                    section_flag(name).or(match name {
                         "SHF_ARM_PURECODE" | "SHF_AARCH64_PURECODE" if self.st.lld => {
                             Some(0x2000_0000)
                         }

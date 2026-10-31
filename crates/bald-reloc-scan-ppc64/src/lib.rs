@@ -428,7 +428,7 @@ pub fn scan_file_ppc64<A: Abi>(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     scan_file(
-        &mut Ppc64::<A>(placements, PhantomData),
+        &mut Ppc64::<A>(PhantomData),
         &context.common,
         file_idx,
         obj,
@@ -437,7 +437,7 @@ pub fn scan_file_ppc64<A: Abi>(
 }
 
 /// Debug sections resolve to link-time values and create no demand.
-struct Ppc64<'a, A>(&'a [Placement], PhantomData<A>);
+struct Ppc64<A>(PhantomData<A>);
 
 /// What a section's TLS sequences allow, asked once.
 struct Markers<'a> {
@@ -465,7 +465,7 @@ impl Markers<'_> {
     }
 }
 
-impl<A: Abi> RelocScan for Ppc64<'_, A> {
+impl<A: Abi> RelocScan for Ppc64<A> {
     type Class = u32;
     type Section<'a> = Markers<'a>;
 

@@ -524,43 +524,6 @@ fn apply(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{conflict, version_type_conflict};
-    use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
-    #[test]
-    fn gnu_type_rule_keeps_notype_and_function_category_compatibility() {
-        for kind in [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_GNU_IFUNC, STT_TLS] {
-            assert!(!conflict(kind, kind));
-            assert!(!conflict(kind, STT_NOTYPE));
-            assert!(!conflict(STT_NOTYPE, kind));
-        }
-        assert!(!conflict(STT_FUNC, STT_GNU_IFUNC));
-        assert!(!conflict(STT_GNU_IFUNC, STT_FUNC));
-        assert!(conflict(STT_OBJECT, STT_FUNC));
-        assert!(conflict(STT_TLS, STT_OBJECT));
-        assert!(conflict(STT_OBJECT, STT_TLS));
-    }
-
-    #[test]
-    fn versioned_ifunc_identity_is_stricter_than_ordinary_function_compatibility() {
-        for (regular, shared) in [
-            (STT_FUNC, STT_GNU_IFUNC),
-            (STT_GNU_IFUNC, STT_FUNC),
-            (STT_NOTYPE, STT_GNU_IFUNC),
-            (STT_GNU_IFUNC, STT_NOTYPE),
-        ] {
-            assert!(!conflict(regular, shared));
-            assert!(version_type_conflict(regular, shared));
-        }
-        for kind in [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_GNU_IFUNC, STT_TLS] {
-            assert!(!version_type_conflict(kind, kind));
-        }
-        assert!(!version_type_conflict(STT_NOTYPE, STT_FUNC));
-        assert!(version_type_conflict(STT_OBJECT, STT_FUNC));
-    }
-}
-
 /// Reconcile weak COMMON copy provenance with the final live relocation set.
 pub fn after_gc(
     resolution: &mut Resolution<'_>,
@@ -613,5 +576,42 @@ pub fn apply_common_provides(
             global.def = Definition::LinkerDefined;
             global.rank = RANK_STRONG;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{conflict, version_type_conflict};
+    use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
+    #[test]
+    fn gnu_type_rule_keeps_notype_and_function_category_compatibility() {
+        for kind in [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_GNU_IFUNC, STT_TLS] {
+            assert!(!conflict(kind, kind));
+            assert!(!conflict(kind, STT_NOTYPE));
+            assert!(!conflict(STT_NOTYPE, kind));
+        }
+        assert!(!conflict(STT_FUNC, STT_GNU_IFUNC));
+        assert!(!conflict(STT_GNU_IFUNC, STT_FUNC));
+        assert!(conflict(STT_OBJECT, STT_FUNC));
+        assert!(conflict(STT_TLS, STT_OBJECT));
+        assert!(conflict(STT_OBJECT, STT_TLS));
+    }
+
+    #[test]
+    fn versioned_ifunc_identity_is_stricter_than_ordinary_function_compatibility() {
+        for (regular, shared) in [
+            (STT_FUNC, STT_GNU_IFUNC),
+            (STT_GNU_IFUNC, STT_FUNC),
+            (STT_NOTYPE, STT_GNU_IFUNC),
+            (STT_GNU_IFUNC, STT_NOTYPE),
+        ] {
+            assert!(!conflict(regular, shared));
+            assert!(version_type_conflict(regular, shared));
+        }
+        for kind in [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_GNU_IFUNC, STT_TLS] {
+            assert!(!version_type_conflict(kind, kind));
+        }
+        assert!(!version_type_conflict(STT_NOTYPE, STT_FUNC));
+        assert!(version_type_conflict(STT_OBJECT, STT_FUNC));
     }
 }

@@ -139,28 +139,6 @@ pub fn address_first(
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::unwind_place;
-
-    #[test]
-    fn unwind_tables_follow_each_personality() {
-        let gnu = [
-            &b".eh_frame_hdr"[..],
-            b".eh_frame",
-            b".sframe",
-            b".gcc_except_table",
-            b".gnu_extab",
-            b".exception_ranges",
-        ];
-        let places: Vec<_> = gnu.iter().map(|n| unwind_place(n, false)).collect();
-        assert!(places.windows(2).all(|w| w[0] < w[1]), "{places:?}");
-        assert_eq!(unwind_place(b".gcc_except_table", true), None);
-        assert!(unwind_place(b".eh_frame_hdr", true) < unwind_place(b".eh_frame", true));
-        assert_eq!(unwind_place(b".rodata", false), None);
-    }
-}
-
 /// Keep ordinary links on the compact built-in key; only a RELRO NOBITS
 /// tail requires grouping file-backed RELRO sections across their ABI ranks.
 pub fn sort_lld(
@@ -207,5 +185,27 @@ pub fn sort_lld(
                 (key.0, false, key)
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unwind_place;
+
+    #[test]
+    fn unwind_tables_follow_each_personality() {
+        let gnu = [
+            &b".eh_frame_hdr"[..],
+            b".eh_frame",
+            b".sframe",
+            b".gcc_except_table",
+            b".gnu_extab",
+            b".exception_ranges",
+        ];
+        let places: Vec<_> = gnu.iter().map(|n| unwind_place(n, false)).collect();
+        assert!(places.windows(2).all(|w| w[0] < w[1]), "{places:?}");
+        assert_eq!(unwind_place(b".gcc_except_table", true), None);
+        assert!(unwind_place(b".eh_frame_hdr", true) < unwind_place(b".eh_frame", true));
+        assert_eq!(unwind_place(b".rodata", false), None);
     }
 }

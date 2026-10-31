@@ -182,9 +182,8 @@ fn main() {
     )
     .unwrap();
     allocate(
-        &mut copies,
+        (&mut copies, &mut aliases),
         &displaced,
-        &mut aliases,
         &dsos,
         &resolution,
         &mut outsecs,
@@ -205,9 +204,8 @@ fn main() {
         outsecs.secs[bss].size = 3;
         outsecs.secs[relro].size = 5;
         allocate(
-            black_box(&mut copies),
+            (black_box(&mut copies), black_box(&mut aliases)),
             black_box(&displaced),
-            black_box(&mut aliases),
             black_box(&dsos),
             black_box(&resolution),
             black_box(&mut outsecs),

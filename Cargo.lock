@@ -5967,6 +5967,7 @@ dependencies = [
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-script-early",
+ "bald-layout-script-empty",
  "bald-layout-script-output",
  "bald-layout-script-regions",
  "bald-layout-script-state",
@@ -5977,6 +5978,7 @@ dependencies = [
  "bald-script-expr",
  "bald-script-sections",
  "bald-script-symbol-types",
+ "bald-script-type-choices",
  "rustc-hash",
 ]
 

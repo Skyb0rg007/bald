@@ -276,10 +276,10 @@ impl<'a> LibrarySearch<'a> {
                     .collect()
             };
             for file in candidates {
-                if let Ok(path) = probe(context, dir.join(file)) {
-                    if self.compatible(context, &path, &name.to_string_lossy()) {
-                        return Ok(path);
-                    }
+                if let Ok(path) = probe(context, dir.join(file))
+                    && self.compatible(context, &path, &name.to_string_lossy())
+                {
+                    return Ok(path);
                 }
             }
         }

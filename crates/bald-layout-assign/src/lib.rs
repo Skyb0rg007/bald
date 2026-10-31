@@ -219,9 +219,9 @@ pub fn assign_addresses<'link>(
                     .control
                     .builtin_separate_code(options.sections.arch, false)
                     == bald_layout_control::SeparateCode::Off,
-            empty_data_alignment: if options.sections.magic == Default::default() {
-                options.sections.page_size
-            } else if options.sections.magic == bald_args_elf::Magic::NMagic {
+            empty_data_alignment: if options.sections.magic == Default::default()
+                || options.sections.magic == bald_args_elf::Magic::NMagic
+            {
                 options.sections.page_size
             } else {
                 1

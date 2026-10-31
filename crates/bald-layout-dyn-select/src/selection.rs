@@ -452,7 +452,7 @@ fn walk_occurrences<'link>(
                 })
             } else {
                 (state.unresolved.iter())
-                    .any(|(name, demand)| dso.definition(*name).is_some_and(|s| answers(demand, s)))
+                    .any(|(name, demand)| dso.definition(name).is_some_and(|s| answers(demand, s)))
             };
             let demanded_directly = demanded_directly
                 || defaults.iter().any(|name| {
@@ -607,7 +607,7 @@ fn retain_direct_dso(
     ));
     state.unresolved.retain(|name, demand| {
         dsos[index]
-            .definition(*name)
+            .definition(name)
             .is_none_or(|symbol| demand.common && !dsos[index].displaces_common(symbol))
     });
 }
@@ -726,7 +726,7 @@ fn check_unresolved(
                 || (demand.common
                     && state.available_dsos.iter().any(|id| {
                         let dso = &dsos[id.index()];
-                        dso.definition(*name)
+                        dso.definition(name)
                             .is_some_and(|symbol| dso.displaces_common(symbol))
                     })
                     && !defined_by(dsos, &state.used_dsos, name)
