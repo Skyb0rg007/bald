@@ -240,7 +240,9 @@ fn candidates_equal(
     let left_section = &left_object.sections[left.section.section().index()];
     let right_section = &right_object.sections[right.section.section().index()];
     if left_section.sh_size != right_section.sh_size
-        || left_section.sh_flags != right_section.sh_flags
+        || (left_section.sh_flags ^ right_section.sh_flags)
+            & !(bald_elf_types::SHF_GROUP | bald_elf_types::SHF_INFO_LINK)
+            != 0
         || left.targets.len() != right.targets.len()
         || left.lsda.is_some() != right.lsda.is_some()
     {
