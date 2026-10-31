@@ -362,3 +362,39 @@ fn uniform_nonzero_words_are_proved_without_assuming_rela_fields_are_zero() {
         assert_eq!(reused.winhash, 0x1234_5678);
     }
 }
+
+#[test]
+fn recording_checks_all_window_values_and_geometry_even_when_endpoints_match() {
+    for width in [4, 8] {
+        for count in [64, 65, 513] {
+            let mut fixture = Fixture::with_width(count, width);
+            assert!(!fixture.encode(0).is_empty());
+            for index in 0..count {
+                let (start, end) = fixture.windows[index];
+                fixture.body[end - 1] ^= 1;
+                assert!(fixture.encode(0).is_empty(), "width={width}, word={index}");
+                fixture.body[end - 1] ^= 1;
+                fixture.windows[index].1 -= 1;
+                assert!(fixture.encode(0).is_empty(), "width={width}, end={index}");
+                fixture.windows[index].1 = end;
+                fixture.windows[index].0 += 1;
+                assert!(fixture.encode(0).is_empty(), "width={width}, start={index}");
+                fixture.windows[index].0 = start;
+            }
+            let last = fixture.windows[count - 1].0;
+            fixture.body[fixture.windows[0].0] = 1;
+            fixture.body[last] = 1;
+            assert!(
+                fixture.encode(0).is_empty(),
+                "a matching tail never proves the prefix"
+            );
+            fixture.body[fixture.windows[0].0] = 0;
+            fixture.body[last] = 0;
+            fixture.windows[count - 1] = (usize::MAX, usize::MAX);
+            assert!(fixture.encode(0).is_empty());
+            fixture.windows[count - 1] = (last, last + width);
+            fixture.windows[1].0 = usize::MAX;
+            assert!(fixture.encode(0).is_empty());
+        }
+    }
+}
