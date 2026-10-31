@@ -117,6 +117,19 @@ for linker in ["ld", "ld.lld"]:
 for linker in ["ld", "ld.lld"]:
     run("./" + linker, "request-new.o", "--as-needed", "versions.so", "-o", "needed")
     assert "versions.so" in run("readelf", "-d", "needed").stdout
+many = asm(
+    "many",
+    ".text\n.globl _start\n_start: call api\n.data\n"
+    + "".join(f".quad later{i}\n" for i in range(64)),
+)
+late = asm(
+    "late",
+    ".data\n" + "".join(f".globl later{i}\nlater{i}: .quad 0\n" for i in range(64)),
+)
+run("objcopy", "--redefine-sym", "api=api@@NEW", many, "many-new.o")
+for linker in ["ld", "ld.lld"]:
+    run("./" + linker, "many-new.o", "--as-needed", "versions.so", late, "-o", "many")
+    assert "versions.so" in run("readelf", "-d", "many").stdout
 print("1772 pass")
 # Derive malformed alignment and REL variants from assembler-produced ELF64.
 o = asm("exit", ".text\n.globl _start\n_start: mov $60,%eax\nmov $42,%edi\nsyscall\n")

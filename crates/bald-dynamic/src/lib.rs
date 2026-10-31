@@ -1,6 +1,4 @@
-//! Shared object (DSO) inputs: parse the dynamic symbol table and soname.
-//!
-//! DSOs contribute lower-priority definitions and DT_NEEDED, without copying contents.
+//! DSO dynamic symbols and dependencies; contents remain in the shared object.
 mod security;
 mod warnings;
 use anyhow::{Context, Result};
@@ -33,8 +31,7 @@ pub struct DsoSym<'link> {
     pub size: u64,
     /// Address within the DSO — used to find aliases for COPY relocations.
     pub value: u64,
-    /// Version name (e.g. b"GLIBC_2.14") this default definition carries, or None if the symbol is unversioned. References must bind to this exact
-    /// version at runtime.
+    /// Exact runtime version name, or None for an unversioned symbol.
     pub version: Option<&'link [u8]>,
 }
 #[cold]
@@ -49,8 +46,7 @@ impl DsoSym<'_> {
     pub fn is_absolute(self) -> bool {
         self.shndx == bald_elf_types::SHN_ABS
     }
-    /// An IFUNC is a resolver-bearing definition in its defining DSO, but a consumer describes the undefined callable symbol as an ordinary FUNC.
-    /// The runtime linker discovers IFUNC semantics from the provider.
+    /// Consumers import IFUNCs as FUNC; the loader reads provider semantics.
     #[inline]
     pub fn import_type(self) -> u8 {
         if self.sym_type == STT_GNU_IFUNC {
