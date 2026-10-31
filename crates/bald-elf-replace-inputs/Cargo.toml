@@ -8,6 +8,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-replace-index = { path = "../bald-elf-replace-index" }
 bald-input-types = { path = "../bald-input-types" }
 bald-elf-archive-units = { path = "../bald-elf-archive-units" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }

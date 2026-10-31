@@ -2566,6 +2566,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-index"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-inputs"
 version = "1.0.0"
 dependencies = [
@@ -2573,6 +2583,7 @@ dependencies = [
  "bald-elf-archive-units",
  "bald-elf-replace",
  "bald-elf-replace-elf",
+ "bald-elf-replace-index",
  "bald-elf-replace-old",
  "bald-elf-replace-state",
  "bald-elf-types",

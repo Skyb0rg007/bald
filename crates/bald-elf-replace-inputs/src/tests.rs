@@ -136,6 +136,22 @@ fn unresolved_names_do_not_stop_archive_provider_selection() {
     let mut tables = fixture(&symbols, &strings);
     tables.tables[0].member.name = None;
     tables.tables[1].symtab = &provider;
-    let selected = super::selection::selected(&tables, &[]).unwrap();
+    tables.tables.push(Table {
+        member: Member {
+            input: 2,
+            name: Some("competitor.o"),
+            data: b"another provider",
+            recorded: None,
+        },
+        symtab: &provider,
+        strtab: &strings,
+        first_global: 1,
+    });
+    let selected = super::selection::selected(&tables, &[], true).unwrap();
     assert_eq!(selected, [1].into_iter().collect());
+    tables.named(name_hash(b"wanted")).count();
+    assert_eq!(
+        super::selection::selected(&tables, &[], false).unwrap(),
+        selected
+    );
 }

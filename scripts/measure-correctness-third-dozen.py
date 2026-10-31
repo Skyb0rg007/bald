@@ -13,7 +13,8 @@ p.add_argument('--baseline',type=Path,required=True)
 p.add_argument('--candidate',type=Path,required=True)
 p.add_argument('--work',type=Path,required=True)
 p.add_argument('--cases')
-a=p.parse_args();work=a.work.resolve();work.mkdir(parents=True,exist_ok=False)
+p.add_argument('--resume',action='store_true')
+a=p.parse_args();work=a.work.resolve();work.mkdir(parents=True,exist_ok=a.resume)
 env=dict(os.environ,VALGRIND_LIB='/workspace/tooling/valgrind/usr/libexec/valgrind',BALD_CACHE='off',RAYON_NUM_THREADS='1')
 
 def run(args,**kwargs):
@@ -51,13 +52,23 @@ else: raise AssertionError('missing edit data')
 cases=[('pe-gnu-edit','x86_64-w64-mingw32-ld',[edit]),('elf-gnu','ld',[elf]),('elf-lld','ld.lld',[elf]),('rv-gnu','ld',[rv]),('rv-lld','ld.lld',[rv]),('pe-lld-dense','lld-link',['/entry:mainCRTStartup','/subsystem:console',pe]),('pe-gnu-small','x86_64-w64-mingw32-ld',[small]),('pe-gnu-dense','x86_64-w64-mingw32-ld',[pe]),('pe-gnu-large','x86_64-w64-mingw32-ld',[large]),('pe-gnu-large-checksum-work','x86_64-w64-mingw32-ld',['--subsystem','native','-e','mainCRTStartup',large]),('pe-gnu-implib','x86_64-w64-mingw32-ld',['--shared','--export-all-symbols',pe])]
 bins={}
 for arm,binary in [('baseline',a.baseline),('candidate',a.candidate)]:
-    directory=work/arm;directory.mkdir();bins[arm]={}
+    directory=work/arm;directory.mkdir(exist_ok=a.resume);bins[arm]={}
     for flavor in ['ld','ld.lld','lld-link','x86_64-w64-mingw32-ld']:
-        path=directory/flavor;path.symlink_to(binary.resolve());bins[arm][flavor]=path
+        path=directory/flavor
+        if path.is_symlink(): assert path.resolve()==binary.resolve()
+        else: path.symlink_to(binary.resolve())
+        bins[arm][flavor]=path
 report={'baseline_sha256':hashlib.sha256(a.baseline.read_bytes()).hexdigest(),'candidate_sha256':hashlib.sha256(a.candidate.read_bytes()).hexdigest(),'pairs':3,'threshold_percent':1,'metric':'Callgrind Ir; no wall-time equivalence claim','environment':{'RAYON_NUM_THREADS':'1','BALD_CACHE':'off or per-arm retained path'},'policy':'Explicit global and CLI single-worker limits in both arms; prior CLI-only results retained','cases':[]}
+if a.resume:
+    old=json.loads((work/'summary.json').read_text())
+    for field in ['baseline_sha256','candidate_sha256','pairs','threshold_percent','environment','policy']:
+        assert old[field]==report[field],field
+    report=old;report['resumed_after_environment_restart']=True
+completed={(cell['name'],cell['retained']) for cell in report['cases']}
 for name,flavor,flags in cases:
     if a.cases and name not in a.cases.split(','): continue
     for retained in ([True] if name=='pe-gnu-edit' else [False,True] if name in ['elf-lld','pe-lld-dense','pe-gnu-dense'] else [False]):
+        if (name,retained) in completed: continue
         cell={'name':name,'retained':retained,'role':'new-required-work-diagnostic' if name=='pe-gnu-large' else 'regression-control','instructions':{arm:[] for arm in bins}}
         commands={}
         for arm in bins:
@@ -90,4 +101,5 @@ for name,flavor,flags in cases:
         cell['pass']=cell['instruction_delta_percent']<1
         report['cases'].append(cell);(work/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
         print(name,retained,cell['instruction_delta_percent'],flush=True)
+if not a.cases: assert len(report['cases'])==14
 report['pass']=all(c['pass'] for c in report['cases'] if c['role']=='regression-control');(work/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
