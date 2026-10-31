@@ -143,3 +143,20 @@ fn borrowed_word_tables_match_reference_at_unaligned_offsets_and_truncations() {
         }
     }
 }
+
+#[test]
+fn accepts_type_unit_tables_and_preserves_compile_unit_entries() {
+    for endian in [Endian::Little, Endian::Big] {
+        let original = unit(endian, 12);
+        let mut input = original.clone();
+        input[12..16].copy_from_slice(&endian.bytes32(1));
+        input[16..20].copy_from_slice(&endian.bytes32(1));
+        input.splice(40..40, [0u8; 12]);
+        let length = input.len() as u32 - 4;
+        input[..4].copy_from_slice(&endian.bytes32(length));
+        assert_eq!(
+            merge(&input, b"\0name\0", endian).unwrap(),
+            merge(&original, b"\0name\0", endian).unwrap()
+        );
+    }
+}

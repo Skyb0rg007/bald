@@ -375,12 +375,11 @@ fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
         eprintln!("skipping: clang + LLVMgold.so not available");
         return;
     }
-    // Codegen lowers the 128-bit division to a __divti3 call. As in lld,
-    // that reference binds to libgcc_s.so, linked --as-needed, rather than
-    // extracting an earlier archive's __divti3, whose COMDAT copy of
-    // bump()::cnt loses to the LTO object's internalized one.
+    // Codegen lowers division to __divti3. LLD uses the as-needed DSO;
+    // GNU's F1492 rollback instead extracts the earlier archive. Its COMDAT
+    // bump()::cnt loses to the internalized IR copy, leaving an undefined
+    // reference, as GNU ld 2.44 does with this fixture.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     std::fs::write(
         t.path("uniq.h"),
         "inline int bump() { static int cnt; return ++cnt; }\n",
@@ -411,18 +410,27 @@ fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
         "ar",
     );
     let exe = t.path("divti3.out");
-    output_ok(
-        with_bald("clang", &t)
-            .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
+    for lld in [false, true] {
+        let output = personality_driver(&t, "clang", lld)
             .args(["-O2", "-flto", "-o"])
             .arg(&exe)
             .arg(&main)
             .arg(t.path("libutil.a"))
-            .args(["-Wl,--as-needed", "-lgcc_s", "-Wl,--no-as-needed"]),
-        "clang LTO link",
-    );
-    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(0));
-    assert!(readelf_stdout(&["-d", "-W"], &exe).contains("[libgcc_s.so.1]"));
+            .args(["-Wl,--as-needed", "-lgcc_s", "-Wl,--no-as-needed"])
+            .output()
+            .unwrap();
+        if !lld {
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("bump()::cnt"),
+                "{output:?}"
+            );
+            continue;
+        }
+        assert_success(&output);
+        assert_eq!(Command::new(&exe).status().unwrap().code(), Some(0));
+        assert!(readelf_stdout(&["-d", "-W"], &exe).contains("[libgcc_s.so.1]"));
+    }
 }
 
 #[test]
