@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-types = { path = "../bald-input-types" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-note = { path = "../bald-input-note" }
 bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }

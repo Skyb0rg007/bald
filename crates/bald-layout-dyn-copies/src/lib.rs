@@ -89,7 +89,7 @@ pub fn allocate(
             .ok_or_else(|| {
                 bald_error::internal("internal error: COPY relocation global is out of range")
             })?;
-        let symbol = source.defs.get(global.name);
+        let symbol = source.definition(global.name);
         let (source_value, alignment) = symbol.map_or((0, 1), |symbol| {
             (symbol.value, source.copy_alignment(symbol))
         });

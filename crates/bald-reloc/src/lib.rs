@@ -279,7 +279,6 @@ pub fn base_relative_site(
     };
     relative || got_address_site(arch, rtype)
 }
-
 /// An absolute TLS-IE operand addresses a moving GOT slot, whatever its target.
 #[inline]
 pub fn got_address_site(arch: Arch, rtype: u32) -> bool {
@@ -304,7 +303,8 @@ pub fn irelative_site(
     if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
-        (flags & GF_IFUNC != 0 && flags & GF_BASE_REL != 0).then(|| GotTarget::global(gidx))
+        (flags & GF_IFUNC != 0 && flags & GF_BASE_REL != 0 && flags & GF_INTERPOSABLE == 0)
+            .then(|| GotTarget::global(gidx))
     } else {
         (sym.sym_type() == STT_GNU_IFUNC
             && !sym.is_undef()
@@ -365,7 +365,6 @@ pub fn interposable_gidx(
     let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
     is_interposable(resolution, preemptible, gidx).then_some(gidx)
 }
-
 /// The global an absolute word names if the loader binds the word by name:
 /// an interposable one (`interposable_gidx`), or, in writable data, a weak
 /// reference nothing defines that is left to the loader (GF_INTERPOSABLE),
@@ -389,6 +388,8 @@ pub fn symbolic_word_gidx(
     let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
     (global_flags[gidx.index()] & GF_DYNAMIC != 0
         || preemptible.contains(&gidx)
+        || global_flags[gidx.index()] & (GF_IFUNC | GF_INTERPOSABLE)
+            == (GF_IFUNC | GF_INTERPOSABLE)
         || weak_words
             && matches!(resolution.globals[gidx.index()].def, Definition::WeakUndef)
             && global_flags[gidx.index()] & GF_INTERPOSABLE != 0
@@ -396,7 +397,6 @@ pub fn symbolic_word_gidx(
                 || global_flags[gidx.index()] & GF_NOTEXT_WORD != 0))
         .then_some(gidx)
 }
-
 /// The size a SIZE relocation reads (`Z`): the definition's `st_size`,
 /// what a shared library's `.dynsym` says for its symbols, and 0 for a name
 /// with no sized definition (undefined weak, linker-defined, `--defsym`).

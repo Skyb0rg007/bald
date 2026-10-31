@@ -74,3 +74,57 @@ fn check_preemptible_ifunc(flags: &[&str]) {
         "{symbols}"
     );
 }
+
+#[test]
+fn symbolic_functions_keeps_ifunc_data_words_symbolic() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("word.c");
+    std::fs::write(&src, "static int impl(int x){return x*11;} static void *res(void){return impl;} int ifn(int) __attribute__((ifunc(\"res\"))); int (*ifn_dptr)(int)=ifn;\n").unwrap();
+    let library = t.path("libword.so");
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-fPIC", "-shared", "-Wl,-Bsymbolic-functions"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&library),
+        "link IFUNC word",
+    );
+    let relocs = readelf_stdout(&["-rW"], &library);
+    assert!(
+        relocs
+            .lines()
+            .any(|line| line.contains("R_X86_64_64") && line.contains("ifn")),
+        "{relocs}"
+    );
+    assert!(!relocs.contains("IRELATIVE"), "{relocs}");
+}
+
+#[test]
+fn symbolic_functions_splits_ifunc_got_and_data_binding() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("mixed.c");
+    std::fs::write(&src, "static int impl(int x){return x*11;} static void *res(void){return impl;} int ifn(int) __attribute__((ifunc(\"res\"))); int (*ifn_dptr)(int)=ifn; int (*get(void))(int){return ifn;}\n").unwrap();
+    let library = t.path("libmixed.so");
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-fPIC", "-shared", "-Wl,-Bsymbolic-functions"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&library),
+        "link mixed IFUNC references",
+    );
+    let relocs = readelf_stdout(&["-rW"], &library);
+    assert!(
+        relocs
+            .lines()
+            .any(|line| line.contains("R_X86_64_64") && line.contains("ifn")),
+        "{relocs}"
+    );
+    assert_eq!(relocs.matches("IRELATIVE").count(), 1, "{relocs}");
+}

@@ -192,7 +192,7 @@ pub fn restore_late(
             if let Some((source, symbol)) = dsos
                 .iter()
                 .enumerate()
-                .find_map(|(i, d)| d.defs.get(global.name).map(|s| (i, s)))
+                .find_map(|(i, d)| d.definition(global.name).map(|s| (i, s)))
             {
                 global.def = Definition::Dynamic {
                     source: DynamicSource::provider(DsoId::from_usize_unchecked(source)),

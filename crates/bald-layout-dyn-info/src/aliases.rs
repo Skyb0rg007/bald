@@ -80,7 +80,7 @@ pub(super) fn build_copy_aliases<'link>(
             continue;
         };
         let source = &dsos[dso.index()];
-        let Some(original) = source.defs.get(global.name) else {
+        let Some(original) = source.definition(global.name) else {
             continue;
         };
         if original.protected && !policy.allow_protected {

@@ -152,7 +152,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     STT_NOTYPE
                 }
             };
-            let mut copy = (*global).clone();
+            let mut copy = Global { ..*global };
             self.resolve_general(index.index(), &mut copy)?;
             let dynamic = self.layout.synthetic.dyn_info.as_ref();
             if !self.lld

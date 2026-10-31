@@ -91,8 +91,7 @@ pub fn render(
             };
             let base = name.split(|&byte| byte == b'@').next().unwrap();
             if dso
-                .defs
-                .get(base)
+                .definition(base)
                 .is_some_and(|default| std::ptr::eq(*default, symbol))
             {
                 // GNU exposes both spellings of a selected default version.
