@@ -662,3 +662,33 @@ fn selected_file<'a>(
         Some((index, InputSectionId::from_usize_unchecked(fi, si)))
     })
 }
+
+/// Collected executable markers import real DSO providers; missing providers
+/// remain ordinary undefined references and must reach undefined diagnostics.
+pub fn unbind_unprovided_markers(
+    resolution: &mut Resolution<'_>,
+    dsos: &[bald_dynamic::SharedObject<'_>],
+) {
+    let mut changed = false;
+    for &id in &resolution.start_stop_defined {
+        let global = &mut resolution.globals[id.index()];
+        if matches!(global.def, Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED)
+            && !dsos.iter().any(|dso| dso.defs.contains_key(global.name))
+        {
+            global.def = Definition::WeakUndef;
+            global.rank = bald_resolve_types::RANK_UNDEF;
+            if !resolution.undefined.contains(&id) {
+                resolution.undefined.push(id);
+            }
+            changed = true;
+        }
+    }
+    if changed {
+        resolution.strong_dynamic_references.retain(|id| {
+            matches!(
+                resolution.globals[id.index()].def,
+                Definition::Dynamic { .. }
+            )
+        });
+    }
+}

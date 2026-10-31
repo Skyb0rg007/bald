@@ -64,6 +64,17 @@ with tempfile.TemporaryDirectory() as tmp:
                 continue
             assert result.returncode == 0, result.stderr
             assert (name in run('readelf','-SW','out').stdout) == (referenced and name.startswith('__libc_')), (name,referenced)
+    # A collected input set can still resolve its markers from a needed DSO.
+    Path(tmp,'provider.c').write_text('int arr[3]={5,6,7}; extern int __start_myset[3] __attribute__((alias("arr"))); __asm__(".globl __stop_myset\\n.set __stop_myset, arr+12"); int lfun(void){return 0;}')
+    run('gcc','-fPIC','-shared','provider.c','-o','libmarker.so')
+    Path(tmp,'marker-main.c').write_text('extern int __start_myset[] __attribute__((weak)), __stop_myset[] __attribute__((weak)); static int me __attribute__((used,section("myset")))=1; int lfun(void); int main(void){int n=0,s=0; for(int*p=__start_myset;p<__stop_myset;p++){n++;s+=*p;} return !(n==3 && s==18 && lfun()==0);}')
+    run('gcc','-O1','-fPIC','-c','marker-main.c','-o','marker-main.o')
+    driver=Path(tmp,'ld.lld')
+    driver.write_text('#!/usr/bin/env python3\nimport os,sys\nos.execv('+repr(binary)+', ['+repr(binary)+', "-flavor", "gnu", *sys.argv[1:]])\n')
+    driver.chmod(0o755)
+    for pie in ['-pie','-no-pie']:
+        run('gcc','-B'+tmp+'/', '-fuse-ld=lld',pie,'marker-main.o','-L.','-lmarker','-Wl,-rpath,.','-Wl,--gc-sections','-o','out')
+        run('./out')
     for kind in ["cfi", "personality", "lsda"]:
         lsda = kind == "lsda"
         source = '.data\n.quad f1, f2\n.text\n.globl _start\n_start: ret\n'
