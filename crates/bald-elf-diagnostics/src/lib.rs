@@ -95,7 +95,13 @@ impl<'a> SharedObjectOptions<'a> {
                 elf.linking.unresolved,
                 bald_args_elf::Unresolved::IgnoreAll
                     | bald_args_elf::Unresolved::IgnoreInObjectFiles
-            ),
+            ) || (elf.output_kind.is_shared()
+                && !elf.linking.no_undefined
+                && !matches!(
+                    elf.linking.unresolved,
+                    bald_args_elf::Unresolved::ReportAll
+                        | bald_args_elf::Unresolved::IgnoreInSharedLibs
+                )),
             dynamic_linker: interp,
             gc_sections: elf.layout.gc_sections,
             warn: elf.linking.undef_action != bald_args_elf::UndefAction::Fail,

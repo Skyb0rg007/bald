@@ -5,7 +5,7 @@ use bald_resolve_types::{Definition, Resolution};
 pub fn mark(
     resolution: &Resolution<'_>,
     flags: &mut [u8],
-    (files, dsos): (
+    (_files, dsos): (
         &[bald_input_types::FileRef<'_>],
         &[bald_dynamic::SharedObject<'_>],
     ),
@@ -13,14 +13,7 @@ pub fn mark(
     export: bool,
     list: Option<&bald_version_script::DynamicList>,
 ) {
-    if !enabled
-        || !files.iter().any(|file| {
-            matches!(
-                file.e_machine,
-                bald_elf_types::EM_X86_64 | bald_elf_types::EM_386
-            )
-        })
-    {
+    if !enabled {
         return;
     }
     let referenced = std::cell::LazyCell::new(|| {

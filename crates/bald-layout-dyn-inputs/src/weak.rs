@@ -151,7 +151,7 @@ pub fn settle_dropped<'link>(
             {
                 continue; // A missing version still requires an undefined-version diagnostic.
             }
-            global.def = if options.unresolved.shared {
+            global.def = if options.unresolved.shared && !(weak && dynamic_weak == Some(false)) {
                 Definition::Dynamic {
                     source: bald_resolve_types::DynamicSource::UNRESOLVED,
                     sym_type: global.unresolved_type(),

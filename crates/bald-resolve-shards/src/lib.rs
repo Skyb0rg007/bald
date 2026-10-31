@@ -661,7 +661,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                 // not exist for resolution purposes; the winning group's
                 // copy (identical by the ODR) defines the symbol instead.
                 if excluded && sym.binding() == STB_WEAK {
-                    if g.strong_ref.is_none() {
+                    if lld_duplicates || g.strong_ref.is_none() {
                         g.lost_copy = bald_resolve_types::LostCopy::Weak;
                     }
                     continue;

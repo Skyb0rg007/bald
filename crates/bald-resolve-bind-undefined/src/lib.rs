@@ -210,7 +210,7 @@ pub fn classify<'link, const HEADER_START: bool>(
             && (inputs.relocatable || inputs.undef_action != UndefAction::Fail
                 || ((!inputs.no_undefined || weak_ref || weak_unresolved
                     || matches!(inputs.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles))
-                    && !matches!(inputs.unresolved, Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs)))
+                    && (weak_ref || !matches!(inputs.unresolved, Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs))))
             // `-z nodynamic-undefined-weak`: a weak reference nothing
             // defines is settled to zero here, not left for the loader.
             && !(weak_ref && inputs.symbols.dynamic_undefined_weak == Some(false))
