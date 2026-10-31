@@ -577,6 +577,7 @@ pub fn resolve_finish<'link>(
             &globals,
             &file_globals,
             &tls_candidates,
+            symbols.ld_lld,
             diagnostics,
             &mut errors,
         );

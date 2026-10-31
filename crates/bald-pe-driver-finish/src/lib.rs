@@ -5,7 +5,7 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_pe_driver_directives as directives;
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_driver_types::{LoadedInputs, subsystem_id};
-use bald_pe_implib::{definition_file, lld_link_definition_file, lld_link_import_library};
+use bald_pe_implib::{driver_definition_file, lld_link_definition_file, lld_link_import_library};
 use bald_pe_incr_files as relink_files;
 use bald_pe_resources::resources;
 use bald_pe_write_link::{
@@ -116,15 +116,16 @@ pub fn finish<'link>(
             }
         }
     }
-    // The import library's DLL name: a `LIBRARY` or `NAME`'s, or the
-    // output's. lld-link's export directory names the output regardless.
+    // Input .def names the import library; lld-link's export directory uses the output.
     let output_name = name.file_name().map_or_else(
         || BString::from("a.dll"),
         |name| BString::from(name.as_encoded_bytes()),
     );
-    let import_name = module_definition
+    let definition_name = module_definition
         .as_ref()
-        .and_then(|definition| definition.image_name(!pe_args.lld_link && !ld_lld, dll))
+        .and_then(|definition| definition.image_name(!pe_args.lld_link && !ld_lld, dll));
+    let import_name = definition_name
+        .clone()
         .unwrap_or_else(|| output_name.clone());
     let dll_name = if pe_args.lld_link || ld_lld {
         output_name
@@ -159,7 +160,6 @@ pub fn finish<'link>(
             }
         }
     }
-    // Target machine comes from the objects (x86-64 or ARM64).
     let machine = objects
         .iter()
         .map(|o| o.header.machine)
@@ -706,11 +706,13 @@ pub fn finish<'link>(
             &if pe_args.lld_output_def || ld_lld {
                 lld_link_definition_file(&linked.exports)
             } else {
-                definition_file(
+                driver_definition_file(
+                    definition_name,
                     dll.then_some(opts.dll_name.as_slice()),
                     &linked.exports,
                     (!ld_lld && !pe_args.lld_link)
                         .then_some(pe_args.leading_underscore.unwrap_or(i386)),
+                    opts.image_base,
                 )
             },
             output_transaction,

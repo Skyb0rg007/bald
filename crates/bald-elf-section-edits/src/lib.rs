@@ -183,7 +183,18 @@ pub fn check_script_discarded_references(
         excluded::unresolved_definitions(files, resolution, lld)
     };
     let definitions_checked = script.is_none();
+    let dropped_locals = !lld
+        && !relocatable
+        && files.iter().enumerate().any(|(fi, file)| {
+            file.section_features.has_excluded(lld)
+                && (0..file.first_global).any(|si| {
+                    file.sym_real_section(si).is_some_and(|section| {
+                        section_gone(fi, file, section.index(), &file.sections[section.index()])
+                    })
+                })
+        });
     if definitions_checked
+        && !dropped_locals
         && excluded.is_empty()
         && !resolution.globals.par_iter().any(|global| {
             let Definition::Section(id) = global.def else {
@@ -296,7 +307,7 @@ pub fn check_script_discarded_references(
             for relocation in file.relas_for(si)? {
                 let symbol = relocation.sym() as usize;
                 let Some(local) = symbol.checked_sub(file.first_global) else {
-                    if local_partial && let Some(target) = file.sym_real_section(symbol)
+                    if (local_partial || dropped_locals) && let Some(target) = file.sym_real_section(symbol)
                         && gone[fi].get(target.index()) == Some(&true)
                     {
                         let text = format!(

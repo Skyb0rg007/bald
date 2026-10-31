@@ -1,12 +1,9 @@
 //! Object-wide facts collected while the parser already visits section names.
-
+use crate::SectionClass;
 use bald_elf_abi::Shdr;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHT_NOTE, SHT_PROGBITS,
 };
-
-use crate::SectionClass;
-
 const GNU: u8 = 1;
 const LLD: u8 = 2;
 const SPLIT_STACK: u8 = 4;
@@ -21,7 +18,6 @@ const STACK_EXEC: u16 = 1 << 9;
 const CG_PROFILE: u16 = 1 << 10;
 const LIBC_ATEXIT: u16 = 1 << 11;
 const ORDERED_RELOCATIONS: u16 = 1 << 12;
-
 /// Parse-local facts. Only completion publishes them into SectionFeatures.
 #[derive(Clone, Copy, Default)]
 pub struct NameFacts(u8);
@@ -74,6 +70,13 @@ impl SectionFeatures {
         self.0 & (1 << 15) != 0
     }
 
+    /// Reuse the reader's existing GNU-name branch, leaving observation unchanged.
+    pub fn with_gnu_names(mut self, header: &Shdr, tail: &[u8], warning: bool) -> Self {
+        self.0 |= u16::from(
+            warning || header.sh_flags & SHF_ALLOC == 0 && tail.starts_with(b".gnu_debuglink\0"),
+        ) * u16::from(GNU);
+        self
+    }
     pub fn with_just_symbols(mut self) -> Self {
         self.0 |= 1 << 14;
         self
@@ -180,6 +183,12 @@ const _: [(); 2] = [(); std::mem::size_of::<SectionFeatures>()];
 #[inline]
 pub fn excluded(header: &Shdr, tail: &[u8], lld: bool) -> bool {
     excluded_modes(header, tail) & u16::from(if lld { LLD } else { GNU }) != 0
+        || !lld
+            && (gnu_warning_name(tail)
+                || header.sh_flags & SHF_ALLOC == 0 && tail.starts_with(b".gnu_debuglink\0"))
+}
+fn gnu_warning_name(tail: &[u8]) -> bool {
+    tail.starts_with(b".gnu.warning.") || tail.starts_with(b".gnu.warning\0")
 }
 
 /// The exclusion modes of a section, plus the stack-note bits for an
@@ -260,6 +269,8 @@ mod tests {
                         };
                         let mut summary = SectionFeatures::default();
                         summary.observe(&header, name);
+                        summary =
+                            summary.with_gnu_names(&header, name, super::gnu_warning_name(name));
                         for lld in [false, true] {
                             assert_eq!(summary.has_excluded(lld), excluded(&header, name, lld));
                         }

@@ -71,6 +71,40 @@ pub fn definition_file(
     out
 }
 
+/// Select the driver-specific module-definition header.
+pub fn driver_definition_file(
+    name: Option<BString>,
+    output: Option<&[u8]>,
+    exports: &[ExportSymbol],
+    internal: Option<bool>,
+    base: u64,
+) -> Vec<u8> {
+    if internal.is_none() {
+        definition_file(output, exports, None)
+    } else {
+        gnu_definition_file(name.as_ref().map(|n| n.as_slice()), exports, internal, base)
+    }
+}
+
+/// GNU writes a module name only when an input definition supplied one.
+pub fn gnu_definition_file(
+    name: Option<&[u8]>,
+    exports: &[ExportSymbol],
+    internal: Option<bool>,
+    base: u64,
+) -> Vec<u8> {
+    if internal.is_none() {
+        return definition_file(name, exports, None);
+    }
+    let header = name.map(|name| {
+        let mut line = b"\"".to_vec();
+        line.extend_from_slice(name);
+        line.extend_from_slice(format!("\" BASE=0x{base:x}").as_bytes());
+        line
+    });
+    definition_file(header.as_deref(), exports, internal)
+}
+
 fn internal_name(symbol: &ExportSymbol, internal: Option<bool>) -> Option<&[u8]> {
     let i386 = internal?;
     let local = symbol.symbol.as_deref()?;
