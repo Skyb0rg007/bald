@@ -177,6 +177,7 @@ pub fn discarded_target(
     let section = obj.section_name(&obj.sections[shndx]);
     let sym = &obj.symbols[sym_idx];
     if recovered
+        || sym.binding() == bald_elf_types::STB_WEAK && sym_idx >= obj.first_global
         || sym_idx >= obj.first_global
             && !obj.sym_real_section(sym_idx).is_some_and(|target| {
                 obj.sections[target.index()].sh_flags & bald_elf_types::SHF_EXCLUDE != 0

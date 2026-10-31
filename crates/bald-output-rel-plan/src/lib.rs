@@ -143,12 +143,9 @@ pub fn plan<'link>(
         .context("relocatable section-symbol capacity exceeds usize")?;
     let mut syms: Vec<Sym> = Vec::with_capacity(symbol_capacity);
     syms.push(bytemuck::Zeroable::zeroed());
-    // Parallel to `syms`: what each symbol's section really is, resolved to
-    // st_shndx (and an extended table when needed) once the count is known.
     let mut sym_sec: Vec<SecIdx> = Vec::with_capacity(symbol_capacity);
     sym_sec.push(SecIdx::Reserved(SHN_UNDEF));
     let mut strtab: Vec<u8> = vec![0];
-    // Section symbols follow emitted headers, skipping backend-only storage.
     for shndx in first_section..first_section + n_headers as u32 {
         sym_sec.push(SecIdx::Real(shndx));
         syms.push(Sym {
@@ -164,8 +161,6 @@ pub fn plan<'link>(
         .retain
         .map(|names| names.iter().map(Vec::as_slice).collect::<FxHashSet<_>>());
     let mut survivors = bald_comdat_twins::placed::Survivors::default();
-    // Named locals, with a per-file map from input symbol index to output
-    // symtab index (section symbols map separately via placements).
     let mut local_map: Vec<Vec<u32>> = Vec::with_capacity(files.len());
     let mut name_counts: FxHashMap<&[u8], u32> = FxHashMap::default();
     for (fi, obj) in files.iter().enumerate() {
@@ -187,14 +182,10 @@ pub fn plan<'link>(
             if bald_output_rel_metadata::dead_signature(obj, &surviving_group[fi], i) {
                 continue;
             }
-            // STT_FILE stays: it names the source each following local came
-            // from, and the final link's symbol table should still say so.
-            // Its st_shndx is already SHN_ABS, so it takes the branch below.
             if ty == STT_SECTION || sym.is_undef() {
                 continue; // section refs remap via section_sym at reloc rewrite
             }
             if options.lld && bald_output_rel_metadata::merge_temporary(obj, i) {
-                // LLD keeps one a live relocation names (Y18-1).
                 if referenced.is_none() {
                     referenced = Some(bald_output_rel_metadata::referenced_locals(
                         obj,
@@ -360,6 +351,7 @@ pub fn plan<'link>(
     for (index, g) in resolution.globals.iter().enumerate() {
         if !options.lld
             && g.lost_copy == bald_resolve_types::LostCopy::Strong
+            && !matches!(g.def, Definition::Section(_) | Definition::Absolute { .. })
             && g.strong_ref.is_none()
             || retained.get(index) == Some(&false)
             || omitted[index]

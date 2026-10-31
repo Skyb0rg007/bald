@@ -24,6 +24,7 @@ impl<'link> Survivors<'link> {
         {
             let twins = self.twins.get_or_insert_with(|| {
                 crate::twins(
+                    false,
                     files,
                     |_, _| true,
                     |file, section| {

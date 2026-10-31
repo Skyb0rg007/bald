@@ -464,7 +464,7 @@ pub fn finish_link_expanded<'link>(
                 "shared libraries cannot appear in a relocatable (-r) link",
             ));
         }
-        let mut deletions = if args.elf.layout.gc_sections {
+        let mut deletions = if args.elf.layout.gc_sections || !args.elf.linking.ld_lld {
             bald_output_rel_metadata::unwind::deletions(&files, &resolution, &discarded)?
         } else {
             Default::default()

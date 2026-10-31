@@ -63,7 +63,7 @@ pub fn scan(
                 }
                 // Potential diagnostics or GOT demands need the writer's exact liveness.
                 let ranges = lld_dead.get_or_insert_with(|| {
-                    bald_eh_frame_live::dead_ranges(cx.obj, shndx, relas, |symbol| {
+                    bald_eh_frame_live::dead_fde_ranges(cx.obj, shndx, relas, |symbol| {
                         cx.common.eh.is_some_and(|eh| {
                             eh.dead_target(cx.common.resolution, cx.file, symbol as u32, true)
                         })

@@ -511,7 +511,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
     }
     // GNU partial links reduce input notes even with explicit stack flags.
-    let gnu_stack = (!args.elf.linking.ld_lld
+    let mut gnu_stack = (!args.elf.linking.ld_lld
         && (relocatable || args.elf.layout.execstack.is_none()))
     .then(|| {
         let z = &args.elf.linking.z_flags;
@@ -527,6 +527,18 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             z.execstack_if_needed,
         )
     });
+    if relocatable
+        && !args.elf.linking.ld_lld
+        && let Some(exec) = args.elf.layout.execstack
+    {
+        let first_missing = files
+            .first()
+            .is_some_and(|file| file.section_features.stack_note().is_none());
+        let mut stack = bald_elf_stack_policy::gnu(files, arch.e_machine(), 0, true);
+        stack.exec |= first_missing && exec;
+        stack.header |= first_missing;
+        gnu_stack = Some(stack);
+    }
     let image = ImageOptions {
         noinhibit_exec: args.elf.linking.noinhibit_exec,
         entry: args.common.entry_name(),

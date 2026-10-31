@@ -36,7 +36,14 @@ pub fn apply(
     }
     if description.nonalloc {
         section.flags &= !SHF_ALLOC;
-        section.sh_type = bald_layout_script_types::nonallocated_output_type(&section.name);
+        if !lld
+            || !matches!(
+                section.sh_type,
+                bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA
+            )
+        {
+            section.sh_type = bald_layout_script_types::nonallocated_output_type(&section.name);
+        }
     }
     if description.noload && section.flags & SHF_ALLOC != 0 {
         section.sh_type = SHT_NOBITS;

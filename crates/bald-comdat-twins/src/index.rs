@@ -23,6 +23,7 @@ pub struct TwinIndex<'link> {
     dropped: Vec<Box<[bool]>>,
     maps: Vec<OnceLock<FileMap>>,
     legacy: OnceLock<Map>,
+    symbol_names: Vec<OnceLock<FxHashMap<usize, Vec<&'link [u8]>>>>,
     has_linkonce: bool,
     lld: bool,
 }
@@ -78,6 +79,7 @@ impl<'link> TwinIndex<'link> {
             dropped: discarded,
             maps: (0..files.len()).map(|_| OnceLock::new()).collect(),
             legacy: OnceLock::new(),
+            symbol_names: (0..files.len()).map(|_| OnceLock::new()).collect(),
             has_linkonce: files
                 .iter()
                 .any(|object| object.section_features.has_linkonce()),
@@ -99,11 +101,38 @@ impl<'link> TwinIndex<'link> {
                             &|file, section| self.is_dropped(file, section),
                             &mut map,
                         );
+                        if !self.lld {
+                            map.retain(|a, b| {
+                                self.names(a.file().index(), a.section().index())
+                                    == self.names(b.file().index(), b.section().index())
+                            });
+                        }
                         map
                     })
                 })?
                 .get(section)
         })
+    }
+
+    fn names(&self, file: usize, section: usize) -> &[&'link [u8]] {
+        let map = self.symbol_names[file].get_or_init(|| {
+            let object = self.files[file];
+            let mut map: FxHashMap<usize, Vec<&'link [u8]>> = FxHashMap::default();
+            for (index, symbol) in object.symbols.iter().enumerate() {
+                if symbol.sym_type() != bald_elf_types::STT_SECTION
+                    && let Some(section) = object.sym_real_section(index)
+                {
+                    map.entry(section.index())
+                        .or_default()
+                        .push(object.sym_name(symbol));
+                }
+            }
+            for names in map.values_mut() {
+                names.sort_unstable();
+            }
+            map
+        });
+        map.get(&section).map_or(&[], Vec::as_slice)
     }
 
     fn is_dropped(&self, file: usize, section: usize) -> bool {
@@ -132,12 +161,13 @@ impl<'link> TwinIndex<'link> {
                 }
                 let name = object.section_name(&object.sections[section]);
                 let size = object.section_geometry(section).0;
-                if let Some(&twin) = members.iter().find(|member| {
-                    let section = member.index();
+                if let Some(&twin) = members.iter().find(|candidate| {
+                    let section = candidate.index();
                     section < survivor.sections.len()
                         && !self.is_dropped(kf, section)
                         && survivor.section_name(&survivor.sections[section]) == name
                         && survivor.section_geometry(section).0 == size
+                        && (self.lld || self.names(fi, member.index()) == self.names(kf, section))
                 }) {
                     found.insert(
                         member,

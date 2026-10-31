@@ -295,7 +295,9 @@ pub fn unbracket_script(
                 Some(bald_script_sections::Place::Into { name, .. }) => name,
                 None => input,
             };
-            if let Some(index) = names.iter().position(|name| *name == output) {
+            if (script.lld || input == output)
+                && let Some(index) = names.iter().position(|name| *name == output)
+            {
                 live[index] = true;
             }
         }
@@ -355,7 +357,10 @@ impl<'a> StartStop<'a> {
     ) -> Self {
         let (mut markers, mut names) = defined_markers(resolution, false);
         if let Some(script) = script {
-            for (name, _, _) in script.symbols() {
+            for (name, provide, _) in script.symbols() {
+                if !script.lld && !provide {
+                    continue;
+                }
                 let Some(global) = resolution.lookup_idx(name) else {
                     continue;
                 };

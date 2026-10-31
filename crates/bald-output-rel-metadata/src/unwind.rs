@@ -13,6 +13,13 @@ pub fn deletions(
     discarded: &[Option<Vec<bool>>],
 ) -> Result<Deletions> {
     let mut result = Deletions::default();
+    if !discarded
+        .iter()
+        .flatten()
+        .any(|mask| mask.iter().any(|&dead| dead))
+    {
+        return Ok(result);
+    }
     for (file, object) in files.iter().enumerate() {
         for (section, header) in object.sections.iter().enumerate() {
             let name = object.section_name(header);
@@ -43,7 +50,12 @@ pub fn deletions(
                 let pc = record.end() - record.body().len();
                 let target = rows.get(&(pc as u64)).and_then(|&symbol| {
                     let symbol = symbol as usize;
-                    if symbol < object.first_global {
+                    if object.sym_real_section(symbol).is_some_and(|section| {
+                        discarded[file]
+                            .as_ref()
+                            .is_some_and(|mask| mask[section.index()])
+                    }) || symbol < object.first_global
+                    {
                         object
                             .sym_real_section(symbol)
                             .map(|section| (file, section.index()))

@@ -14,13 +14,10 @@ bald_id::define_u32_id! {
 #[derive(Clone, Debug)]
 pub struct ScriptWrite {
     pub out_sec: OutputSectionId,
-    /// Offset within the output section.
     pub offset: u64,
-    /// Total bytes to write; `pattern` repeats to cover it.
     pub len: u64,
     pub pattern: Vec<u8>,
 }
-/// Where one linker-script assignment landed in an output section.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptDot {
@@ -39,7 +36,6 @@ impl ScriptDot {
     }
 }
 const _: [(); 16] = [(); std::mem::size_of::<ScriptDot>()];
-/// Where one linker-script data command writes its bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptDataSite {
@@ -78,11 +74,6 @@ pub struct MemoryRegionUsage {
 }
 const _: [(); std::mem::size_of::<(String, u64, u64, u64)>()] =
     [(); std::mem::size_of::<MemoryRegionUsage>()];
-/// One step of a script output section's body, in the order the script
-/// wrote it. Binning decides the order and the membership; the offsets come
-/// out of replaying this against the address the section is given, because
-/// `. = ALIGN(n)` inside a body aligns an ADDRESS, and the address is not
-/// known until layout hands one out.
 #[derive(Clone, Debug)]
 pub enum ScriptItem {
     /// Position of a section-class input selector, including empty later references.
@@ -785,7 +776,12 @@ pub fn update_output_size(
 ) {
     output.size = size;
     output.inputs.set_cleared(plan.zero_contents);
-    if output.flags & SHF_ALLOC == 0
+    if (!script.lld
+        || !matches!(
+            output.sh_type,
+            bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA
+        ))
+        && output.flags & SHF_ALLOC == 0
         && output_description(script, output).is_some_and(|description| description.nonalloc)
         && plan
             .items

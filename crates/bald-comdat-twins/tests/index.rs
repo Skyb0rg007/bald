@@ -82,7 +82,7 @@ fn check_index(objects: &[FileRef<'_>]) {
             debug_twin_candidate(lld, header.sh_type, header.sh_flags)
         };
         let dropped = |file, _| file != 0;
-        let eager = twins(objects, wanted, dropped);
+        let eager = twins(lld, objects, wanted, dropped);
         assert!(!eager.is_empty());
         let lazy = TwinIndex::new(objects, lld, dropped);
         assert!(

@@ -18,6 +18,27 @@ pub fn dead_ranges(
     target_ranges(object, section, relas, true, discarded)
 }
 
+/// LLD retains CIEs even when all their FDEs were discarded.
+pub fn dead_fde_ranges(
+    object: &ObjectFile<'_>,
+    section: usize,
+    relas: &Relocations<'_>,
+    discarded: impl Fn(usize) -> bool,
+) -> Vec<Range<u64>> {
+    let mut dead = dead_ranges(object, section, relas, discarded);
+    if let Ok(bytes) = object.section_bytes(section) {
+        dead.retain(|range| {
+            records_in(
+                &bytes[range.start as usize..range.end as usize],
+                object.big_endian,
+            )
+            .next()
+            .is_some_and(|entry| matches!(entry, Ok(Entry::Record(record)) if record.is_fde()))
+        });
+    }
+    dead
+}
+
 /// Diagnostic pruning is justified by current collection, not a neutral pointer alone.
 pub fn collected_ranges(
     object: &ObjectFile<'_>,

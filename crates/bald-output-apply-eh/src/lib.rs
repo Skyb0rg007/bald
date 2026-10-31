@@ -410,7 +410,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                         obj.name
                     ))
                 })?;
-            if !layout.lld
+            if !converted
+                && !layout.lld
                 && layout.pic
                 && bald_eh_frame_policy::absolute_cfi(obj.e_machine, rela.rtype())
                 && !(layout.arch.is_ppc64()

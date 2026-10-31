@@ -94,6 +94,9 @@ pub fn configure<'link>(
         ) else {
             continue;
         };
+        if selected == Place::Discard && !script.lld {
+            continue;
+        }
         let mut subset = vec![Vec::new(); files.len()];
         subset[source.file().index()].extend(
             cx.sites[source.file().index()]

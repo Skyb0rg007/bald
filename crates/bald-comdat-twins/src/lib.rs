@@ -28,6 +28,7 @@ pub fn debug_twin_candidate(lld: bool, sh_type: u32, sh_flags: u64) -> bool {
 /// the first copy in file order is the one that survived; `dropped` says
 /// which sections the link discarded.
 pub fn twins<'link>(
+    lld: bool,
     files: &[FileRef<'link>],
     wanted: impl Fn(FileRef<'link>, usize) -> bool + Sync,
     dropped: impl Fn(usize, usize) -> bool + Sync,
@@ -93,7 +94,38 @@ pub fn twins<'link>(
     if files.iter().any(|obj| obj.section_features.has_linkonce()) {
         legacy::extend(files, &wanted, &dropped, &mut found);
     }
+    if !lld {
+        found.retain(|a, b| {
+            matching_symbols(
+                files[a.file().index()],
+                a.section().index(),
+                files[b.file().index()],
+                b.section().index(),
+            )
+        });
+    }
     found
 }
 
 pub mod placed;
+
+/// BFD follows discarded copies only when their defined symbol names agree.
+pub fn matching_symbols(a: FileRef<'_>, ai: usize, b: FileRef<'_>, bi: usize) -> bool {
+    fn names(file: FileRef<'_>, section: usize) -> Vec<&[u8]> {
+        let mut names: Vec<_> = file
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(i, sym)| {
+                sym.sym_type() != bald_elf_types::STT_SECTION
+                    && file
+                        .sym_real_section(*i)
+                        .is_some_and(|s| s.index() == section)
+            })
+            .map(|(_, sym)| file.sym_name(sym))
+            .collect();
+        names.sort_unstable();
+        names
+    }
+    names(a, ai) == names(b, bi)
+}

@@ -28,7 +28,13 @@ pub fn apply(script: Option<&Sections>, outputs: &mut [OutputSection], layout: &
     ];
     for id in tables.into_iter().flatten() {
         let section = &mut outputs[id];
-        if script.claim_linker_made(&section.name) == Some(Place::Discard) {
+        if (script.lld
+            || !matches!(
+                section.sh_type,
+                bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA | bald_elf_types::SHT_RELR
+            ))
+            && script.claim_linker_made(&section.name) == Some(Place::Discard)
+        {
             section.size = 0;
             section.flags = 0;
             section.sh_type = bald_elf_types::SHT_NOBITS;

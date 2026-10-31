@@ -21,21 +21,13 @@ use bald_resolve_types::{
 };
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering};
-/// Phase 1 reads symbols only, allowing concurrent COMDAT dedup; phase 2 reads discard masks.
 pub struct Phase1<'link> {
     per_file: Vec<FileOccurrences<'link>>,
-    /// Wrapped occurrences in symbol order: symbol, renamed name, route, identity.
-    /// Counting and scatter share their hashes; empty without --wrap.
     wrapped: Vec<Vec<WrappedOccurrence<'link>>>,
-    /// Per shard, the estimated distinct names on links large enough to
-    /// sketch them.
     distinct: Option<[usize; NSHARDS]>,
     real_bindings: rustc_hash::FxHashMap<Vec<u8>, bool>,
 }
 const SKETCH_REGISTERS: usize = 512;
-/// One HyperLogLog register set per resolution shard, shared by the phase-1
-/// workers. Registers saturate after a few hundred names, so nearly every
-/// update is a shared read.
 struct NameSketches(Box<[AtomicU8]>);
 impl NameSketches {
     fn new() -> Self {
@@ -63,8 +55,6 @@ impl NameSketches {
         })
     }
 }
-/// Phase 1 (parallel per file): resolve each global symbol's final name
-/// (after --wrap) and route it, preserving symbol order. Parse already
 /// supplied the normal names' route and keyed identity metadata.
 /// Each file's occurrences are counting-sorted by shard into a single
 /// slice, with `offsets[s]..offsets[s+1]` delimiting shard `s`'s bucket.
@@ -670,6 +660,12 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                 // A definition inside a discarded COMDAT group section does
                 // not exist for resolution purposes; the winning group's
                 // copy (identical by the ODR) defines the symbol instead.
+                if excluded && sym.binding() == STB_WEAK {
+                    if g.strong_ref.is_none() {
+                        g.lost_copy = bald_resolve_types::LostCopy::Weak;
+                    }
+                    continue;
+                }
                 if discarded_copy {
                     // If the winning group does not define it too (an ODR
                     // violation), this file's own references are left

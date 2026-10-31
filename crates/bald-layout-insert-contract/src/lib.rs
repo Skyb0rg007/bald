@@ -207,7 +207,19 @@ pub fn effective_anchor<'a>(
 }
 
 /// Synthetic sections LLD creates before resolving INSERT, even if later empty.
-pub fn lld_synthetic(anchor: &[u8]) -> bool {
+pub fn lld_synthetic(arch: Arch, anchor: &[u8]) -> bool {
+    if matches!(anchor, b".rel.dyn" | b".rel.plt") {
+        return !arch.uses_rela();
+    }
+    if matches!(anchor, b".rela.dyn" | b".rela.plt") {
+        return arch.uses_rela();
+    }
+    if anchor == b".ARM.exidx" {
+        return arch.e_machine() == bald_elf_types::EM_ARM;
+    }
+    if matches!(anchor, b".branch_lt" | b".glink") {
+        return arch.is_ppc64();
+    }
     matches!(
         anchor,
         b".got"
@@ -229,7 +241,7 @@ pub fn lld_synthetic(anchor: &[u8]) -> bool {
 }
 
 pub fn permits_absent(sc: &Sections, arch: Arch, anchor: &[u8]) -> bool {
-    ((!sc.lld && default_anchor(arch, anchor)) || (sc.lld && lld_synthetic(anchor)))
+    ((!sc.lld && default_anchor(arch, anchor)) || (sc.lld && lld_synthetic(arch, anchor)))
         || sc.commands().iter().enumerate().any(|(ci, command)| {
             !sc.dropped(ci)
                 && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)

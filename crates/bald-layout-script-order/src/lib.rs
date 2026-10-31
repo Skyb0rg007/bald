@@ -13,24 +13,14 @@ use bald_layout_script_types::MemoryRegionUsage;
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
-/// Everything the script decided.
 pub struct Plan {
     pub segments: Vec<Segment>,
-    /// Program headers the image will carry (LOAD segments plus the fixed
-    /// extras), and the ELF+phdr bytes they occupy.
     pub phnum: u64,
     pub headers_size: u64,
-    /// File offset just past the loadable image; the non-allocated sections
-    /// are written from here.
     pub file_off: u64,
-    /// Address just past the loadable image (`_end`).
     pub image_end: u64,
-    /// Values for the symbols the script assigns.
     pub symbols: FxHashMap<Vec<u8>, u64>,
-    /// The section ld gives each of them.
     pub symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
-    /// The program header table, when the script's PHDRS command declared
-    /// one: what the image carries, verbatim and in that order.
     pub phdrs: Option<Vec<Phdr>>,
     /// The RELRO region, when the script marked its end with
     /// `DATA_SEGMENT_RELRO_END`: (address, size).
@@ -174,7 +164,13 @@ pub fn drop_absorbed(
     order: &mut Vec<OutputSectionId>,
 ) {
     order.retain(|s| {
-        sc.claim_linker_made(&outsecs[*s].name) != Some(bald_script_sections::Place::Discard)
+        (!sc.lld
+            && matches!(
+                outsecs[*s].sh_type,
+                bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA | bald_elf_types::SHT_RELR
+            )
+            || sc.claim_linker_made(&outsecs[*s].name)
+                != Some(bald_script_sections::Place::Discard))
             && absorbed_into(sc, outsecs, fed, s.index()).is_none_or(|host| host == s.index())
     });
 }
@@ -422,7 +418,7 @@ pub fn insert_order(
             SHT_PROGBITS,
         );
         let (anchor, after) = if sc.lld
-            && insert::lld_synthetic(anchor)
+            && insert::lld_synthetic(arch, anchor)
             && !order.iter().any(|id| outsecs[*id].name.as_ref() == anchor)
         {
             let (name, flags, kind) = insert::lld_synthetic_header(anchor, sc.z.now);
