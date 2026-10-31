@@ -1,10 +1,8 @@
 use crate::BinOptions;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
-use bald_elf_types::SHF_COMPRESSED;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
-    SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
+    SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
 };
 use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSections};
 use bald_input_storage::LinkStorage;
@@ -321,24 +319,14 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             };
             let osec = &mut outsecs.secs[idx];
-            osec.inputs.add_ordinary();
-            osec.flags |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
-            if obj.e_machine == bald_elf_types::EM_X86_64 {
-                osec.flags |= shdr.sh_flags & 0x1000_0000;
-            }
-            if relocatable || shdr.sh_flags & SHF_MERGE != 0 || osec.entsize != 0 {
-                let merge = SHF_MERGE | bald_elf_types::SHF_STRINGS;
-                let differs = osec.flags & merge != shdr.sh_flags & merge
-                    || (shdr.sh_flags & SHF_MERGE != 0 && osec.entsize != shdr.sh_entsize);
-                if osec.size == 0 {
-                    (osec.flags, osec.entsize) = (osec.flags & !merge, 0);
-                }
-                osec.flags |= shdr.sh_flags & if relocatable { !SHF_COMPRESSED } else { merge };
-                osec.entsize = osec.entsize.max(shdr.sh_entsize);
-                if osec.size != 0 && differs {
-                    (osec.flags, osec.entsize) = (osec.flags & !merge, 0);
-                }
-            }
+            bald_layout_bin_types::flags::add(
+                osec,
+                shdr.sh_flags,
+                shdr.sh_entsize,
+                obj.e_machine,
+                relocatable,
+                opts.mode.lld(),
+            );
             if osec.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
                 osec.sh_type = shdr.sh_type;
             }
