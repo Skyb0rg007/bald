@@ -118,11 +118,27 @@ pub fn classify(
                     String::from_utf8_lossy(global.name)
                 );
             }
-            if matches!(global.def, Definition::WeakUndef) || (unbound_weak && !policy.shared) {
+            if matches!(global.def, Definition::WeakUndef)
+                && (global.strong_ref.is_none()
+                    || policy.lld
+                    || !matches!(policy.arch, Arch::X86 | Arch::X86_64))
+                || (unbound_weak && !policy.shared)
+            {
                 // An executable calling a weak name the loader may still
                 // bind gets a PLT entry for the call, as with ld and lld. It
                 // is not canonical: the symbol's link-time value stays 0, so
                 // `if (&hook)` still reads the loader's answer.
+                if policy.pie
+                    && policy.arch == Arch::X86
+                    && flags.direct()
+                    && flags.abs_ref()
+                    && !flags.plt_call()
+                {
+                    return Ok(Outcome::Import {
+                        got: flags.got(),
+                        slot: Slot::AbsImport,
+                    });
+                }
                 if !policy.shared && (flags.direct() || flags.plt_call()) {
                     return Ok(Outcome::Import {
                         got: flags.got(),

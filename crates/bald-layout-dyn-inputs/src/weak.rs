@@ -18,7 +18,7 @@ pub fn direct_zero(
         let refs = kinds[id];
         if flags[id.index()] & GF_UNDEFINED_WEAK != 0
             && (if pie {
-                !refs.got() && !refs.plt_call() && !refs.tls()
+                !refs.got() && !refs.plt_call() && !refs.tls() && !refs.direct()
             } else {
                 refs.direct()
             })
@@ -94,10 +94,6 @@ pub fn settle_dropped<'link>(
             options.unresolved.unresolved,
             bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
         );
-    let settle_weak = options.lld || dynamic_weak.is_none();
-    if !settle_weak && !waive_regular {
-        return Ok(());
-    }
     let candidates: Vec<GlobalId> = resolution
         .undefined
         .iter()
@@ -109,7 +105,7 @@ pub fn settle_dropped<'link>(
         .filter(|id| {
             matches!(
                 resolution.globals[id.index()].def,
-                Definition::Dynamic { weak, .. } if if weak { settle_weak } else { waive_regular }
+                Definition::Dynamic { weak, .. } if weak || waive_regular
             )
         })
         .collect();
@@ -154,7 +150,9 @@ pub fn settle_dropped<'link>(
         {
             let global = &mut resolution.globals[id.index()];
             let weak = matches!(global.def, Definition::Dynamic { weak: true, .. });
-            if (!weak || options.lld || options.unresolved.shared) && global.name.contains(&b'@') {
+            if (!weak || options.lld || options.unresolved.shared || dynamic_weak == Some(true))
+                && global.name.contains(&b'@')
+            {
                 continue; // A missing version still requires an undefined-version diagnostic.
             }
             global.def = if options.unresolved.shared {

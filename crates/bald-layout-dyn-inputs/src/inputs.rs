@@ -260,6 +260,7 @@ pub fn collect(
             .filter(|id| {
                 resolution.globals[id.index()].strong_ref
                     == Some(bald_resolve_types::StrongReference::Forced)
+                    && !matches!(resolution.globals[id.index()].def, Definition::Dynamic { source, .. } if source.dso().is_some())
             })
             .collect();
         if !forced.is_empty() {

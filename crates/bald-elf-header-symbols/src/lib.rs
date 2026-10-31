@@ -136,6 +136,7 @@ pub fn rebind_missing<'link>(
         diagnostics,
         resolution,
         bald_resolve_run::UndefinedDiagnosticInputs {
+            gc_sections: args.elf.layout.gc_sections,
             pic: args.elf.output_kind.is_pie(),
             relocatable: false,
             script: inputs.options.script.sections,

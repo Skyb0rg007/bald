@@ -576,6 +576,7 @@ pub fn run<'link>(
     };
     check(diag, &resolution, files, resolve.lto_undefined, policy)?;
     let diagnostic_inputs = bald_resolve_run::UndefinedDiagnosticInputs {
+        gc_sections: gc.enabled,
         pic: resolve.pic,
         relocatable: resolve.relocatable,
         script: resolve.script,

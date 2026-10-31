@@ -157,7 +157,7 @@ pub fn check_shlib_undefined<'link>(
         bool,
     ),
     resolution: &resolve::Resolution<'link>,
-    gc_sections: bool,
+    (gc_sections, ignore_regular): (bool, bool),
     warn: bool,
 ) -> Result<()> {
     use std::path::Path;
@@ -212,6 +212,14 @@ pub fn check_shlib_undefined<'link>(
                     }
             ) || (lld && g.strong_reference().is_none() && !collected_markers.contains(name))
                 || (!lld && !gc_sections && g.strong_reference().is_some())
+                || (!lld
+                    && ignore_regular
+                    && resolution.lookup_idx(name).is_some_and(|id| {
+                        resolution
+                            .file_globals
+                            .iter()
+                            .any(|globals| globals.contains(&id))
+                    }))
         }) || providers.iter().any(|d| d.defs.contains_key(name))
             || (lld
                 && resolution

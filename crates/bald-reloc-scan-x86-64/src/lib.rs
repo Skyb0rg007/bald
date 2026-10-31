@@ -251,7 +251,7 @@ impl RelocScan for X86<'_> {
                 && s.flags() & GF_UNDEFINED_WEAK != 0
                 && matches!(kind, RK_DIRECT | RK_ABSREF | RK_ABSDIRECT)
             {
-                if !s.cx.common.lld && !section.writable {
+                if !s.cx.common.lld && section.executable {
                     out.import(global, ImportKind::Direct);
                 }
                 return Ok(0);
@@ -288,7 +288,10 @@ impl RelocScan for X86<'_> {
                 }
                 RK_DIRECT => out.import(global, ImportKind::Direct),
                 RK_ABSREF => out.import(global, ImportKind::AbsRef),
-                RK_ABSDIRECT if section.writable && s.rtype() == R_X86_64_64 => {
+                RK_ABSDIRECT
+                    if (section.writable || !s.cx.common.lld && loader_weak(s.cx, s.flags()))
+                        && s.rtype() == R_X86_64_64 =>
+                {
                     out.import(global, ImportKind::AbsRef);
                 }
                 RK_ABSDIRECT

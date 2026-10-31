@@ -1,6 +1,5 @@
 //! The per-file relocation scan's dispatch to each target's scanner: the
 //! one place that needs every architecture's scan crate.
-
 use anyhow::Result;
 use bald_elf_types::Arch;
 use bald_input_types::{FileId, ObjectFile};
@@ -11,7 +10,6 @@ use bald_reloc_scan_ppc64::scan_file_ppc64;
 use bald_reloc_scan_riscv64::scan_file_riscv64;
 use bald_reloc_scan_sh4::scan_file_sh4;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
-
 pub fn scan_file(
     context: &ScanContext<'_>,
     file_idx: FileId,

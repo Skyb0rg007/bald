@@ -56,6 +56,7 @@ pub struct ResolveInputs<'a, 'link> {
 
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
+    pub gc_sections: bool,
     pub pic: bool,
     pub relocatable: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -261,7 +262,10 @@ fn diagnose_undefined<'link>(
         };
         if matches!(reference, StrongReference::File(_))
             && !referenced.contains_key(&index)
-            && (visibility == 0 || inputs.ld_lld || discarded_references.contains(&index))
+            && (visibility == 0
+                || inputs.ld_lld
+                || inputs.gc_sections
+                || discarded_references.contains(&index))
         {
             strong_dynamic_references
                 .extend(matches!(global.def, Definition::WeakUndef).then_some(index));

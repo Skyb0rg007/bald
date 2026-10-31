@@ -202,6 +202,8 @@ impl RelocScan for I386 {
                         || *writable && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0) =>
             {
                 out.loader_word(s, g);
+                // Preserve a PC-relative weak word through PIE settlement.
+                out.import(g, ImportKind::Direct);
             }
             // A shared library's R_386_PC32 to a symbol the loader may bind
             // elsewhere: the loader fills it (a dynamic R_386_PC32), as GNU
@@ -249,7 +251,9 @@ impl RelocScan for I386 {
                 if !s.cx.common.pic && s.flags() & GF_UNDEFINED_WEAK != 0 {
                     // Match x86-64: data-only words need no loader name;
                     // a direct word also settles any GOT view to zero.
-                    if !s.cx.common.lld && !*writable {
+                    if !s.cx.common.lld
+                        && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0
+                    {
                         out.import(global, ImportKind::Direct);
                     }
                 } else if s.cx.common.pic

@@ -78,6 +78,7 @@ pub struct RwxSegmentOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct SharedObjectOptions<'a> {
     pub check_undefined: bool,
+    pub ignore_regular: bool,
     pub dynamic_linker: &'a str,
     pub gc_sections: bool,
     /// `--warn-unresolved-symbols`: a missing name is a warning.
@@ -90,6 +91,11 @@ impl<'a> SharedObjectOptions<'a> {
     pub fn from_args(elf: &'a bald_args_elf::ElfArgs, interp: &'a str) -> Self {
         Self {
             check_undefined: elf.checks_shlib_undefined(),
+            ignore_regular: matches!(
+                elf.linking.unresolved,
+                bald_args_elf::Unresolved::IgnoreAll
+                    | bald_args_elf::Unresolved::IgnoreInObjectFiles
+            ),
             dynamic_linker: interp,
             gc_sections: elf.layout.gc_sections,
             warn: elf.linking.undef_action != bald_args_elf::UndefAction::Fail,
@@ -692,7 +698,7 @@ fn check_shared_objects<'link>(
         options.dynamic_linker,
         (dsos, &kept, options.ld_lld),
         resolution,
-        options.gc_sections,
+        (options.gc_sections, options.ignore_regular),
         options.warn,
     )
 }

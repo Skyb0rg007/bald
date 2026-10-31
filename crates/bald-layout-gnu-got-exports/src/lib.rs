@@ -1,4 +1,5 @@
 //! Export scans, including GNU backend exports found in live GOT demands.
+pub mod waived;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_layout_dyn_common::export_versions::exported_spelling;

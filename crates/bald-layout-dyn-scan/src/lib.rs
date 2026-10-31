@@ -354,7 +354,6 @@ pub fn scan_prepare(
             diagnostics,
         )?;
     }
-
     if !shared
         && !export_dynamic
         && !lld_exports
@@ -459,11 +458,7 @@ pub fn scan_prepare(
             }
             exports.push(gidx);
         };
-        // Nearly every DSO name misses the regular-definition table. Probe
-        // them all in parallel, then admit the hits serially in DSO order,
-        // which is the export order.
-        // GC or ICF may have probed this complete, immutable input list
-        // already. Reuse its answers without rebuilding the name list.
+        // Reuse GC/ICF name probes, or probe in parallel and admit in DSO order.
         let found: Vec<Option<GlobalId>> = if !resolution.dso_name_globals.is_empty() {
             resolution.dso_name_globals.clone()
         } else {
@@ -518,12 +513,14 @@ pub fn scan_prepare(
         || pie && lld_exports && dynamic_undefined_weak == Some(true);
     let loader_weak = if !loader_present || dynamic_undefined_weak == Some(false) {
         0
-    } else if notext_weak_words {
+    } else if notext_weak_words
+        || bald_layout_gnu_got_exports::waived::readonly_weak(files, lld_exports, pie)
+    {
         GF_INTERPOSABLE | GF_UNDEFINED_WEAK | GF_NOTEXT_WORD
     } else {
         GF_INTERPOSABLE | GF_UNDEFINED_WEAK
     };
-    let gflags = bald_reloc::build_global_flags(
+    let mut gflags = bald_reloc::build_global_flags(
         files,
         resolution,
         &preemptible,
@@ -542,8 +539,14 @@ pub fn scan_prepare(
                     )
                 }),
     );
-    // A fully static link has no interposable symbol anywhere; the scan's
-    // fast path skips import collection wholesale on that basis.
+    bald_layout_gnu_got_exports::waived::mark(
+        resolution,
+        &mut gflags,
+        (files, dsos),
+        loader_present && !shared && !lld_exports,
+        export_dynamic,
+        dynamic_list,
+    );
     let has_interposable = gflags
         .iter()
         .any(|&f| f & bald_reloc_scan::GF_INTERPOSABLE != 0);
