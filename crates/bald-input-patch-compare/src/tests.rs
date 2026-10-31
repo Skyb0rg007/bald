@@ -296,48 +296,50 @@ fn many_changed_gaps_fall_back_to_a_complete_window_patch() {
 
 #[test]
 fn compact_and_explicit_comparisons_agree_on_every_byte_and_bounded_gap_fallback() {
-    use bald_input_patch_spans::union::RegularWindows;
-    let len = 3 + 65 * 16;
-    let sec = section(len, &[]);
-    let compact = RegularWindows::new(3, 16, 65, len).unwrap();
-    let explicit =
-        WindowUnion::from_pairs(compact.view().iter().map(|w| (w.start, w.end)).collect());
-    let data = vec![0xa5; len + 3];
-    let key = |result| match result {
-        Comparison::Unchanged => (0, Vec::new()),
-        Comparison::Changed => (1, Vec::new()),
-        Comparison::Gaps(copies) => (
-            2,
-            copies
-                .iter()
-                .map(|c| (c.input_start, c.input_end, c.output_start))
-                .collect(),
-        ),
-    };
-    for count in [1, 8, 9, 65] {
-        for at in 0..len {
-            let mut output = vec![0xa5; len];
-            output[at] ^= 128;
-            for i in 0..count - 1 {
-                output[11 + i * 16] ^= 1;
+    for width in [4, 8] {
+        use bald_input_patch_spans::union::RegularWindows;
+        let len = 3 + 65 * 16;
+        let sec = section(len, &[]);
+        let compact = RegularWindows::with_width(3, 16, 65, width, len).unwrap();
+        let explicit =
+            WindowUnion::from_pairs(compact.view().iter().map(|w| (w.start, w.end)).collect());
+        let data = vec![0xa5; len + 3];
+        let key = |result| match result {
+            Comparison::Unchanged => (0, Vec::new()),
+            Comparison::Changed => (1, Vec::new()),
+            Comparison::Gaps(copies) => (
+                2,
+                copies
+                    .iter()
+                    .map(|c| (c.input_start, c.input_end, c.output_start))
+                    .collect(),
+            ),
+        };
+        for count in [1, 8, 9, 65] {
+            for at in 0..len {
+                let mut output = vec![0xa5; len];
+                output[at] ^= 128;
+                for i in 0..count - 1 {
+                    output[3 + width + i * 16] ^= 1;
+                }
+                let left = compare_output(
+                    compact.view(),
+                    &sec,
+                    &data,
+                    Some(&(0, len as u64)),
+                    None,
+                    &output,
+                );
+                let right = compare_output(
+                    explicit.view(),
+                    &sec,
+                    &data,
+                    Some(&(0, len as u64)),
+                    None,
+                    &output,
+                );
+                assert_eq!(key(left), key(right), "count={count}, byte={at}");
             }
-            let left = compare_output(
-                compact.view(),
-                &sec,
-                &data,
-                Some(&(0, len as u64)),
-                None,
-                &output,
-            );
-            let right = compare_output(
-                explicit.view(),
-                &sec,
-                &data,
-                Some(&(0, len as u64)),
-                None,
-                &output,
-            );
-            assert_eq!(key(left), key(right), "count={count}, byte={at}");
         }
     }
 }

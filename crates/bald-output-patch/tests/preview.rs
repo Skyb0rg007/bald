@@ -175,6 +175,8 @@ fn window_queries_match_native_execution_at_dense_and_empty_boundaries() {
     .chain([
         WindowUnion::Regular(RegularWindows::new(3, 16, 4096, size).unwrap()),
         WindowUnion::Regular(RegularWindows::new(size - 8, 16, 1, size).unwrap()),
+        WindowUnion::Regular(RegularWindows::with_width(3, 16, 4096, 4, size).unwrap()),
+        WindowUnion::Regular(RegularWindows::with_width(size - 4, 16, 1, 4, size).unwrap()),
     ]) {
         let mut original = image(false, false);
         original.resize(0x200 + size, 0x5a);

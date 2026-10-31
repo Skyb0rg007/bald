@@ -2,7 +2,9 @@
 use crate::{PatchWindow, windows_from_union};
 use std::ops::Range;
 
-/// Regular disjoint eight-byte windows. Construction checks all arithmetic and
+const FOUR_BYTE: usize = 1 << (usize::BITS - 1);
+
+/// Regular disjoint four- or eight-byte windows. Construction checks arithmetic and
 /// the final bound; later users still validate against their own contribution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RegularWindows {
@@ -11,12 +13,26 @@ pub struct RegularWindows {
     count: usize,
 }
 
+const _: [(); 3 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<RegularWindows>()];
+
 impl RegularWindows {
     pub fn new(first: usize, stride: usize, count: usize, len: usize) -> Option<Self> {
-        if stride < 8
+        Self::with_width(first, stride, count, 8, len)
+    }
+
+    pub fn with_width(
+        first: usize,
+        stride: usize,
+        count: usize,
+        width: usize,
+        len: usize,
+    ) -> Option<Self> {
+        if !matches!(width, 4 | 8)
+            || count & FOUR_BYTE != 0
+            || stride < width
             || first
                 .checked_add(stride.checked_mul(count.checked_sub(1)?)?)?
-                .checked_add(8)?
+                .checked_add(width)?
                 > len
         {
             return None;
@@ -24,8 +40,15 @@ impl RegularWindows {
         Some(Self {
             first,
             stride,
-            count,
+            // Checked geometry bounds the count to at most len / 4, leaving
+            // its high bit free without increasing the three-word payload.
+            count: count | if width == 4 { FOUR_BYTE } else { 0 },
         })
+    }
+
+    #[inline]
+    fn width(self) -> usize {
+        if self.count & FOUR_BYTE == 0 { 8 } else { 4 }
     }
 
     #[inline]
@@ -108,7 +131,7 @@ impl WindowView<'_> {
     pub fn len(self) -> usize {
         match self {
             Self::Explicit(windows) => windows.len(),
-            Self::Regular(windows) => windows.count,
+            Self::Regular(windows) => windows.count & !FOUR_BYTE,
         }
     }
 
@@ -121,11 +144,11 @@ impl WindowView<'_> {
     pub fn get(self, index: usize) -> Option<PatchWindow> {
         match self {
             Self::Explicit(windows) => windows.get(index).copied(),
-            Self::Regular(windows) => (index < windows.count).then(|| {
+            Self::Regular(windows) => (index < (windows.count & !FOUR_BYTE)).then(|| {
                 let start = windows.first + index * windows.stride;
                 PatchWindow {
                     start,
-                    end: start + 8,
+                    end: start + windows.width(),
                 }
             }),
         }
@@ -147,7 +170,7 @@ impl WindowView<'_> {
             Self::Regular(windows) => Self::Regular(RegularWindows {
                 first: windows.first + range.start * windows.stride,
                 stride: windows.stride,
-                count: range.len(),
+                count: range.len() | (windows.count & FOUR_BYTE),
             }),
         }
     }

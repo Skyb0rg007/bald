@@ -64,29 +64,33 @@ fn plan(section: PatchSec) -> PatchPlan {
 
 #[test]
 fn compact_geometry_is_checked_against_the_actual_contribution() {
-    use bald_input_patch_spans::union::{RegularWindows, WindowUnion, WindowView};
-    for len in [47, 48, 49] {
-        let mut sec = section(
-            PatchMode::Window {
-                windows: WindowUnion::Regular(RegularWindows::new(8, 16, 3, 48).unwrap()),
-                zero_to: 0,
-            },
-            Some(8),
-        );
-        sec.size = len;
-        let mut pending = plan(sec);
-        pending.files[0].data = vec![0; len as usize].into();
-        let image = vec![0; 8 + len as usize];
-        let result = validate_patch_plan(&image, &pending);
-        if len < 48 {
-            assert!(result.is_err());
-        } else {
-            let (operations, _) = result.unwrap().into_parts();
-            let ValidatedPatchOperation::Window(patch) = &operations[0] else {
-                panic!("expected window operation");
-            };
-            assert!(matches!(patch.relative_windows(), WindowView::Regular(_)));
-            assert_eq!(patch.relative_windows().get(2).unwrap().end, 48);
+    for width in [4, 8] {
+        use bald_input_patch_spans::union::{RegularWindows, WindowUnion, WindowView};
+        for len in [39 + width, 40 + width, 41 + width] {
+            let mut sec = section(
+                PatchMode::Window {
+                    windows: WindowUnion::Regular(
+                        RegularWindows::with_width(8, 16, 3, width, 40 + width).unwrap(),
+                    ),
+                    zero_to: 0,
+                },
+                Some(8),
+            );
+            sec.size = len as u64;
+            let mut pending = plan(sec);
+            pending.files[0].data = vec![0; len].into();
+            let image = vec![0; 8 + len];
+            let result = validate_patch_plan(&image, &pending);
+            if len < 40 + width {
+                assert!(result.is_err());
+            } else {
+                let (operations, _) = result.unwrap().into_parts();
+                let ValidatedPatchOperation::Window(patch) = &operations[0] else {
+                    panic!("expected window operation");
+                };
+                assert!(matches!(patch.relative_windows(), WindowView::Regular(_)));
+                assert_eq!(patch.relative_windows().get(2).unwrap().end, 40 + width);
+            }
         }
     }
 }
