@@ -1,17 +1,15 @@
 pub mod symbol_features;
 use anyhow::{Context, Result, bail};
+use bald_elf_abi::{Shdr, Sym};
+use bald_elf_types::{Arch, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL};
 use bald_error::implementation::{
     anyhow_context_message as context_error, integer_context as integer,
 };
-
-use bald_elf_abi::{Shdr, Sym};
-use bald_elf_types::{Arch, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL};
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_relocations::lazy::{LazyRelocations, ScratchRelocations};
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::Relocations;
 use bald_section_class::SectionClass;
-
 // Keep these foundational IDs defined at their call site. Nearly every ELF
 // hot path inlines their accessors, and an exported macro gives those methods
 // definition-site spans in another crate, perturbing PGO identity across the
@@ -34,18 +32,15 @@ macro_rules! index_type {
             bytemuck::Zeroable,
         )]
         pub struct $name(u32);
-
         impl $name {
             #[inline]
             pub const fn from_u32(value: u32) -> Self {
                 Self(value)
             }
-
             #[inline]
             pub fn try_from_usize(value: usize) -> Option<Self> {
                 Some(Self(u32::try_from(value).ok()?))
             }
-
             #[inline(always)]
             pub const fn from_usize_unchecked(value: usize) -> Self {
                 debug_assert!(value <= u32::MAX as usize);
@@ -350,15 +345,29 @@ pub fn incremental_slot_of(size: u64) -> u64 {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GsymMeta {
     pub len: u32,
-    /// An archive member's `GsymMeta::*` bits for the symbol; zero otherwise.
+    /// `GsymMeta::*` facts shared by native inputs and archive summaries.
     pub flags: u32,
     pub h: u64,
     pub c: u64,
 }
-
 impl GsymMeta {
     /// The name spells a default version, `foo@@V`.
     pub const DEFAULT_VERSION: u32 = 1;
+    /// Definition without an input section.
+    /// Re-placing needs a full link for these symbol-table effects.
+    pub const REPLACE_FULL_LINK: u32 = 256;
+    #[inline]
+    pub fn replace_flags(section: u32, other: u8) -> u32 {
+        if section >= 0xff00 {
+            Self::REPLACE_FULL_LINK
+        } else if section == 0 {
+            u32::from(other & 3) << 9
+        } else {
+            0
+        }
+    }
+    /// Undefined-reference visibility occupies bits 9 and 10.
+    pub const REFERENCE_VISIBILITY: u32 = 3 << 9;
     /// A hidden, internal or protected global declaration or definition.
     pub const LOCAL_REFERENCE: u32 = 2;
     /// Group selection, rather than weak precedence, chooses this definition.
@@ -375,7 +384,6 @@ impl GsymMeta {
     /// Optimization only; consumers must not interpret it as a symbol property.
     pub const PLAIN_NATIVE_MEMBER: u32 = 128;
 }
-
 /// Shared width of the name-route partitions used by resolution and COMDAT.
 pub const NAME_SHARDS: usize = 16;
 pub static COMDAT_OFFSETS_ZERO: [u32; NAME_SHARDS + 1] = [0; NAME_SHARDS + 1];

@@ -292,7 +292,7 @@ pub(super) fn transitions<'s>(
             let name = c.object.symbol_name(i);
             if symbol.in_section() && !c.old.globals.contains_key(name) {
                 new.insert(name.to_vec());
-                if symbol.visibility() == 0 {
+                if matches!(symbol.visibility(), 0 | 3) {
                     visible.insert(name.to_vec());
                 }
             } else if symbol.shndx == u32::from(SHN_UNDEF)
@@ -303,6 +303,7 @@ pub(super) fn transitions<'s>(
             }
         }
     }
+    bald_elf_replace_imports::prove(image, changed, shelf, tables, &undefined)?;
     let possibly_lost: FxHashSet<Vec<u8>> = image
         .import_names()
         .into_iter()

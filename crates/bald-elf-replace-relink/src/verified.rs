@@ -5,7 +5,6 @@ use bald_input_cache_state::CacheCommit;
 use bald_input_fingerprint::probe_hash;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-
 const LIMIT: u64 = 8 << 20;
 
 /// Carry matching member proofs across a successfully committed ordinary

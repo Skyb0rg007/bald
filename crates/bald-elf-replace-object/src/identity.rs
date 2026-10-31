@@ -57,6 +57,9 @@ pub fn visibility(
     globals: &rustc_hash::FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
 ) -> Result<(), String> {
     for (i, symbol) in object.symbols.iter().enumerate() {
+        if symbol.binding() != STB_LOCAL && symbol.shndx != 0 && !symbol.in_section() {
+            return Err("non-section definitions need a full link".into());
+        }
         if symbol.binding() != STB_LOCAL
             && symbol.in_section()
             && globals
@@ -65,6 +68,57 @@ pub fn visibility(
         {
             return Err("a global visibility transition needs a full link".into());
         }
+    }
+    Ok(())
+}
+
+/// A retained address must preserve code/data, TLS and RELRO protection.
+pub fn protection(
+    object: &Object<'_>,
+    i: usize,
+    base: u64,
+    image: &bald_elf_replace_elf::Elf<'_>,
+) -> bool {
+    let section = object.elf.sections[i];
+    let end = base.saturating_add(section.size.max(1));
+    let overlaps = |kind| {
+        image
+            .segments
+            .iter()
+            .any(|p| p.kind == kind && base < p.vaddr.saturating_add(p.memsz) && p.vaddr < end)
+    };
+    if overlaps(bald_elf_types::PT_TLS) {
+        return false;
+    }
+    let relro = object.section_name(i).starts_with(b".data.rel.ro")
+        && image
+            .segments
+            .iter()
+            .any(|p| p.kind == bald_elf_types::PT_GNU_RELRO);
+    if overlaps(bald_elf_types::PT_GNU_RELRO) != relro {
+        return false;
+    }
+    image
+        .sections
+        .iter()
+        .find(|s| {
+            s.addr <= base
+                && end <= s.addr.saturating_add(s.size)
+                && s.flags & bald_elf_types::SHF_ALLOC != 0
+        })
+        .is_some_and(|s| {
+            (s.flags ^ section.flags) & (bald_elf_types::SHF_EXECINSTR | bald_elf_types::SHF_WRITE)
+                == 0
+        })
+}
+
+/// Pinning cannot retain a winner whose resolution strength changed.
+pub fn binding(
+    new: bald_elf_replace_elf::Symbol,
+    old: Option<&bald_elf_replace_elf::Symbol>,
+) -> Result<(), String> {
+    if old.is_some_and(|old| old.binding() != new.binding()) {
+        return Err("a pinned binding changed".into());
     }
     Ok(())
 }

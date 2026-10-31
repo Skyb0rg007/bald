@@ -2581,6 +2581,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-imports"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace",
+ "bald-elf-replace-image",
+ "bald-elf-replace-inputs",
+ "bald-elf-replace-object",
+ "bald-elf-replace-old",
+ "bald-elf-types",
+ "bald-input-cache-format",
+ "bald-input-name",
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-index"
 version = "1.0.0"
 dependencies = [
@@ -2641,6 +2657,7 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-types",
  "bald-rayon",
  "bald-rustc-unit-name",
  "rustc-hash",
@@ -2677,6 +2694,7 @@ dependencies = [
  "bald-elf-replace-demand",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
+ "bald-elf-replace-imports",
  "bald-elf-replace-inputs",
  "bald-elf-replace-object",
  "bald-elf-replace-old",

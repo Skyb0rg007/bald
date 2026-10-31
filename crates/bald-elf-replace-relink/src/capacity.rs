@@ -1,13 +1,11 @@
 //! Decline guaranteed capacity failures before decoding old placements or
 //! scanning unchanged inputs. This lower bound never accepts a patch.
-
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_state::State;
 use bald_elf_types::{SHF_EXECINSTR, SHF_TLS, SHF_WRITE, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_state::CacheRead;
-
 /// A broad edit cannot use re-placement without these output tables. Check
 /// before mapping and hashing all changed inputs in the foreign proof.
 pub(super) fn image_supported(cache: CacheRead<'_>) -> Result<(), String> {
@@ -20,7 +18,6 @@ pub(super) fn image_supported(cache: CacheRead<'_>) -> Result<(), String> {
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
     supports(&map)
 }
-
 pub(super) fn supports(data: &[u8]) -> Result<(), String> {
     let image = Image::parse(data)?;
     if image.symtab.is_none() {
@@ -37,7 +34,6 @@ pub(super) fn supports(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
-
 pub(super) fn check(
     image: &[u8],
     state: Option<&State>,

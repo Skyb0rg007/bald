@@ -192,7 +192,7 @@ pub fn plan(
         let new = (object.symbols.iter().enumerate()).find(|(i, symbol)| {
             symbol.binding() != bald_elf_types::STB_LOCAL
                 && symbol.in_section()
-                && symbol.visibility() == bald_elf_replace_elf::STV_DEFAULT
+                && matches!(symbol.visibility(), 0 | 3)
                 && !old.globals.contains_key(object.symbol_name(*i))
         });
         if let Some((i, _)) = new {
@@ -368,7 +368,6 @@ fn definitions_of<'o>(
     (image_globals, imports, output): ImageNames<'_>,
     in_old: &dyn Fn(u64) -> bool,
 ) -> Result<Definitions, String> {
-    // The globals each section defines that something may already use.
     let mut pinned_in: Vec<Vec<(u64, Pinned)>> = vec![Vec::new(); object.elf.sections.len()];
     let mut defined = FxHashMap::default();
     for (i, symbol) in object.symbols.iter().enumerate() {
@@ -410,6 +409,7 @@ fn definitions_of<'o>(
             continue;
         }
         if let Some(&pinned) = pinned.get(name) {
+            bald_elf_replace_object::identity::binding(*symbol, image_globals.get(name))?;
             pinned_in[section].push((symbol.value, pinned));
         } else if let Some(other) = image_globals.get(name) {
             if !in_old(other.value) {
@@ -683,7 +683,8 @@ fn lay_out(
                         .checked_add(section.size)
                         .is_some_and(|end| end <= at.saturating_add(size))
             });
-            let fits = consistent
+            let fits = bald_elf_replace_object::identity::protection(object, i, base, &image.elf)
+                && consistent
                 && owned
                 && base % section.align.max(1) == 0
                 && permits
@@ -712,7 +713,7 @@ fn lay_out(
                 return Err("a pinned function's alignment changed".into());
             }
             let thunk_size = if image.ibt { 9 } else { 5 };
-            if !(pinned.function || executable) || pinned.room < thunk_size {
+            if !(pinned.function && executable) || pinned.room < thunk_size {
                 return Err("a changed object's data moved, and something may refer to it".into());
             }
             if reused.iter().any(|&(start, size)| {

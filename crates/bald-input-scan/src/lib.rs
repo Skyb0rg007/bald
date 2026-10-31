@@ -509,7 +509,8 @@ fn scan_member_impl<'link>(
             let local = symbol.other() & 3 != 0;
             globals[gi] = GsymMeta {
                 len: nm.len() as u32,
-                flags: if local { GsymMeta::LOCAL_REFERENCE } else { 0 },
+                flags: (if local { GsymMeta::LOCAL_REFERENCE } else { 0 })
+                    | GsymMeta::replace_flags(u32::from(st_shndx), symbol.other()),
                 h,
                 c,
             };

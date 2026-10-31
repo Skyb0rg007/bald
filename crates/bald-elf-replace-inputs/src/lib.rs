@@ -21,7 +21,6 @@ pub struct Held<'a> {
     pub selected: bool,
     pub data: &'a [u8],
 }
-
 /// What the unchanged objects say about some names.
 #[derive(Default)]
 pub struct Seen {
@@ -34,9 +33,7 @@ pub struct Seen {
     pub incomplete: Option<String>,
     pub competing: FxHashSet<Vec<u8>>,
 }
-
 type Mapped<'a> = (String, Option<&'a [u8]>);
-
 /// The relink's unchanged objects, mapped on first use.
 pub struct Shelf<'l, 'c, 'link> {
     loaded: &'l Loaded<'l>,
@@ -46,7 +43,6 @@ pub struct Shelf<'l, 'c, 'link> {
     context: &'c InputContext<'link>,
     maps: OnceCell<Vec<Mapped<'link>>>,
 }
-
 /// Every object's symbol tables, read once for a patch, and an input that
 /// could not be read.
 pub struct Tables<'a> {
@@ -54,7 +50,6 @@ pub struct Tables<'a> {
     incomplete: Option<String>,
     lookup: OnceCell<Lookup>,
 }
-
 impl Tables<'_> {
     fn lookup(&self) -> &Lookup {
         self.lookup.get_or_init(|| {
@@ -66,12 +61,10 @@ impl Tables<'_> {
             }))
         })
     }
-
     /// The globals named by `hash`: each table, and the global.
     fn named(&self, hash: u64) -> impl Iterator<Item = (usize, Global)> + '_ {
         self.lookup().named(hash)
     }
-
     /// References from selected, unchanged objects. A binding-only query needs
     /// neither definitions nor the globals of unselected archive members.
     /// Reuse the full index if another proof already needed it.
@@ -79,6 +72,15 @@ impl Tables<'_> {
         &self,
         names: &FxHashSet<Vec<u8>>,
         skip: &FxHashSet<usize>,
+    ) -> Option<FxHashSet<Vec<u8>>> {
+        self.reference_strength(names, skip, false)
+    }
+    /// Restrict the existing lazy reference scan to strong references when requested.
+    pub fn reference_strength(
+        &self,
+        names: &FxHashSet<Vec<u8>>,
+        skip: &FxHashSet<usize>,
+        strong: bool,
     ) -> Option<FxHashSet<Vec<u8>>> {
         if self.incomplete.is_some() {
             return None;
@@ -102,7 +104,9 @@ impl Tables<'_> {
                         continue;
                     }
                     let symbol = Symbol::read(table.symtab, global.symbol as usize * SYMBOL_SIZE)?;
-                    if string(table.strtab, symbol.name) == Some(name.as_slice()) {
+                    if (!strong || !global.weak)
+                        && string(table.strtab, symbol.name) == Some(name.as_slice())
+                    {
                         used.insert(name.clone());
                     }
                 }
@@ -123,7 +127,10 @@ impl Tables<'_> {
                 let count = table.symtab.len() / SYMBOL_SIZE;
                 for i in table.first_global.min(count)..count {
                     let symbol = Symbol::read(table.symtab, i * SYMBOL_SIZE)?;
-                    if symbol.binding() == STB_LOCAL || symbol.shndx != u32::from(SHN_UNDEF) {
+                    if symbol.binding() == STB_LOCAL
+                        || strong && symbol.binding() == bald_elf_types::STB_WEAK
+                        || symbol.shndx != u32::from(SHN_UNDEF)
+                    {
                         continue;
                     }
                     let end = (symbol.name as usize)
@@ -140,7 +147,6 @@ impl Tables<'_> {
         Some(used)
     }
 }
-
 /// An object's symbols: the object, its symbol and string tables, and the
 /// index of its first global.
 struct Table<'a> {
@@ -149,11 +155,9 @@ struct Table<'a> {
     strtab: &'a [u8],
     first_global: usize,
 }
-
 /// What one object says: names it uses, names it defines, and whether it
 /// is unreadable.
 type Found = (Vec<Vec<u8>>, Vec<Vec<u8>>, bool);
-
 /// An unchanged object: the input holding it (an index into the shelf's
 /// files, then the changed inputs), its member name if in an archive, its
 /// bytes.
@@ -164,7 +168,6 @@ struct Member<'a> {
     /// The key the cache or the state records it under, if the link has it.
     recorded: Option<String>,
 }
-
 impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     pub fn new(
         loaded: &'l Loaded<'l>,
@@ -182,7 +185,6 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             maps: OnceCell::new(),
         }
     }
-
     pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
         if let Some(record) = self
             .state
@@ -244,7 +246,6 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 .collect()
         })
     }
-
     /// Every unchanged object the link has or could select, and any unreadable input.
     fn objects(&self) -> (Vec<Member<'_>>, Option<String>) {
         let maps = self.maps();
@@ -313,7 +314,6 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         }
         (objects, incomplete)
     }
-
     /// `member`'s key: `archive(member)`, or a file's path.
     fn key(&self, member: &Member<'_>) -> String {
         let maps = self.maps();
@@ -326,7 +326,6 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             None => path.clone(),
         }
     }
-
     /// Every object's symbol tables.
     pub fn tables(&self) -> Tables<'_> {
         let (objects, mut incomplete) = self.objects();
@@ -364,7 +363,6 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             lookup: OnceCell::new(),
         }
     }
-
     /// What the objects other than `skip` (by their bytes' address) say
     /// about `names`, and those of them that define one.
     pub fn scan<'t>(
@@ -442,10 +440,8 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         (seen, held)
     }
 }
-
 #[cfg(test)]
 mod tests;
-
 impl Shelf<'_, '_, '_> {
     /// Script definitions are conditional bindings, not object-owned pins.
     pub fn script_names(&self) -> Result<FxHashSet<Vec<u8>>, String> {
@@ -520,7 +516,6 @@ impl Shelf<'_, '_, '_> {
         }
         Ok(facts)
     }
-
     /// Removing an old archive demand (or defining it in the edit) can unselect
     /// a member. Cached keyed name identities let ordinary body edits avoid
     /// reconstructing whole archive selection graphs.
@@ -596,7 +591,6 @@ impl Shelf<'_, '_, '_> {
         }
         self.check_archive_demand(&risky, changed, tables, false)
     }
-
     /// Refusal-only archive selection check, shared with the early demand probe.
     pub fn check_archive_demand<'s>(
         &'s self,

@@ -2,7 +2,6 @@ use super::{Member, SYMBOL_SIZE, Table, Tables, name_hash};
 use bald_elf_types::{SHN_ABS, STB_GLOBAL, STB_LOCAL, STB_WEAK};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
-
 fn symbols() -> (Vec<u8>, Vec<u8>) {
     let mut symbols = vec![0; SYMBOL_SIZE];
     let mut strings = vec![0];
@@ -23,7 +22,6 @@ fn symbols() -> (Vec<u8>, Vec<u8>) {
     }
     (symbols, strings)
 }
-
 fn fixture<'a>(symbols: &'a [u8], strings: &'a [u8]) -> Tables<'a> {
     let tables = [
         (b"selected".as_slice(), true),
@@ -49,7 +47,6 @@ fn fixture<'a>(symbols: &'a [u8], strings: &'a [u8]) -> Tables<'a> {
         lookup: OnceCell::new(),
     }
 }
-
 #[test]
 fn reference_queries_keep_weak_uses_and_ignore_definitions_without_building_the_index() {
     let (symbols, strings) = symbols();
@@ -62,15 +59,27 @@ fn reference_queries_keep_weak_uses_and_ignore_definitions_without_building_the_
     let used = tables.references(&names, &FxHashSet::default()).unwrap();
     assert_eq!(used, expected);
     assert!(tables.lookup.get().is_none());
+    let strong = [b"wanted".to_vec()].into_iter().collect();
+    assert_eq!(
+        tables
+            .reference_strength(&names, &FxHashSet::default(), true)
+            .unwrap(),
+        strong
+    );
     // Definition/selection consumers can still request every global later.
     assert_eq!(tables.named(name_hash(b"defined")).count(), 2);
     assert!(tables.lookup.get().is_some());
+    assert_eq!(
+        tables
+            .reference_strength(&names, &FxHashSet::default(), true)
+            .unwrap(),
+        strong
+    );
     assert_eq!(
         tables.references(&names, &FxHashSet::default()).unwrap(),
         expected
     );
 }
-
 #[test]
 fn unselected_members_cannot_supply_uses_when_the_changed_object_is_skipped() {
     let (symbols, strings) = symbols();
@@ -83,7 +92,6 @@ fn unselected_members_cannot_supply_uses_when_the_changed_object_is_skipped() {
     tables.lookup();
     assert!(tables.references(&names, &skip).unwrap().is_empty());
 }
-
 #[test]
 fn an_unreadable_input_cannot_prove_a_reference_absent() {
     let (symbols, strings) = symbols();
@@ -95,7 +103,6 @@ fn an_unreadable_input_cannot_prove_a_reference_absent() {
     tables.lookup();
     assert!(tables.references(&names, &FxHashSet::default()).is_none());
 }
-
 #[test]
 fn bounded_reference_names_require_exact_termination_and_match_the_full_index() {
     for query in [b"wanted".as_slice(), b"wanted_import_with_a_long_name", b""] {

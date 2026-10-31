@@ -79,6 +79,14 @@ pub fn from_cache(
         .index
         .get(key.as_bytes())
         .ok_or("a changed object is not one the cache recorded")?;
+    if unchanged.is_none()
+        && entry
+            .meta
+            .iter()
+            .any(|m| m.flags & bald_input_types::GsymMeta::REPLACE_FULL_LINK != 0)
+    {
+        return Err("old non-section definitions need a full link".into());
+    }
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)
         .ok_or("a changed object's cache record is unreadable")?;
     let mut old = Old::default();

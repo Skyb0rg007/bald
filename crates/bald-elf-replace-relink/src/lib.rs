@@ -262,10 +262,17 @@ pub fn run(
     }
     let mut changed = Vec::with_capacity(inputs.len());
     for input in inputs {
+        let object = Object::parse(input.data)?;
+        bald_elf_replace_imports::visibility(
+            loaded,
+            &input.key,
+            &object,
+            cache.name_hash_keys().ok_or("no cache name keys")?,
+        )?;
         changed.push(Changed {
             key: input.key,
             hash: input.hash,
-            object: Object::parse(input.data)?,
+            object,
             old: input.old,
         });
     }
