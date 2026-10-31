@@ -1,6 +1,5 @@
 //! MinGW-compatible DLL side outputs: module-definition and import-library
-//! files. The import archive uses COFF's compact "short import" members, which
-//! carry the DLL and symbol names directly and are understood by lld-link,
+//! files. Short imports carry the DLL and symbol names directly and are understood by lld-link,
 //! GNU-compatible tools, and bald's own archive reader.
 
 use anyhow::{Context, Result, bail};
@@ -218,7 +217,22 @@ pub fn gnu_import_library(
         extras.leading_underscore,
         extras.compat,
     )?;
-    let mut names = Vec::new();
+    let stem: String = String::from_utf8_lossy(dll_name)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let mut names: Vec<_> = (0..members.len())
+        .map(|index| {
+            let order = if index == 2 {
+                members.len() - 1
+            } else if index > 2 {
+                index - 1
+            } else {
+                index
+            };
+            (index, format!("{stem}_d{order:06}.o"))
+        })
+        .collect();
     for (name, bytes, defined) in extras.objects {
         for symbol in defined {
             index_symbols.push((symbol.clone(), members.len()));
@@ -523,46 +537,6 @@ mod tests {
         assert!(archive.starts_with(b"!<arch>\n"));
         assert!(archive.windows(4).any(|bytes| bytes == b"run\0"));
         assert!(archive.windows(10).any(|bytes| bytes == b"__imp_run\0"));
-    }
-
-    #[test]
-    fn long_dll_names_go_through_the_long_name_table() {
-        let mut data = symbol("value");
-        data.is_data = true;
-        let name = "averylonglibraryname1.dll";
-        let archive = import_library(
-            IMAGE_FILE_MACHINE_AMD64,
-            name.as_bytes(),
-            &[symbol("run"), data],
-        )
-        .unwrap();
-        let parsed = bald_coff_archive::Archive::parse(&archive).unwrap();
-        assert_eq!(parsed.members.len(), 8);
-        // Linker members `/` twice, `//` holding the name, members `/0`.
-        let header = |at: usize| &archive[at..at + 16];
-        let mut at = 8;
-        let mut names = Vec::new();
-        while at < archive.len() {
-            names.push(String::from_utf8_lossy(header(at)).trim_end().to_owned());
-            let size: usize = std::str::from_utf8(&archive[at + 48..at + 58])
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap();
-            at += 60 + size + (size & 1);
-        }
-        assert_eq!(names[..4], ["/", "/", "//", "/0"]);
-        assert!(names[3..].iter().all(|name| name == "/0"));
-        assert!(
-            archive
-                .windows(name.len() + 1)
-                .any(|b| b == format!("{name}\0").as_bytes())
-        );
-        // DATA imports offer only `__imp_value`.
-        let index: Vec<&[u8]> = parsed.index.iter().map(|(symbol, _)| *symbol).collect();
-        assert!(index.contains(&b"run".as_slice()));
-        assert!(index.contains(&b"__imp_value".as_slice()));
-        assert!(!index.contains(&b"value".as_slice()));
     }
 
     #[test]

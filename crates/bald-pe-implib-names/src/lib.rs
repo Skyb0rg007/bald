@@ -27,6 +27,7 @@ pub fn import_symbol(
     }
     if machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64
         && let Some(symbol) = &export.symbol
+        && export.mangled_from().is_some()
         && kill_at(symbol) == Some(name.as_slice())
     {
         return (symbol.clone(), IMPORT_NAME_UNDECORATE);

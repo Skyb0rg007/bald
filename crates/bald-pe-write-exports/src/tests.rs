@@ -200,3 +200,33 @@ fn gnu_export_renaming_uses_last_at_for_kill_and_first_for_alias() {
         }
     }
 }
+
+#[test]
+fn gnu_aliases_are_plain_and_precede_kill_at() {
+    for kill_at in [false, true] {
+        let mut original = request("vf@@16".into(), Some(3));
+        original.noname = true;
+        original.private = true;
+        original.data = true;
+        original.constant = true;
+        let mut requests: FxHashMap<_, _> =
+            [(original.name.clone(), original)].into_iter().collect();
+        super::stdcall_names(
+            &mut requests,
+            bald_pe_write_types::StdcallExports {
+                kill_at,
+                add_alias: true,
+                ..Default::default()
+            },
+        );
+        let alias = &requests[b"vf".as_slice()];
+        assert_eq!(alias.target, "vf@@16");
+        assert_eq!(alias.ordinal, None);
+        assert!(!alias.noname && !alias.private && !alias.data && !alias.constant);
+        assert!(requests.contains_key(if kill_at {
+            b"vf@".as_slice()
+        } else {
+            b"vf@@16".as_slice()
+        }));
+    }
+}

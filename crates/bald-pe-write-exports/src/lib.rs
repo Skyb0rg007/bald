@@ -631,6 +631,35 @@ fn stdcall_names(
     if !stdcall.kill_at && !stdcall.add_alias {
         return false;
     }
+    if stdcall.add_alias && !stdcall.msvc {
+        let aliases: Vec<_> = requests
+            .values()
+            .filter_map(|request| {
+                let name = export_rename(
+                    &request.name,
+                    StdcallExports {
+                        kill_at: false,
+                        ..stdcall
+                    },
+                )?;
+                let mut alias = request.clone();
+                alias.name = BString::from(name);
+                alias.ordinal = None;
+                alias.renames = None;
+                alias.noname = false;
+                alias.private = false;
+                alias.data = false;
+                alias.constant = false;
+                Some(alias)
+            })
+            .collect();
+        for alias in aliases {
+            requests.entry(alias.name.clone()).or_insert(alias);
+        }
+        if !stdcall.kill_at {
+            return false;
+        }
+    }
     // GNU ld kills the `@` of a `name == other` export's name, not of
     // `other`.
     let decorated: Vec<BString> = requests

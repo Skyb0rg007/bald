@@ -56,6 +56,12 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
     let mut name = dll_name.as_bytes().to_vec();
     name.push(0);
     // The descriptor's name, lookup-table and address-table RVAs.
+    let anchor = |name| Section {
+        name,
+        data: Vec::new(),
+        relocations: Vec::new(),
+        characteristics: if wide { ALIGN_8 } else { ALIGN_4 } | DATA,
+    };
     let head = object(
         machine,
         &[
@@ -71,13 +77,15 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
                 relocations: Vec::new(),
                 characteristics: ALIGN_2 | DATA,
             },
+            anchor(b".idata$4"),
+            anchor(b".idata$5"),
         ],
         &[
             (&descriptor, 1, IMAGE_SYM_CLASS_EXTERNAL),
             (b".idata$2", 1, IMAGE_SYM_CLASS_SECTION),
             (b".idata$6", 2, IMAGE_SYM_CLASS_STATIC),
-            (b".idata$4", 0, IMAGE_SYM_CLASS_SECTION),
-            (b".idata$5", 0, IMAGE_SYM_CLASS_SECTION),
+            (b".idata$4", 3, IMAGE_SYM_CLASS_STATIC),
+            (b".idata$5", 4, IMAGE_SYM_CLASS_STATIC),
             (&null_descriptor, 0, IMAGE_SYM_CLASS_EXTERNAL),
             (&null_thunk, 0, IMAGE_SYM_CLASS_EXTERNAL),
         ],
