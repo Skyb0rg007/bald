@@ -493,7 +493,6 @@ fn lookup_cache<'link>(
     }
     CacheLookup { tables, probe }
 }
-
 fn global_symbol_metadata<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
@@ -733,13 +732,14 @@ fn object_parse_impl<'link>(
         alloc_rela_count,
         lazy: lazy_relas,
         allocated_ordered,
-    } = bald_input_relocations::parse(
+    } = bald_input_relocations::parse_with_mode(
         storage,
         name,
         headers.data,
         headers.sections,
         (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
         scan.relocation_tables,
+        options.lld,
     )?;
     scan.section_features
         .note_ordered_relocations(allocated_ordered);
