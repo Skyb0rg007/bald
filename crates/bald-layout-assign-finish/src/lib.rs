@@ -464,6 +464,33 @@ fn missing_entry(
                 return u64::from_str_radix(digits, 8).ok();
             }
         }
+        if !lld {
+            let body = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+            let (negative, body) = if let Some(body) = body.strip_prefix('-') {
+                (true, body)
+            } else {
+                (false, body.strip_prefix('+').unwrap_or(body))
+            };
+            let (radix, digits) = if let Some(bits) =
+                body.strip_prefix("0b").or_else(|| body.strip_prefix("0B"))
+            {
+                (2, bits)
+            } else if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+                (16, hex)
+            } else if body.starts_with('0') {
+                (8, body)
+            } else {
+                (10, body)
+            };
+            if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
+                return None;
+            }
+            return Some(match u64::from_str_radix(digits, radix) {
+                Ok(value) if negative => value.wrapping_neg(),
+                Ok(value) => value,
+                Err(_) => u64::MAX,
+            });
+        }
         scan_vma(text)
     }) {
         return addr;

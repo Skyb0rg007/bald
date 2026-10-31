@@ -41,4 +41,8 @@ fn gnu_numeric_prefixes_keep_reserve_validation() {
         (0x200000, Some(0x2000))
     );
     assert!(size_pair("0x200000junk,0x2000", "stack", false).is_err());
+    assert_eq!(
+        size_pair("0x200000,0x2000,ignored", "stack", false).unwrap(),
+        (0x200000, Some(0x2000))
+    );
 }

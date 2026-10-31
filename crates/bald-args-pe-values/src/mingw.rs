@@ -35,7 +35,7 @@ pub fn size_pair(text: &str, option: &str, lld: bool) -> Result<(u64, Option<u64
         ),
         None => None,
     };
-    if fields.next().is_some() {
+    if lld && fields.next().is_some() {
         bail!("{option}: expected reserve[,commit]");
     }
     Ok((reserve, commit))

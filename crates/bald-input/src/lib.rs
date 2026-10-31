@@ -501,7 +501,6 @@ fn resolve_input<'arg: 'link, 'link>(
         remapped: !input_context.lld() && matches!(input.kind, InputKind::Lib(_)),
     })
 }
-/// `cursor` advances each input outside a group.
 fn expand_input_script<'link>(
     input: ExpansionPath<'link>,
     data: &'link [u8],
@@ -690,7 +689,6 @@ fn expand_input_script<'link>(
     if registrations.is_some() && scripts.is_empty() {
         scripts.push(ImplicitScript::default());
     }
-    // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
     for (index, mut entry) in script.inputs.into_iter().enumerate() {
         if !context.input.lld()
@@ -912,7 +910,6 @@ fn expand_path<'link>(
     if input.binary {
         return binary_input(context.input, path, rank, context.remap_position);
     }
-    // Named inputs cannot be the output; -l is exempt and scripts use checks_entries.
     let named = depth == 0 && dso_name.is_none();
     if gnu_remap {
         bald_input_expansion_group::path::note_remap(context.input, path.as_path(), &mapped);

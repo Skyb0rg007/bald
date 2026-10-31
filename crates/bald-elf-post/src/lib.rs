@@ -79,8 +79,9 @@ mod rust;
 
 /// Whether completed-image debug transformations were requested.
 pub fn requested(args: &bald_args_elf::ElfArgs) -> bool {
-    args.diagnostics.gdb_index
-        || args.diagnostics.debug_names
+    (!args.layout.no_section_headers
+        && args.optimization.oformat.is_none()
+        && (args.diagnostics.gdb_index || args.diagnostics.debug_names))
         || args.diagnostics.separate_debug_file.is_some()
 }
 

@@ -68,6 +68,7 @@ pub fn materialize<'a>(
     discarded: &mut Vec<Option<Vec<bool>>>,
 ) -> Result<Vec<usize>> {
     let count = files.len();
+    let eligible = ids(files, resolution);
     let mut assigned = FxHashSet::default();
     let mut added = vec![];
     for owner in 0..count {
@@ -80,7 +81,8 @@ pub fn materialize<'a>(
                 (matches!(
                     resolution.globals[id.index()].def,
                     Definition::Common { .. }
-                ) && assigned.insert(id))
+                ) && eligible.contains(&id)
+                    && assigned.insert(id))
                 .then_some(id)
             })
             .collect();
@@ -184,7 +186,7 @@ pub fn materialize<'a>(
 
 /// Large-common names survive a GNU partial link without allocation.
 pub fn ids(files: &[FileRef<'_>], resolution: &Resolution<'_>) -> FxHashSet<GlobalId> {
-    files
+    let mut large: FxHashSet<_> = files
         .iter()
         .enumerate()
         .flat_map(|(file, object)| {
@@ -197,5 +199,20 @@ pub fn ids(files: &[FileRef<'_>], resolution: &Resolution<'_>) -> FxHashSet<Glob
                         .copied()
                 })
         })
-        .collect()
+        .collect();
+    if large.is_empty() {
+        return large;
+    }
+    for (file, object) in files.iter().enumerate() {
+        let original: FxHashSet<_> = original_indices(object).into_iter().collect();
+        for (index, symbol) in object.symbols.iter().enumerate().skip(object.first_global) {
+            if symbol.st_shndx == bald_elf_types::SHN_COMMON
+                && !original.contains(&index)
+                && let Some(id) = resolution.file_globals[file].get(index - object.first_global)
+            {
+                large.remove(id);
+            }
+        }
+    }
+    large
 }

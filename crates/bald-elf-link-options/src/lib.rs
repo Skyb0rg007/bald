@@ -165,7 +165,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 "-r and --debug-names may not be used together",
             ));
         }
-        if args.elf.layout.no_section_headers || args.elf.optimization.oformat.is_some() {
+        if !args.elf.linking.ld_lld
+            && (args.elf.layout.no_section_headers || args.elf.optimization.oformat.is_some())
+        {
             return Err(bald_error::invalid_invocation(
                 "--debug-names requires ELF output with section headers",
             ));
@@ -498,10 +500,15 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .iter()
             .find(|file| file.section_features.stack_note() == Some(true))
     {
-        anyhow::bail!(
+        let message = format!(
             "{}: requires an executable stack, but -z execstack is not specified",
             file.name
         );
+        if args.elf.linking.noinhibit_exec {
+            diagnostics.warn(format_args!("{message}"));
+        } else {
+            anyhow::bail!(message);
+        }
     }
     // GNU partial links reduce input notes even with explicit stack flags.
     let gnu_stack = (!args.elf.linking.ld_lld

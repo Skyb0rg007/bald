@@ -78,6 +78,17 @@ pub fn compute_rooted(
     record_parents: bool,
     aliases: &[(String, String)],
 ) -> LiveSections {
+    let candidates;
+    let root_candidates = if aliases.is_empty() {
+        root_candidates
+    } else {
+        candidates = root_candidates
+            .iter()
+            .copied()
+            .chain(aliases.iter().map(|(_, alias)| alias.as_bytes()))
+            .collect::<Vec<_>>();
+        candidates.as_slice()
+    };
     let mut definitions = graph::definitions(objects, object_names, names);
     definitions.add_aliases(aliases, names);
     graph::add_objc_dispatcher(&mut definitions, objects, object_names, names);

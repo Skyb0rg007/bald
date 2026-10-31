@@ -2014,3 +2014,107 @@ fn replacing_script_without_entry_starts_at_start() {
         assert_eq!(entry(&exe), want, "{source}");
     }
 }
+
+#[test]
+fn backlog_entry_and_debug_output_personalities() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("s.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    for (entry, want) in [
+        ("0b101", 5),
+        ("0B101", 5),
+        ("+5", 5),
+        ("-5", u64::MAX - 4),
+        (" 5", 5),
+    ] {
+        let exe = t.link_ok(&["-e", entry]);
+        let bytes = std::fs::read(exe).unwrap();
+        assert_eq!(u64::from_le_bytes(bytes[24..32].try_into().unwrap()), want);
+    }
+    let driver = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
+    let link = |flags: &[&str]| {
+        let out = t.path("lld.out");
+        output_ok(
+            Command::new(&driver)
+                .arg("-o")
+                .arg(&out)
+                .args(flags)
+                .arg(t.path("s.o")),
+            "lld link",
+        );
+        std::fs::read(out).unwrap()
+    };
+    for format in [vec!["-z", "nosectionheader"], vec!["--oformat", "binary"]] {
+        let baseline = link(&format);
+        for option in ["--debug-names", "--gdb-index"] {
+            let mut flags = format.clone();
+            flags.push(option);
+            assert_eq!(link(&flags), baseline, "{flags:?}");
+        }
+    }
+}
+
+#[test]
+fn mixed_large_and_ordinary_common_use_bss_in_both_orders() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for reverse in [false, true] {
+        let mut t = TestDir::new();
+        let sources = if reverse {
+            [".comm mixed,32,16\n", ".largecomm mixed,64,32\n"]
+        } else {
+            [".largecomm mixed,64,32\n", ".comm mixed,32,16\n"]
+        };
+        t.compile("a.s", sources[0], &[]);
+        t.compile("b.s", sources[1], &[]);
+        t.compile("s.s", ".text\n.globl _start\n_start: ret\n", &[]);
+        let exe = t.link_ok(&[]);
+        assert!(!section_names(&exe).iter().any(|name| name == ".lbss"));
+        let partial = t.link_ok(&["-r"]);
+        let symbols = readelf_stdout(&["-sW"], &partial);
+        let mixed = symbols
+            .lines()
+            .find(|line| line.ends_with(" mixed"))
+            .unwrap();
+        assert!(mixed.contains("COM"), "{mixed}");
+    }
+}
+
+#[test]
+fn lld_noinhibit_downgrades_executable_stack_with_counted_warning() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "s.s",
+        ".text\n.globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n",
+        &[],
+    );
+    let driver = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
+    for (flags, success) in [
+        (vec![], false),
+        (vec!["--noinhibit-exec"], true),
+        (vec!["--noinhibit-exec", "--fatal-warnings"], false),
+    ] {
+        let out = Command::new(&driver)
+            .arg("-o")
+            .arg(t.path("out"))
+            .args(flags)
+            .arg(t.path("s.o"))
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            success,
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains("requires an executable stack"));
+    }
+}

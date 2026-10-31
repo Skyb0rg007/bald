@@ -2086,6 +2086,28 @@ fn bind_at_load_commons_and_alias_list() {
     assert_eq!(address("_other_main"), address("_main"));
 }
 
+#[test]
+fn aliases_root_otherwise_dead_targets() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc(
+        "main.c",
+        "int unused(void) { return 7; } int main(void) { return 0; }",
+    );
+    let list = t.path("aliases.txt");
+    std::fs::write(&list, "_unused _kept\n").unwrap();
+    for flags in [
+        vec!["-dead_strip", "-alias", "_unused", "_kept"],
+        vec!["-dead_strip", "-alias_list", list.to_str().unwrap()],
+    ] {
+        let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &flags);
+        let symbols = symbol_table(&image);
+        assert!(symbols.iter().any(|symbol| symbol.name == "_kept"));
+        assert!(symbols.iter().any(|symbol| symbol.name == "_unused"));
+    }
+}
+
 /// ld64 options ld64.lld accepts with a warning: Bald accepts them too,
 /// warning that it ignores them, and links the same image; `-lazy-l` and
 /// `-lazy_library` are plain dependencies, `-multiply_defined` takes any
