@@ -378,3 +378,26 @@ fn script_code_alignment_uses_executable_nop_padding() {
     let (_, ref_file, _) = section(&reference, b".text");
     assert_eq!(reference[ref_file + 8], 0xc3);
 }
+
+#[test]
+fn provide_reads_script_expressions_and_data() {
+    let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n");
+    let image = link(&bytes, &options("SECTIONS { .text : { *(.text) } PROVIDE(a = 7); PROVIDE(b = a + 8); .check : { LONG(b) } }")).unwrap();
+    let (_, off, _) = section(&image, b".check");
+    assert_eq!(&image[off..off+4], &15u32.to_le_bytes());
+}
+
+#[test]
+fn gnu_output_section_start_stop() {
+    let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.section myset,\"dr\"\n.long 1,2\n.data\n.quad __start_myset, __stop_myset\n");
+    for script in ["SECTIONS { .text : { *(.text) } myset : { *(myset) LONG(3) } .data : { *(.data) } }", ""] {
+        let mut opts = options(script);
+        if script.is_empty() { opts.script_sections = None; }
+        let image = link(&bytes, &opts).unwrap();
+        let (rva, _, _) = section(&image, b"myset");
+        let (_, off, _) = section(&image, b".data");
+        let end = if script.is_empty() { 8 } else { 12 };
+        assert_eq!(u64::from_le_bytes(image[off..off+8].try_into().unwrap()), opts.image_base+rva);
+        assert_eq!(u64::from_le_bytes(image[off+8..off+16].try_into().unwrap()), opts.image_base+rva+end);
+    }
+}

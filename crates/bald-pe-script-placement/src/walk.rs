@@ -62,6 +62,7 @@ pub fn run<'a>(
             }
         }
     }
+    let references: FxHashSet<_> = script.value_refs().into_iter().collect();
     let mut values = FxHashMap::default();
     let limit = script.commands().len()
         + script
@@ -113,6 +114,7 @@ pub fn run<'a>(
                         &env,
                         None,
                         objects,
+                        &references,
                         strict && (settled || final_pass),
                         &mut program,
                     )? {
@@ -210,6 +212,7 @@ pub fn run<'a>(
                                     &env,
                                     Some(&context),
                                     objects,
+                                    &references,
                                     strict && (settled || final_pass),
                                     &mut program,
                                 )? {
@@ -305,16 +308,17 @@ fn assign<'a>(
     env: &Environment<'_, '_>,
     section: Option<&SectionRef>,
     objects: &[CoffObject<'_>],
+    references: &FxHashSet<&[u8]>,
     strict: bool,
     program: &mut Program<'a>,
 ) -> Result<Option<Value>> {
     if a.provide
         && (env.symbol(a.name.as_bytes()).is_some() && !env.values.contains_key(a.name.as_bytes())
-            || !objects.iter().any(|o| {
+            || !(references.contains(a.name.as_bytes()) || objects.iter().any(|o| {
                 o.symbols
                     .iter()
                     .any(|s| s.section_number == 0 && o.symbol_name(s) == a.name.as_bytes())
-            }))
+            })))
     {
         return Ok(None);
     }
