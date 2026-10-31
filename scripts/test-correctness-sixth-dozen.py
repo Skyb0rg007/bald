@@ -84,6 +84,15 @@ class SixthDozen(unittest.TestCase):
         self.link('-shared','--apply-dynamic-relocs','a.o','negative.o')
         e=self.elf()
         self.assertEqual(e.section_bytes(e.sections['.data'])[-8:],struct.pack('<q',-8))
+        mixed='.text\n.globl f\nf:\n'+''.join(f'mov m{i}@GOTPCREL(%rip),%rax\n' for i in range(64))+'mov pin@GOTPCREL(%rip),%rax\nret\n.data\n'
+        mixed+=''.join(f'.globl m{i}\nm{i}: .quad {i}\n' for i in range(64))
+        mixed+='.globl pin\n.protected pin\npin: .quad 7\n'
+        self.obj(mixed,'mixed')
+        self.link('-shared','--no-relax','--apply-dynamic-relocs','mixed.o')
+        e=self.elf(); got=e.section_bytes(e.sections['.got'])
+        words=struct.unpack('<'+'Q'*(len(got)//8),got)
+        self.assertEqual(sorted(words),[0]*64+[e.symbols()['pin'][0]])
+
     def test_f1676(self):
         self.obj('.globl foo\nfoo: ret\n')
         for spelling,value in [('0b101',5),('0B101',5),('0o17',15),('0x17',23),('017',15)]:
