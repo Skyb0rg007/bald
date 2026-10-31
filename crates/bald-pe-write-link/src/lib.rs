@@ -75,6 +75,7 @@ fn link_output<'a>(
     );
     let prepare_options = PrepareOptions {
         script_sections: opts.script_sections.as_ref(),
+        image_base: opts.image_base,
         command_absolute_values: &opts.command_absolute_values,
         reuse: opts.replan.as_deref(),
         one_hop_alternates: !opts.gnu_ld,
@@ -220,14 +221,14 @@ fn link_output<'a>(
         );
     }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
-    let script_symbols = script::place(&mut prepared, objects, opts)?;
+    script::place(&mut prepared, opts)?;
     phase("pe-security-reserve");
-    let image_layout = layout::place_sections_at(
+    let image_layout = script::layout(
         &mut prepared,
         bald_pe_write_headers::pe_offset(opts.dos_stub.as_deref()),
         opts.replan.as_deref(),
-        &opts.section_starts,
-        opts.image_base,
+        opts,
+        objects,
     )?;
     let forced_roots = bald_pe_unresolved::roots(
         &prepared,
@@ -237,7 +238,7 @@ fn link_output<'a>(
     let import_addresses = symbols::import_addresses(&prepared);
     let mut symbols = symbols::resolve_with_synthetics(objects, opts, &prepared, |symbols| {
         bald_pe_gnu_symbols::define_all(symbols, objects, &prepared, &import_addresses, opts);
-        script::define(symbols, &prepared, &script_symbols);
+        script::define(symbols, objects, &prepared, opts, image_layout.headers_size)?;
         security.resolve(objects, &prepared, symbols, &import_addresses)
     })?;
     let mut warnings = std::mem::take(&mut prepared.warnings);
@@ -268,6 +269,14 @@ fn link_output<'a>(
     }
     phase("pe-symbols");
     let mut file = image::build(&prepared, &image_layout)?;
+    script::write(
+        &mut file,
+        objects,
+        &prepared,
+        opts,
+        &symbols,
+        image_layout.headers_size,
+    )?;
     bald_pe_directory_merge::zero_storage(&mut file, objects, &prepared)?;
     bald_pe_write_prepare::zero_code_storage(&mut file, objects, &prepared)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;

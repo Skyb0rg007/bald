@@ -13027,14 +13027,33 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-pe-image-layout",
- "bald-pe-input-policy",
+ "bald-pe-script-plan",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
+ "bald-pe-write-types",
+ "bald-relink-reuse",
+ "bald-script-env",
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-script-plan"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-section-placement",
+ "bald-pe-section-plan",
+ "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-script-env",
  "bald-script-expr",
  "bald-script-sections",
  "bald-script-sort-kind",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -13378,6 +13397,7 @@ dependencies = [
  "bald-pe-export-request",
  "bald-pe-import",
  "bald-pe-range-thunks",
+ "bald-pe-script-plan",
  "bald-pe-section-discovery",
  "bald-pe-section-gc",
  "bald-pe-section-icf",
@@ -13443,6 +13463,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-rayon",
+ "bald-script-sections",
  "bstr",
  "rustc-hash",
 ]

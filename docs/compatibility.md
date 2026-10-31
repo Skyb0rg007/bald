@@ -2602,20 +2602,18 @@ string table is written only when there is a long name or a symbol table.
 
 GNU-style PE scripts accept exact `OUTPUT_FORMAT(pei-*)` and
 `OUTPUT_ARCH` target constraints and check them against the input machine.
-`INPUT`/`GROUP` scripts can carry these constraints. An `INSERT`-style
-`SECTIONS` fragment may select absent sections, including Go's
-`.debug_gdb_scripts` NOLOAD fragment. Real-input fragments can describe an
-existing output section, select all its contributions in their existing order,
-define `symbol = .` boundaries, and place that section BEFORE or AFTER an existing
-anchor. KEEP rules retain matching input sections under `--gc-sections`.
-`BLOCK(__section_alignment__)` and compatible section alignments are accepted.
+`INPUT`/`GROUP` scripts can carry these constraints. GNU PE `SECTIONS` scripts select and rename input sections, preserve first-match
+selection, sort contributions, align them, define symbols and emit generated
+bytes. `INSERT BEFORE`/`AFTER` fragments and full replacement scripts are
+supported, including GNU ld's default `i386pep` script. KEEP rules participate in
+section GC. Replacement scripts evaluate header sizes, explicit output addresses,
+section queries and symbol arithmetic against the final image layout; their
+constructor tables and native import directory/IAT retain their script positions.
 
-Full replacement scripts, including GNU ld's default `i386pep` script, remain
-unimplemented. Input renaming/repartitioning, sorted input rules, generated data,
-arbitrary assignments, and ICF with real-input scripts are also unfinished.
-Unsupported effects are rejected. Scripted images do not record native incremental
-proofs. F1645 remains open; F1147 is a partial repair. Use GNU ld for the remaining
-script forms until their placement and symbol semantics are implemented.
+Unsupported combinations are diagnosed: MEMORY/PHDRS region layout, separate
+load addresses, and ICF with scripts. Native incremental proof recording remains
+disabled for scripted images. F1645 records the implementation and reference
+qualification; its earlier documentation-only resolution has been superseded.
 
 GNU-style links define the symbols GNU ld's PE script and emulation do:
 `__data_start__`/`__data_end__`, `__bss_start__`/`__bss_end__`,

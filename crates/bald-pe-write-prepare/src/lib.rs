@@ -119,6 +119,7 @@ impl Prepared<'_> {
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
     pub script_sections: Option<&'a bald_script_sections::Sections>,
+    pub image_base: u64,
     pub command_absolute_values: &'a [u64],
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     /// Objects receiving incremental growth slots, if enabled.
@@ -194,7 +195,7 @@ impl IdataSection {
 pub fn prepare_timed<'a>(
     objects: &'a [CoffObject<'a>],
     source_imports: &[ShortImport],
-    opts: PrepareOptions<'_>,
+    opts: PrepareOptions<'a>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Prepared<'a>> {
     if !opts.gnu_ld {
@@ -256,6 +257,9 @@ pub fn prepare_timed<'a>(
         call_graph,
         phase,
     )?;
+    if let Some(script) = opts.script_sections {
+        bald_pe_script_plan::apply(objects, script, &mut sections, sect_align, opts.image_base)?;
+    }
     phase("pe-section-layout");
     let roots = symbols::export_roots(&export_requests, opts.entry);
     let one_hop = opts.one_hop_alternates.then_some(symbols::OneHop {
@@ -264,12 +268,15 @@ pub fn prepare_timed<'a>(
     });
     let mut symbols = symbols::plan(
         objects,
+        opts.script_sections,
         &mut sections,
         one_hop,
         opts.exports.stdcall,
-        !opts.gnu_ld && opts.duplicate_weak.is_none(),
-        opts.mingw_driver,
-        opts.exports.filter.i386,
+        (
+            !opts.gnu_ld && opts.duplicate_weak.is_none(),
+            opts.mingw_driver,
+            opts.exports.filter.i386,
+        ),
     )?;
     if let Some(warn) = opts.duplicate_weak {
         sections

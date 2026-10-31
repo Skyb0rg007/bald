@@ -1,7 +1,4 @@
 use anyhow::{Result, bail};
-use bald_pe_names::names::NameMap;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
@@ -10,10 +7,11 @@ use bald_coff_types::{
     IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED,
     SymbolId,
 };
+use bald_pe_names::names::NameMap;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
-
+use rustc_hash::{FxHashMap, FxHashSet};
 pub struct SymbolPlan<'a> {
     pub defined: NameMap<'a, ()>,
     pub absolute_names: FxHashSet<&'a [u8]>,
@@ -29,7 +27,6 @@ pub struct SymbolPlan<'a> {
     /// Each common symbol's (offset, size) in `common_out`.
     pub common_spans: Vec<(u64, u64)>,
 }
-
 /// What lld-link's symbol table holds besides the objects' own symbols
 /// when it applies `/ALTERNATENAME` (see [`one_hop_alternate_names`]).
 #[derive(Clone, Copy)]
@@ -41,18 +38,16 @@ pub struct OneHop<'r> {
     /// holds as lazy symbols.
     pub imports: &'r [ShortImport],
 }
-
 /// `one_hop`: apply `/ALTERNATENAME` as lld-link does (see
 /// [`one_hop_alternate_names`]) rather than following every chain.
 /// `stdcall`: select the driver's common alignment and MinGW list policy.
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
+    script: Option<&'a bald_script_sections::Sections>,
     sections: &mut SectionPlan<'a>,
     one_hop: Option<OneHop<'_>>,
     stdcall: bald_pe_write_types::StdcallExports,
-    prefer_nonzero_weak: bool,
-    mingw_driver: bool,
-    leading_underscore: bool,
+    (prefer_nonzero_weak, mingw_driver, leading_underscore): (bool, bool, bool),
 ) -> Result<SymbolPlan<'a>> {
     let bald_pe_symbol_declarations::Definitions {
         mut defined,
@@ -68,6 +63,28 @@ pub fn plan<'a>(
         mingw_driver,
         leading_underscore,
     );
+    if let Some(script) = script {
+        for command in script.commands() {
+            match command {
+                bald_script_sections::Command::Assign(a) if !a.is_dot() && !a.provide => {
+                    defined.insert(a.name.as_bytes(), ());
+                }
+                bald_script_sections::Command::Output(output) => {
+                    for body in &output.body {
+                        if let bald_script_sections::SecCommand::Assign(a) = body
+                            && !a.is_dot()
+                            && !a.provide
+                        {
+                            defined.insert(a.name.as_bytes(), ());
+                        }
+                    }
+                }
+                bald_script_sections::Command::Assign(_)
+                | bald_script_sections::Command::Discard(_)
+                | bald_script_sections::Command::Assert(..) => {}
+            }
+        }
+    }
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let mut choices = bald_pe_weak::Selection::default();
     for (oi, object) in objects.iter().enumerate() {
@@ -80,10 +97,7 @@ pub fn plan<'a>(
     let weak_aliases = choices.ordered;
     let local_weak = choices.local;
     let coff_weak_by_source = choices.names;
-
-    // GNU/MinGW's `__main` expects sentinel-terminated constructor and
-    // destructor lists even when the input contributions themselves are empty.
-    // i386's lists hold 4-byte pointers, under the decorated names.
+    // GNU/MinGW runtime lists need sentinels even when empty; i386 uses decorated 4-byte lists.
     let i386 = objects
         .iter()
         .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
@@ -96,9 +110,11 @@ pub fn plan<'a>(
     // MinGW's lists are linker-defined, ahead of libgcc's .bss fallbacks.
     // MSVC links retain explicit definitions; GNU scripts supply the lists.
     let linker_lists = stdcall.msvc && stdcall.mingw;
-    let ctor_needed = (!stdcall.msvc || stdcall.mingw)
+    let ctor_needed = !script.is_some_and(|s| s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==ctor))))
+        && (!stdcall.msvc || stdcall.mingw)
         && (references_ctor_list || linker_lists && defined.contains_key(ctor));
-    let dtor_needed = (!stdcall.msvc || stdcall.mingw)
+    let dtor_needed = !script.is_some_and(|s| s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==dtor))))
+        && (!stdcall.msvc || stdcall.mingw)
         && (references_dtor_list || linker_lists && defined.contains_key(dtor));
     let ctor_list_out = (ctor_needed
         && (linker_lists
@@ -116,6 +132,7 @@ pub fn plan<'a>(
         objects,
         sections,
         &mut defined,
+        script.and_then(bald_script_sections::Sections::common_place),
         if stdcall.msvc { 32 } else { 16 },
     )?;
     if let Some(one_hop) = one_hop {
@@ -156,7 +173,6 @@ pub fn plan<'a>(
         }
     }
     let alternate_by_source = directive_aliases.iter().copied().collect();
-
     Ok(SymbolPlan {
         defined,
         absolute_names,
@@ -172,7 +188,6 @@ pub fn plan<'a>(
         common_spans,
     })
 }
-
 /// An IMPORT_OBJECT_CONST member (a `.def` file's `CONSTANT` export)
 /// defines its bare name as the address slot, like `__imp_` (lld-link's
 /// DefinedImportData for both): the bare name of each such import nothing
@@ -194,7 +209,6 @@ pub fn constant_import_aliases<'a>(
         alternate_by_source.insert(name, slot);
     }
 }
-
 /// lld-link 23 applies the `/ALTERNATENAME:from=to` pairs in byte order of
 /// `from`, giving an undefined `from` its fallback only when `to` is by then
 /// in the symbol table as something other than a bare undefined name, and
@@ -260,7 +274,6 @@ fn one_hop_alternate_names<'a>(
     }
     aliases.retain(|&(from, to)| applied.contains(from) || !sources.contains(to) || resolves(to));
 }
-
 /// The names lld-link's symbol table holds as undefined references, and
 /// which archive members it has loaded: the members Bald loaded that
 /// define a referenced name.
@@ -272,7 +285,6 @@ struct LazyTable<'o, 'a> {
     loaded: Vec<bool>,
     pending: Vec<&'o [u8]>,
 }
-
 impl<'o, 'a> LazyTable<'o, 'a> {
     fn new(objects: &'o [CoffObject<'a>]) -> Self {
         let mut table = Self {
@@ -300,13 +312,11 @@ impl<'o, 'a> LazyTable<'o, 'a> {
         }
         table
     }
-
     fn refer(&mut self, name: &'o [u8]) {
         if self.referenced.insert(name) {
             self.pending.push(name);
         }
     }
-
     /// Load `oi`, whose undefined names become references.
     fn load(&mut self, oi: usize) {
         self.loaded[oi] = true;
@@ -323,7 +333,6 @@ impl<'o, 'a> LazyTable<'o, 'a> {
             self.refer(name);
         }
     }
-
     /// Load the members the new references pull; whether any loaded.
     fn settle(&mut self) -> bool {
         let mut any = false;
@@ -338,7 +347,6 @@ impl<'o, 'a> LazyTable<'o, 'a> {
         any
     }
 }
-
 /// lld-link's duplicate weak definitions, without `/lld-allow-duplicate-weak`
 /// (outside its MinGW mode): a name two objects give weak definitions
 /// (weak externals) with different fallbacks, and no strong definition, is
@@ -410,7 +418,6 @@ pub fn duplicate_weak_definitions(
     }
     duplicates
 }
-
 fn synthesize_runtime_list<'a>(
     sections: &mut SectionPlan<'a>,
     defined: &mut NameMap<'a, ()>,
@@ -485,8 +492,16 @@ fn allocate_commons<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &mut SectionPlan<'a>,
     defined: &mut NameMap<'a, ()>,
+    common_place: Option<bald_script_sections::Place<'a>>,
     max_align: u64,
 ) -> Result<CommonLayout<'a>> {
+    if matches!(common_place, Some(bald_script_sections::Place::Discard)) {
+        return Ok((FxHashMap::default(), None, Vec::new()));
+    }
+    let common_name = match common_place {
+        Some(bald_script_sections::Place::Into { name, .. }) => name,
+        _ => b".bss",
+    };
     let mut commons = collect_commons(objects, defined, max_align);
     if commons.is_empty() {
         return Ok((FxHashMap::default(), None, Vec::new()));
@@ -500,14 +515,14 @@ fn allocate_commons<'a>(
 
     let index = output_section(
         sections,
-        b".bss",
+        common_name,
         IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
         1,
         false,
     );
     let output = &mut sections.outsecs[index.index()];
-    // `/MERGE:.bss=.data` points `.bss` at an initialized section: the
-    // commons are zeros in its raw data there, and it stays initialized.
+    output.chars |= IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
+    // Commons merged into initialized data remain file-backed zeros.
     if output.chars & (IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_CNT_CODE) == 0 {
         output.chars |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
     }
@@ -545,9 +560,9 @@ pub fn common_alignments<'a>(objects: &'a [CoffObject<'a>]) -> Result<FxHashMap<
 }
 
 /// Looks up `name`, creating an empty output section if it does not exist.
-fn output_section(
-    sections: &mut SectionPlan<'_>,
-    name: &'static [u8],
+fn output_section<'a>(
+    sections: &mut SectionPlan<'a>,
+    name: &'a [u8],
     chars: u32,
     align: u64,
     has_raw: bool,

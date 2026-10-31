@@ -1,0 +1,328 @@
+use crate::{
+    Assignment,
+    environment::{Environment, Value},
+};
+use anyhow::{Context, Result, ensure};
+use bald_coff::CoffObject;
+use bald_pe_image_layout::symbols::Symbols;
+use bald_pe_write_plan::PeOptions;
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_types::OutputSectionId;
+use bald_script_env::{BaseEnv, SectionRef};
+use bald_script_expr::{
+    Assign,
+    eval::{SymbolSection, eval_data, eval_dot, eval_in_section},
+};
+use bald_script_sections::{Command, SecCommand};
+use rustc_hash::FxHashMap;
+
+pub struct Program<'a> {
+    pub assignments: Vec<Assignment<'a>>,
+    pub starts: Vec<(String, u64)>,
+    pub data: Vec<(OutputSectionId, u64, Vec<u8>)>,
+}
+
+pub fn run<'a>(
+    p: &Prepared<'_>,
+    objects: &[CoffObject<'_>],
+    opts: &'a PeOptions,
+    symbols: Option<&Symbols<'_>>,
+    headers: u64,
+    strict: bool,
+) -> Result<Program<'a>> {
+    let script = opts.script_sections.as_ref().context("missing PE script")?;
+    let mut values = FxHashMap::default();
+    let limit = script.commands().len()
+        + script
+            .commands()
+            .iter()
+            .filter_map(Command::output)
+            .map(|o| o.body.len())
+            .sum::<usize>()
+        + 2;
+    let mut settled = false;
+    for pass in 0..limit {
+        let previous = values.clone();
+        let final_pass = pass == limit - 1;
+        let mut program = Program {
+            assignments: Vec::new(),
+            starts: Vec::new(),
+            data: Vec::new(),
+        };
+        let mut dot = opts.image_base + headers;
+        let mut current = None;
+        let mut claimed: Vec<Vec<bool>> = objects
+            .iter()
+            .map(|o| vec![false; o.sections.len()])
+            .collect();
+        for command in script.commands() {
+            let env = Environment {
+                dot,
+                current,
+                base: opts.image_base,
+                headers,
+                prepared: p,
+                symbols,
+                values: &values,
+            };
+            match command {
+                Command::Assign(a) if a.is_dot() => {
+                    if let Ok((value, _)) = eval_dot(&a.expr, &env, None) {
+                        dot = value;
+                        current = None;
+                    } else if strict && (settled || final_pass) {
+                        bald_script_expr::eval(&a.expr, &env)?;
+                    }
+                }
+                Command::Assign(a) => {
+                    if let Some(value) = assign(
+                        a,
+                        &env,
+                        None,
+                        objects,
+                        strict && (settled || final_pass),
+                        &mut program,
+                    )? {
+                        values.insert(a.name.as_bytes().to_vec(), value);
+                    }
+                }
+                Command::Assert(expr, message) => {
+                    if strict && (settled || final_pass) {
+                        ensure!(
+                            bald_script_expr::eval(expr, &env)? != 0,
+                            "PE script assertion: {}",
+                            String::from_utf8_lossy(message.as_bytes())
+                        );
+                    }
+                }
+                Command::Discard(_) => {}
+                Command::Output(output) => {
+                    let Some(&id) = p.out_index.get(output.name.as_bytes()) else {
+                        continue;
+                    };
+                    if !p.order.contains(&id) {
+                        continue;
+                    }
+                    let section = &p.outsecs[id.index()];
+                    let address = if script.inserts.is_empty() {
+                        let value = output
+                            .addr
+                            .as_ref()
+                            .map(|e| bald_script_expr::eval(e, &env))
+                            .transpose()?;
+                        bald_pe_script_plan::environment::align(
+                            value.unwrap_or(dot),
+                            p.sect_align.max(section.align),
+                        )?
+                    } else {
+                        opts.image_base + section.rva
+                    };
+                    if script.inserts.is_empty() {
+                        program
+                            .starts
+                            .push((String::from_utf8(output.name.as_bytes().to_vec())?, address));
+                    }
+                    let start = opts.image_base + section.rva;
+                    let mut cursor = 0;
+                    let mut fill = output.fill.as_ref().map_or_else(
+                        || {
+                            if section.chars & 0x20 != 0 {
+                                if opts.machine == 0xaa64 {
+                                    vec![0x1f, 0x20, 0x03, 0xd5]
+                                } else {
+                                    vec![0x90]
+                                }
+                            } else {
+                                vec![0]
+                            }
+                        },
+                        |f| f.bytes.clone(),
+                    );
+                    for body in &output.body {
+                        let env = Environment {
+                            dot: start + cursor,
+                            current: Some(id),
+                            base: opts.image_base,
+                            headers,
+                            prepared: p,
+                            symbols,
+                            values: &values,
+                        };
+                        let context = SectionRef::Output(id.index() as u32);
+                        match body {
+                            SecCommand::Assign(a) if a.is_dot() => {
+                                match eval_dot(&a.expr, &env, Some(&context)) {
+                                    Ok((next, _)) => {
+                                        let next = next
+                                            .checked_sub(start)
+                                            .context("PE script dot is before section start")?;
+                                        ensure!(
+                                            next >= cursor && next <= section.size,
+                                            "PE script dot exceeds planned section storage"
+                                        );
+                                        padding(&mut program, id, cursor, next, &fill);
+                                        cursor = next;
+                                    }
+                                    Err(error) if strict && (settled || final_pass) => {
+                                        return Err(error.into());
+                                    }
+                                    Err(_) => {}
+                                }
+                            }
+                            SecCommand::Assign(a) => {
+                                if let Some(value) = assign(
+                                    a,
+                                    &env,
+                                    Some(&context),
+                                    objects,
+                                    strict && (settled || final_pass),
+                                    &mut program,
+                                )? {
+                                    values.insert(a.name.as_bytes().to_vec(), value);
+                                }
+                            }
+                            SecCommand::Fill(pattern) => fill = pattern.bytes.clone(),
+                            SecCommand::Data(data) => {
+                                match eval_data(&data.expr, &env) {
+                                    Ok(value) => program.data.push((
+                                        id,
+                                        cursor,
+                                        value.to_le_bytes()[..usize::from(data.size)].to_vec(),
+                                    )),
+                                    Err(error) if strict && (settled || final_pass) => {
+                                        return Err(error.into());
+                                    }
+                                    Err(_) => {}
+                                }
+                                cursor += u64::from(data.size);
+                            }
+                            SecCommand::Input(spec) => {
+                                let mut end = cursor;
+                                let mut ranges = Vec::new();
+                                for (oi, object) in objects.iter().enumerate() {
+                                    for (si, header) in object.sections.iter().enumerate() {
+                                        let pl = p.placements[oi][si];
+                                        if claimed[oi][si]
+                                            || pl.dropped
+                                            || pl.out != id
+                                            || !spec.matches(
+                                                object.name.as_str().into(),
+                                                object.section_name_at(si),
+                                                0,
+                                            )
+                                        {
+                                            continue;
+                                        }
+                                        claimed[oi][si] = true;
+                                        ranges.push((
+                                            pl.off,
+                                            pl.off
+                                                + u64::from(
+                                                    header
+                                                        .size_of_raw_data
+                                                        .max(header.virtual_size),
+                                                ),
+                                        ));
+                                    }
+                                }
+                                ranges.sort_unstable();
+                                for (off, finish) in ranges {
+                                    if off > end {
+                                        padding(&mut program, id, end, off, &fill);
+                                    }
+                                    end = end.max(finish);
+                                }
+                                if spec.common && p.common_out == Some(id) {
+                                    end = end.max(
+                                        p.common_spans
+                                            .iter()
+                                            .map(|(off, size)| off + size)
+                                            .max()
+                                            .unwrap_or(end),
+                                    );
+                                }
+                                cursor = end;
+                            }
+                        }
+                    }
+                    dot = address + section.size;
+                    current = Some(id);
+                }
+            }
+        }
+        if values == previous {
+            if strict && !settled {
+                settled = true;
+                continue;
+            }
+            return Ok(program);
+        }
+        if final_pass {
+            anyhow::bail!("PE script assignments do not converge")
+        }
+    }
+    unreachable!("finite PE script evaluation")
+}
+
+fn assign<'a>(
+    a: &'a Assign,
+    env: &Environment<'_, '_>,
+    section: Option<&SectionRef>,
+    objects: &[CoffObject<'_>],
+    strict: bool,
+    program: &mut Program<'a>,
+) -> Result<Option<Value>> {
+    if a.provide
+        && (env.symbol(a.name.as_bytes()).is_some() && !env.values.contains_key(a.name.as_bytes())
+            || !objects.iter().any(|o| {
+                o.symbols
+                    .iter()
+                    .any(|s| s.section_number == 0 && o.symbol_name(s) == a.name.as_bytes())
+            }))
+    {
+        return Ok(None);
+    }
+    let (value, kind) = match eval_in_section(&a.expr, env, section) {
+        Ok(result) => result,
+        Err(error) if strict => return Err(error.into()),
+        Err(_) => return Ok(None),
+    };
+    let out = match kind {
+        SymbolSection::Absolute => None,
+        SymbolSection::Dot => env.current,
+        SymbolSection::DotIn(SectionRef::Output(id))
+        | SymbolSection::BodyDot(SectionRef::Output(id))
+        | SymbolSection::Section(SectionRef::Output(id))
+        | SymbolSection::Input(SectionRef::Output(id)) => {
+            Some(OutputSectionId::from_usize_unchecked(id as usize))
+        }
+        SymbolSection::DotIn(SectionRef::Name(name))
+        | SymbolSection::BodyDot(SectionRef::Name(name))
+        | SymbolSection::Section(SectionRef::Name(name))
+        | SymbolSection::Input(SectionRef::Name(name)) => {
+            env.prepared.out_index.get(name.as_bytes()).copied()
+        }
+        SymbolSection::DotIn(_)
+        | SymbolSection::Section(_)
+        | SymbolSection::BodyDot(_)
+        | SymbolSection::Input(_) => None,
+    };
+    program.assignments.push(Assignment {
+        name: a.name.as_bytes(),
+        value,
+        out,
+        provide: a.provide,
+    });
+    Ok(Some(Value { value, out }))
+}
+fn padding(program: &mut Program<'_>, out: OutputSectionId, start: u64, end: u64, fill: &[u8]) {
+    if end > start && !fill.is_empty() {
+        program.data.push((
+            out,
+            start,
+            (0..end - start)
+                .map(|i| fill[i as usize % fill.len()])
+                .collect(),
+        ));
+    }
+}

@@ -121,7 +121,7 @@ fn equal_file(
 pub fn script(
     targets: &[String],
     arch: Option<&str>,
-    sections: Option<&Sections>,
+    _sections: Option<&Sections>,
     objects: &[CoffObject<'_>],
 ) -> Result<()> {
     for target in targets.iter().map(String::as_str).chain(arch) {
@@ -129,13 +129,6 @@ pub fn script(
             target_machine(target)? == objects[0].header.machine,
             "PE linker-script target `{target}` does not match the input machine"
         );
-    }
-    if let Some(sections) = sections {
-        // Real INSERT fragments are interpreted by the image writer.
-        // Full replacement scripts still require a placement implementation.
-        if sections.inserts.is_empty() {
-            empty_fragment(sections, objects)?;
-        }
     }
     Ok(())
 }

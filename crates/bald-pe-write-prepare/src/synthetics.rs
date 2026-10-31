@@ -1,3 +1,4 @@
+use crate::{IdataSection, SyntheticOptions, imports::ImportPlan};
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
@@ -6,16 +7,13 @@ use bald_coff_types::{
     IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
     IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
+use bald_pe_range_thunks::RangeThunks;
 use bald_pe_section_plan::SectionPlan;
+use bald_pe_write_exports::ExportPlan;
 use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid_and_digests};
 use bald_pe_write_types::OutputSectionId;
 use bstr::BString;
 use rustc_hash::FxHashMap;
-
-use crate::{IdataSection, SyntheticOptions, imports::ImportPlan};
-use bald_pe_range_thunks::RangeThunks;
-use bald_pe_write_exports::ExportPlan;
-
 pub(super) struct SyntheticPlan {
     pub delay_layout: Option<crate::DelayLayout>,
     pub thunk_base: u64,
@@ -26,7 +24,6 @@ pub(super) struct SyntheticPlan {
     pub arm64_range_thunks: RangeThunks,
     pub order: Vec<OutputSectionId>,
 }
-
 pub(super) fn plan(
     objects: &[CoffObject<'_>],
     source_imports: &[ShortImport],
@@ -141,7 +138,6 @@ pub(super) fn plan(
         order,
     })
 }
-
 fn reserve_import_thunks(
     sections: &mut SectionPlan<'_>,
     thunk_symbols: &[BString],
@@ -167,7 +163,6 @@ fn reserve_import_thunks(
     sections.outsecs[index.index()].initialized_size = None;
     (base, text_idx)
 }
-
 fn add_idata_section(
     sections: &mut SectionPlan<'_>,
     imports: &ImportPlan<'_>,
@@ -186,7 +181,6 @@ fn add_idata_section(
         ))
     })
 }
-
 fn add_edata_section(
     sections: &mut SectionPlan<'_>,
     exports: &ExportPlan,
@@ -202,7 +196,6 @@ fn add_edata_section(
         )
     })
 }
-
 fn add_debug_section(
     objects: &[CoffObject<'_>],
     imports: &[ShortImport],
@@ -276,7 +269,6 @@ fn add_debug_section(
         unsigned_record,
     }))
 }
-
 fn reserve_arm64_range_thunks(
     objects: &[CoffObject<'_>],
     sections: &mut SectionPlan<'_>,
@@ -307,7 +299,6 @@ fn reserve_arm64_range_thunks(
     output.initialized_size = None;
     Ok(thunks)
 }
-
 fn add_output_section(
     sections: &mut SectionPlan<'_>,
     name: &'static [u8],
@@ -332,7 +323,6 @@ fn add_output_section(
     }
     index
 }
-
 pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
     let order_key = |name: &[u8]| match name {
         b".text" => 0,

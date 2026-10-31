@@ -90,7 +90,7 @@ pub fn place<'a>(
 // for the linker to synthesize, so reserve a zero-filled slot and shift every
 // later contribution. Also retain the descriptor and IAT ranges for the PE
 // data directories.
-fn traditional_import(
+pub fn traditional_import(
     objects: &[CoffObject<'_>],
     out_index: &FxHashMap<&[u8], OutputSectionId>,
     outsecs: &mut [OutSec],
