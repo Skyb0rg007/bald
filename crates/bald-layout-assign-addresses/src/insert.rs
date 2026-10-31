@@ -56,7 +56,7 @@ pub(super) fn assign(
     input: AddressInputs<'_, '_, '_>,
     outputs: &mut [OutputSection],
     placements: &mut [&mut [Placement]],
-    _segments: Vec<Segment>,
+    initial_segments: Vec<Segment>,
     mut data: Vec<ScriptDataSite>,
     mut fills: Vec<ScriptWrite>,
 ) -> Result<AssignedAddresses> {
@@ -175,11 +175,13 @@ pub(super) fn assign(
                             &segments,
                         )
                     };
+                // Replay may promote NOBITS hosts and change the LOAD count.
+                // Recover fixed extras from the original reservation.
                 let extras = initial
                     .checked_sub(
-                        segments.len() as u64
+                        initial_segments.len() as u64
                             + u64::from(planned_relro)
-                            + u64::from(input.headers_apart && !headers_apart),
+                            + u64::from(input.headers_apart),
                     )
                     .context("INSERT LOAD count exceeds its initial header reservation")?;
                 extra_headers = Some(extras);

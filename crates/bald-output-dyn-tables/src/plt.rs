@@ -80,6 +80,16 @@ fn write_payloads(
     [plt, got_plt, rela_plt]: [&OutputSection; 3],
     emission: Emission<'_>,
 ) -> Result<()> {
+    if rela_plt
+        .offset
+        .get()
+        .checked_add(emission.layout.symbols.len() as u64 * emission.arch.reloc_entry_size())
+        .is_none_or(|end| end > out.len() as u64)
+    {
+        return Err(bald_error::internal(
+            "PLT relocation payload exceeds output file",
+        ));
+    }
     let Emission {
         arch,
         pic,

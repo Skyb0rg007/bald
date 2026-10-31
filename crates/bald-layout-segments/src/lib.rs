@@ -798,10 +798,8 @@ fn script_note_contiguous(
             .take_while(|command| !matches!(command, bald_script_sections::Command::Output(_)))
             .any(|command| matches!(command, bald_script_sections::Command::Assign(assign) if assign.is_dot()));
     }
-    if script.lld {
-        return previous.lma.get().checked_add(previous.size) == Some(current.lma.get())
-            && previous.addr.checked_add(previous.size) == Some(current.addr)
-            && desc(current).is_none_or(|output| output.at.is_none());
+    if desc(previous).is_none() && desc(current).is_none() {
+        return previous.script_index() == current.script_index();
     }
     let Some((a, b)) = desc(previous).zip(desc(current)) else {
         return false;

@@ -337,7 +337,14 @@ pub fn combine_orphan_relocations(
     outsecs: &mut OutSecs,
     info: &DynInfo,
 ) {
-    if info.metadata.no_combreloc {
+    if info.metadata.no_combreloc
+        || script
+            .place(script.linker_file(), b".rela.dyn", SHF_ALLOC)
+            .is_some()
+        || script
+            .place(script.linker_file(), b".rel.dyn", SHF_ALLOC)
+            .is_some()
+    {
         return;
     }
     let Some(plt) = info.layout.rela_plt_sec else {

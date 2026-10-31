@@ -206,7 +206,6 @@ impl ScriptItem {
         )
     }
 }
-
 /// One merged block of a script section, as binning laid it out.
 #[derive(Clone, Debug)]
 pub struct ScriptMergeBlock {
@@ -219,7 +218,6 @@ pub struct ScriptMergeBlock {
     /// the block-relative offset of that group's first write.
     pub group: Option<(usize, u32)>,
 }
-
 /// The body of one script output section, ready to replay.
 #[derive(Clone, Debug)]
 pub struct ScriptSecPlan {
@@ -245,7 +243,6 @@ pub struct ScriptSecPlan {
     /// Unsorted wildcard/orphan runs that profile ordering may permute.
     pub order_groups: Vec<ScriptOrderGroup>,
 }
-
 /// A generated or input interpreter must contain bytes, even when a script
 /// has not assigned its provisional size yet. Empty input sections do not count.
 pub fn interpreter_section(
@@ -260,7 +257,6 @@ pub fn interpreter_section(
         && (output.size > 0 || plans.iter().any(|p| p.out_sec == id && p.has_input_bytes())))
     .then_some(id)
 }
-
 impl ScriptSecPlan {
     /// Input bytes whose provisional output size is not assigned yet.
     pub fn has_input_bytes(&self) -> bool {
@@ -313,10 +309,8 @@ impl ScriptSecPlan {
         self.input_policy & 2 != 0
     }
 }
-
 #[cfg(target_pointer_width = "64")]
 const _: [(); 72] = [(); std::mem::size_of::<ScriptSecPlan>()];
-
 /// A linker-made section's size and alignment as they stood before a walk
 /// replays the script sections holding it: the walk rewrites the output
 /// section sizes, and one of them may be the very section holding it.
@@ -503,6 +497,12 @@ impl OutSecs {
             )
         {
             return self.orphan_class(name, flags, sh_type);
+        }
+        if self.secs[index].script_index().is_some()
+            && self.secs[index].is_nobits()
+            && sh_type != bald_elf_types::SHT_NOBITS
+        {
+            self.secs[index].sh_type = sh_type;
         }
         if !default && (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
             self.secs[index].sh_type = SHT_PROGBITS;

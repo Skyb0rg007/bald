@@ -54,7 +54,6 @@ pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
                         | bald_elf_types::SHT_PREINIT_ARRAY
                 ) || section.name.as_ref() == b".eh_frame"))
 }
-
 pub struct BuiltinLayout<'a, 'opts> {
     pub outsecs: &'a mut [OutputSection],
     pub order: &'a [OutputSectionId],
@@ -87,7 +86,6 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub relro_start: &'a mut Option<u64>,
     pub relro_end: &'a mut u64,
 }
-
 pub fn layout_reusing(
     inputs: BuiltinLayout<'_, '_>,
     session: Option<&bald_relink_reuse::Session>,
@@ -393,6 +391,11 @@ pub fn layout_reusing(
                             "section address is smaller than image base; specify --image-base",
                         )
                     })?
+                } else if control.ld_lld
+                    && addr >= *base + initial_off
+                    && addr / page == *base / page
+                {
+                    addr - *base
                 } else if let Some(offset) = shared_offset {
                     offset
                 } else if magic != Magic::Normal {
@@ -414,6 +417,11 @@ pub fn layout_reusing(
                 headers_taken = true;
                 resume = low[seg_idx];
                 *base = *vaddr - *off;
+            }
+            // An explicit low address may leave no unsigned address for headers.
+            // Keep them unmapped instead of letting a later LOAD carry them.
+            if placed_first && !takes_headers && *vaddr < *off {
+                headers_taken = true;
             }
             // Apart, the headers' own LOAD maps them below the code instead.
             let carrier = placed_first || named_low == Some(seg_idx);
@@ -645,7 +653,6 @@ pub fn layout_reusing(
     }
     Ok(())
 }
-
 /// Reuse the same file page for a section placed in an already mapped page,
 /// provided its bytes do not overwrite the preceding segment's payload.
 fn shared_page_offset(
@@ -665,7 +672,6 @@ fn shared_page_offset(
         (offset >= segment.offset.checked_add(segment.filesz)?).then_some(offset)
     })
 }
-
 /// Whether the headers below a `-Ttext` (or other `--section-start`) that
 /// places the first, executable segment get a read-only LOAD of their own,
 /// as GNU ld maps them under `-z separate-code`, rather than ride in the
@@ -749,7 +755,6 @@ pub fn headers_apart(
         && addr & !(page - 1) >= page
         && (section_start.iter()).all(|(n, other)| *other >= addr || !mapped(n))
 }
-
 /// The segment after the first that a `--section-start` below the image
 /// makes the lowest, which restarts the layout there, with its address:
 /// none when the first segment is placed lower still.
@@ -761,7 +766,6 @@ fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Op
         .min()
         .filter(|&(addr, _)| placed[0].is_none_or(|first| first > addr))
 }
-
 /// Is `name` placed by `--section-start` and outside GNU ld's default
 /// script? Such an orphan gets a LOAD segment of its own, and what follows
 /// it continues from where the layout was.
@@ -770,7 +774,6 @@ pub fn orphan_placement(name: &[u8], section_start: &[(String, u64)]) -> bool {
     section_start.iter().any(|(n, _)| n.as_bytes() == name)
         && !bald_script_decls::default_script_section(name)
 }
-
 /// Move the segments laid out so far, and their sections, `delta` (a
 /// multiple of the page) lower.
 fn lower(
@@ -795,21 +798,18 @@ fn lower(
         *relro_end -= delta;
     }
 }
-
 /// The sections GNU ld's default script puts between `DATA_SEGMENT_ALIGN`
 /// and `DATA_SEGMENT_RELRO_END`.
 pub fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
     is_relro(name, flags, now)
         || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
 }
-
 /// A combined GOT with lazy PLT slots stays writable until eager binding.
 pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
     (!matches!(section.name.as_ref(), b".toc" | b".got2") || section.rank == 34)
         && (now || !section.inputs.lazy_binding_slots())
         && is_ld_relro(&section.name, section.flags, now)
 }
-
 /// Where GNU ld starts a data segment under RELRO
 /// (`lang_size_relro_segment_1`): from the page `base`, moved up so the
 /// RELRO sections leading `sections` end on a page boundary.
@@ -851,7 +851,6 @@ fn relro_base(
             (desired - size(section)) & !(section.align.max(1) - 1)
         })
 }
-
 pub fn insert_data_position(
     script: &bald_script_sections::Sections,
     outsecs: &[OutputSection],
@@ -875,7 +874,6 @@ pub fn insert_data_prefix(
             .any(|segment| segment.first < position && position <= segment.last)
     })
 }
-
 /// A virtual default statement gives INSERT its permission and data-alignment
 /// context even when the target statement has no emitted output section.
 /// Retain the ultimate anchor side for the RELRO boundary; defaults are AFTER.

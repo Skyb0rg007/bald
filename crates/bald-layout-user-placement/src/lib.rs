@@ -205,7 +205,8 @@ pub fn check_pages(
     for &high in rest {
         let low_end = align_up(low.vaddr.saturating_add(low.memsz), page);
         if high.vaddr & !(page - 1) < low_end
-            && low.offset.wrapping_sub(low.vaddr) != high.offset.wrapping_sub(high.vaddr)
+            && (low.flags != high.flags && low.first <= low.last && high.first <= high.last
+                || low.offset.wrapping_sub(low.vaddr) != high.offset.wrapping_sub(high.vaddr))
         {
             let name = |seg: &Segment| {
                 if seg.first > seg.last {

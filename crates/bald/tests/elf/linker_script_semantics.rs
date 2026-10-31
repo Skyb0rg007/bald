@@ -9183,3 +9183,198 @@ fn unspaced_output_section_assignment_is_a_filename() {
     assert_success(&out);
     assert_eq!(symbol_value(&exe, "empty_start"), None);
 }
+
+#[test]
+fn adjacent_notes_share_a_header_before_address_replay() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("adjacent-notes.s", ".globl _start\n_start: ret\n.section .note.a,\"a\",@note\n.balign 4\n.long 4,4,1\n.asciz \"GNU\"\n.long 0\n.section .note.b,\"a\",@note\n.balign 4\n.long 4,4,2\n.asciz \"GNU\"\n.long 0\n", &[]);
+    for descriptions in ["", ".note.a : { *(.note.a) } .note.b : { *(.note.b) }"] {
+        let script = format!(
+            "SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; {descriptions} .text : {{ *(.text) }} }}"
+        );
+        let exe = link_ok(&t, "adjacent-notes", &script, &[]);
+        let headers = readelf_ok(&["-lW"], &exe);
+        assert_eq!(
+            headers
+                .lines()
+                .filter(|line| line.trim_start().starts_with("NOTE "))
+                .count(),
+            1,
+            "{headers}"
+        );
+        let lld = t.path("ld.lld");
+        if !lld.exists() {
+            std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+        }
+        let path = write_file(&t, "lld-notes.ld", &script);
+        assert_success(
+            &std::process::Command::new(&lld)
+                .arg("-T")
+                .arg(path)
+                .args(&t.objects)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(
+            readelf_ok(&["-lW"], &exe)
+                .lines()
+                .filter(|line| line.trim_start().starts_with("NOTE "))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn synthetic_bss_hosts_keep_program_header_accounting() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("synthetic-bss.s", ".text\n.globl f\nf: .cfi_startproc\nret\n.cfi_endproc\n.bss\n.zero 8\n.section .tm_clone_table,\"aw\"\n.quad 0\n", &[]);
+    for name in [".dynamic", ".eh_frame_hdr", ".got.plt"] {
+        let script =
+            format!("SECTIONS {{ {name} : {{ *({name}) *(.bss .bss.*) }} }} INSERT AFTER .data;");
+        link_ok(&t, "synthetic-bss", &script, &["-shared", "--eh-frame-hdr"]);
+    }
+}
+
+#[test]
+fn empty_dynamic_relocation_claim_does_not_capture_plt() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("plt-only.s", ".text\n.globl f\nf: call g@PLT\nret\n", &[]);
+    for name in [".rela.dyn", ".claimed"] {
+        let script = format!("SECTIONS {{ {name} : {{ *(.rela.dyn) }} }} INSERT AFTER .data;");
+        let exe = link_ok(&t, "plt-only", &script, &["-shared"]);
+        assert!(readelf_ok(&["-SW"], &exe).contains(".rela.plt"));
+    }
+}
+
+#[test]
+fn low_text_addresses_leave_headers_unmapped() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("low-text.s", OBJECT, &[]);
+    for address in ["0", "0x10", "0x100", "0x800"] {
+        let (exe, result) = t.link(&[&format!("-Ttext={address}")]);
+        assert_success(&result);
+        assert_eq!(
+            section_table(&exe)
+                .iter()
+                .find(|s| s.0 == ".text")
+                .unwrap()
+                .1,
+            u64::from_str_radix(address.trim_start_matches("0x"), 16).unwrap()
+        );
+    }
+}
+
+#[test]
+fn lld_header_page_offsets_and_unmapped_header_size() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let obj = t.compile("header-page.s", OBJECT, &[]);
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+    for arg in ["-Ttext=0x200200", "--section-start=.data=0x200300"] {
+        let exe = t.path("header-page");
+        assert_success(
+            &std::process::Command::new(&lld)
+                .arg(arg)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap(),
+        );
+    }
+    let script = write_file(
+        &t,
+        "unmapped.ld",
+        "SECTIONS { . = 0x400000; .text : { *(.text) } h = SIZEOF_HEADERS; .data : { *(.data) } }",
+    );
+    let exe = t.path("unmapped");
+    assert_success(
+        &std::process::Command::new(&lld)
+            .arg(&obj)
+            .arg("-T")
+            .arg(script)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(sym(&exe, "h"), 0x158);
+}
+
+#[test]
+fn congruent_user_loads_cannot_remove_execute_permission() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "page-permissions.s",
+        ".globl _start\n_start: ret\n.data\n.quad 7\n",
+        &[],
+    );
+    for (text, data) in [("0x400000", "0x400100"), ("0x10000", "0x10800")] {
+        let (_, result) = t.link(&[&format!("-Ttext={text}"), &format!("-Tdata={data}")]);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("share a 0x1000-byte page"));
+    }
+}
+
+#[test]
+fn arm_xosegment_preserves_purecode_layout() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = write_file(
+        &t,
+        "pure.s",
+        ".globl _start\n.section .text.p,\"axy\"\n_start: bx lr\n.section .rodata,\"a\"\n.long 1\n.data\n.long 2\n",
+    );
+    let object = t.path("pure.o");
+    let result = std::process::Command::new("llvm-mc")
+        .args(["-triple=armv7a-none-eabi", "-filetype=obj"])
+        .arg(source)
+        .arg("-o")
+        .arg(&object)
+        .output();
+    let Ok(result) = result else {
+        return;
+    };
+    assert_success(&result);
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+    for partial in [false, true] {
+        let mut images = Vec::new();
+        for xo in [false, true] {
+            let exe = t.path("pure");
+            let mut command = std::process::Command::new(&lld);
+            if partial {
+                command.arg("-r");
+            }
+            if xo {
+                command.arg("--xosegment");
+            }
+            assert_success(&command.arg(&object).arg("-o").arg(&exe).output().unwrap());
+            images.push(std::fs::read(exe).unwrap());
+        }
+        assert_eq!(images[0], images[1]);
+    }
+}

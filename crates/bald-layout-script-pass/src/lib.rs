@@ -68,7 +68,6 @@ fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
         })
         .collect()
 }
-
 #[expect(clippy::too_many_arguments)]
 pub fn assign_refined(
     mut inputs: AssignInputs<'_>,
@@ -147,7 +146,6 @@ pub fn assign_refined(
     inputs.object_symbols = assigned.object_symbols;
     assign(inputs, outsecs, plans, anchors, placements, extras, arch)
 }
-
 fn linker_bounds(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -164,7 +162,6 @@ fn linker_bounds(
         })
         .collect()
 }
-
 fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
     match failures.first() {
         Some(msg) => Err(bald_error::message_bytes(
@@ -176,7 +173,6 @@ fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
         None => Ok(()),
     }
 }
-
 fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
     let discarded = |o: &&OutputSection| {
         matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink")
@@ -191,13 +187,11 @@ fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
         None => Ok(()),
     }
 }
-
 pub struct Assigned {
     pub warnings: Vec<String>,
     pub plan: Plan,
     pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
 }
-
 pub fn attribute_phdrs(outsecs: &[OutputSection], arch: bald_elf_types::Arch) -> u64 {
     if arch.is_riscv() {
         outsecs
@@ -208,7 +202,6 @@ pub fn attribute_phdrs(outsecs: &[OutputSection], arch: bald_elf_types::Arch) ->
         0
     }
 }
-
 fn live_relro(
     pass: &PassResult,
     outsecs: &[OutputSection],
@@ -235,7 +228,6 @@ fn live_relro(
         })
     })
 }
-
 pub fn assign(
     inputs: AssignInputs<'_>,
     outsecs: &mut [OutputSection],
@@ -291,13 +283,14 @@ pub fn assign(
     let mut common_block = None;
     let mut merge_bases = Vec::new();
     let (mut previous_requested, mut segment_floor) = (None, 0u64);
+    let mut dropped_header_load = 0;
     for _ in 0..8 {
         refresh_objsyms(&mut objsyms, placements);
         bald_layout_script_state::refresh_merged_symbols(&mut objsyms, &merge_bases);
         bald_layout_script_state::refresh_common_symbols(&mut objsyms, common_block);
         let objsyms_view = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
-        let headers_size = ehdr_size(arch) + phnum * phdr_size(arch);
+        let headers_size = ehdr_size(arch) + (phnum + dropped_header_load) * phdr_size(arch);
         let (mut pass, queries) = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
@@ -360,6 +353,15 @@ pub fn assign(
         common_block = pass.replayed.bases.commons;
         merge_bases.clone_from(&pass.replayed.bases.merged);
         let segment_count = pass.segments.len();
+        // LLD evaluates SIZEOF_HEADERS before dropping PT_PHDR and its header LOAD.
+        let next_dropped_header_load = 2 * u64::from(
+            lld && !headerless
+                && declared.is_none()
+                && !pass
+                    .segments
+                    .iter()
+                    .any(|s| s.offset == 0 && s.filesz >= headers_size),
+        );
         let live_relro = live_relro(&pass, outsecs, order, inputs.lld);
         let has_relro = relro_phdr && live_relro.is_some();
         let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch) + u64::from(has_relro);
@@ -378,7 +380,8 @@ pub fn assign(
         let next_declared = declared
             .map(|_| phdr_count(sc, outsecs, order))
             .transpose()?;
-        let settled = next_declared == declared
+        let settled = next_dropped_header_load == dropped_header_load
+            && next_declared == declared
             && next_relro == prev_relro_len
             && actual_extras == extras
             && last.as_ref().is_some_and(|previous| {
@@ -492,6 +495,7 @@ pub fn assign(
                 object_symbols: objsyms,
             });
         }
+        dropped_header_load = next_dropped_header_load;
         declared = next_declared;
         extras = actual_extras;
         let actual = segment_count as u64;
@@ -531,10 +535,8 @@ pub fn assign(
          it produces keep changing each other",
     ))
 }
-
 /// A script's symbol values, and the section ld gives each.
 type SymbolMaps = (FxHashMap<Vec<u8>, u64>, FxHashMap<Vec<u8>, SymbolSection>);
-
 pub struct InsertSymbols {
     pub symbols: SymbolMaps,
     pub replayed: Replayed,
@@ -545,7 +547,6 @@ pub struct InsertSymbols {
     /// Refreshed input-symbol offsets when nonallocated bodies moved them.
     pub objects: Option<FxHashMap<Vec<u8>, ObjSym>>,
 }
-
 impl InsertSymbols {
     pub fn check_assertions(&self) -> Result<()> {
         check_assertions(&self.assertion_failures)
