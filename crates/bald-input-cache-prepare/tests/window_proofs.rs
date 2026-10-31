@@ -104,7 +104,15 @@ fn cached_table_proofs_keep_exact_hashes_and_immutable_original_window_values() 
         let reference = fingerprint(&bytes).unwrap();
         let reused = fingerprint_for_patch_reusing(&bytes, &|_| false, &pb.window_proofs).unwrap();
         compare(&reused, &reference);
-        assert_eq!(reused.patch_windows.as_ref().unwrap()[section].len(), 65);
+        assert!(
+            reused.patch_windows.as_ref().unwrap()[section]
+                .explicit()
+                .is_none()
+        );
+        assert_eq!(
+            reused.patch_windows.as_ref().unwrap()[section].view().len(),
+            65
+        );
         for at in [
             body.offset,
             body.offset + 32 * 16,

@@ -4261,6 +4261,7 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-elf-types",
+ "bald-input-patch-spans",
  "twox-hash",
 ]
 

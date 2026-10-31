@@ -3,6 +3,7 @@
 mod record;
 use bald_binary_read::{read_u32_le as u32_at, read_u64_le as u64_at};
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE};
+use bald_input_patch_spans::union::RegularWindows;
 
 const ENTRY: usize = 64;
 const LIMIT: usize = 64;
@@ -23,7 +24,7 @@ pub struct ProofInput<'a> {
 
 /// The original window hash, with the exact union that was hashed to obtain it.
 pub struct ReusedWindows {
-    pub windows: Vec<(usize, usize)>,
+    pub windows: RegularWindows,
     pub winhash: u64,
     pub size_relocations: bool,
 }
@@ -102,12 +103,12 @@ impl<'a> WindowProofs<'a> {
             }
         }
         Some(ReusedWindows {
-            windows: (0..descriptor.count)
-                .map(|i| {
-                    let start = descriptor.first + i * descriptor.stride;
-                    (start, start + 8)
-                })
-                .collect(),
+            windows: RegularWindows::new(
+                descriptor.first,
+                descriptor.stride,
+                descriptor.count,
+                body.len(),
+            )?,
             winhash: descriptor.winhash,
             size_relocations: descriptor.size_relocations,
         })

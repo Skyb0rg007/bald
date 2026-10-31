@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-patch-spans = { path = "../bald-input-patch-spans" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf-types = { path = "../bald-elf-types" }
 twox-hash.workspace = true

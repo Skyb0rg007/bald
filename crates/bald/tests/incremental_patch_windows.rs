@@ -96,9 +96,17 @@ fn retained_windows_match_rela_and_crel_proofs_without_changing_fingerprints() {
                         sec.alloc,
                     )
                     .unwrap();
-                    assert_eq!(*windows, expected, "{target}, crel={crel}, section={i}");
+                    assert_eq!(
+                        windows
+                            .view()
+                            .iter()
+                            .map(|w| (w.start, w.end))
+                            .collect::<Vec<_>>(),
+                        expected,
+                        "{target}, crel={crel}, section={i}"
+                    );
                 } else {
-                    assert!(windows.is_empty());
+                    assert!(windows.view().is_empty());
                 }
             }
             assert_eq!(relocated, 2);

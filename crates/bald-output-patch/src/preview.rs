@@ -75,9 +75,9 @@ impl<'a> Preview<'a> {
                     let windows = patch.relative_windows();
                     let windows = if windows.len() > 16 && range.len() < patch.output().len() {
                         let first = windows.partition_point(|w| base + w.end <= range.start);
-                        let windows = &windows[first..];
+                        let windows = windows.slice(first..windows.len());
                         let last = windows.partition_point(|w| base + w.start < range.end);
-                        &windows[..last]
+                        windows.slice(0..last)
                     } else {
                         windows
                     };
@@ -87,7 +87,7 @@ impl<'a> Preview<'a> {
                         // Copy gaps, preserving window bytes from prior repairs and operations.
                         let output = patch.output().as_range();
                         let mut at = output.start;
-                        for window in windows {
+                        for window in windows.iter() {
                             let end = base + window.start;
                             overlay(
                                 &range,
