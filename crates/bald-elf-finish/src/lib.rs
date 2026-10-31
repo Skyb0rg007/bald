@@ -987,7 +987,7 @@ pub fn finish_link_expanded<'link>(
         }
     }
     if args.elf.linking.in_implib.is_some() || args.elf.linking.out_implib.is_some() {
-        bald_elf_post::cmse::import_library(args, &files, &resolution, &layout)?;
+        bald_elf_post::cmse::import_library(&staged, args, &files, &resolution, &layout)?;
     }
     if let Some(plugin) = &mut lto {
         plugin.cleanup()?;

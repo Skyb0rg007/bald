@@ -2,11 +2,18 @@ use bald_args_elf::LinkArgs;
 
 /// Finish the ARMv8-M Secure Gateway import library from its generated veneers.
 pub fn import_library(
+    output: &std::path::Path,
     args: &LinkArgs<'_, '_>,
     files: &[bald_input_types::FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
     layout: &bald_layout_types::Layout<'_>,
 ) -> anyhow::Result<()> {
+    if !args.elf.linking.cmse_implib {
+        if let Some(path) = &args.elf.linking.out_implib {
+            return crate::implib::write(output, path);
+        }
+        return Ok(());
+    }
     let veneers = bald_arm_cmse::linked_entries(
         files,
         |file, index| {
