@@ -75,11 +75,13 @@ with tempfile.TemporaryDirectory() as d:
     e = link(
         base
         + '.section .tdata,"awT"\n.fill 2,1,1\n.section .tbss,"awT",@nobits\n.balign 2\n.zero 8\n',
-        "SECTIONS { . = 0x10000; .text : { *(.text) } .tdata 0x10001 : { *(.tdata) } .tbss : { *(.tbss) } end_sym = .; }",
+        "SECTIONS { . = 0x10000; .text : { *(.text) } .tdata 0x10001 : { *(.tdata) } .tbss : { *(.tbss) } end_sym = .; aligned8 = ALIGN(8); aligned2 = ALIGN(2); }",
         l,
     )
     syms = run(["nm", r / "out"])
     assert "000000000001000c" in syms, syms
+    assert "0000000000010008 A aligned8" in syms, syms
+    assert "0000000000010004 A aligned2" in syms, syms
     print("F1742 pass")
     e = link(
         base + '.data\n.quad 1\n.section .d2,"aw"\n.quad 2\n',

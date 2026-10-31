@@ -77,3 +77,50 @@ fn lld_aligned_section_end_sentinel() {
         assert_eq!(eval_in_section(&expr, &env, None).unwrap().0, expected);
     }
 }
+
+struct RestoredDot;
+impl BaseEnv for RestoredDot {
+    fn lld(&self) -> bool {
+        true
+    }
+    fn dot(&self) -> u64 {
+        0x10003
+    }
+    fn dot_section(&self) -> Option<SectionRef> {
+        Some(SectionRef::Output(0))
+    }
+    fn section_ref(&self, _: &SectionRef) -> Option<(u64, u64)> {
+        Some((0x10004, 8))
+    }
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+        Some((0x10004, 8))
+    }
+    fn symbol(&self, _: &[u8]) -> Option<u64> {
+        None
+    }
+    fn headers_size(&self) -> u64 {
+        0
+    }
+    fn max_page_size(&self) -> u64 {
+        4096
+    }
+    fn common_page_size(&self) -> u64 {
+        4096
+    }
+}
+
+#[test]
+fn restored_dot_reads_the_section_end_but_align_uses_the_raw_counter() {
+    // LLD retains .tbss as the relocation base after restoring the process dot.
+    assert_eq!(
+        eval_in_section(&Expr::Dot, &RestoredDot, None).unwrap().0,
+        0x1000c
+    );
+    for (alignment, expected) in [(2, 0x10004), (8, 0x10008)] {
+        let expr = Expr::Align(None, Box::new(Expr::Num(alignment)));
+        assert_eq!(
+            eval_in_section(&expr, &RestoredDot, None).unwrap().0,
+            expected
+        );
+    }
+}
