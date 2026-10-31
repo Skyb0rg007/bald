@@ -1,8 +1,8 @@
-use bald_layout_script_types::SectionNames;
 use bald_elf_abi::Sym;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHN_ABS};
 use bald_input_types::{GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_script_types::SectionNames;
 use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -359,7 +359,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         if let Some((position, after)) = inserted_at(section) {
             position < bss_statement || position == bss_statement && !after
         } else {
-            ordinary(section) && bss.is_some_and(|bss| section.rank < bss.rank)
+            (ordinary(section) || section.flags & SHF_EXECINSTR != 0)
+                && bss.is_none_or(|bss| section.rank < bss.rank)
         }
     };
     let empty_bss = bss.is_some_and(|bss| bss.size == 0) || bss.is_none() && empty_data && !lld;

@@ -9380,3 +9380,135 @@ fn arm_xosegment_preserves_purecode_layout() {
 }
 
 mod correctness_batch;
+
+#[test]
+fn low_data_does_not_rewind_readonly_layout() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("low-data.s", OBJECT, &[]);
+    for address in ["0x10", "0x100", "0x800"] {
+        let (exe, result) = t.link(&["-Ttext=0x400000", &format!("-Tdata={address}")]);
+        assert_success(&result);
+        let sections = section_table(&exe);
+        assert_eq!(
+            sections.iter().find(|s| s.0 == ".rodata").unwrap().1,
+            0x401000
+        );
+    }
+}
+
+#[test]
+fn raw_images_allow_sections_on_the_same_page() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "boot.s",
+        ".globl _start\n_start: nop\n.data\n.byte 42\n",
+        &[],
+    );
+    for format in ["binary", "ihex", "srec"] {
+        let (exe, result) = t.link(&[
+            &format!("--oformat={format}"),
+            "-Ttext=0x7c00",
+            "-Tdata=0x7d00",
+        ]);
+        assert_success(&result);
+        if format == "binary" {
+            let bytes = std::fs::read(exe).unwrap();
+            assert_eq!(bytes.len(), 257);
+            assert_eq!(bytes[0], 0x90);
+            assert_eq!(bytes[256], 42);
+        }
+    }
+}
+
+#[test]
+fn large_code_end_is_after_empty_bss() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "large.s",
+        ".globl _start\n_start: ret\n.section .ltext,\"axl\",@progbits\nret\n",
+        &[],
+    );
+    for args in [
+        vec![],
+        vec!["-z", "noseparate-code"],
+        vec!["-Ttext=0x500000"],
+    ] {
+        let (exe, result) = t.link(&args);
+        assert_success(&result);
+        assert!(sym(&exe, "_end") >= sym(&exe, "__bss_start"));
+    }
+}
+
+#[test]
+fn empty_x86_backend_anchors_follow_statement_order() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("anchors.s", ".globl _start\n_start: ret\n.section .rodata,\"a\"\n.quad 1\n.data\n.quad 3\n.section my_hooks,\"aw\"\n.quad 9\n.bss\n.zero 8\n", &[]);
+    for name in [".iplt", ".got.plt", ".igot.plt"] {
+        let leading = link_ok(
+            &t,
+            "leading",
+            &format!(
+                "SECTIONS {{ . = SIZEOF_HEADERS; {name} : {{ *({name}) }} .text : {{ *(.text) }} .rodata : {{ *(.rodata) }} . = ALIGN(0x1000); }}"
+            ),
+            &["-static"],
+        );
+        assert!(
+            section_table(&leading)
+                .iter()
+                .find(|s| s.0 == ".bss")
+                .unwrap()
+                .1
+                > section_table(&leading)
+                    .iter()
+                    .find(|s| s.0 == ".text")
+                    .unwrap()
+                    .1
+        );
+        let trailing = link_ok(
+            &t,
+            "trailing",
+            &format!(
+                "SECTIONS {{ .text : {{ *(.text) }} .rodata : {{ *(.rodata) }} . = ALIGN(0x1000); {name} : {{ *({name}) }} }}"
+            ),
+            &["-static"],
+        );
+        assert_eq!(
+            section_table(&trailing)
+                .iter()
+                .find(|s| s.0 == ".bss")
+                .unwrap()
+                .1,
+            0x1000
+        );
+    }
+}
+
+#[test]
+fn inserted_nobits_before_data_keeps_relro() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("relro.s", ".globl _start\n_start: ret\n.section .data.rel.ro,\"aw\"\n.quad _start\n.data\n.quad 1\n.section .mybs,\"aw\",@nobits\n.zero 8\n", &[]);
+    for anchor in [".eh_frame", ".gcc_except_table"] {
+        let exe = link_ok(
+            &t,
+            "relro",
+            &format!("SECTIONS {{ .ins : {{ *(.mybs) }} }} INSERT AFTER {anchor};"),
+            &["-pie"],
+        );
+        assert!(readelf_ok(&["-lW"], &exe).contains("GNU_RELRO"));
+    }
+}

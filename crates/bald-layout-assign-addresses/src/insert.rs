@@ -92,6 +92,7 @@ pub(super) fn assign(
             input.order,
             input.magic,
             input.rosegment,
+            input.page,
             input.section_start,
             (input.execute_only, script.lld, input.control.xosegment),
             (false, (!script.lld).then_some(script), false),

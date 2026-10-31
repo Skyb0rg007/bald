@@ -243,6 +243,7 @@ pub fn positional_snapshot(
         order,
         magic,
         rosegment,
+        page,
         section_start,
         (execute_only, lld, control.xosegment),
         (false, None, true),

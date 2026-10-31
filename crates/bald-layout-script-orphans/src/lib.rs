@@ -218,12 +218,7 @@ pub fn positions(
             .copied()
             .flatten()
             .is_none_or(|oi| !fed.get(oi).copied().unwrap_or(false) && outsecs[oi].size == 0);
-        if empty
-            && matches!(
-                name,
-                b".got.plt" | b".igot.plt" | b".rela.dyn" | b".rel.dyn"
-            )
-        {
+        if empty && matches!(name, b".rela.dyn" | b".rel.dyn") {
             return Some(Statement {
                 flags: 0,
                 sh_type: None,
@@ -235,10 +230,10 @@ pub fn positions(
                 || matches!(
                     arch,
                     bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-                ) && matches!(name, b".got" | b".iplt"))
+                ) && matches!(name, b".got" | b".iplt" | b".got.plt" | b".igot.plt"))
         {
             return Some(Statement {
-                flags: if name == b".iplt" {
+                flags: if matches!(name, b".iplt" | b".got.plt" | b".igot.plt") {
                     ALLOC
                 } else {
                     CONTENTS | ALLOC | LOAD | if name == b".interp" { READONLY } else { 0 }
@@ -346,7 +341,7 @@ pub fn positions(
                         && statement_of(*entry).is_some_and(|s| !s.inputs && s.sh_type.is_none())
                 })
             }).flatten();
-            let found = empty_hold.or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true))
+            let found = empty_hold.or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, class != Class::Bss))
                 .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, false))?;
             Some(found)
         });
@@ -455,6 +450,9 @@ fn find_by_flags(
         // Preferring an earlier non-code match inserts empty relocations too
         // early and changes the inherited AT history of later code outputs.
         return last(CONTENTS | ALLOC | LOAD | READONLY | TLS);
+    }
+    if flags & (ALLOC | CONTENTS | LOAD | TLS) == ALLOC {
+        return last(ALLOC);
     }
     if let Some(found) = last(CONTENTS | ALLOC | LOAD | READONLY | CODE | TLS) {
         return Some(found);

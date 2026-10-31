@@ -17,6 +17,7 @@ pub fn build_load_segments(
     order: &[OutputSectionId],
     magic: bald_args_elf::Magic,
     rosegment: bool,
+    page: u64,
     section_start: &[(String, u64)],
     (execute_only, lld, xosegment): (bool, bool, bool),
     (scripted, gnu_insert, scriptless): (bool, Option<&bald_script_sections::Sections>, bool),
@@ -26,17 +27,13 @@ pub fn build_load_segments(
     let mut segments: Vec<Segment> = Vec::new();
     let mut after_orphan = false;
     if !scripted {
-        // GNU's INSERT augments the default script inside its existing LOAD
-        // region. Section permissions widen that LOAD without creating a new
-        // permission boundary in the surrounding default-script statements.
         let mut segment_perm = PF_R;
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
             if outsecs[i].flags & SHF_ALLOC == 0 {
                 continue;
             }
-            // Without a read-only segment, read-only sections share code's
-            // LOAD; one that merges with no code stays R (GNU ld, lld).
+            // Without a read-only segment, read-only sections share code's LOAD; one that merges with no code stays R (GNU ld, lld).
             let mut perm = outsecs[i].perm_for(lld);
             if lld && !xosegment && perm == PF_X {
                 perm |= PF_R;
@@ -51,8 +48,7 @@ pub fn build_load_segments(
                         bald_layout_builtin_segments::insert_position(script, &outsecs[i], outsecs);
                     bald_layout_builtin_segments::insert_perm(rank, after)
                 });
-            // A section placed by hand starts its own LOAD segment even when
-            // its permissions match the previous one.
+            // A section placed by hand starts its own LOAD segment even when its permissions match the previous one.
             let name = &outsecs[i].name;
             let placed = section_start
                 .iter()
@@ -77,8 +73,7 @@ pub fn build_load_segments(
                 }
                 continue;
             }
-            // File contents after a NOBITS section start a LOAD of their
-            // own, as in lld: the segment's file image cannot skip the
+            // File contents after a NOBITS section start a LOAD of their own, as in lld: the segment's file image cannot skip the
             // zero-filled tail (`.ldata` after `.bss`).
             let after_bss = segments.last().is_some_and(|seg| {
                 let prev = &outsecs[order[seg.last].index()];
@@ -86,7 +81,16 @@ pub fn build_load_segments(
                     && prev.flags & SHF_TLS == 0
                     && !outsecs[i].is_nobits()
                     && !(gnu_insert.is_some()
-                        && (outsecs[i].script_index().is_some() || prev.script_index().is_some()))
+                        && (outsecs[i].script_index().is_some() || prev.script_index().is_some())
+                        && (prev.addr + prev.size) / page.max(1) == outsecs[i].addr / page.max(1)
+                        && gnu_insert.is_some_and(|script| {
+                            let rank = |s: &OutputSection| {
+                                bald_layout_builtin_segments::insert_position(script, s, outsecs).0
+                            };
+                            !(rank(prev) < bald_layout_insert_contract::DATA_START_ORDER
+                                && rank(&outsecs[i])
+                                    >= bald_layout_insert_contract::DATA_START_ORDER)
+                        }))
             });
             match segments.last_mut() {
                 Some(seg)
@@ -130,7 +134,6 @@ pub fn build_load_segments(
     // The second result controls p_align, independently of LOAD count.
     (segments, magic != bald_args_elf::Magic::Normal)
 }
-
 pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     if program_headers >= u64::from(u16::MAX) {
         return Err(bald_error::unsupported(format!(
@@ -139,7 +142,6 @@ pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     }
     Ok(())
 }
-
 fn empty_segment(flags: u32, pos: usize) -> Segment {
     Segment {
         flags,

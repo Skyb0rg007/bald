@@ -107,7 +107,6 @@ pub fn layout_reusing(
         relro_start,
         relro_end,
     } = inputs;
-    // Pack LLD raw images naturally; retain real pages for script constants.
     let page = if headerless && control.ld_lld {
         1
     } else {
@@ -226,7 +225,12 @@ pub fn layout_reusing(
         };
         (*vaddr, *off, *base) = (initial_vaddr, initial_off, initial_base);
         (*relro_start, *relro_end) = initial_relro;
-        let mut headers_taken = address_first && !headerless;
+        let mut headers_taken = address_first && !headerless
+            || !control.ld_lld
+                && placed
+                    .iter()
+                    .flatten()
+                    .any(|&addr| addr < align_up(initial_off, page));
         let mut resume = false;
         let mut prev_flags = 0;
         let mut previous_inserted = false;
@@ -261,8 +265,7 @@ pub fn layout_reusing(
                 *off = align_up(*off, page);
             }
             if seg_idx == 0 && rotation.is_some_and(|(_, restore)| restore) {
-                // Back from the low sections, the image goes on right after the
-                // headers in memory.
+                // Back from the low sections, the image goes on right after the headers in memory.
                 *vaddr = initial_vaddr;
                 if !control.ld_lld
                     && magic == Magic::Normal
@@ -273,8 +276,7 @@ pub fn layout_reusing(
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             } else if std::mem::take(&mut resume) {
-                // Back from the headers' orphan, the image goes on right after
-                // the headers in memory.
+                // Back from the headers' orphan, the image goes on right after the headers in memory.
                 if !control.ld_lld
                     && magic == Magic::Normal
                     && separate != SeparateCode::Off
@@ -341,6 +343,7 @@ pub fn layout_reusing(
                 && seg_idx > 0
                 && placed[..seg_idx].iter().all(Option::is_none)
                 && addr >= *base
+                && addr >= initial_off
             {
                 let delta = align_up(before.0, page).saturating_sub(addr & !(page - 1));
                 if delta > *base
@@ -411,8 +414,7 @@ pub fn layout_reusing(
                 resume = low[seg_idx];
                 *base = *vaddr - *off;
             }
-            // An explicit low address may leave no unsigned address for headers.
-            // Keep them unmapped instead of letting a later LOAD carry them.
+            // An explicit low address may leave no unsigned address for headers. Keep them unmapped instead of letting a later LOAD carry them.
             if placed_first && !takes_headers && *vaddr < *off {
                 headers_taken = true;
             }
@@ -654,7 +656,7 @@ pub fn layout_reusing(
             seg.vaddr,
         )
     });
-    if magic == Magic::Normal && script_addresses.is_none() {
+    if !headerless && magic == Magic::Normal && script_addresses.is_none() {
         user_placement::check_pages(outsecs, order, segments, page)?;
     }
     Ok(())
@@ -965,7 +967,6 @@ pub fn has_ld_relro(outsecs: &[OutputSection], now: bool) -> bool {
                 ))
     })
 }
-
 pub fn has_relro(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],

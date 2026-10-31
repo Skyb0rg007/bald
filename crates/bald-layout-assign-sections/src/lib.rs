@@ -662,6 +662,7 @@ pub fn prepare<'link>(
             &order,
             opts.magic,
             opts.rosegment,
+            page,
             opts.section_start,
             (false, opts.lld, opts.control.xosegment),
             (script_plan.is_some(), gnu_insert, opts.script.is_none()),
