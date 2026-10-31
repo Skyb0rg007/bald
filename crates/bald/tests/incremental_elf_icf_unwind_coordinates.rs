@@ -81,3 +81,46 @@ fn x64_unwind_record_growth() {
 fn arm_unwind_record_growth() {
     run("aarch64-linux-gnu", true);
 }
+
+#[test]
+fn lld_cached_candidates_merge_after_code_edits() {
+    let temp = bald_test_support_incremental::fixture();
+    let dir = temp.path();
+    let args = [
+        "--no-fork",
+        "--threads=1",
+        "--stats",
+        "--icf=all",
+        "-e",
+        "entry",
+        "input.o",
+    ];
+    for value in [1, 2, 1, 3, 1] {
+        let mut source = String::new();
+        for (name, number) in [("entry", 0), ("f", 1), ("g", value)] {
+            source.push_str(&format!(".section .text.{name},\"ax\"\n.globl {name}\n{name}: .cfi_startproc\nmov ${number},%eax\nret\n.cfi_endproc\n"));
+        }
+        bald_test_support_incremental::compile(dir, "x86_64-linux-gnu", "input", &source, false);
+        let linker = dir.join("ld.lld");
+        if !linker.exists() {
+            bald_test_support_base::fs::make_file_link(
+                bald_test_support_base::bald_executable(),
+                &linker,
+            )
+            .unwrap();
+        }
+        for fresh in [false, true] {
+            checked(
+                Command::new(&linker)
+                    .current_dir(dir)
+                    .args(args)
+                    .args(["-o", if fresh { "scratch/out" } else { "out" }])
+                    .env("BALD_CACHE", cache(dir, fresh)),
+            );
+        }
+        assert_eq!(
+            std::fs::read(dir.join("out")).unwrap(),
+            std::fs::read(dir.join("scratch/out")).unwrap()
+        );
+    }
+}

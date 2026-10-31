@@ -54,6 +54,13 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
                 let fdes = self.context.fde_indexes[section.file().index()]
                     .as_ref()?
                     .span(section.section());
+                // LLD ignores non-LSDA unwind records for folding. Preserve
+                // the builder's empty span when rebinding cached coordinates.
+                let fdes = if self.context.relocations.binding.lld {
+                    0..0
+                } else {
+                    fdes
+                };
                 let targets = r
                     .targets
                     .into_iter()
