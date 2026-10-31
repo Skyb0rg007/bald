@@ -817,6 +817,12 @@ fn validate_target_options(
 ) -> Result<()> {
     use bald_args_spelling::targets::Family;
     for &name in &args.elf.linking.target_options {
+        if args.elf.linking.ld_lld
+            && args.elf.output_kind.is_relocatable()
+            && matches!(name, "--fix-cortex-a8" | "--fix-cortex-a53-843419")
+        {
+            continue;
+        }
         let (_, family) = bald_args_spelling::targets::option(name).unwrap();
         let supported = match family {
             Family::S390 => arch == Arch::S390x,

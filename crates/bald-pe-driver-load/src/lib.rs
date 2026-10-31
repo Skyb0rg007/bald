@@ -109,7 +109,6 @@ pub fn load<'link>(
     } else {
         "mainCRTStartup"
     };
-    // Re-read live `.drectve` entry/subsystem settings unless the CLI overrode them.
     let mut defaulted_entry = !request.entry_explicit && requested_entry == "_start";
     let mut requested_entry = requested_entry.to_owned();
     let mut directive_entries = rustc_hash::FxHashSet::default();
@@ -133,10 +132,7 @@ pub fn load<'link>(
                     InputKind::NativeFile(path) => path.clone(),
                     InputKind::Lib(_) | InputKind::Framework(_) => unreachable!(),
                 };
-                // Native link commands name SDK libraries directly. As with link.exe, search a bare
-                // name in /LIBPATH and LIB only after checking the working directory; explicit
-                // paths stay exact. lld-link searches any bare name so, and tries `NAME.obj` for
-                // one with no `.` (its doFindFile).
+                // Search bare SDK names in /LIBPATH and LIB; lld-link also tries .obj.
                 let is_file = |p: &std::path::Path| {
                     bald_input_probe::is_file(input_context.cache_recorder(), p)
                 };
@@ -367,6 +363,9 @@ pub fn load<'link>(
             object_datas.push(data);
             object_modes.push(mode);
         }
+    }
+    if !pe_args.lld_link && !request.ld_lld {
+        dlls.reverse();
     }
     for (_, path, archive) in dlls {
         object_paths.push(path);

@@ -594,7 +594,7 @@ pub fn assign_addresses<'link>(
     if let Some(copies) = bulk_copies {
         assign_bulk_copies(&mut layout, resolution, copies);
     }
-    alias_records(&mut global_records, &resolution.defsym_aliases);
+    alias_records(&mut global_records, resolution, options.sections.lld);
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
     let retain_set: Option<FxHashSet<&[u8]>> = options
         .retain_symbols

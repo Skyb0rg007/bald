@@ -5,7 +5,7 @@
 //! `foo` under `--wrap=foo` sees `__wrap_foo` and a read of `__real_foo`
 //! sees `foo`. Renaming the reads once, before anything consults them,
 //! keeps archive extraction, GC and LTO roots, resolution and layout in
-//! agreement. Assigned names keep their spelling: only references move.
+//! agreement. GNU assigned names keep their spelling; LLD redirects them too.
 
 pub mod roots;
 
@@ -88,6 +88,49 @@ fn rename_sections<'a>(
             Command::Discard(_) => {}
         }
     }
+}
+
+/// LLD redirects assigned names through the same symbol table as reads.
+pub fn rename_assignments(
+    sections: Option<&mut Sections>,
+    aliases: &mut [(String, String)],
+    wrap: &[String],
+) {
+    if wrap.is_empty() {
+        return;
+    }
+    let wrapped = wrap.iter().map(String::as_str).collect();
+    for (name, _) in aliases {
+        rename(&wrapped, name);
+    }
+    if let Some(sections) = sections {
+        sections.edit_commands(|commands| {
+            for command in commands {
+                match command {
+                    Command::Assign(a) => rename_name(&wrapped, &mut a.name),
+                    Command::Output(o) => {
+                        for command in &mut o.body {
+                            if let SecCommand::Assign(a) = command {
+                                rename_name(&wrapped, &mut a.name);
+                            }
+                        }
+                    }
+                    Command::Assert(..) | Command::Discard(_) => {}
+                }
+            }
+        });
+    }
+}
+
+pub fn rename_implicit_assignments(script: &mut ImplicitScript, wrap: &[String]) {
+    if wrap.is_empty() {
+        return;
+    }
+    let wrapped = wrap.iter().map(String::as_str).collect();
+    for a in &mut script.assignments {
+        rename_name(&wrapped, &mut a.name);
+    }
+    rename_assignments(script.sections.as_mut(), &mut [], wrap);
 }
 
 /// `foo` becomes `__wrap_foo` and `__real_foo` becomes `foo`.
@@ -212,4 +255,50 @@ mod tests {
             .collect();
         assert_eq!(names, [b"foo".as_slice(), b"a", b"b"]);
     }
+}
+
+#[cfg(test)]
+mod assignment_tests {
+    #[test]
+    fn lld_redirects_assignment_names_including_provide_and_hidden() {
+        let mut sections = bald_script::parse("foo = 1; PROVIDE(__real_foo = 2); HIDDEN(foo = 3);")
+            .unwrap()
+            .sections
+            .unwrap();
+        let mut aliases = vec![("foo".to_string(), "target".to_string())];
+        super::rename_assignments(Some(&mut sections), &mut aliases, &["foo".to_string()]);
+        assert_eq!(aliases[0].0, "__wrap_foo");
+        let names: Vec<_> = sections
+            .symbols()
+            .into_iter()
+            .map(|(name, ..)| name.to_vec())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                b"__wrap_foo".to_vec(),
+                b"foo".to_vec(),
+                b"__wrap_foo".to_vec()
+            ]
+        );
+    }
+}
+
+/// LLD also redirects numeric command-line assignments.
+pub fn rename_value_names(values: &mut [(String, u64)], wrap: &[String]) {
+    if wrap.is_empty() {
+        return;
+    }
+    let wrapped = wrap.iter().map(String::as_str).collect();
+    for (name, _) in values {
+        rename(&wrapped, name);
+    }
+}
+
+/// Apply the selected personality's assignment and expression mapping.
+pub fn rename_implicit_for(script: &mut ImplicitScript, wrap: &[String], lld: bool) {
+    if lld {
+        rename_implicit_assignments(script, wrap);
+    }
+    rename_implicit(script, wrap);
 }

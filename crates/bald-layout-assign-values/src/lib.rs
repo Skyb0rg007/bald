@@ -152,7 +152,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     STT_NOTYPE
                 }
             };
-            let mut copy = (*global).clone();
+            let mut copy = Global { ..*global };
             self.resolve_general(index.index(), &mut copy)?;
             let dynamic = self.layout.synthetic.dyn_info.as_ref();
             if !self.lld
@@ -244,7 +244,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 .map_or(0, |section| self.layout.sections.outsecs[section].addr),
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
-            b"__bss_start" if self.lld => self.bounds(b".bss", false).0,
+            b"__bss_start" if self.lld => self.bounds(self.prep.bss_section(&self.symbols.by_name), false).0,
             b"__bss_start" => self.prep.bss_start,
             b"_end" | b"end" => bald_layout_symbol_range::end_value(
                 self.prep.image_end,
@@ -808,7 +808,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 {
                     self.symbols
                         .by_name
-                        .get(b".bss".as_slice())
+                        .get(self.prep.bss_section(&self.symbols.by_name))
                         .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
                         .filter(|&index| index != 0)
                         .or_else(|| self.prep.empty_bound_section(global.name, value))

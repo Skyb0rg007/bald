@@ -1,33 +1,24 @@
 use anyhow::{Context, Result};
-use bald_args_common::IcfArg;
 use bald_args_elf::LinkArgs;
-use bald_args_elf_formats::RawFormat;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
 use bald_elf_memory::{
-    build_primed_route_pool, live_file_section_bytes, live_output_bytes,
-    live_unmerged_section_bytes,
+    build_primed_route_pool, live_file_section_bytes, live_output_bytes, live_unmerged_section_bytes,
 };
 use bald_elf_post::post_process_debug;
 use bald_error::implementation::integer_context as int_context;
-use bald_input_load::InputContext;
-use bald_layout as layout;
-use bald_layout_bin_types::PreLayout;
 use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_output as output;
-use bald_output_io::OutputTransaction;
-use bald_output_prepopulate::LayoutPrepopulate;
 use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
 use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_shards::resolve_phase1;
-use bald_timing::Timer;
 pub fn finish_link_expanded<'link>(
-    input_context: &InputContext<'link>,
+    input_context: &bald_input_load::InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    output_transaction: &OutputTransaction,
+    output_transaction: &bald_output_io::OutputTransaction,
     args: &LinkArgs<'_, '_>,
-    timer: &mut Timer,
+    timer: &mut bald_timing::Timer,
     layout_tuning: bald_layout_options::Tuning,
     prepared: PreparedLink<'link>,
 ) -> Result<()> {
@@ -51,6 +42,11 @@ pub fn finish_link_expanded<'link>(
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
+    let wrap_args = bald_elf_provide_facts::adjusted(args, &files, &dsos, early_defined.as_deref());
+    let args = &LinkArgs {
+        common: args.common,
+        elf: wrap_args.as_ref().unwrap_or(args.elf),
+    };
     let version_args =
         bald_elf_partial_policy::version_exports(input_context.storage(), args.elf, &mut files)?;
     let local_args = version_args.as_ref().map(|elf| LinkArgs {
@@ -99,7 +95,7 @@ pub fn finish_link_expanded<'link>(
         && total_file_bytes >= 2 << 30
     {
         let estimate = (total_file_bytes / 4 + (48 << 20)).min(2 << 30) as usize;
-        layout_prepopulate = LayoutPrepopulate::start(
+        layout_prepopulate = bald_output_prepopulate::LayoutPrepopulate::start(
             output_transaction.staging(),
             &args.common.output,
             (estimate, estimate),
@@ -166,7 +162,7 @@ pub fn finish_link_expanded<'link>(
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
         && !args.elf.layout.gc_sections
-        && args.common.icf == IcfArg::None;
+        && args.common.icf == bald_args_common::IcfArg::None;
     let target = files
         .iter()
         .find_map(|f| bald_elf_types::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
@@ -189,7 +185,7 @@ pub fn finish_link_expanded<'link>(
     });
     let mut early_sparse_prepopulate =
         if let Some(mib) = early_sparse_mib.filter(|_| layout_prepopulate.is_none()) {
-            LayoutPrepopulate::start_sparse(
+            bald_output_prepopulate::LayoutPrepopulate::start_sparse(
                 output_transaction.staging(),
                 &args.common.output,
                 mib << 20,
@@ -332,8 +328,9 @@ pub fn finish_link_expanded<'link>(
                     args.elf.linking.ld_lld,
                 )
                 .with_gdb_only(args.common.strip_debug_gdb),
-                prescan_merges: args.elf.layout.gc_sections || args.common.icf != IcfArg::None,
-                icf: args.common.icf != IcfArg::None,
+                prescan_merges: args.elf.layout.gc_sections
+                    || args.common.icf != bald_args_common::IcfArg::None,
+                icf: args.common.icf != bald_args_common::IcfArg::None,
                 script: args.elf.script.script_sections.as_deref(),
                 keep_text_section_prefix: opts.image.control.keep_text_section_prefix,
             },
@@ -381,8 +378,8 @@ pub fn finish_link_expanded<'link>(
                 icf: post_resolution::IcfOptions {
                     binding: BindingPolicy::from_args(args.elf, &excluded_lto_symbols),
                     reuse: icf_reuse.as_deref(),
-                    merge_prescan: pre_core.as_ref().and_then(PreLayout::merge_prescan),
-                    prescan: pre_core.as_ref().and_then(PreLayout::class),
+                    merge_prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::merge_prescan),
+                    prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::class),
                     stats: args.common.stats,
                     mode: args.common.icf,
                     relocatable: args.elf.output_kind.is_relocatable(),
@@ -515,6 +512,7 @@ pub fn finish_link_expanded<'link>(
             )?),
             None => None,
         };
+        bald_elf_partial_align::addresses(&mut bin, &args.elf.layout.section_start, args.elf.linking.ld_lld);
         if let Some(symbols) = &script_symbols {
             symbols.apply_types(script, &files, &mut resolution);
             for message in &symbols.warnings {
@@ -670,7 +668,7 @@ pub fn finish_link_expanded<'link>(
         return Ok(());
     }
     if let Some(prepared) = &layout_prepopulate {
-        if args.common.icf == IcfArg::None
+        if args.common.icf == bald_args_common::IcfArg::None
             && args.elf.layout.compress_debug == Default::default()
             && !(args.common.strip_debug || args.common.strip_all)
             && !args.elf.diagnostics.gdb_index
@@ -707,7 +705,7 @@ pub fn finish_link_expanded<'link>(
     {
         layout_prepopulate = early_sparse_prepopulate.take();
         if layout_prepopulate.is_none() {
-            layout_prepopulate = LayoutPrepopulate::start_sparse(
+            layout_prepopulate = bald_output_prepopulate::LayoutPrepopulate::start_sparse(
                 output_transaction.staging(),
                 &args.common.output,
                 mib << 20,
@@ -719,7 +717,7 @@ pub fn finish_link_expanded<'link>(
     let mut layout = bald_elf_header_symbols::compute(
         diagnostics,
         input_context.cache_recorder(),
-        layout::LayoutInputs {
+        bald_layout::LayoutInputs {
             storage: input_context.storage(),
             output_transaction,
             files: &files,
@@ -870,7 +868,7 @@ pub fn finish_link_expanded<'link>(
         &layout.sections.merge_writes,
         layout_prepopulate
             .as_ref()
-            .is_some_and(LayoutPrepopulate::streaming_supported),
+            .is_some_and(bald_output_prepopulate::LayoutPrepopulate::streaming_supported),
     );
     let retained_build_id = std::sync::OnceLock::new();
     let write = || {
@@ -940,11 +938,13 @@ pub fn finish_link_expanded<'link>(
     let placements = &layout.sections.placements;
     let output_name = args.common.output.to_string_lossy();
     match args.elf.optimization.oformat {
-        Some(RawFormat::Binary) => bald_output_binary::write_binary_image(&staged, outsecs)?,
-        Some(RawFormat::Ihex) => {
+        Some(bald_args_elf_formats::RawFormat::Binary) => {
+            bald_output_binary::write_binary_image(&staged, outsecs)?
+        }
+        Some(bald_args_elf_formats::RawFormat::Ihex) => {
             bald_output_records::write(&staged, None, &files, outsecs, placements)?
         }
-        Some(RawFormat::Symbolsrec) => {
+        Some(bald_args_elf_formats::RawFormat::Symbolsrec) => {
             bald_output_records::write_symbols(
                 &staged,
                 &output_name,
@@ -956,7 +956,7 @@ pub fn finish_link_expanded<'link>(
                 layout.synthetic.tls.as_ref(),
             )?;
         }
-        Some(RawFormat::Srec) => {
+        Some(bald_args_elf_formats::RawFormat::Srec) => {
             let name = Some(&*output_name);
             bald_output_records::write(&staged, name, &files, outsecs, placements)?
         }

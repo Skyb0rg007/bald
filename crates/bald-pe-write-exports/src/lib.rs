@@ -94,6 +94,23 @@ pub fn collect(
             opts.stdcall,
         )?;
     }
+    if !i386 && !opts.stdcall.msvc {
+        // Extraction already chose the fixup target; retain it for the import library.
+        for object in objects
+            .iter()
+            .filter(|object| object.name == "<stdcall-fixup>")
+        {
+            for (from, target) in bald_coff::alternate_names(std::slice::from_ref(object))? {
+                if kill_at(target) == Some(from) {
+                    for request in &mut requests {
+                        if !request.forwarder && request.target == from {
+                            request.target = target.into();
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok(requests)
 }
 
@@ -113,6 +130,13 @@ pub fn plan(
         warnings.push("literal .edata sections override exports".to_owned());
     }
     let directives = requests.len().saturating_sub(opts.requests.len());
+    let mut replace_directives = rustc_hash::FxHashSet::default();
+    if opts.all_symbols && opts.filter.lld && !input_edata {
+        replace_directives.extend(requests[..directives].iter().map(|r| r.name.clone()));
+        for request in &opts.requests[..] {
+            replace_directives.remove(&request.name);
+        }
+    }
     let mut dropped = Vec::new();
     let mut requests = if opts.stdcall.msvc {
         merge_requests(requests, directives, &mut warnings, &mut dropped)?
@@ -128,6 +152,7 @@ pub fn plan(
             commons,
             opts.filter,
             i386,
+            &mut replace_directives,
         );
     }
     if i386 || !opts.stdcall.msvc {
@@ -335,6 +360,7 @@ fn add_all_symbols(
     commons: &FxHashMap<&[u8], u64>,
     filter: bald_pe_auto_export::filter::AutoExportFilter<'_>,
     i386: bool,
+    replace_directives: &mut rustc_hash::FxHashSet<BString>,
 ) {
     // A symbol an import library defines comes with its `__imp_` pointer:
     // it is the DLL's import, not its export.
@@ -390,6 +416,9 @@ fn add_all_symbols(
             let c_name = c_name(symbol_name, i386);
             let target = BString::from(symbol_name);
             let name = BString::from(c_name);
+            if replace_directives.remove(&name) {
+                requests.remove(&name);
+            }
             requests
                 .entry(name.clone())
                 .or_insert_with(|| ExportRequest {
@@ -558,6 +587,7 @@ fn decorate_targets(
                     aliases.iter().find(|(from, _)| *from == symbol.as_bytes())
                 && find_mangle(&symbol, i386, true, std::iter::once(*target)).is_some()
             {
+                request.renames.get_or_insert_default().mangled_from = Some(symbol);
                 request.target = BString::from(*target);
                 continue;
             }
@@ -569,9 +599,7 @@ fn decorate_targets(
             .flatten();
         if let Some(mangled) = mangled {
             request.target = BString::from(mangled);
-            if stdcall.msvc {
-                request.renames.get_or_insert_default().mangled_from = Some(symbol);
-            }
+            request.renames.get_or_insert_default().mangled_from = Some(symbol);
         } else if i386 {
             // Undefined, or a symbol only the image defines (`___ImageBase`).
             request.target = symbol;
@@ -632,7 +660,14 @@ fn stdcall_names(
     }
     if stdcall.kill_at {
         for request in requests.values_mut() {
-            if !request.forwarder && export_rename(&request.target, stdcall).is_some() {
+            if !request.forwarder
+                && export_rename(&request.target, stdcall).is_some()
+                && (stdcall.msvc
+                    || request
+                        .renames
+                        .as_ref()
+                        .is_none_or(|r| r.mangled_from.is_none()))
+            {
                 request.renames.get_or_insert_default().killed = true;
             }
         }

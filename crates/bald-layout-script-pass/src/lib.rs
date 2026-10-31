@@ -451,7 +451,7 @@ pub fn assign(
                 && let Some(segment) = pass.segments.iter_mut().find(|s| {
                     let end = s.vaddr + s.memsz;
                     s.vaddr <= bounds.start
-                        && (bounds.content_end <= end || lld && bounds.start < end)
+                        && bounds.content_end <= end
                 })
             {
                 segment.memsz = segment.memsz.max(bounds.region_end - segment.vaddr);

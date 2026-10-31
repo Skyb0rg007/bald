@@ -261,7 +261,7 @@ pub fn define<'a>(
         | if opts.nx_compat { 0x100 } else { 0 }
         | if opts.guard_cf { 0x4000 } else { 0 };
     for (name, value) in [
-        (b"__dll__".as_slice(), u64::from(opts.dll)),
+        (b"__dll__".as_slice(), u64::from(opts.gnu_dll)),
         (b"__dll_characteristics__", characteristics),
         (b"__file_alignment__", u64::from(opts.file_alignment)),
         (b"__section_alignment__", u64::from(opts.section_alignment)),

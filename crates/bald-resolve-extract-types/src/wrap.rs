@@ -43,22 +43,26 @@ pub fn forces_wrapper<'link, T: ExtractionInput<'link>>(
     lazy: bool,
     forced: bool,
 ) -> bool {
-    let (definition, strong, weak) = binding(files, name);
+    let (definition, strong, weak) = binding(files, name, None);
     definition.unwrap_or(strong || forced || lazy && !weak)
 }
 
 /// A forced real-name alias does not strengthen an unextracted weak Lazy.
 pub fn real_root<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> bool {
-    let (definition, strong, weak) = binding(files, name);
+    let (definition, strong, weak) = binding(files, name, None);
     definition.is_some() || strong || !weak
 }
 fn binding<'link, T: ExtractionInput<'link>>(
     files: &[T],
     name: &[u8],
+    live: Option<&[bool]>,
 ) -> (Option<bool>, bool, bool) {
     let (mut definition, mut strong_reference, mut weak_reference, mut dso) =
         (None, false, false, None);
-    for file in files {
+    for (index, file) in files.iter().enumerate() {
+        if live.is_some_and(|live| !live[index]) {
+            continue;
+        }
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 for symbol in &object.symbols[object.first_global..] {
@@ -74,9 +78,7 @@ fn binding<'link, T: ExtractionInput<'link>>(
                     }
                 }
             }
-            ExtractionView::Summary {
-                syms, lazy: false, ..
-            } => {
+            ExtractionView::Summary { syms, lazy, .. } if !lazy || live.is_some() => {
                 for symbol in syms {
                     match symbol {
                         LazySym::Def(original) if *original == name => {
@@ -100,7 +102,7 @@ fn binding<'link, T: ExtractionInput<'link>>(
                 }
             }
             ExtractionView::Dso(library) => {
-                if let Some(symbol) = library.defs.get(name) {
+                if let Some(symbol) = library.definition(name) {
                     dso = Some(!symbol.weak);
                 }
                 weak_reference |= library
@@ -112,8 +114,24 @@ fn binding<'link, T: ExtractionInput<'link>>(
                     .iter()
                     .any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
             }
-            ExtractionView::Summary { lazy: true, .. } => {}
+            ExtractionView::Summary { .. } => {}
         }
     }
     (definition.or(dso), strong_reference, weak_reference)
+}
+
+/// Strong real-name demands are applied after the original input scan.
+pub fn late_roots<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    live: &[bool],
+    wrap: &[String],
+) -> Vec<bald_script_name::Name> {
+    wrap.iter()
+        .filter_map(|name| {
+            let real = format!("__real_{name}");
+            let (_, strong, _) = binding(files, real.as_bytes(), Some(live));
+            let (definition, _, _) = binding(files, name.as_bytes(), Some(live));
+            (strong && definition.is_none()).then(|| name.as_str().into())
+        })
+        .collect()
 }

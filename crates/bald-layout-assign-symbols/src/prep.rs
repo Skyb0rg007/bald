@@ -64,6 +64,15 @@ pub struct GlobalPrep {
 }
 
 impl GlobalPrep {
+    /// LLD's RISC-V BSS boundary includes small zero-initialized data.
+    pub fn bss_section(&self, names: &SectionNames) -> &[u8] {
+        if self.arch.is_riscv() && names.contains_key(b".sbss".as_slice()) {
+            b".sbss"
+        } else {
+            b".bss"
+        }
+    }
+
     #[inline]
     pub fn note_merge_section(
         &self,

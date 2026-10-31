@@ -675,8 +675,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        let tails = self.inputs.injected_tails;
-        let tail = tails.get(section).copied().unwrap_or(0);
+        let tail = self.inputs.injected_tails.get(section).copied().unwrap_or(0);
         self.inputs
             .update_output_size(plan, self.outsecs, &output, tail);
         self.absorbed.extend(
@@ -856,6 +855,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             script.lld,
             overlay_group.is_some(),
         )?;
+        if overlay_group.is_some() && !in_overlay { self.overlay.explicit_lma = at_value.is_some() || output.is_some_and(|o| o.lma_region.is_some()); }
         bald_layout_script_output::advance_cursor(
             &mut self.overlay,
             &mut self.dot,

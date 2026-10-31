@@ -222,3 +222,27 @@ pub fn narrow_tombstone(arch: bald_elf_types::Arch, rtype: u32, tombstone: i64) 
         tombstone
     }
 }
+
+/// GNU clears discarded fields without evaluating the relocation expression.
+#[cold]
+pub fn discarded_field(
+    arch: bald_elf_types::Arch,
+    lld: bool,
+    rtype: u32,
+    dst: &mut [u8],
+    off: usize,
+    value: i64,
+) -> anyhow::Result<bool> {
+    if lld || arch != bald_elf_types::Arch::X86_64 {
+        return Ok(false);
+    }
+    if rtype == R_X86_64_TLSDESC_CALL {
+        return Ok(true); // No relocation field in the call marker.
+    }
+    let width = reloc_width(rtype);
+    let field = dst
+        .get_mut(off..off + width)
+        .ok_or_else(|| anyhow::anyhow!("discarded relocation outside section"))?;
+    field.copy_from_slice(&value.to_le_bytes()[..width]);
+    Ok(true)
+}
