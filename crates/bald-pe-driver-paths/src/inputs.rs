@@ -1,6 +1,4 @@
-//! Command-line input forms lld-link adds to plain files: `/WHOLEARCHIVE`
-//! libraries, `/START-LIB` lazy objects, and the `/INCLUDEOPTIONAL` and
-//! `/INCLUDEGLOB` roots.
+//! Whole archives, lazy objects and optional symbol roots.
 use anyhow::{Context, Result};
 use bald_coff_archive as coff_archive;
 use bstr::BString;
@@ -10,15 +8,14 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Default)]
 pub struct InputMode {
     pub binary: bool,
+    pub group: u32,
     /// `/WHOLEARCHIVE`: every member of the library is linked.
     pub whole: bool,
-    /// Between `/START-LIB` and `/END-LIB`: an object linked only when it
-    /// defines something the link needs, like an archive member.
+    /// `/START-LIB`: extract this object lazily.
     pub lazy: bool,
 }
 
-/// lld-link ignores repeated object paths. A later eager occurrence also
-/// promotes an earlier lazy one; repeated archives retain their own policy.
+/// Deduplicate objects; an eager occurrence promotes an earlier lazy one.
 pub fn deduplicate_objects(
     paths: &mut Vec<PathBuf>,
     data: &mut Vec<&[u8]>,
@@ -59,14 +56,13 @@ pub fn deduplicate_objects(
     aliases.contents
 }
 
-/// Replace each whole archive's members by eager inputs, named
-/// `archive(member)`, ahead of the archive itself. The archive stays, so its
-/// import metadata can retain its original member identity. Short imports are
-/// returned separately as eager symbol providers, before reachability runs.
+/// Expand whole archives into eager `archive(member)` inputs and short imports.
+/// Keep the archive for stable member identity.
 pub fn expand_whole_archives<'a>(
     paths: &mut Vec<PathBuf>,
     datas: &mut Vec<&'a [u8]>,
     modes: Vec<InputMode>,
+    origins: &mut rustc_hash::FxHashMap<PathBuf, u32>,
     mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
 ) -> Result<(Vec<bool>, Vec<coff_archive::ShortImport>)> {
     let mut out_paths = Vec::with_capacity(paths.len());
@@ -108,7 +104,12 @@ pub fn expand_whole_archives<'a>(
                 member_path.push("(");
                 member_path.push(bald_input_file_name::path(name).as_os_str());
                 member_path.push(")");
-                out_paths.push(PathBuf::from(member_path));
+                let member_path = PathBuf::from(member_path);
+                origins.insert(
+                    member_path.clone(),
+                    u32::try_from(bald_input_file_name::of_path(&path).len())?,
+                );
+                out_paths.push(member_path);
                 out_datas.push(bytes);
                 lazy.push(mode.lazy);
             }
@@ -234,4 +235,13 @@ pub fn optional_includes(
         .collect();
     includes.extend(matched);
     Ok(includes)
+}
+
+pub fn mode(input: &bald_args_common::Input<'_>, whole_all: bool) -> InputMode {
+    InputMode {
+        binary: input.binary,
+        group: input.group,
+        whole: input.whole_archive || whole_all,
+        lazy: input.lazy,
+    }
 }

@@ -362,6 +362,7 @@ pub fn prepare_timed<'a>(
             .then_some(&unresolved as &dyn Fn(&[u8]) -> bool),
     )?;
     let SectionPlan {
+        contribution_order: _,
         comdats,
         outsecs,
         out_index,

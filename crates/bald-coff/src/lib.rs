@@ -1,6 +1,4 @@
 //! Zero-copy COFF (Windows object) definitions and reader.
-//!
-//! Mapped headers use Pod; packed symbols/relocations are decoded without unaligned references.
 mod gnu;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
@@ -16,6 +14,7 @@ use std::collections::HashMap;
 #[derive(Clone)]
 pub struct CoffObject<'a> {
     pub name: String,
+    pub origin: bald_input_origin::Origin,
     pub data: &'a [u8],
     pub header: ObjectHeader,
     pub sections: Vec<SectionHeader>,
@@ -343,6 +342,7 @@ impl<'a> CoffObject<'a> {
             section_names.push(cached);
         }
         Ok(CoffObject {
+            origin: Default::default(),
             name,
             data,
             header,

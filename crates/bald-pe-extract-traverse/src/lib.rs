@@ -12,6 +12,7 @@ use bald_pe_extract_types::{
 };
 mod command_line;
 mod export_roots;
+mod gnu;
 mod runtime;
 pub struct Input<'ctx, 'lto, 'a> {
     pub paths: &'ctx [std::path::PathBuf],
@@ -36,6 +37,7 @@ pub fn extract<'a>(
     } = input;
     let ExtractionCache {
         names,
+        scan_groups,
         eager_imports,
         object_slots,
         definers: ar_index,
@@ -115,12 +117,24 @@ pub fn extract<'a>(
             if generated { 0 } else { slot }
         })
         .collect();
+    let gnu = exports.gnu.then(|| {
+        gnu::Providers::new(
+            paths,
+            scan_groups,
+            archives,
+            names,
+            &summaries,
+            object_slots,
+            ar_index,
+        )
+    });
+    let initial_definers = gnu.as_ref().map(|g| g.initial(ar_index));
     let command_line_roots = command_line::roots(
         command_line::Inputs {
             summaries: &summaries,
             slots: object_slots,
             definition_slots: &definition_slots,
-            definers: ar_index,
+            definers: initial_definers.as_deref().unwrap_or(ar_index),
             ranks: definer_ranks,
             archives,
             symbol_count: names.symbol_count(),
@@ -202,7 +216,10 @@ pub fn extract<'a>(
             defined,
             roots,
             |id| {
-                let member = ar_index.get(id).copied().flatten();
+                let member = gnu.as_ref().map_or_else(
+                    || ar_index.get(id).copied().flatten(),
+                    |g| g.resolve(id, ar_index),
+                );
                 if member.is_none() {
                     missing_definers.insert(id);
                 }
@@ -319,7 +336,14 @@ pub fn extract<'a>(
                         loc.1
                     ),
                 };
-                let object = if let Some(object) = cached_objects.get(&loc) {
+                let length = if archives[&loc.0].lazy_object {
+                    0
+                } else {
+                    u32::try_from(bald_input_file_name::of_path(&paths[loc.0]).len())?
+                };
+                let rank = u32::try_from(loc.0)?;
+                let object = if let Some(object) = cached_objects.get_mut(&loc) {
+                    set_origin(object, length, rank);
                     object.clone()
                 } else {
                     let name = match &thin_path {
@@ -330,13 +354,17 @@ pub fn extract<'a>(
                         ),
                         None => archives[&loc.0].object_name(&paths[loc.0], loc.1),
                     };
-                    let object = lto.parse(name, bytes)?;
+                    let mut object = lto.parse(name, bytes)?;
+                    set_origin(&mut object, length, rank);
                     cached_objects.insert(loc, object.clone());
                     object
                 };
                 let symbols =
                     cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
                 let selected = symbols.clone();
+                if let Some(gnu) = &gnu {
+                    gnu.references(&symbols, loc.0);
+                }
                 summaries.push(symbols);
                 objects.push(object);
                 Ok(selected)
@@ -492,5 +520,11 @@ fn coff_member<'a>(
         | coff_archive::Member::Thin(_)
         | coff_archive::Member::Import(_)
         | coff_archive::Member::Meta => None,
+    }
+}
+
+fn set_origin(object: &mut ParsedCoff<'_>, length: u32, rank: u32) {
+    if object.origin.archive_name_len() != length || object.origin.rank() != rank {
+        Arc::make_mut(object).origin = object.origin.with_archive_name_len(length).with_rank(rank);
     }
 }

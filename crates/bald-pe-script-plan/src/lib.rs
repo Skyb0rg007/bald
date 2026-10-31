@@ -76,7 +76,7 @@ pub fn apply<'a>(
                         if !claimed[oi][si]
                             && specs.iter().any(|spec| {
                                 spec.matches(
-                                    object.name.as_str().into(),
+                                    object.origin.source(&object.name),
                                     object.section_name_at(si),
                                     0,
                                 )
@@ -146,61 +146,52 @@ pub fn apply<'a>(
                         }
                         SecCommand::Fill(_) => {}
                         SecCommand::Input(spec) => {
-                            for (pi, pattern) in spec.sections.iter().enumerate() {
-                                let mut matched = Vec::new();
-                                for (oi, object) in objects.iter().enumerate() {
-                                    for (si, _) in object.sections.iter().enumerate() {
-                                        if old[oi][si].dropped
-                                            || claimed[oi][si]
-                                            || !pattern.matches(object.section_name_at(si))
-                                            || !spec.matches(
-                                                object.name.as_str().into(),
-                                                object.section_name_at(si),
-                                                0,
-                                            )
-                                        {
-                                            continue;
-                                        }
+                            let mut matched = Vec::new();
+                            for (oi, object) in objects.iter().enumerate() {
+                                for si in 0..object.sections.len() {
+                                    if !old[oi][si].dropped
+                                        && !claimed[oi][si]
+                                        && spec.matches(
+                                            object.origin.source(&object.name),
+                                            object.section_name_at(si),
+                                            0,
+                                        )
+                                    {
                                         matched.push((oi, si));
                                     }
                                 }
-                                let kind = spec
-                                    .pattern_sorts
-                                    .get(pi)
-                                    .map_or(spec.sort, |&(kind, _)| kind);
-                                sort::inputs(objects, &mut matched, kind, spec.file_sort);
-                                // The unwind terminator must follow every FDE, including archive inputs.
-                                matched.sort_by_key(|&(oi, si)| {
-                                    let object = &objects[oi];
-                                    object.section_name_at(si) == b".eh_frame"
-                                        && object
-                                            .section_data(&object.sections[si])
-                                            .starts_with(&[0, 0, 0, 0])
+                            }
+                            sort::statement(objects, &mut matched, spec);
+                            // The unwind terminator must follow every FDE, including archive inputs.
+                            matched.sort_by_key(|&(oi, si)| {
+                                let object = &objects[oi];
+                                object.section_name_at(si) == b".eh_frame"
+                                    && object
+                                        .section_data(&object.sections[si])
+                                        .starts_with(&[0, 0, 0, 0])
+                            });
+                            for (oi, si) in matched {
+                                claimed[oi][si] = true;
+                                let header = &objects[oi].sections[si];
+                                let align = subalign.unwrap_or_else(|| {
+                                    align_of_characteristics(header.characteristics)
                                 });
-                                for (oi, si) in matched {
-                                    claimed[oi][si] = true;
-                                    let header = &objects[oi].sections[si];
-                                    let align = subalign.unwrap_or_else(|| {
-                                        align_of_characteristics(header.characteristics)
-                                    });
-                                    ensure!(align.is_power_of_two(), "invalid PE input alignment");
-                                    cursor = environment::align(cursor, align)?;
-                                    let p = &mut plan.placements[oi][si];
-                                    p.out = id;
-                                    p.off = cursor;
-                                    cursor = cursor
-                                        .checked_add(u64::from(
-                                            header.size_of_raw_data.max(header.virtual_size),
-                                        ))
-                                        .context("PE script section size overflows")?;
-                                    let out = &mut plan.outsecs[id.index()];
-                                    out.align = out.align.max(align);
-                                    out.chars |= header.characteristics & 0xff0000e0;
-                                    out.has_raw |= header.characteristics
-                                        & IMAGE_SCN_CNT_UNINITIALIZED_DATA
-                                        == 0
+                                ensure!(align.is_power_of_two(), "invalid PE input alignment");
+                                cursor = environment::align(cursor, align)?;
+                                let p = &mut plan.placements[oi][si];
+                                p.out = id;
+                                p.off = cursor;
+                                cursor = cursor
+                                    .checked_add(u64::from(
+                                        header.size_of_raw_data.max(header.virtual_size),
+                                    ))
+                                    .context("PE script section size overflows")?;
+                                let out = &mut plan.outsecs[id.index()];
+                                out.align = out.align.max(align);
+                                out.chars |= header.characteristics & 0xff0000e0;
+                                out.has_raw |=
+                                    header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
                                         && header.size_of_raw_data != 0;
-                                }
                             }
                         }
                     }
@@ -220,16 +211,12 @@ pub fn apply<'a>(
     }
     // Orphans retain the built-in contribution ordering (including CRT and
     // unwind terminators), after the explicit contributions of their output.
-    let mut orphans = Vec::new();
-    for (oi, object) in objects.iter().enumerate() {
-        for (si, _) in object.sections.iter().enumerate() {
-            if !claimed[oi][si] && !old[oi][si].dropped {
-                orphans.push((old[oi][si].out, old[oi][si].off, oi, si));
-            }
+    for &(input, _, _) in &plan.contribution_order {
+        let oi = input.object().index();
+        let si = input.section().index();
+        if claimed[oi][si] || old[oi][si].dropped {
+            continue;
         }
-    }
-    orphans.sort_by_key(|&(out, off, _, _)| (out, off));
-    for (_, _, oi, si) in orphans {
         let header = &objects[oi].sections[si];
         let p = &mut plan.placements[oi][si];
         let out = &mut plan.outsecs[p.out.index()];

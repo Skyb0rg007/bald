@@ -130,6 +130,9 @@ pub fn prepare<'a>(
                 unchanged = unchanged && !missing_definers.contains(&id);
                 ar_index[id] = Some((i, off));
                 definer_ranks[id] = u32::try_from(rank).unwrap_or(u32::MAX);
+            } else if lto.gnu_ld() {
+                // A later provider can replace a GNU backward-reference fallback.
+                unchanged = false;
             }
         }
         archives.insert(
@@ -179,11 +182,27 @@ pub fn prepare<'a>(
         let name = bald_input_file_name::of_path(&paths[i]).into_owned();
         let name = bald_input_name::stable_input_name(&name).into_owned();
         coff::CoffObject::parse(name, datas[i])
-            .map(Arc::new)
+            .map(|mut object| {
+                object.origin = object.origin.with_rank(i as u32).with_archive_name_len(
+                    cache.archive_origins.get(&paths[i]).copied().unwrap_or(0),
+                );
+                Arc::new(object)
+            })
             .map_err(bald_error::Error::into_anyhow)
     }))?;
     let gnu = lto.gnu_ld();
     for (&slot, object) in object_slots.iter().zip(&mut objects) {
+        let length = cache
+            .archive_origins
+            .get(&paths[slot])
+            .copied()
+            .unwrap_or(0);
+        if object.origin.archive_name_len() != length || object.origin.rank() != slot as u32 {
+            Arc::make_mut(object).origin = object
+                .origin
+                .with_archive_name_len(length)
+                .with_rank(slot as u32);
+        }
         if gnu && object.has_non_gnu_directives() {
             Arc::make_mut(object).retain_gnu_directives();
         }

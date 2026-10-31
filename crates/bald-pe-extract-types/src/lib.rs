@@ -116,6 +116,8 @@ impl archive_extract::SymbolIds for ArchiveSymbols {
 /// in command-line order, including weak aliases and first-definition choices.
 #[derive(Default)]
 pub struct ExtractionCache<'a> {
+    pub archive_origins: rustc_hash::FxHashMap<std::path::PathBuf, u32>,
+    pub scan_groups: rustc_hash::FxHashMap<std::path::PathBuf, u32>,
     /// Validated identical native COFF bytes; distinct files retain their identities.
     pub same_bytes: rustc_hash::FxHashMap<usize, usize>,
     pub eager_imports: Vec<coff_archive::ShortImport>,
@@ -143,6 +145,8 @@ impl ExtractionCache<'_> {
     /// Retain immutable input policy; rebuild every index and binding history.
     pub fn reset(&mut self) {
         *self = Self {
+            archive_origins: self.archive_origins.clone(),
+            scan_groups: self.scan_groups.clone(),
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
             rewrite_member: self.rewrite_member,

@@ -1114,6 +1114,7 @@ dependencies = [
  "bald-coff-directives",
  "bald-coff-types",
  "bald-error",
+ "bald-input-origin",
  "memchr",
 ]
 
@@ -11414,6 +11415,7 @@ name = "bald-pe-driver-paths"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
@@ -13082,12 +13084,16 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-types",
+ "bald-input-origin",
+ "bald-layout-script-input-order",
  "bald-pe-section-placement",
  "bald-pe-section-plan",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-script",
  "bald-script-env",
  "bald-script-expr",
+ "bald-script-pattern-order",
  "bald-script-sections",
  "bald-script-sort-kind",
  "rustc-hash",

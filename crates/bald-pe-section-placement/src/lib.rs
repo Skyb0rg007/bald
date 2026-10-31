@@ -28,7 +28,7 @@ pub fn place<'a>(
         mut placements,
         contributions,
     } = discovered;
-    for (input, out, _) in contributions {
+    for &(input, out, _) in &contributions {
         let object = input.object().index();
         let section = input.section().index();
         let sh = &objects[object].sections[section];
@@ -72,6 +72,7 @@ pub fn place<'a>(
     let traditional_import =
         traditional_import(objects, &out_index, &mut outsecs, &mut placements)?;
     let mut plan = SectionPlan {
+        contribution_order: contributions,
         comdats: comdat_info,
         outsecs,
         out_index,

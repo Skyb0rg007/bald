@@ -181,14 +181,9 @@ pub fn load<'link>(
                     }
                 } else {
                     paths.push(path);
-                    modes.push(InputMode {
-                        binary: input.binary,
-                        whole: input.whole_archive || pe_args.whole_archive_all,
-                        lazy: input.lazy,
-                    });
+                    modes.push(inputs::mode(input, pe_args.whole_archive_all));
                 }
             }
-            // Frameworks are a Mach-O concept; a PE link cannot use one.
             InputKind::Framework(name) => {
                 bail!("-framework {name} is a Mach-O option, but this is a PE link")
             }
@@ -252,15 +247,10 @@ pub fn load<'link>(
                     Some(p) => paths.push(p),
                     None => bail!("cannot find -l{name}"),
                 }
-                modes.push(InputMode {
-                    binary: input.binary,
-                    whole: input.whole_archive || pe_args.whole_archive_all,
-                    lazy: input.lazy,
-                });
+                modes.push(inputs::mode(input, pe_args.whole_archive_all));
             }
         }
     }
-    // Compact arenas avoid faulting a 2 MiB block per worker for tiny inputs.
     let compact_arena = (paths.len() >= COMPACT_INPUT_ARENA_MIN_FILES
         && rayon::current_num_threads() > 1)
         .then(|| {
@@ -270,7 +260,6 @@ pub fn load<'link>(
             )
         })
         .flatten();
-    // Indexed parallel loading retains input order and link-owned lifetimes.
     if pe_args.pdb.is_some() {
         input_context.read_medium_windows_inputs();
     }
@@ -411,15 +400,26 @@ pub fn load<'link>(
             request.ld_lld,
         );
     }
-    let (mut lazy, mut whole_imports) =
-        inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, |path| {
+    let scan_groups = paths
+        .iter()
+        .cloned()
+        .zip(object_modes.iter().map(|m| m.group))
+        .collect();
+    let mut archive_origins = Default::default();
+    let (mut lazy, mut whole_imports) = inputs::expand_whole_archives(
+        &mut paths,
+        &mut datas,
+        object_modes,
+        &mut archive_origins,
+        |path| {
             mmap_input(input_context, path).map_err(|e| {
                 ctx(
                     e,
                     format!("cannot read thin archive member {}", path.display()),
                 )
             })
-        })?;
+        },
+    )?;
     let eager_exports =
         bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
     let wrapping: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
@@ -614,6 +614,8 @@ pub fn load<'link>(
             .context("whole import archive disappeared from inputs")?;
     }
     let mut extraction_cache = ExtractionCache {
+        scan_groups,
+        archive_origins,
         same_bytes: same_bytes.clone(),
         rewrite_member,
         eager_imports: whole_imports.clone(),
@@ -905,8 +907,6 @@ pub fn load<'link>(
         paths.push(path);
         datas.push(data);
     };
-    // lld-link infers a missing /SUBSYSTEM from the entry functions defined, lazily or not; under
-    // -lldmingw, a DLL's is GUI and a program's console.
     let subsystem = if pe_args.lld_mingw
         && settings.subsystem(pe_args.subsystem.as_deref()).is_none()
     {

@@ -405,6 +405,7 @@ mod tests {
         let objects = [CoffObject::parse("small-merged-image", &bytes).unwrap()];
         let text = OutputSectionId::from_usize_unchecked(0);
         let mut sections = SectionPlan {
+            contribution_order: Vec::new(),
             comdats: Vec::new(),
             out_index: FxHashMap::default(),
             traditional_import: None,
@@ -465,6 +466,7 @@ mod tests {
             OutputSectionId::from_usize_unchecked(1),
         ];
         let mut sections = SectionPlan {
+            contribution_order: Vec::new(),
             comdats: Vec::new(),
             out_index: FxHashMap::default(),
             traditional_import: None,

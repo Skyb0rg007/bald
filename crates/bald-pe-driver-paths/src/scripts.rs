@@ -141,6 +141,9 @@ impl<'a> Expansion<'_, 'a> {
         );
         self.dirs.extend(script.search_dirs);
         self.stack.push(path.clone());
+        let base = bald_args_common::fresh_groups(
+            script.inputs.iter().map(|i| i.group).max().unwrap_or(0),
+        );
         for input in script.inputs {
             let found = self.find(&input.path, parent)?;
             let bytes = mmap_input(self.context, &found)?;
@@ -149,6 +152,7 @@ impl<'a> Expansion<'_, 'a> {
                 bytes,
                 InputMode {
                     binary: input.binary,
+                    group: bald_args_common::script_entry_group(mode.group, base, input.group),
                     ..mode
                 },
             )?;

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
+bald-script-pattern-order = { path = "../bald-script-pattern-order" }
 bald-pe-section-placement = { path = "../bald-pe-section-placement" }
 anyhow.workspace = true
 rustc-hash.workspace = true
@@ -23,3 +25,7 @@ bald-script-sort-kind = { path = "../bald-script-sort-kind" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script = { path = "../bald-script" }
+bald-input-origin = { path = "../bald-input-origin" }
