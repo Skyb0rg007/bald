@@ -355,15 +355,9 @@ pub fn plan<'link>(
     }
     let mut script_locals = false;
     for (index, g) in resolution.globals.iter().enumerate() {
-        if options.lld
-            && !object_references[index]
-            && matches!(
-                g.def,
-                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
-            )
-            || retained.get(index) == Some(&false)
+        if retained.get(index) == Some(&false)
             || omitted[index]
-            || needed.get(index) == Some(&false)
+            || (options.lld && !object_references[index] || needed.get(index) == Some(&false))
                 && matches!(
                     g.def,
                     Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
