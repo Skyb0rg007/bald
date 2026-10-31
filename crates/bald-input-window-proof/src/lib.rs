@@ -26,6 +26,8 @@ pub struct ProofInput<'a> {
 pub struct ReusedWindows {
     pub windows: RegularWindows,
     pub winhash: u64,
+    /// Digest of the complete current RELA table, verified by this probe.
+    pub table_hash: u128,
     pub size_relocations: bool,
 }
 
@@ -110,6 +112,7 @@ impl<'a> WindowProofs<'a> {
                 body.len(),
             )?,
             winhash: descriptor.winhash,
+            table_hash: descriptor.table_hash,
             size_relocations: descriptor.size_relocations,
         })
     }

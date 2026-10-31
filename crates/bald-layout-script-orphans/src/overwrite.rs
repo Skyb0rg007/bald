@@ -19,11 +19,12 @@ pub(super) fn positions(
     fed: &[bool],
     by_command: &[Option<usize>],
     lld: bool,
+    arch: bald_elf_types::Arch,
 ) -> Vec<Option<(i64, u32)>> {
     let mut positions = vec![None; outsecs.len()];
     let mut command = -1;
     let mut ordinal = 0;
-    for entry in plan(sc, outsecs, fed, by_command, lld) {
+    for entry in plan(sc, outsecs, fed, by_command, lld, arch) {
         match entry {
             Entry::Command(ci) => {
                 command = ci as i64;
@@ -40,6 +41,7 @@ pub(super) fn positions(
 }
 
 pub(crate) fn empty_positions(
+    arch: bald_elf_types::Arch,
     sc: &Sections,
     outsecs: &[OutputSection],
     fed: &[bool],
@@ -47,7 +49,7 @@ pub(crate) fn empty_positions(
 ) -> Vec<(usize, Option<OrphanAnchor>)> {
     let mut previous = None;
     let mut result = Vec::new();
-    for entry in plan(sc, outsecs, fed, by_command, false) {
+    for entry in plan(sc, outsecs, fed, by_command, false, arch) {
         match entry {
             Entry::Orphan(oi) => previous = Some(OrphanAnchor::Section(oi)),
             Entry::Command(ci) => {
@@ -68,6 +70,7 @@ fn plan(
     fed: &[bool],
     by_command: &[Option<usize>],
     lld: bool,
+    arch: bald_elf_types::Arch,
 ) -> Vec<Entry> {
     let marked = |ci: usize| matches!(&sc.commands()[ci], Command::Output(o) if o.overwrite_orphan);
     let mut list: Vec<Entry> = (0..sc.commands().len())
@@ -133,6 +136,7 @@ fn plan(
     let section_rank = |section: &OutputSection| {
         rank(
             section,
+            arch,
             sc,
             lld && sc.overrides().section(&section.name).is_some(),
         )
@@ -294,7 +298,7 @@ fn plan(
 /// has meaning on x86-64; other supported ELF targets do not use it here.
 /// Under `-z norelro` no section ranks as RELRO; under `-z now` `.got.plt`
 /// does.
-fn rank(section: &OutputSection, script: &Sections, addressed: bool) -> u32 {
+fn rank(section: &OutputSection, arch: bald_elf_types::Arch, script: &Sections, addressed: bool) -> u32 {
     let z = script.z;
     let mut rank = if addressed { 0 } else { 1 << 27 };
     if section.flags & SHF_ALLOC == 0 {
@@ -357,9 +361,9 @@ fn rank(section: &OutputSection, script: &Sections, addressed: bool) -> u32 {
         if !relro {
             rank |= 1 << 8;
         }
-        if name == b".toc" {
+        if arch.is_ppc64() && name == b".toc" {
             rank |= 1 << 4;
-        } else if name == b".got" {
+        } else if arch.is_ppc64() && name == b".got" {
             rank |= 1 << 3;
         } else if name == b".got.plt" {
             rank |= 1 << 5;

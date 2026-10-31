@@ -205,11 +205,7 @@ pub fn assign_addresses<'link>(
             .is_some_and(|sections| sections.pac),
         lld: options.sections.lld,
         ldata_segment: options.sections.control.ldata_segment,
-        bss_placed: options
-            .sections
-            .section_start
-            .iter()
-            .any(|(name, _)| name == ".bss"),
+        bss_placed: options.sections.section_start.iter().any(|(name, _)| name == ".bss"),
         empty_data_alignment: if options.sections.magic == Default::default() {
             options.sections.common_page_size
         } else {

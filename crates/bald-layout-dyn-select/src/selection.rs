@@ -467,6 +467,7 @@ fn walk_occurrences<'link>(
                 state.unresolved.get(name).is_some_and(|demand| dso.definition(name).is_some_and(|symbol| answers(demand, symbol)))
             });
             if dso.as_needed && !demanded_directly && !state.used_dsos.contains(&identities[index])
+                && !(dso.indirect && already_available)
             {
                 if already_available {
                     activate_indirect_dependencies(index, dsos, identities, state);

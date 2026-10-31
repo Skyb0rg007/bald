@@ -225,8 +225,9 @@ fn scan_sections<'link>(
                 }
                 scan.has_lto = true;
             }
-            scan.may_have_gnu_warning |=
-                nm.starts_with(b".gnu.warning\0") || nm.starts_with(b".gnu.warning.");
+            let warning = nm.starts_with(b".gnu.warning\0") || nm.starts_with(b".gnu.warning.");
+            scan.may_have_gnu_warning |= warning;
+            scan.section_features = scan.section_features.with_gnu_names(shdr, nm, warning);
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
             scan.has_rewrites = true;
@@ -721,13 +722,14 @@ fn object_parse_impl<'link>(
         alloc_rela_count,
         lazy: lazy_relas,
         allocated_ordered,
-    } = bald_input_relocations::parse(
+    } = bald_input_relocations::parse_with_mode(
         storage,
         name,
         headers.data,
         headers.sections,
         (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
         scan.relocation_tables,
+        options.lld,
     )?;
     scan.section_features
         .note_ordered_relocations(allocated_ordered);

@@ -196,9 +196,10 @@ pub fn configure_plt_relocations(
 pub fn configure_reserved_got_plt(
     outsecs: &mut OutSecs,
     arch: Arch,
+    gnu: bool,
     script: Option<&bald_script_sections::Sections>,
 ) -> Option<OutputSectionId> {
-    if !matches!(arch, Arch::X86 | Arch::X86_64)
+    if !(matches!(arch, Arch::X86 | Arch::X86_64) || gnu && (arch.is_aarch64() || arch.is_riscv()))
         || script.is_some_and(|script| {
             matches!(
                 script.place(script.linker_file(), b".got.plt", SHF_ALLOC | SHF_WRITE),
