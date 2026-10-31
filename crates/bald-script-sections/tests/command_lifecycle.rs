@@ -206,3 +206,25 @@ fn reordering_after_constraint_decisions_is_rejected_before_mutation() {
     };
     assert_eq!(constrained.name.as_bytes(), b".constrained");
 }
+
+#[test]
+fn lld_insert_discards_linker_generated_inputs() {
+    let mut script = Sections::from_parsed(
+        vec![Command::Discard(vec![spec(0, "*", ".eh_frame*")])],
+        vec![],
+        vec![bald_script_decls::Insert {
+            start: 0,
+            end: 1,
+            after: true,
+            section: ".text".into(),
+        }],
+        vec![],
+        vec![],
+        vec![],
+    );
+    script.lld = true;
+    for name in [b".eh_frame".as_slice(), b".eh_frame_hdr"] {
+        assert_eq!(script.claim_linker_made(name), Some(Place::Discard));
+    }
+    assert_eq!(script.claim_linker_made(b".got"), None);
+}
