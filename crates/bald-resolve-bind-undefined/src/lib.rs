@@ -36,7 +36,7 @@ pub fn classify<'link, const HEADER_START: bool>(
 ) -> UndefinedClassification<'link> {
     let dso_lookup = |name: &[u8], weak: bool| -> Option<Definition> {
         for (index, dso) in inputs.dsos.iter().enumerate() {
-            if let Some(definition) = dso.defs.get(name) {
+            if let Some(definition) = dso.definition(name) {
                 return Some(Definition::Dynamic {
                     source: DynamicSource::provider(DsoId::from_usize_unchecked(index)),
                     sym_type: definition.import_type(),

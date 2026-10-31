@@ -376,7 +376,7 @@ fn dso_def<'d, 'link>(
     let name = resolution.globals[global_index.index()].name;
     let source = dynamic_metadata(global_index, resolution, effective)?.source;
     let dso = &dsos[source.dso()?.index()];
-    Some((dso, *dso.defs.get(name)?))
+    Some((dso, *dso.definition(name)?))
 }
 
 /// The shared library defining `global_index` if it defines it protected.

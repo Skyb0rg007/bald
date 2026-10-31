@@ -434,8 +434,8 @@ pub fn fold_versions<'link>(
             let default = dsos
                 .iter()
                 .find_map(|dso| {
-                    let versioned = dso.defs.get(name)?;
-                    Some(dso.defs.get(base).is_some_and(|plain| {
+                    let versioned = dso.definition(name)?;
+                    Some(dso.definition(base).is_some_and(|plain| {
                         plain.version == versioned.version && plain.value == versioned.value
                     }))
                 })

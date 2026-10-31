@@ -27,7 +27,7 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
 fn versioned_only(dsos: &[&SharedObject<'_>], name: &[u8]) -> bool {
     let mut versioned = false;
     for dso in dsos {
-        if let Some(symbol) = dso.defs.get(name) {
+        if let Some(symbol) = dso.definition(name) {
             if symbol.version.is_none() {
                 return false;
             }
@@ -96,7 +96,7 @@ pub fn finish(
             let name = resolution.globals[id.index()].name;
             if let Some(version) = dsos
                 .iter()
-                .find_map(|dso| dso.defs.get(name))
+                .find_map(|dso| dso.definition(name))
                 .and_then(|sym| sym.version)
             {
                 versions.insert(id, (version.to_vec(), true));

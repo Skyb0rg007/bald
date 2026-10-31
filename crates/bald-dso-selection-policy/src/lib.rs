@@ -63,8 +63,7 @@ pub fn selected_metadata(
     }
     if let Some((dso, symbol)) = retained.iter().find_map(|&index| {
         dsos[index.index()]
-            .defs
-            .get(global.name)
+            .definition(global.name)
             .map(|symbol| (index, *symbol))
     }) {
         return (

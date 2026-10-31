@@ -790,8 +790,7 @@ fn collect_dso_definitions<'link, 'table>(
         if !lld
             && commons.contains(target.key())
             && dso
-                .defs
-                .get(name)
+                .definition(name)
                 .is_some_and(|symbol| dso.displaces_common(symbol))
         {
             seed.strong_shadows.push(target);
