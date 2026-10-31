@@ -429,9 +429,13 @@ pub fn scan_prepare(
                                 || !lld_exports && !shared && g.name == b"__executable_start"))
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
-                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
-                    false
+                // DSO nominations give weak TLS a dynamic index too.
+                Definition::WeakUndef => {
+                    gnu_executable_tls
+                        && g.tls & bald_resolve_types::TLS_REFERENCE != 0
+                        && g.visibility() == 0
                 }
+                Definition::DeferredUndef | Definition::Dynamic { .. } => false,
             };
             if !exported_vis {
                 return;

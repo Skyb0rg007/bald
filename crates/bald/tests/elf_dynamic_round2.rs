@@ -484,6 +484,71 @@ fn exported_weak_tls_is_loader_bound_on_x86() {
 }
 
 #[test]
+fn dso_referenced_weak_tls_receives_dynamic_binding() {
+    let t = TestDir::new();
+    for target in ["x86_64-linux-gnu", "i386-linux-gnu"] {
+        let obj = compile_target(
+            &t,
+            target,
+            "extern __thread int tv __attribute__((weak)); int *get(void){return &tv;}",
+        );
+        let library = shared(&t, "ref.so", &obj);
+        let main = compile_target(
+            &t,
+            target,
+            "extern __thread int tv __attribute__((weak)), other __attribute__((weak)); int *get(void){return &tv;} int *local(void){return &other;}",
+        );
+        for output in ["-pie", "-no-pie"] {
+            success(&link(
+                &t,
+                false,
+                "weak-dso",
+                &[output, "-e", "get", "--dynamic-linker=/lib/ld.so"],
+                &[&main, &library],
+            ));
+            let rels = readelf_stdout(&["-rW"], &t.path("weak-dso"));
+            assert!(rels.contains("tv"), "{target}: {rels}");
+            assert!(!rels.contains("other"), "{target}: {rels}");
+            let symbols = dynsym(&t, "weak-dso");
+            assert!(
+                symbols.lines().any(|s| s.contains("TLS")
+                    && s.contains("WEAK")
+                    && s.contains("UND")
+                    && s.ends_with(" tv")),
+                "{symbols}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dso_referenced_weak_tls_binds_to_preload_at_runtime() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let reader = t.obj("reader.s", ".text\n.globl lread\n.type lread,@function\nlread: mov tv@gottpoff(%rip),%rax\nmov %fs:(%rax),%eax\nret\n.weak tv\n.type tv,@tls_object\n", &[]);
+    let library = shared(&t, "reader.so", &reader);
+    let definition = t.obj("definition.s", ".section .tdata,\"awT\",@progbits\n.globl tv\n.type tv,@tls_object\n.size tv,4\ntv: .long 77\n", &[]);
+    let preload = shared(&t, "definition.so", &definition);
+    let main = t.obj("main.s", ".text\n.globl _start\n_start: mov tv@gottpoff(%rip),%rax\nmov %fs:(%rax),%edi\ncall lread@PLT\ncmp $77,%eax\njne 1f\ncmp $77,%edi\njne 1f\nxor %edi,%edi\njmp 2f\n1: mov $1,%edi\n2: mov $60,%eax\nsyscall\n.weak tv\n.type tv,@tls_object\n", &[]);
+    for output in ["-pie", "-no-pie"] {
+        success(&link(
+            &t,
+            false,
+            "runtime",
+            &[output, "--dynamic-linker=/lib64/ld-linux-x86-64.so.2"],
+            &[&main, &library],
+        ));
+        let ran = Command::new(t.path("runtime"))
+            .env("LD_PRELOAD", &preload)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    }
+}
+
+#[test]
 fn aarch64_gnu_weak_tls_keeps_descriptor() {
     let t = TestDir::new();
     for weak in [true, false] {
