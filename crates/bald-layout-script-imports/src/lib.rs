@@ -32,11 +32,16 @@ pub fn add(
     let metadata = &dynamic.metadata;
     let storage = |name: &[u8]| {
         let global = resolution.lookup_idx(name)?;
-        let Definition::Dynamic { weak, .. } = resolution.globals[global.index()].def else {
+        let Definition::Dynamic { weak, source, .. } = resolution.globals[global.index()].def
+        else {
             return None;
         };
         dynamic
-            .link_storage(global, weak, &section)
+            .link_storage(
+                global,
+                weak && (metadata.lld || source.dso().is_none()),
+                &section,
+            )
             .map(|(sec, off)| ObjSym::Output(sec, off))
     };
     if !metadata.lld {

@@ -131,6 +131,38 @@ pub fn inject<'link>(
     let provides = capture_provides(&inputs, globals, shards, name_hash_keys);
     let mut originals = FxHashMap::default();
     inputs.storage.with_arena(|arena| {
+        // Capture displaced DSO metadata before installing assignments. Walk only
+        // the sparse assignment names, never the full global table.
+        for name in inputs
+            .defsyms
+            .iter()
+            .map(|(name, _)| name.as_bytes())
+            .chain(inputs.aliases.iter().map(|(name, _)| name.as_bytes()))
+            .chain(inputs.script_symbols.iter().map(|(name, ..)| *name))
+        {
+            if let Some((provider, symbol)) = inputs
+                .dsos
+                .iter()
+                .enumerate()
+                .find_map(|(i, dso)| dso.defs.get(name).map(|symbol| (i, symbol)))
+            {
+                let index = intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
+                if globals[index.index()].rank != RANK_UNDEF {
+                    continue;
+                }
+                originals.insert(
+                    index,
+                    Definition::Dynamic {
+                        source: bald_resolve_types::DynamicSource::provider(
+                            bald_input_types::DsoId::from_usize_unchecked(provider),
+                        ),
+                        sym_type: symbol.import_type(),
+                        size: symbol.size,
+                        weak: false,
+                    },
+                );
+            }
+        }
         for (name, value) in inputs.defsyms {
             let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);

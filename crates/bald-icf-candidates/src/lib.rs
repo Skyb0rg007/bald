@@ -840,7 +840,10 @@ pub fn build_candidate(
     let fdes = fde_index.span(input);
     let mut seed = h(0xB0_1D, 0);
     // LLD keeps distinct input flags, including GNU_RETAIN, in separate classes.
-    seed = h(seed, section_header.sh_flags);
+    seed = h(
+        seed,
+        section_header.sh_flags & !(bald_elf_types::SHF_GROUP | bald_elf_types::SHF_INFO_LINK),
+    );
     let mut targets = TargetBuilder::with_capacity(
         obj.relocation_count(input.index()),
         relocations.target_context,

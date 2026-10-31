@@ -174,3 +174,29 @@ fn vectorcall_stdcall_alias_keeps_the_original_target() {
     assert!(!requests.contains_key(b"vfa@".as_slice()));
     assert_eq!(requests[b"vfa".as_slice()].target, "vfa@@4");
 }
+
+#[test]
+fn gnu_export_renaming_uses_last_at_for_kill_and_first_for_alias() {
+    for (name, killed, alias) in [
+        ("sf@8", "sf", "sf"),
+        ("vf@@16", "vf@", "vf"),
+        ("@fast@8", "fast", "fast"),
+        ("cpp@x", "cpp", "cpp"),
+    ] {
+        for kill in [false, true] {
+            let original = request(name.into(), None);
+            let mut requests: FxHashMap<_, _> =
+                [(original.name.clone(), original)].into_iter().collect();
+            super::stdcall_names(
+                &mut requests,
+                bald_pe_write_types::StdcallExports {
+                    kill_at: kill,
+                    add_alias: !kill,
+                    ..Default::default()
+                },
+            );
+            assert!(requests.contains_key(if kill { killed } else { alias }.as_bytes()));
+            assert_eq!(requests.len(), if kill { 1 } else { 2 });
+        }
+    }
+}
