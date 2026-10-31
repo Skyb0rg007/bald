@@ -349,8 +349,8 @@ pub fn place_absorbed(
         synthetic.lma = lma + offset;
         synthetic.offset = file + offset;
     }
+    bald_layout_merge_types::place_combined(outsecs);
 }
-
 #[inline]
 pub fn advance_cursor(
     overlay: &mut bald_script_symbol_types::snapshots::Overlay,

@@ -105,8 +105,17 @@ impl Fixups {
                 })
             })
         };
+        let import_slots: Vec<Vec<u8>> = if self.undecorated_only {
+            imports
+                .iter()
+                .map(|i| [b"__imp_".as_slice(), i.name.as_slice()].concat())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut defined: Vec<&[u8]> = externals(false)
             .chain(imports.iter().map(|i| i.name.as_slice()))
+            .chain(import_slots.iter().map(Vec::as_slice))
             .collect();
         defined.sort_unstable();
         defined.dedup();
@@ -152,7 +161,7 @@ impl Fixups {
             .chain(roots)
             .chain(self.undecorated_only.then_some(entry.as_bytes()))
         {
-            if name.starts_with(b"__imp_")
+            if !self.undecorated_only && name.starts_with(b"__imp_")
                 || defined.binary_search(&name).is_ok()
                 || aliased.contains(name)
                 || !seen.insert(name)

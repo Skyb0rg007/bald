@@ -30,7 +30,7 @@ pub(super) fn needed(layout: &Layout<'_>) -> bool {
         if section.flags & bald_elf_types::SHF_ALLOC == 0 {
             return true;
         }
-        let (low, high) = if section.script_command.is_some() || section.backend_metadata.produced()
+        let (low, high) = if section.script_index().is_some() || section.backend_metadata.produced()
         {
             (0, section.size)
         } else {

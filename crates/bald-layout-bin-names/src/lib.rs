@@ -56,14 +56,10 @@ fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
     name == prefix
         || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
 }
-/// Where a section goes, given the file it came from.
-///
-/// Only `.ctors`/`.dtors` need to know: they fold into `.init_array` and
-/// `.fini_array`, which is what makes a legacy constructor run at all — the
-/// C runtime only walks the arrays. The crt files are the exception, as they
-/// are in ld's own script: their `.ctors` holds the terminators of the old
-/// list, and folding those in would put a 0 and a -1 among the function
-/// pointers.
+/// Route inputs using both section and file names.
+/// GNU legacy constructors fold into init/fini arrays walked by the C runtime.
+/// crtbegin/crtend terminators stay in legacy lists, as in GNU's script,
+/// so null and -1 sentinels never become array function pointers.
 #[inline(always)]
 pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8] {
     let legacy = match name.get(1) {
@@ -80,10 +76,8 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
     }
     output_name(name)
 }
-/// crtbegin/crtend, whose `.ctors`/`.dtors` are list terminators rather than
-/// constructor pointers (ld's default script excludes exactly these). The
-/// relink probe asks too: renaming a file into or out of this set reroutes
-/// its sections.
+/// crtbegin/crtend list terminators, excluded by GNU's default script.
+/// Relink checks this because renaming a file changes its section routing.
 pub fn is_crt_list_file(obj_name: &str) -> bool {
     let base = obj_name.rsplit('/').next().unwrap_or(obj_name);
     let base = base.rsplit('(').next().unwrap_or(base);
@@ -98,13 +92,9 @@ pub fn is_crt_list_file(obj_name: &str) -> bool {
                 .is_some_and(|prefix| prefix.ends_with(name))
     })
 }
-/// The section names GNU ld's built-in linker script places by name, taken
-/// from `ld --verbose`. Everything else is an ORPHAN — a section the script
-/// never mentions, which ld places by guessing from its flags.
-///
-/// This exists for bare `--unique`, whose whole definition is "every orphan
-/// input section gets an output section of its own". Without a script of its
-/// own a link still has ld's, and this is it.
+/// GNU built-in script names from `ld --verbose`; others are flag-placed orphans.
+/// Bare `--unique` creates separate outputs for these orphans even without an
+/// explicit script, since GNU's default script still defines normal placement.
 pub fn named_by_default_script(name: &[u8]) -> bool {
     bald_layout_default_names::named_by_default_script(name)
 }
@@ -133,7 +123,7 @@ pub fn orphan_output_name<'link>(
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
-    if lld && section_prefix(name, b".ltext") {
+    if lld && name.get(1) == Some(&b'l') && section_prefix(name, b".ltext") {
         if keep_text_prefix {
             for stem in [
                 b".ltext.hot".as_slice(),
@@ -290,23 +280,47 @@ fn priority_number(suffix: &str, lld: bool) -> Option<u32> {
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered.
 pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority {
-    if lld && matches!(out_name, b".ctors" | b".dtors") {
-        return InitPriority(if in_name == out_name {
-            0
+    if lld {
+        // LLD getPriority parses the last component as an int, without '+'.
+        let mut dot = if in_name == out_name {
+            None
+        } else if in_name.get(out_name.len()) == Some(&b'.') {
+            Some(out_name.len())
         } else {
-            in_name
-                .get(out_name.len() + 1..)
-                .and_then(|suffix| std::str::from_utf8(suffix).ok())
-                .and_then(|suffix| suffix.parse().ok())
-                .unwrap_or(65536)
+            in_name.iter().rposition(|&c| c == b'.')
+        };
+        let parse = |pos: usize| {
+            std::str::from_utf8(&in_name[pos + 1..])
+                .ok()
+                .filter(|s| !s.starts_with('+'))
+                .and_then(|s| s.parse::<i32>().ok())
+        };
+        let mut parsed = dot.and_then(parse);
+        if parsed.is_none()
+            && let Some(pos) = dot
+            && let Some(last) = in_name[pos + 1..].iter().rposition(|&c| c == b'.')
+        {
+            dot = Some(pos + 1 + last);
+            parsed = dot.and_then(parse);
+        }
+        let value = parsed.map_or(65536, |n| {
+            if dot == Some(6) && (in_name.starts_with(b".ctors") || in_name.starts_with(b".dtors"))
+            {
+                65535i32.wrapping_sub(n)
+            } else {
+                n
+            }
+        });
+        let key = (value as u32) ^ 0x80000000;
+        // LLD's legacy lists sort getPriority in descending order.
+        return InitPriority(if matches!(out_name, b".ctors" | b".dtors") {
+            !key
+        } else {
+            key
         });
     }
-    let default = InitPriority(if lld { 65536 } else { u32::MAX });
-    let suffixed = if lld {
-        default
-    } else {
-        InitPriority(u32::MAX - 1)
-    };
+    let default = InitPriority(u32::MAX);
+    let suffixed = InitPriority(u32::MAX - 1);
     if let Some(rest) = in_name
         .strip_prefix(b".ctors.".as_slice())
         .or_else(|| in_name.strip_prefix(b".dtors.".as_slice()))
@@ -327,8 +341,6 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
         default
     }
 }
-/// Linker-owned intermediate-representation sections that are never copied
-/// into a final output.
 /// Which non-allocated debug inputs reach the output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DebugOutput {
@@ -361,7 +373,6 @@ impl DebugOutput {
         }
     }
 }
-
 /// Keep the dependency closure of retained DWARF units. Gold's original
 /// GDB 7.4 list predates DWARF5 line strings and indexed location/range lists.
 fn non_gdb_debug_section(name: &[u8]) -> bool {
@@ -389,7 +400,6 @@ fn non_gdb_debug_section(name: &[u8]) -> bool {
         )
     )
 }
-
 /// The non-allocated sections BFD flags SEC_DEBUGGING, all of which GNU ld's
 /// `-S` drops; ld.lld's drops `.debug*`.
 pub fn gnu_debugging_section(name: &[u8]) -> bool {
@@ -399,19 +409,16 @@ pub fn gnu_debugging_section(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.debuglto_.debug_")
         || name == b".gdb_index"
 }
-
 #[inline]
 pub fn is_gnu_pubnames_section(name: &[u8]) -> bool {
     name == b".debug_gnu_pubnames" || name == b".debug_gnu_pubtypes"
 }
-
 #[derive(Clone, Copy)]
 pub enum SectionDisposition<'link> {
     Placed,
     Dropped,
     LinkWarning(&'link [u8]),
 }
-
 /// Decide whether an input section is copied, dropped, or retained only as a
 /// GNU link-warning diagnostic. Returning the warning symbol avoids decoding
 /// or comparing the name again in the classification pass.
@@ -424,7 +431,6 @@ pub fn section_disposition<'link>(
 ) -> SectionDisposition<'link> {
     section_disposition_in(shdr, name, debug, WarningSections::for_input(true, lld))
 }
-
 #[inline(always)]
 pub fn section_disposition_in<'link>(
     shdr: &Shdr,
@@ -468,7 +474,6 @@ pub fn section_disposition_in<'link>(
     }
     SectionDisposition::Placed
 }
-
 #[inline]
 pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
     matches!(
@@ -476,7 +481,6 @@ pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
         SectionDisposition::Placed
     )
 }
-
 /// These sections are consumed structurally (or ignored), never placed by
 /// their own name. Keep this guard ahead of `section_name`: relocation names
 /// duplicate long target names and are intentionally lazy in the parser.
@@ -495,14 +499,12 @@ pub fn name_irrelevant_type(sh_type: u32) -> bool {
             | SHT_LLVM_ADDRSIG
     )
 }
-
 /// GNU keeps object-owned stabs strings; other string tables stay structural.
 #[inline]
 pub fn name_irrelevant_section(obj: &ObjectFile<'_>, header: &Shdr, lld: bool) -> bool {
     name_irrelevant_type(header.sh_type)
         && !bald_section_class::stabs_strings(header, obj.shstrtab, lld)
 }
-
 /// Allocated COMMON retains its owning file and GNU's zero input flags.
 #[inline]
 pub fn script_place<'a, const COMMON: bool>(
@@ -517,7 +519,6 @@ pub fn script_place<'a, const COMMON: bool>(
         script.place(object.origin.source(object.name), name, flags)
     }
 }
-
 #[cold]
 #[inline(never)]
 fn common_place<'a>(
@@ -528,7 +529,6 @@ fn common_place<'a>(
         .common_place_for(Some(file))
         .or_else(|| script.common_place())
 }
-
 /// GNU attaches linker-created inputs to the first regular input. Ordinary
 /// selectors can keep matching the empty name when that gives the same answer.
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -559,7 +559,6 @@ pub fn bind_linker_file(
         script.set_linker_file(file);
     }
 }
-
 /// Backend availability packed into the resolution policy's existing padding.
 #[derive(Clone, Copy)]
 pub struct SyntheticPolicy(u8);
@@ -573,7 +572,6 @@ impl SyntheticPolicy {
     pub fn is_dynamic(self) -> bool {
         self.0 & 4 != 0
     }
-
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn new(arch: bald_elf_types::Arch, dynamic: bool, build_id: bool) -> Self {
         let machine = match arch {
@@ -584,7 +582,6 @@ impl SyntheticPolicy {
         Self(machine | (u8::from(dynamic) << 2) | (u8::from(build_id) << 3))
     }
 }
-
 /// GNU's backend inputs exist before deciding ONLY_IF_RO/ONLY_IF_RW, even
 /// when their contents will be empty. Relocatable links have no backend inputs.
 #[cold]
@@ -648,7 +645,6 @@ pub fn synthetic_constraints(
         })
         .collect()
 }
-
 /// mold's name for a mergeable `.rodata.*` input under
 /// `--relocatable-merge-sections`: `.rodata.str<entsize>.<align>` for
 /// strings and `.rodata.cst<entsize>` for constants, so a compiler's
@@ -675,7 +671,6 @@ pub fn merge_class_name<'link>(
         storage.retain(class.into_bytes()).as_slice()
     }
 }
-
 /// Notes whose contents are created after core binning.
 #[derive(Clone, Copy, Default)]
 pub struct SyntheticNotes(u8);
@@ -725,7 +720,6 @@ impl SyntheticNotes {
         self.0 & bit != 0
     }
 }
-
 /// GNU-stack and generated-note policy share one byte in core binning options.
 #[derive(Clone, Copy)]
 pub struct NotePolicy(u8);
@@ -749,7 +743,6 @@ impl NotePolicy {
         SyntheticNotes(self.0 >> 2)
     }
 }
-
 /// The ELF type of a section the linker makes, by its name.
 pub fn linker_made_type(name: &[u8]) -> u32 {
     use bald_elf_types::SHT_PROGBITS;
@@ -776,7 +769,6 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
         _ => SHT_PROGBITS,
     }
 }
-
 /// Whether a script's `/DISCARD/` claims a note the linker makes.
 pub fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
     script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
@@ -839,14 +831,29 @@ pub fn refresh_metadata_offsets(
         }
         for item in &plan.items {
             let source = match item {
-                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => Some(section.index()),
+                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => {
+                    Some(section.index())
+                }
                 bald_layout_script_types::ScriptItem::Synthetic { name }
                     if bald_layout_script_types::metadata_name(name)
                         || matches!(*name, b".rela.dyn" | b".rel.dyn") =>
                 {
-                    outsecs.iter().position(|section| section.name.as_ref() == *name)
+                    outsecs
+                        .iter()
+                        .position(|section| section.name.as_ref() == *name)
                 }
-                _ => None,
+                bald_layout_script_types::ScriptItem::ClassSlot { .. }
+                | bald_layout_script_types::ScriptItem::Input { .. }
+                | bald_layout_script_types::ScriptItem::Align(_)
+                | bald_layout_script_types::ScriptItem::SetDot { .. }
+                | bald_layout_script_types::ScriptItem::Advance(_)
+                | bald_layout_script_types::ScriptItem::Data { .. }
+                | bald_layout_script_types::ScriptItem::Symbol { .. }
+                | bald_layout_script_types::ScriptItem::Fill { .. }
+                | bald_layout_script_types::ScriptItem::Commons { .. }
+                | bald_layout_script_types::ScriptItem::Synthetic { .. }
+                | bald_layout_script_types::ScriptItem::RelocationSlot { .. }
+                | bald_layout_script_types::ScriptItem::Merged { .. } => None,
             };
             if let Some(source) = source.filter(|&source| source != host) {
                 outsecs[source].offset =
@@ -969,4 +976,8 @@ pub fn classified_name<'link>(
         }
     }
     Ok(Some(in_name))
+}
+/// GNU partial-link default-script classification.
+pub fn named_by_relocatable_script(name: &[u8]) -> bool {
+    bald_layout_default_names::named_by_relocatable_script(name)
 }

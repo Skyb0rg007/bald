@@ -53,8 +53,6 @@ pub fn check_default_path(
         .map_err(|error| io_context_message(error, format!("cannot find linker script {path}")))?;
     Ok(())
 }
-/// `-R PATH` names a symbol donor if it is a file, otherwise an rpath.
-/// Hash that stat result so creating or removing a file invalidates reuse.
 pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool {
     let file = chroot(root, path).is_file();
     *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
@@ -92,9 +90,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub insert_text: &'a mut bald_script_text::replay::InsertScripts,
     pub entry: &'a mut Option<bald_script_name::Name>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
-    /// The scripts' `SEARCH_DIR`s, which GNU ld searches for DT_NEEDED
-    /// entries too, and whether a script took the default script's place
-    /// (and its directories with it): any but one that INSERTs.
+    /// Script `SEARCH_DIR`s (also used for DT_NEEDED) and whether a non-INSERT script replaced the default script and its directories.
     pub search_dirs: &'a mut (Vec<PathBuf>, bool),
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
@@ -700,7 +696,7 @@ pub fn apply_implicit_scripts(
         if elf.linking.ld_lld {
             bald_script_wrap::roots::original_implicit(&script, &wrap, &mut elf.dynamic.undefined);
         }
-        bald_script_wrap::rename_implicit(&mut script, &wrap);
+        bald_script_wrap::rename_implicit_for(&mut script, &wrap, elf.linking.ld_lld);
         if !elf.linking.ld_lld {
             bald_input_script::opening::record(&mut elf.script.cli_script_order, &script);
         }
@@ -788,10 +784,8 @@ pub fn apply_implicit_scripts(
         layout.lld = elf.linking.ld_lld;
         if layout.lld && elf.script.defsyms_only {
             let end = layout.commands().len();
-            for insert in &mut layout.inserts {
-                if insert.section.is_empty() {
-                    insert.end = end;
-                }
+            for insert in layout.inserts.iter_mut().filter(|insert| insert.section.is_empty()) {
+                insert.end = end;
             }
         }
         layout.default_bounds_provided = elf.output_kind.is_shared();

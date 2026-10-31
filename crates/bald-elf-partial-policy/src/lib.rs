@@ -1,4 +1,4 @@
-//! Compression policies applied before publishing a relocatable ELF output.
+//! ELF output policies for compression, root retention and partial-link validation.
 #![forbid(clippy::pub_use)]
 mod format;
 
@@ -173,4 +173,36 @@ pub fn version_exports<'link>(
         .get_or_insert_with(Default::default);
     versions.append_bytes(&script)?;
     Ok(Some(output))
+}
+
+/// LLD's extraction roots do not manufacture unused symbol-table imports.
+/// Extraction has completed; keep actual references and definitions for GC.
+pub fn used_roots(
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    files: &[bald_input_types::FileRef<'_>],
+    mut roots: Vec<bald_script_name::Name>,
+) -> Vec<bald_script_name::Name> {
+    if args.elf.linking.ld_lld && !args.elf.dynamic.undefined.is_empty() {
+        let mut unseen: std::collections::BTreeSet<&[u8]> = args
+            .elf
+            .dynamic
+            .undefined
+            .iter()
+            .map(|name| name.as_bytes())
+            .collect();
+        for file in files {
+            for symbol in &file.symbols[file.first_global..] {
+                let name = file.sym_name(symbol);
+                unseen.remove(name);
+                if let Some(at) = name.windows(2).position(|w| w == b"@@") {
+                    unseen.remove(&name[..at]);
+                }
+            }
+            if unseen.is_empty() {
+                break;
+            }
+        }
+        roots.retain(|name| !unseen.contains(name.as_bytes()));
+    }
+    roots
 }

@@ -127,12 +127,14 @@ pub(crate) fn object(
         placed.push((offset, relocations));
         offset = relocations + 10 * section.relocations.len();
     }
-    let mut out = Vec::with_capacity(offset + 18 * symbols.len() + 64);
+    let safe_seh = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    let symbol_count = symbols.len() + usize::from(safe_seh);
+    let mut out = Vec::with_capacity(offset + 18 * symbol_count + 64);
     out.extend_from_slice(&machine.to_le_bytes());
     out.extend_from_slice(&u16::try_from(sections.len())?.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&u32_of(offset)?.to_le_bytes());
-    out.extend_from_slice(&u32_of(symbols.len())?.to_le_bytes());
+    out.extend_from_slice(&u32_of(symbol_count)?.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     // LARGE_ADDRESS_AWARE for 64-bit machines, 32BIT_MACHINE otherwise.
     out.extend_from_slice(&(if wide { 0x20u16 } else { 0x100 }).to_le_bytes());
@@ -176,6 +178,14 @@ pub(crate) fn object(
         out.extend_from_slice(&section.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&[class, 0]);
+    }
+    if safe_seh {
+        // Descriptors and import jumps cannot register exception handlers.
+        out.extend_from_slice(b"@feat.00");
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&(-1i16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&[3, 0]); // static absolute symbol
     }
     out.extend_from_slice(&u32_of(4 + strings.len())?.to_le_bytes());
     out.extend_from_slice(&strings);

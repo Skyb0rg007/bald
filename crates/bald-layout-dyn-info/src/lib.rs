@@ -2,19 +2,14 @@ use bald_error::implementation::{integer_context, missing};
 mod aliases;
 mod dynsym;
 mod registers;
-use bald_layout_dyn_strings::{base, strings, versions};
 use anyhow::Result;
-use rustc_hash::FxHashMap;
 use bald_input_types::{DsoId, DynamicSymbolId, FileRef, GlobalId};
 use bald_layout_dyn_select::DynamicSelection;
+use bald_layout_dyn_strings::{base, strings, versions};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynamicMetadata, GlobalSet};
 use bald_resolve_types::Resolution;
-/// The dynamic-symbol builder's complete option surface.
-///
-/// Keeping this separate from layout's much larger option set makes the
-/// subsystem boundary explicit and prevents unrelated output policy from
-/// becoming an implicit dependency of symbol selection.
+use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct DynInfoOptions<'a> {
     pub noinhibit_exec: bool,
@@ -119,6 +114,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         dsos,
         resolution,
         bald_layout_dyn_imports::ImportPolicy {
+            retained_dsos: &retained_dsos,
             ignore_data_address_equality: options.ignore_data_address_equality,
             ignore_function_address_equality: options.ignore_function_address_equality,
             arch: options.arch,
@@ -149,7 +145,6 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         options.soname.unwrap_or(options.output_basename),
         exports,
         &explicit_ver,
-        // A shared library refused undeclared versions already.
         !options.lld && !options.shared,
     )?;
     let mut symbols = dynsym::build(
@@ -277,6 +272,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         resolution,
         outsecs,
         &effective_dynamic,
+        (options.lld, aliases.weak_copies),
     )?;
     let sparc_registers = if options.arch == bald_elf_types::Arch::Sparc64 {
         registers::build(

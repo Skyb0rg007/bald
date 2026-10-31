@@ -1,14 +1,17 @@
-//! Optional cache proofs for regular, uniform, eight-byte relocation windows.
+//! Optional cache proofs for regular, uniform, four- or eight-byte relocation windows.
 #![forbid(unsafe_code)]
 mod record;
 use bald_binary_read::{read_u32_le as u32_at, read_u64_le as u64_at};
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE};
+use bald_input_patch_spans::union::RegularWindows;
 
 const ENTRY: usize = 64;
 const LIMIT: usize = 64;
 const MIN_WINDOWS: usize = 64;
 const MAGIC: &[u8; 8] = b"BWIN001\0";
+const MAGIC_FOUR: &[u8; 8] = b"BWIN002\0";
 const SIZE_FLAG: u32 = 1 << 31;
+const WIDTH4_FLAG: u32 = 1 << 30;
 
 /// Inputs of the original complete fingerprint, before its cache is published.
 pub struct ProofInput<'a> {
@@ -23,8 +26,10 @@ pub struct ProofInput<'a> {
 
 /// The original window hash, with the exact union that was hashed to obtain it.
 pub struct ReusedWindows {
-    pub windows: Vec<(usize, usize)>,
+    pub windows: RegularWindows,
     pub winhash: u64,
+    /// Digest of the complete current RELA table, verified by this probe.
+    pub table_hash: u128,
     pub size_relocations: bool,
 }
 
@@ -41,7 +46,8 @@ impl<'a> WindowProofs<'a> {
     /// must never be interpreted as a suffix, even if their tail resembles one.
     pub fn split(blob: &'a [u8], sections: usize) -> Option<(&'a [u8], Self)> {
         let footer = blob.len().checked_sub(16)?;
-        if blob.get(footer + 8..)? != MAGIC {
+        let magic = blob.get(footer + 8..)?;
+        if magic != MAGIC && magic != MAGIC_FOUR {
             return None;
         }
         let len = usize::try_from(u64_at(blob, footer)?).ok()?;
@@ -57,7 +63,10 @@ impl<'a> WindowProofs<'a> {
                 return None;
             }
             previous = Some(section);
-            Descriptor::read(bytes)?;
+            let descriptor = Descriptor::read(bytes)?;
+            if descriptor.width == 4 && magic != MAGIC_FOUR {
+                return None;
+            }
         }
         Some((&blob[..start], Self { entries }))
     }
@@ -90,25 +99,34 @@ impl<'a> WindowProofs<'a> {
         }
         // Refuse a changed tail before hashing the table or scanning the prefix.
         let last = descriptor.first + (descriptor.count - 1) * descriptor.stride;
-        if u64_at(body, last)? != descriptor.value
+        let tail = if descriptor.width == 4 {
+            word::<4>(body, last)
+        } else {
+            word::<8>(body, last)
+        };
+        if tail? != descriptor.value
             || twox_hash::XxHash3_128::oneshot(records) != descriptor.table_hash
         {
             return None;
         }
-        for i in 0..descriptor.count - 1 {
-            let at = descriptor.first + i * descriptor.stride;
-            if u64_at(body, at)? != descriptor.value {
-                return None;
-            }
+        let same = if descriptor.width == 4 {
+            prefix_matches::<4>(&descriptor, body)
+        } else {
+            prefix_matches::<8>(&descriptor, body)
+        };
+        if !same {
+            return None;
         }
         Some(ReusedWindows {
-            windows: (0..descriptor.count)
-                .map(|i| {
-                    let start = descriptor.first + i * descriptor.stride;
-                    (start, start + 8)
-                })
-                .collect(),
+            windows: RegularWindows::with_width(
+                descriptor.first,
+                descriptor.stride,
+                descriptor.count,
+                descriptor.width,
+                body.len(),
+            )?,
             winhash: descriptor.winhash,
+            table_hash: descriptor.table_hash,
             size_relocations: descriptor.size_relocations,
         })
     }
@@ -119,6 +137,7 @@ struct Descriptor {
     first: usize,
     stride: usize,
     count: usize,
+    width: usize,
     table_len: usize,
     value: u64,
     winhash: u64,
@@ -133,17 +152,24 @@ impl Descriptor {
         let first = u32_at(bytes, 8)? as usize;
         let stride = u32_at(bytes, 12)? as usize;
         let tagged_count = u32_at(bytes, 16)?;
-        let count = (tagged_count & !SIZE_FLAG) as usize;
+        let count = (tagged_count & !(SIZE_FLAG | WIDTH4_FLAG)) as usize;
+        let width = if tagged_count & WIDTH4_FLAG == 0 {
+            8
+        } else {
+            4
+        };
+        let value = u64_at(bytes, 24)?;
         let table_len = u32_at(bytes, 20)? as usize;
         let flags = u64_at(bytes, 56)?;
         if count < MIN_WINDOWS
-            || stride <= 8
+            || stride <= width
+            || (width == 4 && value > u64::from(u32::MAX))
             || !table_len.is_multiple_of(24)
             || count > table_len / 24
             || flags & (SHF_ALLOC | SHF_EXECINSTR | SHF_COMPRESSED | SHF_MERGE) != SHF_ALLOC
             || first
                 .checked_add(stride.checked_mul(count.checked_sub(1)?)?)?
-                .checked_add(8)?
+                .checked_add(width)?
                 > len
         {
             return None;
@@ -153,9 +179,10 @@ impl Descriptor {
             first,
             stride,
             count,
+            width,
             table_len,
             flags,
-            value: u64_at(bytes, 24)?,
+            value,
             winhash: u64_at(bytes, 32)?,
             table_hash: u128::from_le_bytes(bytes[40..56].try_into().ok()?),
             size_relocations: tagged_count & SIZE_FLAG != 0,
@@ -163,11 +190,32 @@ impl Descriptor {
     }
 }
 
+#[inline]
+fn word<const WIDTH: usize>(body: &[u8], at: usize) -> Option<u64> {
+    match WIDTH {
+        4 => u32_at(body, at).map(u64::from),
+        8 => u64_at(body, at),
+        _ => None,
+    }
+}
+
+#[inline]
+fn prefix_matches<const WIDTH: usize>(descriptor: &Descriptor, body: &[u8]) -> bool {
+    (0..descriptor.count - 1).all(|i| {
+        word::<WIDTH>(body, descriptor.first + i * descriptor.stride) == Some(descriptor.value)
+    })
+}
+
 /// Finish a bounded sequence of descriptors; empty proof sets have no suffix.
 pub fn finish(mut entries: Vec<u8>) -> Vec<u8> {
     if !entries.is_empty() {
+        let four = entries
+            .as_chunks::<ENTRY>()
+            .0
+            .iter()
+            .any(|bytes| u32_at(bytes, 16).is_some_and(|count| count & WIDTH4_FLAG != 0));
         entries.extend_from_slice(&(entries.len() as u64).to_le_bytes());
-        entries.extend_from_slice(MAGIC);
+        entries.extend_from_slice(if four { MAGIC_FOUR } else { MAGIC });
     }
     entries
 }

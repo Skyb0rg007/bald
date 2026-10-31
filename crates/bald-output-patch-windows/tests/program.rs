@@ -1,5 +1,6 @@
 use bald_input_cache_patch::{PatchFile, PatchMode, PatchPlan, PatchSec};
 use bald_input_patch_spans::PatchWindow;
+use bald_input_patch_spans::union::{RegularWindows, WindowUnion};
 use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 use bald_output_patch_windows::{copy_window, parallel_windows};
 use bald_test_support_base::bytes::write_word;
@@ -71,7 +72,8 @@ fn fixture() -> (Vec<u8>, PatchPlan, Vec<u8>) {
                             start: SIZE - 8,
                             end: SIZE,
                         },
-                    ],
+                    ]
+                    .into(),
                     zero_to: 0,
                 },
                 sechash_field_off: None,
@@ -174,44 +176,52 @@ fn overlaps_short_outputs_mixed_programs_and_slack_fills_abstain_without_mutatio
 
 #[test]
 fn small_unaligned_gaps_match_the_whole_image_oracle_in_serial_and_parallel() {
-    let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
-    for gap in 0..=17 {
-        let (image, mut plan, _) = fixture();
-        let len = plan.files[0].secs[0].size as usize;
-        let mut protected = vec![false; len];
-        let windows: Vec<_> = (0..32)
-            .map(|i| {
-                let start = 3 + i * (8 + gap);
-                protected[start..start + 8].fill(true);
-                PatchWindow {
-                    start,
-                    end: start + 8,
+    for width in [4, 8] {
+        let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        for (gap, compact) in (0..=17).flat_map(|gap| [(gap, false), (gap, true)]) {
+            let (image, mut plan, _) = fixture();
+            let len = plan.files[0].secs[0].size as usize;
+            let mut protected = vec![false; len];
+            let windows: Vec<_> = (0..32)
+                .map(|i| {
+                    let start = 3 + i * (width + gap);
+                    protected[start..start + width].fill(true);
+                    PatchWindow {
+                        start,
+                        end: start + width,
+                    }
+                })
+                .collect();
+            let mut expected = image.clone();
+            for file in &mut plan.files {
+                let at = file.secs[0].out_off.unwrap() as usize;
+                for (index, &byte) in file.data.iter().enumerate() {
+                    if !protected[index] {
+                        expected[at + index] = byte;
+                    }
                 }
-            })
-            .collect();
-        let mut expected = image.clone();
-        for file in &mut plan.files {
-            let at = file.secs[0].out_off.unwrap() as usize;
-            for (index, &byte) in file.data.iter().enumerate() {
-                if !protected[index] {
-                    expected[at + index] = byte;
+                file.secs[0].mode = PatchMode::Window {
+                    windows: if compact {
+                        WindowUnion::Regular(
+                            RegularWindows::with_width(3, width + gap, 32, width, len).unwrap(),
+                        )
+                    } else {
+                        windows.clone().into()
+                    },
+                    zero_to: 0,
+                };
+            }
+            let (operations, _) = validate_patch_plan(&image, &plan).unwrap().into_parts();
+            let mut serial = image.clone();
+            for operation in &operations {
+                if let ValidatedPatchOperation::Window(patch) = operation {
+                    copy_window(&mut serial[patch.output().as_range()], patch);
                 }
             }
-            file.secs[0].mode = PatchMode::Window {
-                windows: windows.clone(),
-                zero_to: 0,
-            };
+            assert_eq!(serial, expected, "serial gap={gap}");
+            let mut parallel = image.clone();
+            assert!(pool.install(|| parallel_windows(&mut parallel, &operations)));
+            assert_eq!(parallel, expected, "parallel gap={gap}");
         }
-        let (operations, _) = validate_patch_plan(&image, &plan).unwrap().into_parts();
-        let mut serial = image.clone();
-        for operation in &operations {
-            if let ValidatedPatchOperation::Window(patch) = operation {
-                copy_window(&mut serial[patch.output().as_range()], patch);
-            }
-        }
-        assert_eq!(serial, expected, "serial gap={gap}");
-        let mut parallel = image.clone();
-        assert!(pool.install(|| parallel_windows(&mut parallel, &operations)));
-        assert_eq!(parallel, expected, "parallel gap={gap}");
     }
 }

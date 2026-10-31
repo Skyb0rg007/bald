@@ -121,10 +121,9 @@ pub(super) fn unit<'a>(
     let cu_count = reader.u32()?;
     let local_types = reader.u32()?;
     let foreign_types = reader.u32()?;
-    ensure!(
-        local_types == 0 && foreign_types == 0,
-        "--debug-names: type-unit indexes are unsupported"
-    );
+    if local_types != 0 || foreign_types != 0 {
+        eprintln!("warning: (.debug_names): type units are not implemented");
+    }
     let bucket_count = reader.u32()?;
     let name_count = reader.u32()?;
     let abbrev_size = reader.u32()?;
@@ -143,6 +142,8 @@ pub(super) fn unit<'a>(
             .iter()
             .map(|bytes| word(bytes, endian)),
     );
+    words(reader, local_types)?;
+    take(reader, foreign_types as usize * 8)?;
     let buckets = words(reader, bucket_count)?;
     ensure!(
         buckets
@@ -216,6 +217,7 @@ pub(super) fn unit<'a>(
                 Vec::with_capacity(abbrev.attrs.len() + usize::from(abbrev.implicit_cu));
             let mut parent = None;
             let mut cu = None;
+            let mut type_unit = false;
             for &(index, form) in &abbrev.attrs {
                 let mut value = value(&mut entry, form)?;
                 if index == 1 {
@@ -227,12 +229,15 @@ pub(super) fn unit<'a>(
                     cu = Some(value);
                 }
                 if index == 2 {
-                    bail!("--debug-names: type-unit entries are unsupported");
+                    type_unit = true;
                 }
                 if index == 4 && form == 0x13 {
                     parent = Some(value as usize);
                 }
                 attrs.push(Attr { index, form, value });
+            }
+            if type_unit {
+                continue;
             }
             if cu.is_none() {
                 ensure!(

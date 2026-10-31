@@ -262,6 +262,20 @@ pub fn apply_section<'link>(
             }
             continue;
         }
+        // LLD rejects split GOT TLS forms; never half-relax their marker.
+        if layout.lld
+            && matches!(
+                rtype,
+                R_PPC_GOT_TPREL16_LO
+                    | R_PPC_GOT_TPREL16_HI
+                    | R_PPC_GOT_TPREL16_HA
+                    | R_PPC_GOT_TLSGD16_LO
+                    | R_PPC_GOT_TLSGD16_HI
+                    | R_PPC_GOT_TLSGD16_HA
+            )
+        {
+            return Err(err("unknown relocation"));
+        }
         let local_tls = layout.lld
             && !layout.shared
             && !layout.tls_loader_bound(

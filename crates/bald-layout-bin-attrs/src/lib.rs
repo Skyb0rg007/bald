@@ -21,6 +21,7 @@ enum RiscvAttributeValue {
 struct ParsedRiscvAttributes {
     file: BTreeMap<u64, RiscvAttributeValue>,
     saw_riscv: bool,
+    unknown: Option<u64>,
 }
 /// A length word, in the object's byte order.
 fn read_attr_u32(data: &[u8], off: usize, big: bool) -> Result<u32> {
@@ -38,7 +39,7 @@ fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
         })
     })
 }
-fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttributes> {
+fn parse_riscv_attributes(data: &[u8], big: bool, lld: bool) -> Result<ParsedRiscvAttributes> {
     if data.first() != Some(&b'A') {
         return Err(bald_error::unsupported(
             "unsupported RISC-V attributes format (expected version A)",
@@ -87,6 +88,10 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
             }
             while pos < subsection_end {
                 let tag = read_uleb(data, &mut pos, subsection_end)?;
+                if lld && tag == 16 {
+                    parsed.unknown = Some(tag);
+                    break;
+                }
                 let value = if tag & 1 == 0 {
                     RiscvAttributeValue::Integer(read_uleb(data, &mut pos, subsection_end)?)
                 } else {
@@ -287,7 +292,6 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
     }
     Ok(format_arch(xlen, base, &base_version, extensions))
 }
-
 fn format_arch(
     mut output: String,
     base: &str,
@@ -308,7 +312,6 @@ fn format_arch(
     }
     output.into_bytes()
 }
-
 /// ld.lld's output architecture string: the merged one, canonically ordered,
 /// with every extension LLVM 23 finds implied or combined.
 fn lld_output_arch(arch: &[u8]) -> Result<Vec<u8>> {
@@ -344,7 +347,6 @@ fn lld_output_arch(arch: &[u8]) -> Result<Vec<u8>> {
         extensions,
     ))
 }
-
 /// LLVM's (and GNU's) canonical rank of an extension other than the base.
 fn extension_rank(name: &str) -> u32 {
     const SINGLE_ORDER: &[u8] = b"mafdqlcbkjtpvnh";
@@ -364,13 +366,11 @@ fn extension_rank(name: &str) -> u32 {
         _ => 1 << 11,
     }
 }
-
 struct ArchMerge {
     left: Vec<u8>,
     right: Vec<u8>,
     output: Vec<u8>,
 }
-
 /// Repeated compiler-produced attributes reach the same canonical merge.
 /// Reuse that exact result, including its validation, without reparsing the
 /// same extension lists for every object. Failed merges never enter the cache.
@@ -389,7 +389,6 @@ fn merge_arch_cached(cache: &mut Option<ArchMerge>, left: &[u8], right: &[u8]) -
     });
     Ok(output)
 }
-
 fn merge_riscv_attribute(
     merged: &mut BTreeMap<u64, RiscvAttributeValue>,
     tag: u64,
@@ -458,7 +457,6 @@ fn merge_riscv_attribute(
     merged.insert(tag, result);
     Ok(())
 }
-
 fn encode_riscv_attributes(
     attributes: &BTreeMap<u64, RiscvAttributeValue>,
     big: bool,
@@ -500,13 +498,11 @@ fn encode_riscv_attributes(
     out.extend_from_slice(&payload);
     Ok(out)
 }
-
 /// The rank GNU ld gives a known privileged-spec version, oldest first.
 fn priv_spec_rank(version: [u64; 3]) -> Option<usize> {
     const KNOWN: [[u64; 3]; 5] = [[1, 9, 1], [1, 10, 0], [1, 11, 0], [1, 12, 0], [1, 13, 0]];
     KNOWN.iter().position(|known| *known == version)
 }
-
 /// Merges one object's deprecated privileged-spec version tags (8, 10 and
 /// 12). GNU ld (which only warns about a mismatch) keeps the newest known
 /// version tuple and takes the input's when the output's is unknown or
@@ -554,7 +550,6 @@ fn merge_priv_spec(
     }
     Ok(())
 }
-
 pub fn merge_riscv_attributes(
     files: &[FileRef],
     inputs: &[InputSectionId],
@@ -570,13 +565,16 @@ pub fn merge_riscv_attributes(
     for &section in inputs {
         let obj = files[section.file().index()];
         let bytes = obj.section_bytes(section.section().index())?;
-        let parsed = match parse_riscv_attributes(bytes, obj.big_endian) {
+        let parsed = match parse_riscv_attributes(bytes, obj.big_endian, lld) {
             Ok(parsed) => parsed,
             Err(error) => {
                 warn(obj.name, &error);
                 continue;
             }
         };
+        if let Some(tag) = parsed.unknown {
+            warn(obj.name, &msg(format!("invalid tag {tag:#x}")));
+        }
         merge_priv_spec(&mut attributes, &parsed.file, lld)
             .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
         for (tag, value) in parsed.file {
@@ -609,29 +607,26 @@ pub fn merge_riscv_attributes(
     });
     encode_riscv_attributes(&attributes, big)
 }
-
 /// AND-merged properties: guarantees that must hold for every input object
 /// (e.g. GNU_PROPERTY_X86_FEATURE_1_AND's IBT/SHSTK bits).
 pub fn is_and_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_AND_LO..=GNU_PROPERTY_UINT32_AND_HI).contains(&pr_type)
         || (GNU_PROPERTY_X86_FEATURE_1_AND..=GNU_PROPERTY_X86_AND_HI).contains(&pr_type)
 }
-
 /// OR-merged properties: accumulated facts (ISA needed/used sets).
 pub fn is_or_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
         || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
         // The two below the x86 AND range are binutils 2.29-2.31's ISA_1_USED
-        // and ISA_1_NEEDED (now COMPAT_ISA_1_*), which GNU ld still ORs.
-        || (GNU_PROPERTY_X86_AND_LO..GNU_PROPERTY_X86_FEATURE_1_AND).contains(&pr_type)
+        // and ISA_1_NEEDED; only NEEDED is a plain OR, USED is OR_AND.
+        || (GNU_PROPERTY_X86_AND_LO + 1..GNU_PROPERTY_X86_FEATURE_1_AND).contains(&pr_type)
 }
-
 /// OR_AND-merged properties (x86 ISA/feature used): the values accumulate,
 /// but, as GNU ld does, the property survives only if every input has it.
 pub fn is_or_and_property(pr_type: u32) -> bool {
-    (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
+    pr_type == GNU_PROPERTY_X86_AND_LO
+        || (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
 }
-
 /// GNU ld raises the stack property when it already has a property note.
 pub fn stack_size(
     properties: &mut Vec<bald_layout_records::GnuProperty>,
@@ -660,14 +655,12 @@ pub fn stack_size(
         );
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{
         RiscvAttributeValue, merge_arch_cached, merge_arch_strings, merge_priv_spec, read_uleb,
     };
     use std::collections::BTreeMap;
-
     #[test]
     fn foreign_vendor_blocks_are_dropped_even_when_they_conflict() {
         for big in [false, true] {
@@ -683,16 +676,15 @@ mod tests {
                 bytes.extend_from_slice(b"foo\0");
                 bytes.extend_from_slice(&[4, value]);
             }
-            let parsed = super::parse_riscv_attributes(&bytes, big).unwrap();
+            let parsed = super::parse_riscv_attributes(&bytes, big, false).unwrap();
             assert_eq!(
                 super::encode_riscv_attributes(&parsed.file, big).unwrap(),
                 base
             );
             bytes.pop();
-            assert!(super::parse_riscv_attributes(&bytes, big).is_err());
+            assert!(super::parse_riscv_attributes(&bytes, big, false).is_err());
         }
     }
-
     #[test]
     fn cached_arch_merges_preserve_canonicalization_and_errors() {
         let mut cache = None;
@@ -714,7 +706,6 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn attribute_uleb_respects_record_and_slice_bounds() {
         let data = [0, 0x80, 1];
@@ -735,7 +726,6 @@ mod tests {
         assert!(read_uleb(&data[..2], &mut pos, 3).is_err());
         assert_eq!(pos, 2);
     }
-
     #[test]
     fn attribute_uleb_rejects_overflow_without_truncating_payload() {
         for (last, expected) in [
@@ -757,7 +747,6 @@ mod tests {
         data[9] = 1;
         assert_eq!(read_uleb(&data, &mut 0, data.len()).unwrap(), u64::MAX);
     }
-
     #[test]
     fn merges_typed_riscv_base_isa() {
         assert_eq!(
@@ -765,7 +754,6 @@ mod tests {
             b"rv64i2p1_m2p0_a2p1"
         );
     }
-
     #[test]
     fn merged_multi_letter_extensions_keep_canonical_order() {
         assert_eq!(
@@ -777,7 +765,6 @@ mod tests {
             b"rv64i2p1_m2p0_c2p0_zicsr2p0_zifencei2p0_zba1p0_zbb1p0_svinval1p0_xtheadba1p0"
         );
     }
-
     fn priv_attrs(version: [u64; 3]) -> BTreeMap<u64, RiscvAttributeValue> {
         [8, 10, 12]
             .into_iter()
@@ -786,7 +773,6 @@ mod tests {
             .map(|(tag, value)| (tag, RiscvAttributeValue::Integer(value)))
             .collect()
     }
-
     fn merged_priv(versions: &[[u64; 3]], lld: bool) -> BTreeMap<u64, RiscvAttributeValue> {
         let mut merged = BTreeMap::new();
         for &version in versions {
@@ -795,7 +781,6 @@ mod tests {
         merged.retain(|_, value| *value != RiscvAttributeValue::Integer(0));
         merged
     }
-
     #[test]
     fn priv_spec_mismatch_keeps_newest_or_drops_conflicts() {
         let (v1_11, v1_12, v1_9_1) = ([1, 11, 0], [1, 12, 0], [1, 9, 1]);
@@ -812,7 +797,6 @@ mod tests {
         assert_eq!(merged_priv(&[v1_9_1, v1_12], true), priv_attrs([1, 0, 1]));
         assert_eq!(merged_priv(&[v1_12, v1_12], true), priv_attrs(v1_12));
     }
-
     #[test]
     fn rejects_missing_or_conflicting_riscv_base_isa() {
         assert!(merge_arch_strings(b"rv64m2p0", b"rv64i2p0").is_err());

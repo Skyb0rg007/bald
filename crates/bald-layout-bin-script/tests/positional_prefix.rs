@@ -34,7 +34,7 @@ fn addressed_empty_positional_descriptions_do_not_rebind_default_prefix() {
         )
         .unwrap();
         assert_eq!(
-            outputs.secs[prefix].script_command.is_some(),
+            outputs.secs[prefix].script_index().is_some(),
             binds,
             "{body}"
         );

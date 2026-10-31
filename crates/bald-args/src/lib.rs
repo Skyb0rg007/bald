@@ -209,10 +209,13 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     }
     if state.common.lld {
         bald_script_wrap::roots::original_reads(
-            sections.as_deref(),
-            &dynamic.defsym_aliases,
+            sections.as_deref(), &dynamic.defsym_aliases, &dynamic.wrap, &mut dynamic.undefined,
+        );
+        bald_script_wrap::rename_value_names(&mut dynamic.defsyms, &dynamic.wrap);
+        bald_script_wrap::rename_assignments(
+            sections.as_deref_mut(),
+            &mut dynamic.defsym_aliases,
             &dynamic.wrap,
-            &mut dynamic.undefined,
         );
     }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
@@ -338,7 +341,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.elf_link.sysroot.as_deref(),
     );
     for directory in &mut state.input.lib_dirs {
-        *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());
+        if !state.common.lld || directory.as_os_str().as_encoded_bytes().starts_with(b"=") {
+            *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());
+        }
     }
     let root = state.common.chroot.clone();
     bald_chroot::rebase(root.as_deref(), &mut state.common.output);

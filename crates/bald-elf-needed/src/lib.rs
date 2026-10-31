@@ -94,7 +94,6 @@ pub fn copied<'link>(
     }
     Ok(libraries)
 }
-
 /// Look for the DT_NEEDED entries of the libraries `seed` picks, and of
 /// what they load.
 fn search<'link>(
@@ -237,7 +236,6 @@ fn search<'link>(
     }
     Ok(out)
 }
-
 impl<'link> Search<'_, 'link> {
     /// GNU ld's search for one entry: twice, the first time passing over a
     /// library that looks built against other versions of the libraries on
@@ -269,7 +267,6 @@ impl<'link> Search<'_, 'link> {
         }
         Ok(None)
     }
-
     /// `ldelf_search_needed`: each directory of a colon-separated list, an
     /// empty one meaning the name as it is; an absolute name is tried as it
     /// is whatever the list.
@@ -293,7 +290,6 @@ impl<'link> Search<'_, 'link> {
         }
         Ok(None)
     }
-
     fn search_dir(
         &mut self,
         dir: &Path,
@@ -315,7 +311,6 @@ impl<'link> Search<'_, 'link> {
         )?;
         self.try_in(file.parent().unwrap_or(Path::new("")), &file, force)
     }
-
     /// `ldelf_try_needed`: a shared library for the output's target, which
     /// the first pass takes only if `compatible`.
     fn try_in(&mut self, dir: &Path, file: &Path, force: bool) -> Result<Option<Hit<'link>>> {
@@ -400,12 +395,10 @@ impl<'link> Search<'_, 'link> {
             file.to_owned(),
         )))
     }
-
     fn unusable(&mut self, file: &Path) -> Option<Hit<'link>> {
         self.probes.insert(file.to_owned(), Probe::Unusable);
         None
     }
-
     /// GNU ld names a library it loads for DT_NEEDED by the file it found.
     fn accept(
         &self,
@@ -459,12 +452,23 @@ pub fn bind_weak<'link>(
     if libraries.is_empty() {
         return;
     }
+    // Tiny provider tables can reject most names before hashing them.
+    let bounds: Vec<_> = libraries.iter().map(|library| {
+        if library.defs.len() <= 16 {
+            library.defs.keys().map(|name| name.len()).fold((usize::MAX, 0),
+                |(min, max), len| (min.min(len), max.max(len)))
+        } else { (0, usize::MAX) }
+    }).collect();
     let mut weak = rustc_hash::FxHashSet::default();
     for file in files {
-        for symbol in &file.symbols[file.first_global..] {
+        for (index, symbol) in file.symbols[file.first_global..].iter().enumerate() {
             if symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK {
-                let name = file.sym_name(symbol);
-                if libraries.iter().any(|library| library.defs.contains_key(name)) {
+                let name = file.gsym_meta.get(index).and_then(|meta| {
+                    file.strtab.get(symbol.st_name as usize..)?.get(..meta.len as usize)
+                }).unwrap_or_else(|| file.sym_name(symbol));
+                if libraries.iter().zip(&bounds).any(|(library, &(min, max))| {
+                    (min..=max).contains(&name.len()) && library.defs.contains_key(name)
+                }) {
                     weak.insert(name);
                 }
             }
@@ -478,14 +482,13 @@ pub fn bind_weak<'link>(
             }
         }
     }
+    if weak.is_empty() { return; }
     for library in libraries {
         let mut provider = library.clone();
         provider.defs.retain(|name, _| weak.contains(name));
-        if !provider.defs.is_empty() {
-            provider.indirect = true;
-            provider.as_needed = false;
-            indices.push(0);
-            dsos.push(provider);
-        }
+        provider.indirect = true;
+        provider.as_needed = true;
+        indices.push(indices.iter().copied().max().unwrap_or(0).saturating_add(1));
+        dsos.push(provider);
     }
 }

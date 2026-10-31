@@ -147,7 +147,7 @@ impl<'a> Evaluator<'a> {
                 Some(section) => Base::DotSection(section),
                 None => Base::Absolute,
             };
-            return Val { value, base };
+            return Val { value: self.end_offset(value, &base), base };
         }
         match self.section {
             Some(section) => Val {

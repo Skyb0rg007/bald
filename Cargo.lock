@@ -1828,6 +1828,7 @@ dependencies = [
  "bald-elf-partial-policy",
  "bald-elf-post",
  "bald-elf-prepare",
+ "bald-elf-provide-facts",
  "bald-elf-replan",
  "bald-elf-reports",
  "bald-elf-section-edits",
@@ -2399,9 +2400,11 @@ name = "bald-elf-provide-facts"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-dynamic",
  "bald-elf-driver-state",
  "bald-input-script",
  "bald-input-storage",
+ "bald-input-types",
  "bald-resolve-types",
  "bald-script-early",
  "bald-script-linker-made",
@@ -4258,6 +4261,7 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-elf-types",
+ "bald-input-patch-spans",
  "twox-hash",
 ]
 
@@ -13865,6 +13869,7 @@ dependencies = [
  "bald-error",
  "bald-layout-placement",
  "bald-reloc-records",
+ "bald-reloc-scan",
  "bald-reloc-scan-loop",
 ]
 
@@ -14656,6 +14661,8 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-shard-state",
  "bald-resolve-types",
+ "bald-resolve-wrap-metadata",
+ "rustc-hash",
  "tempfile",
 ]
 
@@ -14704,9 +14711,11 @@ dependencies = [
 name = "bald-resolve-wrap-metadata"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -111,6 +111,7 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
                             })
                         }
                     };
+                let mut lld_dead = None;
                 for relocation in relocations {
                     let symbol = bald_input_types::SymbolId::from_u32(relocation.sym()).index();
                     if symbol >= object.first_global
@@ -123,7 +124,47 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
                             _ => !object.symbols[symbol].is_undef(),
                         }
                     {
-                        if dead {
+                        let dead_record = inputs.ld_lld && !dead && {
+                            let name = object.section_name(sh);
+                            if name == b".eh_frame" || name.starts_with(b".eh_frame.") {
+                                let ranges = lld_dead.get_or_insert_with(|| {
+                                    bald_eh_frame_live::dead_ranges(
+                                        object,
+                                        section,
+                                        relocations,
+                                        |symbol| {
+                                            bald_eh_frame_policy::dead_target(
+                                                inputs.files,
+                                                inputs.globals,
+                                                inputs.file_globals,
+                                                bald_input_types::FileId::from_usize_unchecked(
+                                                    file_index,
+                                                ),
+                                                symbol as u32,
+                                                true,
+                                                |target| {
+                                                    inputs
+                                                        .discarded
+                                                        .get(target.file().index())
+                                                        .and_then(Option::as_ref)
+                                                        .and_then(|mask| {
+                                                            mask.get(target.section().index())
+                                                        })
+                                                        .copied()
+                                                        .unwrap_or(false)
+                                                },
+                                            )
+                                        },
+                                    )
+                                });
+                                let offset = relocation.r_offset;
+                                let at = ranges.partition_point(|range| range.end <= offset);
+                                ranges.get(at).is_some_and(|range| range.contains(&offset))
+                            } else {
+                                false
+                            }
+                        };
+                        if dead || dead_record {
                             dead_refs.push(global);
                         } else {
                             live.push(global);

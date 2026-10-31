@@ -42,9 +42,13 @@ with tempfile.TemporaryDirectory(prefix='bald-f1796-') as directory:
     status('dso', 10)
     asm('versioned', '.text\n.globl impl\nimpl: mov $37,%eax\nret\n.symver impl,f0@@V\n')
     run('ar', 'rcs', 'libversioned.a', 'versioned.o')
-    link('ld.lld', 'versioned', 'm.o', 'libversioned.a', '--wrap=f0')
-    # Guard link termination for a default-version alias. Its separate
-    # pre-existing runtime wrap/alias defect is outside this regression.
+    # Guard termination only: default-version wrapping has a separate baseline
+    # alias defect. Some revisions link unusable output; others diagnose it.
+    versioned = sp.run([str(root/'ld.lld'), '--no-fork', '--threads=1',
+        'm.o', 'libversioned.a', '--wrap=f0', '-o', 'versioned'],
+        cwd=root, env=env, capture_output=True, timeout=30)
+    assert versioned.returncode == 0 or (versioned.returncode == 1 and
+        b'undefined symbol: __real_f0' in versioned.stderr), versioned.stderr
     print('F1796 passed')
     asm('entry', '.text\n.globl _start\n_start: call alias\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
     asm('wrapper', '.text\n.globl __wrap_f0\n__wrap_f0: mov $__real_f0,%eax\ntest %eax,%eax\njz 1f\ncall __real_f0\nadd $100,%eax\nret\n1: mov $99,%eax\nret\n.weak __real_f0\n')

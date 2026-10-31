@@ -42,7 +42,7 @@ pub fn bin_core<'link>(
     let orphan_discard;
     let (discarded, pre, prescanned) =
         if opts.orphan_policy.discard() && !opts.mode.lld() && opts.script.is_none() {
-            orphan_discard = bald_layout_orphan_diagnostics::default_discard(files, discarded);
+            orphan_discard = bald_layout_orphan_diagnostics::default_discard(files, opts.mode.relocatable(), discarded);
             (orphan_discard.as_slice(), None, None)
         } else {
             (discarded, pre, prescanned)

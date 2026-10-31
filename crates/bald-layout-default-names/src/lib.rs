@@ -137,6 +137,13 @@ pub fn discarded(name: &[u8], machine: u16) -> bool {
 }
 #[inline(always)]
 pub fn small_rank(name: &[u8], machine: u16, lld: bool, rank: u32) -> u32 {
+    if !lld
+        && rank == 34
+        && ((name == b".toc" && machine != bald_elf_types::EM_PPC64)
+            || (name == b".got2" && machine != bald_elf_types::EM_PPC))
+    {
+        return 37 * 4;
+    }
     if lld && machine == bald_elf_types::EM_RISCV {
         match name {
             b".sdata" => return 39 * 4,
@@ -324,4 +331,55 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.build.attributes")
         || name.starts_with(b".exception_ranges")
         || matches!(name, b".rela.dyn" | b".rela.plt" | b".rela.iplt")
+}
+
+/// GNU's partial-link script uses exact section names for ordinary data/code.
+pub fn named_by_relocatable_script(name: &[u8]) -> bool {
+    if name.starts_with(b".gnu.linkonce.") {
+        return false;
+    }
+    const EXACT: &[&[u8]] = &[
+        b".text",
+        b".stub",
+        b".gnu.warning",
+        b".rodata",
+        b".data",
+        b".data.rel.ro",
+        b".bss",
+        b".tdata",
+        b".tbss",
+        b".ctors",
+        b".dtors",
+        b".eh_frame",
+        b".eh_frame_entry",
+        b".gcc_except_table",
+        b".sframe",
+        b".lbss",
+        b".ldata",
+        b".lrodata",
+        b".init_array",
+        b".fini_array",
+    ];
+    if EXACT.contains(&name) {
+        return true;
+    }
+    for prefix in [
+        b".text.".as_slice(),
+        b".rodata.",
+        b".data.",
+        b".bss.",
+        b".tdata.",
+        b".tbss.",
+        b".eh_frame.",
+        b".gcc_except_table.",
+        b".sframe.",
+        b".lbss.",
+        b".ldata.",
+        b".lrodata.",
+    ] {
+        if name.starts_with(prefix) {
+            return false;
+        }
+    }
+    named_by_default_script(name)
 }

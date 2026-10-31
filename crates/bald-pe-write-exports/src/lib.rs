@@ -133,7 +133,7 @@ pub fn plan(
     let mut replace_directives = rustc_hash::FxHashSet::default();
     if opts.all_symbols && opts.filter.lld && !input_edata {
         replace_directives.extend(requests[..directives].iter().map(|r| r.name.clone()));
-        for request in &opts.requests[..] {
+        for request in opts.requests {
             replace_directives.remove(&request.name);
         }
     }
@@ -402,7 +402,7 @@ fn add_all_symbols(
                             == 0
                     })
                 }
-            } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
+            } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE && !filter.lld {
                 true
             } else if symbol.common_size().is_some() && commons.contains_key(symbol_name) {
                 // Only allocated commons survive overrides by strong definitions.
@@ -587,6 +587,7 @@ fn decorate_targets(
                     aliases.iter().find(|(from, _)| *from == symbol.as_bytes())
                 && find_mangle(&symbol, i386, true, std::iter::once(*target)).is_some()
             {
+                request.renames.get_or_insert_default().mangled_from = Some(symbol);
                 request.target = BString::from(*target);
                 continue;
             }
@@ -598,9 +599,7 @@ fn decorate_targets(
             .flatten();
         if let Some(mangled) = mangled {
             request.target = BString::from(mangled);
-            if stdcall.msvc {
-                request.renames.get_or_insert_default().mangled_from = Some(symbol);
-            }
+            request.renames.get_or_insert_default().mangled_from = Some(symbol);
         } else if i386 {
             // Undefined, or a symbol only the image defines (`___ImageBase`).
             request.target = symbol;
@@ -661,7 +660,14 @@ fn stdcall_names(
     }
     if stdcall.kill_at {
         for request in requests.values_mut() {
-            if !request.forwarder && export_rename(&request.target, stdcall).is_some() {
+            if !request.forwarder
+                && export_rename(&request.target, stdcall).is_some()
+                && (stdcall.msvc
+                    || request
+                        .renames
+                        .as_ref()
+                        .is_none_or(|r| r.mangled_from.is_none()))
+            {
                 request.renames.get_or_insert_default().killed = true;
             }
         }

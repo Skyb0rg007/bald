@@ -5,7 +5,7 @@ use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 fn mode(window: bool, zero_to: u64) -> PatchMode {
     if window {
         PatchMode::Window {
-            windows: Vec::new(),
+            windows: Vec::new().into(),
             zero_to,
         }
     } else {
@@ -59,6 +59,39 @@ fn plan(section: PatchSec) -> PatchPlan {
             key_renames: Vec::new(),
             verified_time: None,
         }],
+    }
+}
+
+#[test]
+fn compact_geometry_is_checked_against_the_actual_contribution() {
+    for width in [4, 8] {
+        use bald_input_patch_spans::union::{RegularWindows, WindowUnion, WindowView};
+        for len in [39 + width, 40 + width, 41 + width] {
+            let mut sec = section(
+                PatchMode::Window {
+                    windows: WindowUnion::Regular(
+                        RegularWindows::with_width(8, 16, 3, width, 40 + width).unwrap(),
+                    ),
+                    zero_to: 0,
+                },
+                Some(8),
+            );
+            sec.size = len as u64;
+            let mut pending = plan(sec);
+            pending.files[0].data = vec![0; len].into();
+            let image = vec![0; 8 + len];
+            let result = validate_patch_plan(&image, &pending);
+            if len < 40 + width {
+                assert!(result.is_err());
+            } else {
+                let (operations, _) = result.unwrap().into_parts();
+                let ValidatedPatchOperation::Window(patch) = &operations[0] else {
+                    panic!("expected window operation");
+                };
+                assert!(matches!(patch.relative_windows(), WindowView::Regular(_)));
+                assert_eq!(patch.relative_windows().get(2).unwrap().end, 40 + width);
+            }
+        }
     }
 }
 
@@ -189,11 +222,17 @@ fn window_view_borrows_the_checked_plan_and_rejects_late_invalid_ranges() {
     };
     assert_eq!(patch.output().as_range(), 17..17 + len);
     let borrowed = patch.relative_windows();
+    let bald_input_patch_spans::union::WindowView::Explicit(borrowed) = borrowed else {
+        panic!("expected explicit windows")
+    };
     drop(operations);
     let PatchMode::Window { windows, .. } = &pending.files[0].secs[0].mode else {
         panic!("expected source windows");
     };
-    assert!(std::ptr::eq(borrowed.as_ptr(), windows.as_ptr()));
+    assert!(std::ptr::eq(
+        borrowed.as_ptr(),
+        windows.explicit().unwrap().as_ptr()
+    ));
     assert_eq!(borrowed.len(), 1024);
     assert_eq!((borrowed[1023].start, borrowed[1023].end), (16371, 16379));
     for (start, end) in [
@@ -205,7 +244,7 @@ fn window_view_borrows_the_checked_plan_and_rejects_late_invalid_ranges() {
         let PatchMode::Window { windows, .. } = &mut pending.files[0].secs[0].mode else {
             panic!("expected source windows");
         };
-        windows[1023] = PatchWindow { start, end };
+        windows.explicit_mut().unwrap()[1023] = PatchWindow { start, end };
         assert_eq!(
             validate_patch_plan(&image, &pending)
                 .err()
@@ -217,7 +256,7 @@ fn window_view_borrows_the_checked_plan_and_rejects_late_invalid_ranges() {
     let PatchMode::Window { windows, .. } = &mut pending.files[0].secs[0].mode else {
         panic!("expected source windows");
     };
-    windows[1023] = PatchWindow {
+    windows.explicit_mut().unwrap()[1023] = PatchWindow {
         start: len,
         end: len,
     };

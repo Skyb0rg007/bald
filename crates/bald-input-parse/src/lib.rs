@@ -160,7 +160,6 @@ fn parse_headers<'link>(
         "section headers",
     )
     .map_err(|e| context_error(e, format!("{name}: bad section header table")))?;
-    let sections = alignment::normalize(storage, sections);
     if ehdr.e_machine == 0
         && sections
             .iter()
@@ -182,10 +181,11 @@ fn parse_headers<'link>(
 /// search, the LTO and compressed-name probes, and RELA/GROUP mapping read
 /// each header once and each section name at most once.
 fn scan_sections<'link>(
+    storage: &'link LinkStorage,
     name: &str,
     headers: Headers<'link>,
     options: ParseOptions<'link>,
-) -> Result<Option<SectionScan<'link>>> {
+) -> Result<Option<(Headers<'link>, SectionScan<'link>)>> {
     let mut scan = SectionScan {
         symtab: None,
         shndx_ext: None,
@@ -205,6 +205,10 @@ fn scan_sections<'link>(
         {
             bald_parallel_write::prefetch_read(byte);
         }
+        if !options.lld && shdr.sh_addralign & shdr.sh_addralign.wrapping_sub(1) != 0 {
+            let sections = alignment::normalize(storage, headers.sections);
+            return scan_sections(storage, name, Headers { sections, ..headers }, options);
+        }
         if shdr.sh_name as usize >= headers.shstrtab.len()
             || shdr.sh_addralign > u64::from(u32::MAX)
             || shdr.sh_addralign & shdr.sh_addralign.wrapping_sub(1) != 0
@@ -221,8 +225,9 @@ fn scan_sections<'link>(
                 }
                 scan.has_lto = true;
             }
-            scan.may_have_gnu_warning |=
-                nm.starts_with(b".gnu.warning\0") || nm.starts_with(b".gnu.warning.");
+            let warning = nm.starts_with(b".gnu.warning\0") || nm.starts_with(b".gnu.warning.");
+            scan.may_have_gnu_warning |= warning;
+            scan.section_features = scan.section_features.with_gnu_names(shdr, nm, warning);
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
             scan.has_rewrites = true;
@@ -264,7 +269,7 @@ fn scan_sections<'link>(
         }
     }
     scan.section_features.finish_names(scan.name_facts);
-    Ok(Some(scan))
+    Ok(Some((headers, scan)))
 }
 #[cold]
 #[inline(never)]
@@ -700,7 +705,7 @@ fn object_parse_impl<'link>(
 ) -> Result<ObjectParse<'link>> {
     let name_hash_keys = storage.name_hash().keys();
     let headers = parse_headers(storage, name, data)?;
-    let Some(mut scan) = scan_sections(name, headers, options)? else {
+    let Some((headers, mut scan)) = scan_sections(storage, name, headers, options)? else {
         return Ok(ObjectParse::Lto);
     };
     if options.lld && scan.symtab.is_none() {
@@ -717,13 +722,14 @@ fn object_parse_impl<'link>(
         alloc_rela_count,
         lazy: lazy_relas,
         allocated_ordered,
-    } = bald_input_relocations::parse(
+    } = bald_input_relocations::parse_with_mode(
         storage,
         name,
         headers.data,
         headers.sections,
         (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
         scan.relocation_tables,
+        options.lld,
     )?;
     scan.section_features
         .note_ordered_relocations(allocated_ordered);

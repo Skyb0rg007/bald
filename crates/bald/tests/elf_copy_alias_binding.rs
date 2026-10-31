@@ -135,7 +135,7 @@ fn a_copy_alias_uses_the_first_retained_provider() {
             name,
             &format!(
                 "int {variable} = {value};\n\
-                 extern int other __attribute__((alias(\"{variable}\")));\n\
+                 extern int other __attribute__((weak,alias(\"{variable}\")));\n\
                  int read_{name}(void) {{ return other; }}\n"
             ),
             &[],

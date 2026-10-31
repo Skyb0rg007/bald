@@ -477,7 +477,7 @@ pub fn apply_script_order(
                 .by_name
                 .get(os.name.as_bytes())
                 .copied()
-                .filter(|index| !sc.default_precedes && outsecs.secs[*index].script_command.is_none())
+                .filter(|index| !sc.default_precedes && outsecs.secs[*index].script_index().is_none())
         }) {
             Some(i) => i,
             None if empty_sets.contains(os.name.as_bytes()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC, bald_elf_types::SHT_PROGBITS, ci),

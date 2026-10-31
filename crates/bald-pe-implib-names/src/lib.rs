@@ -41,11 +41,13 @@ pub fn import_symbol(
     // `--kill-at`: the stdcall or fastcall symbol, its decoration undone for
     // the loader. An `--add-stdcall-alias` alias, whose decorated name is
     // exported too, is the plain C name's.
-    if let Some(symbol) = &export.symbol {
+    if let Some(symbol) = &export.symbol
+        && export.mangled_from().is_some()
+    {
         if machine == IMAGE_FILE_MACHINE_I386
             && decorated_base(symbol, true).is_some()
             && renames::applied(IMPORT_NAME_UNDECORATE, symbol) == *name
-            && !names.contains(symbol.as_slice())
+            && !names.contains(symbol.strip_prefix(b"_").unwrap_or(symbol))
         {
             return (symbol.clone(), IMPORT_NAME_UNDECORATE);
         }

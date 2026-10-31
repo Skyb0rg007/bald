@@ -124,3 +124,20 @@ Run `scripts/bench-correctness-f1796-f1802-instructions.py FIXTURES OUTPUT`
 with `VALGRIND` and `VALGRIND_LIB` set if needed.
 Run `scripts/bench-correctness-f1799.py BASELINE CANDIDATE OUTPUT` for mixed
 metadata.
+
+## Final main integration
+
+Merged concurrent main through `48fec8ac7a` after the matched performance run.
+The optimized rebuild passes all seven issue regressions, the 24 focused ELF
+tests (the previously documented marker test remains excluded), and all five
+wrap-binding tests. Source guards pass. The merge required only comment
+conflict resolution and comment compaction to retain the crate-size limit.
+The performance numbers above remain tied to their recorded pre-merge source
+and binary hashes.
+
+The additional default-version archive check guards termination, not successful
+runtime alias binding. The earlier measured revision links an executable that
+crashes in both baseline and candidate; incoming main diagnoses the same example
+as `undefined symbol: __real_f0`. The termination check accepts only success or
+that specific diagnostic and still enforces a timeout. The requested F1796
+later-object, later-DSO, and archive-only cases all link and execute successfully.

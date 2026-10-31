@@ -1,5 +1,6 @@
 use bald_input_cache_patch::{FieldWrite, PatchFile, PatchMode, PatchPlan, PatchSec};
 use bald_input_patch_relocs::{PatchReloc, RelocTransplant};
+use bald_input_patch_spans::union::{RegularWindows, WindowUnion};
 use bald_input_patch_spans::{GapCopy, PatchWindow};
 use bald_output_io::{OutputMode, OutputTransaction};
 use bald_output_patch::preview::Preview;
@@ -68,7 +69,8 @@ fn bounded_reads_match_native_window_gap_and_resize_execution() {
                 windows: vec![
                     PatchWindow { start: 0, end: 4 },
                     PatchWindow { start: 8, end: 12 },
-                ],
+                ]
+                .into(),
                 zero_to: 32,
             },
             PatchMode::Gaps {
@@ -167,7 +169,15 @@ fn window_queries_match_native_execution_at_dense_and_empty_boundaries() {
         dense[..16].to_vec(),
         dense[..17].to_vec(),
         dense,
-    ] {
+    ]
+    .into_iter()
+    .map(WindowUnion::from)
+    .chain([
+        WindowUnion::Regular(RegularWindows::new(3, 16, 4096, size).unwrap()),
+        WindowUnion::Regular(RegularWindows::new(size - 8, 16, 1, size).unwrap()),
+        WindowUnion::Regular(RegularWindows::with_width(3, 16, 4096, 4, size).unwrap()),
+        WindowUnion::Regular(RegularWindows::with_width(size - 4, 16, 1, 4, size).unwrap()),
+    ]) {
         let mut original = image(false, false);
         original.resize(0x200 + size, 0x5a);
         bald_test_support_base::bytes::write_word(&mut original, 160, 8, size as u64, false);
