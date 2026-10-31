@@ -44,6 +44,8 @@ with tempfile.TemporaryDirectory() as td:
     # Every conditional branch family must reach the absolute-symbol check.
     for target, source in [
         ('aarch64-linux-gnu', 'b.eq absym\ncbz x0,absym\ntbz x0,0,absym'),
+        ('aarch64-linux-gnu', '.word absym@PLT - .'),
+        ('loongarch64-linux-gnu', 'beq $a0,$a1,absym'),
         ('powerpc64le-linux-gnu', '.abiversion 2\nbeq absym\nnop'),
         ('loongarch64-linux-gnu', 'beqz $a0,absym')]:
         a = obj(target, '.globl _start\n_start:\n'+source+'\n')
@@ -66,10 +68,10 @@ with tempfile.TemporaryDirectory() as td:
     out, _ = link(gnu, [a], '-m', 'elf_i386', '-shared', '--defsym=sz=4660', '--defsym=small=42')
     assert run('objdump', '-s', '-j', '.data', out).stdout.find('34122a') >= 0
 
-    for target, emulation in [('aarch64_be-linux-gnu', 'aarch64linux'), ('powerpc64-linux-gnu', 'elf64lppc')]:
+    for target, emulation, big in [('aarch64_be-linux-gnu', 'aarch64linux', True), ('powerpc64-linux-gnu', 'elf64lppc', True), ('aarch64-linux-gnu', 'aarch64linuxb', False), ('powerpc64le-linux-gnu', 'elf64ppc', False)]:
         a = obj(target, '.globl _start\n_start: nop\n')
-        out, _ = link(gnu, [a], '-m', emulation, '-EB')
-        assert out.read_bytes()[5] == 2
+        out, _ = link(gnu, [a], '-m', emulation, '-EB' if big else '-EL')
+        assert out.read_bytes()[5] == (2 if big else 1)
 
     # Symbolic RELA places contain A, regardless of the link-time definition.
     for target in ['aarch64-linux-gnu', 'riscv64-linux-gnu']:
@@ -84,6 +86,15 @@ with tempfile.TemporaryDirectory() as td:
     _, p = link(gnu, [a], '-shared', ok=False)
     assert p.returncode, 'jump without PLT accepted'
 
+    d = obj('riscv64-linux-gnu', '.globl f\n.type f,@function\nf: ret\n', 'rvprovider')
+    lib = root/'librv.so'
+    run(gnu, '--no-fork', '-shared', d, '-o', lib)
+    a = obj('riscv64-linux-gnu', '.globl _start\n_start: call f\nj f\n')
+    link(gnu, [a, lib], '-pie')
+    a = obj('riscv64-linux-gnu', '.globl _start\n_start: j f\n')
+    _, p = link(gnu, [a, lib], '-pie', ok=False)
+    assert p.returncode, 'import jump without PLT accepted'
+
     # PPC64 conditional calls use the same TOC restoration as REL24 calls.
     d = obj('powerpc64le-linux-gnu', '.abiversion 2\n.globl f\n.type f,@function\nf: blr\n', 'd')
     lib = root/'libd.so'
@@ -93,7 +104,10 @@ with tempfile.TemporaryDirectory() as td:
     assert struct.pack('<I', 0xe8410018) in sections(out)['.text'][1]
     # Ordinary GOT data must not be swapped again with the combined PLT GOT.
     a = obj('armeb-linux-gnueabi', '.syntax unified\n.arm\n.text\n.globl f\n.type f,%function\nf: bl ext\nbx lr\n.word local(GOT)\n.data\n.hidden local\n.globl local\nlocal: .word 42\n')
-    out, _ = link(gnu, [a], '-shared', '-EB', '--be8')
+    provider = obj('armeb-linux-gnueabi', '.syntax unified\n.arm\n.globl ext\n.type ext,%function\next: bx lr\n', 'armprovider')
+    lib = root/'libarm.so'
+    run(gnu, '--no-fork', '-shared', '-EB', '--be8', provider, '-o', lib)
+    out, _ = link(gnu, [a, lib], '-EB', '--be8', '-e', 'f')
     local = int(next(l.split()[0] for l in run('nm', out).stdout.splitlines() if l.endswith(' local')), 16)
     assert struct.pack('>I', local) in sections(out)['.got'][1]
 

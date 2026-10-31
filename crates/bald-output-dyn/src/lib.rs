@@ -366,7 +366,7 @@ pub fn write_dynamic<'link>(
         },
     )?;
     if layout.arch.big_endian() {
-        swap_tables(out, layout.arch, layout.outsecs, sections);
+        swap_tables(out, layout.arch, layout.outsecs, sections, metadata.plt_syms.len() as u64);
     }
     Ok(addends)
 }
@@ -376,6 +376,7 @@ fn swap_tables(
     arch: Arch,
     outsecs: &[OutputSection],
     sections: &bald_layout_types::DynamicLayout,
+    plt_count: u64,
 ) {
     use bald_elf_byteorder::{
         Class, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
@@ -413,10 +414,7 @@ fn swap_tables(
             .map(|plt| plt.got),
         &|b| {
             let size = if arch.is_arm() {
-                let plt = sections.plt.entries().unwrap();
-                let count = (outsecs[plt.code].size + plt.entry_size - 1 - plt.header_size)
-                    / plt.entry_size;
-                ((arch.got_plt_reserved() + count) * arch.word_size()) as usize
+                ((arch.got_plt_reserved() + plt_count) * arch.word_size()) as usize
             } else {
                 b.len()
             };
