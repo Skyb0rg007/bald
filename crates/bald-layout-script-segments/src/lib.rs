@@ -235,7 +235,9 @@ pub fn layout(
         )?
         .into_iter()
         .map(|(index, group)| {
-            group_physical.push(policy.physical.get(index).copied().flatten());
+            if !policy.physical.is_empty() {
+                group_physical.push(policy.physical.get(index).copied().flatten());
+            }
             group
         })
         .collect();
