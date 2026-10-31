@@ -274,7 +274,11 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             }
         },
         || -> Result<()> {
-            let chunks = if defer_fill { None } else { early_chunks(&copy) };
+            let chunks = if defer_fill {
+                None
+            } else {
+                early_chunks(&copy)
+            };
             let copy_run = copy::run(&copy, chunks.as_ref(), &copy_error, output_view)?;
             got::write(output, copy.inputs.resolution, copy.inputs.layout.got())?;
             if copy.inputs.layout.merge_writes.is_empty() {
