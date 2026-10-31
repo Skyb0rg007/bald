@@ -2,7 +2,8 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{
-    Global, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, lookup_gidx, merge_visibility,
+    Global, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, lookup_gidx,
+    merge_visibility,
 };
 
 pub fn apply(
@@ -26,6 +27,9 @@ pub fn apply(
                     direct.push(target);
                 }
                 continue;
+            }
+            if original_name.starts_with(b"__real_") && symbol.binding() != 2 {
+                globals[target.index()].rank = RANK_STRONG;
             }
             let Some(original) = lookup_gidx(shards, keys, original_name) else {
                 continue;

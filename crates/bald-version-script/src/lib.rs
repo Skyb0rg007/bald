@@ -414,7 +414,7 @@ impl VersionScript {
         remember: bool,
     ) -> Option<ExportVersion> {
         // Amortize a shared searcher's construction only across large tables.
-        let classify = || self.classify_with(name, globals.len() >= 4096);
+        let classify = || self.classify_with(name, globals.len() >= 4096, true);
         let key = globals.as_ptr() as usize;
         // SAFETY: AtomicU32 has u32's size, alignment and bit validity.
         let zeroed = || {
@@ -470,9 +470,18 @@ impl VersionScript {
     /// A `.symver` name (`base@VER`, `base@@VER`) is matched only against the
     /// node naming VER: see [`Self::classify_versioned`].
     pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
-        self.classify_with(name, false)
+        self.classify_with(name, false, true)
     }
-    fn classify_with(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
+    /// Classify only names explicitly matched by the script.
+    pub fn classify_explicit(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
+        self.classify_with(name, accelerate, false)
+    }
+    fn classify_with(
+        &self,
+        name: &[u8],
+        accelerate: bool,
+        unmatched: bool,
+    ) -> Option<ExportVersion> {
         let demangled = self.demangle(name);
         // Wildcard-only scripts need none of the exact precedence work.
         if self.has_exact {
@@ -563,6 +572,9 @@ impl VersionScript {
             return Some(ExportVersion::Node(i));
         }
         if local.is_some() || star_local.is_some() {
+            return None;
+        }
+        if !unmatched {
             return None;
         }
         // Matched nothing: default is to export (ld keeps unmatched globals

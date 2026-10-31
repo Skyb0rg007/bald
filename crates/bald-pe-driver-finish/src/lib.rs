@@ -703,7 +703,7 @@ pub fn finish<'link>(
     if let Some(path) = &pe_args.output_def {
         bald_output_io::write_artifact(
             path,
-            &if pe_args.lld_output_def {
+            &if pe_args.lld_output_def || ld_lld {
                 lld_link_definition_file(&linked.exports)
             } else {
                 definition_file(
