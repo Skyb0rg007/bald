@@ -27,12 +27,15 @@ pub fn compute(
 
 /// The unwind-table edges liveness adds to relocations: each function keeps
 /// its LSDA. They need no names, so a caller may build them early.
-pub struct UnwindEdges(RaggedTable<Vec<AtomId>>);
+pub struct UnwindEdges {
+    local: RaggedTable<Vec<AtomId>>,
+    named: unwind::NamedEdges,
+}
 impl UnwindEdges {
     /// A reference to a coalesced local label retains the selected weak body.
     pub fn add_representatives(&mut self, representatives: &[(AtomId, AtomId)]) {
         for &(atom, target) in representatives {
-            if let Some(row) = self.0.get_mut(atom.object().index())
+            if let Some(row) = self.local.get_mut(atom.object().index())
                 && let Some(edges) = row.get_mut(atom.section().index())
             {
                 edges.push(target);
@@ -42,7 +45,7 @@ impl UnwindEdges {
 }
 /// Build `UnwindEdges` for the objects' current (split) atoms.
 pub fn unwind_edges(objects: &[MachoObject]) -> UnwindEdges {
-    UnwindEdges(graph::unwind_edges(objects))
+    graph::unwind_edges(objects)
 }
 /// `compute_with_names`, with `edges` from `unwind_edges` of these objects.
 pub fn compute_with_edges(
@@ -50,7 +53,7 @@ pub fn compute_with_edges(
     root_candidates: &[&[u8]],
     keep_all_globals: bool,
     (names, object_names): (&NameTable, &ObjectNames),
-    UnwindEdges(edges): UnwindEdges,
+    edges: UnwindEdges,
     record_parents: bool,
 ) -> LiveSections {
     compute_rooted(
@@ -61,7 +64,7 @@ pub fn compute_with_edges(
             exported: None,
         },
         (names, object_names),
-        UnwindEdges(edges),
+        edges,
         record_parents,
         &[],
     )
@@ -71,7 +74,7 @@ pub fn compute_rooted(
     root_candidates: &[&[u8]],
     globals: roots::Globals<'_>,
     (names, object_names): (&NameTable, &ObjectNames),
-    UnwindEdges(edges): UnwindEdges,
+    edges: UnwindEdges,
     record_parents: bool,
     aliases: &[(String, String)],
 ) -> LiveSections {
@@ -228,12 +231,13 @@ fn reachable(
     objects: &[MachoObject],
     object_names: &ObjectNames,
     definitions: &graph::Taken<'_>,
-    edges: &RaggedTable<Vec<AtomId>>,
+    edges: &UnwindEdges,
     roots: Vec<AtomId>,
     record_parents: bool,
 ) -> LiveSections {
     use rayon::prelude::*;
-    let named = unwind::named_dependencies(objects);
+    let named = &edges.named;
+    let edges = &edges.local;
     let mut starts = Vec::with_capacity(edges.row_count() + 1);
     let mut atoms = 0;
     for row in edges.iter() {

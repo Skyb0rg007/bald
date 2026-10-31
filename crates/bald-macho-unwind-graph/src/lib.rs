@@ -7,18 +7,30 @@ use std::borrow::Cow;
 
 use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, X86_64_RELOC_SUBTRACTOR};
 
+pub type NamedEdges = std::collections::HashMap<AtomId, Vec<RelocationInfo>>;
+
 pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
+    let _ = add_edges(objects, edges);
+}
+
+/// Index local and symbolic unwind dependencies in one record walk.
+pub fn add_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) -> NamedEdges {
     use rayon::prelude::*;
-    // Each object's edges stay within its own row.
     let rows: Vec<&mut [Vec<AtomId>]> = edges.iter_mut().collect();
     rows.into_par_iter()
         .zip(objects)
         .enumerate()
-        .for_each(|(object_index, (row, object))| {
+        .map(|(object_index, (row, object))| {
             let object_id = ObjectId::from_usize_unchecked(object_index);
+            let mut named = NamedEdges::new();
             add_compact_unwind_edges(object, object_id, row);
-            add_eh_frame_edges(object, object_id, row);
-        });
+            add_eh_frame_edges(object, object_id, row, &mut named);
+            named
+        })
+        .reduce(NamedEdges::new, |mut left, right| {
+            left.extend(right);
+            left
+        })
 }
 
 fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
@@ -65,13 +77,18 @@ fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut
     }
 }
 
-fn add_eh_frame_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
+fn add_eh_frame_edges(
+    object: &MachoObject,
+    object_id: ObjectId,
+    row: &mut [Vec<AtomId>],
+    named: &mut NamedEdges,
+) {
     for section in object
         .sections
         .iter()
         .filter(|section| section.sectname == "__eh_frame")
     {
-        index_eh_frame(object, object_id, section, row);
+        index_eh_frame(object, object_id, section, row, named);
     }
 }
 
@@ -80,6 +97,7 @@ fn index_eh_frame(
     object_id: ObjectId,
     section: &MachoSection,
     row: &mut [Vec<AtomId>],
+    named: &mut NamedEdges,
 ) {
     let bytes = object.section_bytes(section);
     let subtractor = subtractor_type(object);
@@ -88,6 +106,7 @@ fn index_eh_frame(
     // Most FDEs have only a function and an LSDA. Reuse their reference storage
     // across the section instead of allocating and freeing it for every FDE.
     let mut references = Vec::new();
+    let mut cies = std::collections::BTreeMap::new();
     for entry in bald_eh_frame_read::records(bytes) {
         let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
             break;
@@ -96,9 +115,30 @@ fn index_eh_frame(
             break;
         }
         let relocs = take_before(&mut remaining, record.end() as u64);
+        if record.is_cie() {
+            if !relocs.is_empty() {
+                cies.insert(record.offset(), relocs);
+            }
+            continue;
+        }
         if record.is_fde() && !relocs.is_empty() {
             frame_references(object, relocs, subtractor, &mut references);
             if let Some(&(_, function)) = references.first() {
+                if let Some(cie) = record
+                    .id_offset()
+                    .checked_sub(record.id() as usize)
+                    .and_then(|offset| cies.get(&offset))
+                {
+                    named
+                        .entry(AtomId::new(object_id, function))
+                        .or_default()
+                        .extend(
+                            cie.iter()
+                                .chain(relocs)
+                                .copied()
+                                .filter(|r| r.r_type() != subtractor),
+                        );
+                }
                 for &(_, other) in &references[1..] {
                     if object
                         .sections
@@ -111,63 +151,6 @@ fn index_eh_frame(
             }
         }
     }
-}
-
-/// Relocations reached through each live function's FDE and its selected CIE.
-/// Keep symbolic edges unresolved until reachability visits that function.
-pub fn named_dependencies(
-    objects: &[MachoObject],
-) -> std::collections::HashMap<AtomId, Vec<RelocationInfo>> {
-    let mut result: std::collections::HashMap<AtomId, Vec<RelocationInfo>> =
-        std::collections::HashMap::new();
-    for (oi, object) in objects.iter().enumerate() {
-        for section in object
-            .sections
-            .iter()
-            .filter(|s| s.sectname == "__eh_frame")
-        {
-            let ordered = ordered_relocations(&section.relocs);
-            let mut remaining = ordered.as_ref();
-            let mut cies = std::collections::BTreeMap::new();
-            let mut references = Vec::new();
-            for entry in bald_eh_frame_read::records(object.section_bytes(section)) {
-                let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
-                    break;
-                };
-                let relocs = take_before(&mut remaining, record.end() as u64);
-                if record.is_cie() {
-                    cies.insert(record.offset(), relocs);
-                    continue;
-                }
-                let Some(cie) = record
-                    .id_offset()
-                    .checked_sub(record.id() as usize)
-                    .and_then(|offset| cies.get(&offset))
-                else {
-                    continue;
-                };
-                // Local LSDA edges were already indexed by add_lsda_edges.
-                // Without CIE relocations there is no personality to resolve.
-                if cie.is_empty() {
-                    continue;
-                }
-                frame_references(object, relocs, subtractor_type(object), &mut references);
-                let Some(&(_, function)) = references.first() else {
-                    continue;
-                };
-                result
-                    .entry(AtomId::from_indices_unchecked(oi, function.index()))
-                    .or_default()
-                    .extend(
-                        cie.iter()
-                            .chain(relocs)
-                            .copied()
-                            .filter(|r| r.r_type() != subtractor_type(object)),
-                    );
-            }
-        }
-    }
-    result
 }
 
 fn frame_references(

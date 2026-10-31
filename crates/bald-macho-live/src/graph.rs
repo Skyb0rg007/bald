@@ -146,13 +146,16 @@ pub fn add_objc_dispatcher(
     }
 }
 
-pub fn unwind_edges(objects: &[MachoObject]) -> Edges {
-    let mut edges = RaggedTable::from_fn(
+pub fn unwind_edges(objects: &[MachoObject]) -> crate::UnwindEdges {
+    let mut edges: Edges = RaggedTable::from_fn(
         objects.iter().map(|object| object.sections.len()),
         |_, _| Vec::new(),
     );
-    unwind::add_lsda_edges(objects, &mut edges);
-    edges
+    let named = unwind::add_edges(objects, &mut edges);
+    crate::UnwindEdges {
+        local: edges,
+        named,
+    }
 }
 
 /// Called once per reached atom. Named definition lists are consumed only
@@ -169,7 +172,7 @@ pub fn add_dependencies(
     let section = &object.sections[source.section().index()];
     match section.sectname.as_str() {
         // The table remains available for emission, but only live FDEs
-        // reach its personality and LSDA references (see named_dependencies).
+        // reach its personality and LSDA references (see unwind edges).
         "__eh_frame" => {}
         "__compact_unwind" => add_compact_unwind_dependencies(
             object,

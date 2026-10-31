@@ -299,37 +299,39 @@ pub fn imported_version_names<'link>(
     for auxiliary in metadata.verneeds.iter().flat_map(|need| &need.auxes) {
         versions[usize::from(auxiliary.index)] = Some(auxiliary.name);
     }
-    for (index, global) in metadata.dynsyms.iter().enumerate() {
-        let version = metadata.versym.get(index + 1).copied().unwrap_or(0) & 0x7fff;
-        let Some(Some(version_name)) = versions.get(usize::from(version)) else {
-            continue;
-        };
-        let name = match records {
-            GlobalRecords::General(records) => records
-                .get_mut(global.index())
-                .and_then(Option::as_mut)
-                .map(|record| &mut record.name),
-            GlobalRecords::Fast(records) => records
-                .get_mut(global.index())
-                .and_then(Option::as_mut)
-                .map(|record| &mut record.name),
-        };
-        let Some(name) = name.filter(|name| !name.contains(&b'@')) else {
-            continue;
-        };
-        let version = &metadata.dynstr[version_name.index()..];
-        let version = &version[..version
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(version.len())];
-        *name = storage.with_arena(|arena| {
-            let bytes = arena.alloc(name.len() + 1 + version.len());
-            bytes[..name.len()].copy_from_slice(name);
-            bytes[name.len()] = b'@';
-            bytes[name.len() + 1..].copy_from_slice(version);
-            &*bytes
-        });
-    }
+    storage.with_arena(|arena| {
+        for (index, global) in metadata.dynsyms.iter().enumerate() {
+            let version = metadata.versym.get(index + 1).copied().unwrap_or(0) & 0x7fff;
+            let Some(Some(version_name)) = versions.get(usize::from(version)) else {
+                continue;
+            };
+            let name = match records {
+                GlobalRecords::General(records) => records
+                    .get_mut(global.index())
+                    .and_then(Option::as_mut)
+                    .map(|record| &mut record.name),
+                GlobalRecords::Fast(records) => records
+                    .get_mut(global.index())
+                    .and_then(Option::as_mut)
+                    .map(|record| &mut record.name),
+            };
+            let Some(name) = name.filter(|name| !name.contains(&b'@')) else {
+                continue;
+            };
+            let version = &metadata.dynstr[version_name.index()..];
+            let version = &version[..version
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(version.len())];
+            *name = {
+                let bytes = arena.alloc(name.len() + 1 + version.len());
+                bytes[..name.len()].copy_from_slice(name);
+                bytes[name.len()] = b'@';
+                bytes[name.len() + 1..].copy_from_slice(version);
+                &*bytes
+            };
+        }
+    });
 }
 
 /// Finalize the symbol records while assignment still owns the prepared layout.
