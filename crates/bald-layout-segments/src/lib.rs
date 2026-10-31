@@ -1,6 +1,5 @@
 use anyhow::Result;
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
+use bald_address_domains::{FileOffset, Lma};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{
     Arch, PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE,
