@@ -67,17 +67,115 @@ pub fn add(
 /// The script's PROVIDE assignments whose symbol nothing else defined, so
 /// the link defines it from the script.
 pub fn provided(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script_expr::AssignId> {
-    sc.effective_assignments()
-        .filter(|a| a.provide)
-        .filter(|a| {
-            if sc.lld {
-                resolution.active_provide(a.name.as_bytes())
-            } else {
-                resolution
-                    .lookup(a.name.as_bytes())
-                    .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+    if sc.lld || !sc.effective_assignments().any(|a| a.provide) {
+        return sc
+            .effective_assignments()
+            .filter(|a| a.provide && resolution.active_provide(a.name.as_bytes()))
+            .map(|a| a.id)
+            .collect();
+    }
+    let unconditional: FxHashSet<_> = sc
+        .effective_assignments()
+        .filter(|a| !a.provide)
+        .map(|a| a.name.as_bytes())
+        .collect();
+    let mut events = Vec::new();
+    for command in sc.commands() {
+        match command {
+            bald_script_sections::Command::Assign(a) => events.push((&a.expr, Some(a))),
+            bald_script_sections::Command::Assert(e, _) => events.push((e, None)),
+            bald_script_sections::Command::Output(o) => {
+                events.extend(
+                    o.addr
+                        .iter()
+                        .chain(&o.align)
+                        .chain(&o.at)
+                        .map(|e| (e, None)),
+                );
+                for c in &o.body {
+                    match c {
+                        bald_script_sections::SecCommand::Assign(a) => {
+                            events.push((&a.expr, Some(a)))
+                        }
+                        bald_script_sections::SecCommand::Data(d) => events.push((&d.expr, None)),
+                        bald_script_sections::SecCommand::Input(_)
+                        | bald_script_sections::SecCommand::Fill(_) => {}
+                    }
+                }
             }
+            bald_script_sections::Command::Discard(_) => {}
+        }
+    }
+    let mut seen = FxHashSet::default();
+    let mut reads = FxHashSet::default();
+    let mut result = FxHashSet::default();
+    for (expr, assignment) in events {
+        if let Some(a) = assignment {
+            if a.provide {
+                let active = !seen.contains(a.name.as_bytes())
+                    && resolution.lookup(a.name.as_bytes()).is_some_and(|g| {
+                        matches!(g.def, Definition::LinkerDefined)
+                            && (!unconditional.contains(a.name.as_bytes())
+                                || reads.contains(a.name.as_bytes())
+                                || g.strong_ref.is_some_and(|r| {
+                                    !matches!(r, bald_resolve_types::StrongReference::Expression)
+                                }))
+                    });
+                if !active {
+                    continue;
+                }
+                result.insert(a.id);
+            }
+            seen.insert(a.name.as_bytes());
+        }
+        let mut names = Vec::new();
+        expr.value_refs(&mut names);
+        reads.extend(names);
+    }
+    result
+}
+
+/// Only evaluated GNU assignments can request loaded ELF headers.
+pub fn reads_headers(
+    sc: &Sections,
+    resolution: &Resolution,
+    outputs: &[bald_layout_merge_types::OutputSection],
+) -> bool {
+    if sc.lld {
+        return sc.reads_headers_size();
+    }
+    if !sc.reads_headers_size() {
+        return false;
+    }
+    let provided = provided(sc, resolution);
+    let live: FxHashSet<_> = outputs.iter().filter_map(|o| o.script_index()).collect();
+    let assignment = |a: &bald_script_expr::Assign| {
+        (!a.provide || provided.contains(&a.id)) && a.expr.reads_headers_size()
+    };
+    sc.phdrs().iter().any(|p| {
+        p.at.iter()
+            .chain(&p.flags)
+            .any(bald_script_expr::Expr::reads_headers_size)
+    }) || sc
+        .regions()
+        .iter()
+        .any(|r| r.origin.reads_headers_size() || r.length.reads_headers_size())
+        || sc.commands().iter().enumerate().any(|(index, c)| match c {
+            bald_script_sections::Command::Assign(a) => assignment(a),
+            bald_script_sections::Command::Assert(e, _) => e.reads_headers_size(),
+            bald_script_sections::Command::Output(o) => {
+                o.addr
+                    .iter()
+                    .chain(&o.align)
+                    .chain(o.at.iter().filter(|_| live.contains(&index)))
+                    .any(bald_script_expr::Expr::reads_headers_size)
+                    || o.body.iter().any(|c| match c {
+                        bald_script_sections::SecCommand::Assign(a) => assignment(a),
+                        bald_script_sections::SecCommand::Data(d) => d.expr.reads_headers_size(),
+                        bald_script_sections::SecCommand::Input(_)
+                        | bald_script_sections::SecCommand::Fill(_) => false,
+                    })
+            }
+            bald_script_sections::Command::Discard(_) => false,
         })
-        .map(|a| a.id)
-        .collect()
 }

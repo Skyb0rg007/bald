@@ -9,10 +9,63 @@ pub struct Retention(
     std::cell::OnceCell<Vec<bool>>,
 );
 impl Retention {
-    pub fn address_referenced(&self, script: &Sections, command: usize) -> bool {
+    /// Selectors alone do not create a GNU output section; body statements do.
+    pub fn has_statements(&self, output: &bald_script_sections::OutputSection) -> bool {
+        output
+            .body
+            .iter()
+            .any(|c| !matches!(c, bald_script_sections::SecCommand::Input(_)))
+    }
+
+    pub fn address_referenced(
+        &self,
+        script: &Sections,
+        command: usize,
+        kept: impl Iterator<Item = usize>,
+    ) -> bool {
         self.1
             .get_or_init(|| {
-                let names: FxHashSet<_> = script.refs(section_refs).into_iter().collect();
+                let kept: FxHashSet<_> = kept.collect();
+                let mut names = Vec::new();
+                for p in script.phdrs() {
+                    for e in p.at.iter().chain(&p.flags) {
+                        section_refs(e, &mut names);
+                    }
+                }
+                for r in script.regions() {
+                    section_refs(&r.origin, &mut names);
+                    section_refs(&r.length, &mut names);
+                }
+                for (index, command) in script.commands().iter().enumerate() {
+                    match command {
+                        Command::Assign(a) => section_refs(&a.expr, &mut names),
+                        Command::Assert(e, _) => section_refs(e, &mut names),
+                        Command::Output(o) => {
+                            for e in o
+                                .addr
+                                .iter()
+                                .chain(&o.align)
+                                .chain(o.at.iter().filter(|_| kept.contains(&index)))
+                            {
+                                section_refs(e, &mut names);
+                            }
+                            for c in &o.body {
+                                match c {
+                                    bald_script_sections::SecCommand::Assign(a) => {
+                                        section_refs(&a.expr, &mut names)
+                                    }
+                                    bald_script_sections::SecCommand::Data(d) => {
+                                        section_refs(&d.expr, &mut names)
+                                    }
+                                    bald_script_sections::SecCommand::Input(_)
+                                    | bald_script_sections::SecCommand::Fill(_) => {}
+                                }
+                            }
+                        }
+                        Command::Discard(_) => {}
+                    }
+                }
+                let names: FxHashSet<_> = names.into_iter().collect();
                 script
                     .commands()
                     .iter()

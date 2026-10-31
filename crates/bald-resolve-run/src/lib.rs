@@ -21,6 +21,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// Plain-name version bindings, for folding `foo` into `foo@V`.
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
+    pub lazy_definitions: &'a [&'a [u8]],
     pub files: &'a [FileRef<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
@@ -356,6 +357,7 @@ pub fn resolve_finish<'link>(
         script_symbols,
         script_layout,
         script_reads,
+        lazy_definitions,
         phys_start_stop,
         version_script,
         wrap,
@@ -474,6 +476,7 @@ pub fn resolve_finish<'link>(
             script_symbols,
             script: (!symbols.ld_lld).then_some(script_layout).flatten(),
             script_reads,
+            lazy_definitions,
             undefined: undefined_names,
             marker_visibility: (!symbols.ld_lld)
                 .then_some(symbols.start_stop_visibility.unwrap_or(3)),

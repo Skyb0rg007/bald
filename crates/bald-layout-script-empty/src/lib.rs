@@ -37,3 +37,12 @@ impl EmptySections {
         made.map(|&(_, align)| align)
     }
 }
+
+/// Removed GNU descriptions without an address never change the live counter.
+pub fn absent_dot(lld: bool, assignments: bool, addressed: bool, before: u64, body: u64) -> u64 {
+    if (lld && !assignments) || (!lld && !addressed) {
+        before
+    } else {
+        body
+    }
+}

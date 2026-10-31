@@ -31,6 +31,18 @@ fn capture_provides<'a, 'link: 'a>(
     let mut blocked = FxHashSet::default();
     let mut work = inputs.script_reads.always.clone();
     work.extend(inputs.undefined.iter().map(|name| name.as_bytes()));
+    let provided_names: FxHashSet<_> = inputs
+        .script_reads
+        .provides
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    let lazy: FxHashSet<_> = inputs
+        .lazy_definitions
+        .iter()
+        .copied()
+        .filter(|name| provided_names.contains(name))
+        .collect();
     for &(name, _) in &inputs.script_reads.provides {
         let global = lookup_gidx(shards, keys, name).map(|index| &globals[index.index()]);
         if global.is_some_and(|global| global.rank != RANK_UNDEF)
@@ -41,7 +53,8 @@ fn capture_provides<'a, 'link: 'a>(
                 .any(|symbol| symbol.name == name)
         {
             blocked.insert(name);
-        } else if global.is_some()
+        } else if lazy.contains(name)
+            || global.is_some()
             || inputs.dsos.iter().any(|dso| {
                 dso.defs.contains_key(name)
                     || dso.refs.iter().any(|reference| {
@@ -93,6 +106,7 @@ pub struct Inputs<'a, 'link> {
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub storage: &'link LinkStorage,
+    pub lazy_definitions: &'a [&'a [u8]],
     pub defsyms: &'a [(String, u64)],
     pub aliases: &'a [(String, String)],
     pub just_symbols: (&'a [crate::JustSymbol], bool),

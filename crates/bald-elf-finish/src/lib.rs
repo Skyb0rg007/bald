@@ -5,10 +5,7 @@ use bald_elf_diagnostics::partial_warnings;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
-use bald_elf_memory::{
-    build_primed_route_pool, live_file_section_bytes, live_output_bytes,
-    live_unmerged_section_bytes,
-};
+use bald_elf_memory as memory;
 use bald_elf_post::post_process_debug;
 use bald_error::implementation::integer_context as int_context;
 use bald_layout_dyn_common::binding::BindingPolicy;
@@ -163,7 +160,7 @@ pub fn finish_link_expanded<'link>(
         target.unwrap_or(bald_elf_types::Arch::X86_64),
     );
     let early_live_file_bytes =
-        exact_early_liveness.then(|| live_output_bytes(&files, &discarded, omit_pubnames));
+        exact_early_liveness.then(|| memory::live_output_bytes(&files, &discarded, omit_pubnames));
     if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
         prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }
@@ -251,6 +248,7 @@ pub fn finish_link_expanded<'link>(
         resolution::ResolutionRequest {
             resolve: resolution::ResolveOptions {
                 lto_undefined: &lto_undefined,
+                lazy_definitions: &lazy_definitions,
                 synthetic: bald_layout_bin_names::SyntheticPolicy::new(
                     arch,
                     args.elf.output_kind.is_shared()
@@ -669,18 +667,18 @@ pub fn finish_link_expanded<'link>(
             && args.elf.diagnostics.separate_debug_file.is_none()
         {
             prepared.grow_to(|| {
-                let bytes = live_unmerged_section_bytes(&files, &discarded);
+                let bytes = memory::live_unmerged_section_bytes(&files, &discarded);
                 let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());
                 usize::try_from(bytes - bytes / 16 + merged).unwrap_or(0)
             });
         }
         let live = early_live_file_bytes
-            .unwrap_or_else(|| live_output_bytes(&files, &discarded, omit_pubnames));
+            .unwrap_or_else(|| memory::live_output_bytes(&files, &discarded, omit_pubnames));
         prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }
     let price_sparse = layout_prepopulate.is_none() && automatic_sparse_candidate;
     let live_file_bytes: u64 = if price_sparse {
-        early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded))
+        early_live_file_bytes.unwrap_or_else(|| memory::live_file_section_bytes(&files, &discarded))
     } else {
         0
     };
@@ -913,7 +911,7 @@ pub fn finish_link_expanded<'link>(
     let write_workers = write_workers.or(link_write_workers);
     let (written, input_pubs) = if let Some(workers) = write_workers {
         let pool = LinkLifetime::new(
-            build_primed_route_pool(workers, arch.is_riscv())?,
+            memory::build_primed_route_pool(workers, arch.is_riscv())?,
             input_context.storage().is_one_shot(),
         );
         rayon::join(|| pool.value().install(write), collect_pubs)

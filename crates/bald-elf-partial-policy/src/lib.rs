@@ -188,7 +188,13 @@ pub fn used_roots(
                 break;
             }
         }
-        roots.retain(|name| !unseen.contains(name.as_bytes()));
+        roots.retain(|name| {
+            !unseen.contains(name.as_bytes())
+                || args.elf.script.script_sections.as_ref().is_some_and(|s| {
+                    s.effective_assignments()
+                        .any(|a| a.provide && a.name == name.as_bytes())
+                })
+        });
     }
     roots
 }

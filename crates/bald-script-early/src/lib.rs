@@ -109,6 +109,7 @@ pub fn check(
             if let Err(error) = env.evaluate(&assignment.expr) {
                 let diagnostic = error.to_string();
                 if (lld || !env.saw_place.get())
+                    && !(lld && assignment.is_dot() && env.saw_place.get())
                     && !env.unavailable.get()
                     && env.unknown_sections.get() == 0
                     && (diagnostic.contains("division by zero")

@@ -196,7 +196,15 @@ pub fn orphan_region(
         .enumerate()
         .rev()
         .find_map(|(index, command)| match command {
-            bald_script_sections::Command::Output(output) if !script.dropped(index) => Some(output),
+            bald_script_sections::Command::Output(output)
+                if !script.dropped(index)
+                    && (!script.lld
+                        || output.region.as_ref().is_none_or(|name| {
+                            regions.iter().any(|r| r.name == script.region_of(name))
+                        })) =>
+            {
+                Some(output)
+            }
             bald_script_sections::Command::Assign(_)
             | bald_script_sections::Command::Output(_)
             | bald_script_sections::Command::Discard(_)
@@ -678,4 +686,33 @@ pub fn validate_extent(section: &bald_layout_merge_types::OutputSection) -> anyh
         )));
     }
     Ok(())
+}
+
+pub fn absent_region(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    regions: &[Region],
+    output: &bald_script_sections::OutputSection,
+) -> Result<Option<usize>> {
+    if inputs.lld {
+        Ok(None)
+    } else {
+        declared_in(inputs, regions, output)
+    }
+}
+
+/// The explicit load cursor of an otherwise removed output description.
+pub fn absent_load(
+    output: &bald_script_sections::OutputSection,
+    regions: &[Region],
+    at: Option<u64>,
+    align: u64,
+) -> Option<u64> {
+    at.or_else(|| {
+        output.lma_region.as_deref().and_then(|name| {
+            regions
+                .iter()
+                .find(|r| r.name == name)
+                .map(|r| bald_arithmetic::align_up_pow2(r.cursor, align.max(1)))
+        })
+    })
 }

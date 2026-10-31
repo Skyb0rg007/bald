@@ -1,7 +1,6 @@
 use anyhow::Result;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
-use bald_elf_common_policy::default_bounds;
-use bald_elf_common_policy::gc_exports::GcOptions;
+use bald_elf_common_policy::{default_bounds, gc_exports::GcOptions};
 use bald_elf_lto_diagnostics::check;
 use bald_elf_section_edits::discard_common;
 use bald_input_types::FileRef;
@@ -14,6 +13,7 @@ use {bald_gc_pre::GcPre, bald_resolve_shards::ResolveMid};
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub lto_undefined: &'a [bald_script_name::Name],
+    pub lazy_definitions: &'a [&'a [u8]],
     pub shared: bool,
     pub pic: bool,
     pub relocatable: bool,
@@ -122,7 +122,6 @@ pub fn run<'link>(
             );
         }
     }
-    let empty_deletions = bald_layout_placement::Deletions::default();
     let overlap_gc = gc.enabled
         && resolve.defsyms.is_empty()
         && resolve.defsym_aliases.is_empty()
@@ -181,6 +180,7 @@ pub fn run<'link>(
             mid,
             bald_resolve_run::ResolveInputs {
                 storage: input_context.storage(),
+                lazy_definitions: resolve.lazy_definitions,
                 files,
                 discarded: &discarded,
                 dsos,
@@ -363,7 +363,7 @@ pub fn run<'link>(
                         files,
                         &discarded,
                         bin_options,
-                        &empty_deletions,
+                        &bald_layout_placement::Deletions::default(),
                         Some(pre),
                         merge,
                     )?,

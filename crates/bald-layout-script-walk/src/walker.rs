@@ -307,7 +307,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         .assign()
                         .filter(|a| !a.is_dot() && !inputs.unused_provide(a))
                 });
-                let region = declared_in(inputs, &self.regions, output)?;
+                let region =
+                    bald_layout_script_regions::absent_region(inputs, &self.regions, output)?;
                 let start = if output.overwrite_orphan && output.nonalloc {
                     0
                 } else if let Some(index) = region {
@@ -336,28 +337,23 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     &output.name,
                     (body_dot, align),
                     inputs.lld
-                        || has_assignments
-                        || inputs
-                            .empty_retention
-                            .address_referenced(inputs.layout.sections, index),
+                        || inputs.empty_retention.has_statements(output)
+                        || inputs.empty_retention.address_referenced(
+                            inputs.layout.sections,
+                            index,
+                            self.outsecs.iter().filter_map(|o| o.script_index()),
+                        ),
                 );
-                let load = at.or_else(|| {
-                    output.lma_region.as_deref().and_then(|name| {
-                        self.regions
-                            .iter()
-                            .find(|region| region.name == name)
-                            .map(|region| {
-                                bald_arithmetic::align_up_pow2(region.cursor, align.max(1))
-                            })
-                    })
-                });
-                if let Some(load) = load {
-                    self.empty.load_addresses.insert(output.name.to_vec(), load);
-                    if assigns.clone().next().is_some()
-                        && let Some(groups) = self.load_lmas.as_mut()
-                    {
-                        groups.absent(inputs.layout.sections, index, body_dot, load);
-                    }
+                let load =
+                    bald_layout_script_regions::absent_load(output, &self.regions, at, align);
+                self.empty
+                    .load_addresses
+                    .insert(output.name.to_vec(), load.unwrap_or(body_dot));
+                if let Some(load) = load
+                    && has_assignments
+                    && let Some(groups) = self.load_lmas.as_mut()
+                {
+                    groups.absent(inputs.layout.sections, index, body_dot, load);
                 }
                 if !inputs.lld {
                     let (_, load) = pass::load_region(
@@ -396,15 +392,17 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.dot = pass::absent_overlay_member(&mut self.overlay, last, group, member);
                     return Ok(());
                 }
-                self.dot = if !has_assignments && inputs.lld {
-                    before
-                } else {
-                    body_dot
-                };
-                if !has_assignments {
+                self.dot = bald_layout_script_empty::absent_dot(
+                    inputs.lld,
+                    has_assignments,
+                    output.addr.is_some(),
+                    before,
+                    body_dot,
+                );
+                if !has_assignments && (inputs.lld || output.addr.is_some()) {
                     self.ignored_dot.get_or_insert(before);
                 }
-                self.section_resume = Some(before);
+                self.section_resume = output.addr.as_ref().map(|_| before);
             }
             Command::Discard(_) => {}
         }
@@ -505,7 +503,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.overlay.vma;
                 vma_region = explicit_region;
             } else if let Some(index) = explicit_region.or(implicit_region) {
-                self.dot = self.regions[index].cursor;
+                if !(inputs.lld && is_tbss(&self.outsecs[section])) {
+                    self.dot = self.regions[index].cursor;
+                }
                 vma_region = Some(index);
             } else {
                 if output.overwrite_orphan && script.default_precedes && output.addr.is_none() {
@@ -827,7 +827,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         let tracked = allocated
-            && !is_tbss(outsec)
+            && (inputs.lld || !is_tbss(outsec))
             && (size != 0
                 || last.map_or(address != lma, |(last_vma, _)| address >= last_vma)
                 || (overlay_group.is_some() && !in_overlay));

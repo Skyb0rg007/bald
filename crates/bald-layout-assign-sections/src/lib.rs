@@ -610,7 +610,9 @@ pub fn prepare<'link>(
                         paging: Paging::of(opts.magic == NMagic, opts.magic == OMagic),
                     },
                     headerless: opts.headerless,
-                    load_headers: sc.reads_headers_size() || interp_phdr.is_some(),
+                    load_headers: bald_layout_script_imports::reads_headers(
+                        sc, resolution, &outsecs,
+                    ) || interp_phdr.is_some(),
                     relro_phdr,
                 },
                 &mut outsecs,

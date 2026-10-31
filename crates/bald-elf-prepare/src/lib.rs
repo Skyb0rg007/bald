@@ -134,6 +134,17 @@ pub fn prepare_link_expanded<'link>(
             || !expression_plan.reads.is_empty()
             || !expression_plan.provides.is_empty(),
     );
+    let provide_names: rustc_hash::FxHashSet<_> = args
+        .elf
+        .script
+        .script_sections
+        .as_ref()
+        .into_iter()
+        .flat_map(|s| s.effective_assignments())
+        .filter(|a| a.provide)
+        .map(|a| a.name.as_bytes())
+        .collect();
+    let needs_lazy = args.elf.dynamic.version_script.is_some() || !provide_names.is_empty();
     let mut lazy_ir_definitions = Vec::new();
     let lto::RunOutput {
         history,
@@ -148,7 +159,7 @@ pub fn prepare_link_expanded<'link>(
     {
         // Selection retires unclaimed IR members before the final raw scan.
         // LLD's version checker still sees their pre-LTO lazy definitions.
-        if args.elf.linking.ld_lld && args.elf.dynamic.version_script.is_some() {
+        if args.elf.linking.ld_lld && needs_lazy {
             lazy_ir_definitions =
                 raw.iter()
                     .filter_map(|unit| match unit {
@@ -165,6 +176,9 @@ pub fn prepare_link_expanded<'link>(
                         | input_types::LazySym::Common(name) => Some(*name),
                         input_types::LazySym::StrongUndef(_)
                         | input_types::LazySym::WeakUndef(_) => None,
+                    })
+                    .filter(|name| {
+                        args.elf.dynamic.version_script.is_some() || provide_names.contains(name)
                     })
                     .collect();
         }
@@ -411,9 +425,7 @@ pub fn prepare_link_expanded<'link>(
     // is cheap, while LTO units need the plugin/fallback materialization path.
     // LLD's exact version-name checks consider lazy definitions present,
     // without extracting their members or exporting the definitions.
-    let mut lazy_definitions: Vec<&[u8]> = if args.elf.linking.ld_lld
-        && args.elf.dynamic.version_script.is_some()
-    {
+    let mut lazy_definitions: Vec<&[u8]> = if args.elf.linking.ld_lld && needs_lazy {
         raw.iter()
             .filter_map(|unit| match unit {
                 input_types::RawInput::Member(member) => Some(member.syms),
@@ -428,6 +440,9 @@ pub fn prepare_link_expanded<'link>(
                 | input_types::LazySym::StrongDef(name)
                 | input_types::LazySym::Common(name) => Some(*name),
                 input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
+            })
+            .filter(|name| {
+                args.elf.dynamic.version_script.is_some() || provide_names.contains(name)
             })
             .collect()
     } else {
