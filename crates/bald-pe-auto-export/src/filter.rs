@@ -64,7 +64,7 @@ impl AutoExportFilter<'_> {
             if self
                 .libraries
                 .iter()
-                .any(|name| name == "ALL" || name == basename || name == archive)
+                .any(|name| name == "ALL" || name == basename || self.lld && name == archive)
             {
                 return false;
             }
@@ -102,4 +102,33 @@ pub fn eager_members(paths: &[std::path::PathBuf], lld: bool) -> rustc_hash::FxH
         .filter(|path| lld && path.to_str().is_some_and(|name| name.ends_with(')')))
         .map(|path| bald_input_name::stable_input_name(&path.to_string_lossy()).into_owned())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AutoExportFilter;
+    #[test]
+    fn gnu_excluded_libraries_compare_only_basenames() {
+        let libraries = vec!["./libapi.a".to_owned()];
+        let filter = AutoExportFilter {
+            libraries: &libraries,
+            ..Default::default()
+        };
+        assert!(filter.allows("./libapi.a(api.o)", b"api"));
+        assert!(
+            !AutoExportFilter {
+                lld: true,
+                ..filter
+            }
+            .allows("./libapi.a(api.o)", b"api")
+        );
+        let libraries = vec!["libapi.a".to_owned()];
+        assert!(
+            !AutoExportFilter {
+                libraries: &libraries,
+                ..filter
+            }
+            .allows("./libapi.a(api.o)", b"api")
+        );
+    }
 }
