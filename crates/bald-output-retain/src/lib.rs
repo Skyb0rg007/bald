@@ -11,6 +11,8 @@
 pub mod digest;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod seal;
 pub mod side;
 
 use std::path::{Path, PathBuf};
@@ -138,6 +140,15 @@ fn intact(kept: &Path) -> bool {
 /// a copy would cost a full write, there is none.
 pub fn retain(output: &Path, cache: &Path) {
     keep(output, &path_beside(cache));
+}
+
+/// Capture a content-hash build ID before releasing rustc/Cargo. A later hard
+/// link can change ctime during copying without changing the published bytes.
+pub fn published(cache: bald_input_cache_state::CacheCommit<'_>) {
+    #[cfg(target_os = "linux")]
+    seal::published(cache);
+    #[cfg(not(target_os = "linux"))]
+    let _ = cache;
 }
 
 /// Put the kept copy back at `output`, which must be gone, if it is the

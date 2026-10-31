@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-input-load = { path = "../bald-input-load" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-atomic-write = { path = "../bald-atomic-write" }
 libc.workspace = true
@@ -20,6 +21,7 @@ bald-input-name = { path = "../bald-input-name" }
 workspace = true
 
 [dev-dependencies]
+bald-output-digest = { path = "../bald-output-digest" }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

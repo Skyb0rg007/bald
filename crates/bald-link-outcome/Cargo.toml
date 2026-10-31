@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-retain = { path = "../bald-output-retain" }
+bald-args-common = { path = "../bald-args-common" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-types = { path = "../bald-args-types" }
 bald-driver-reports = { path = "../bald-driver-reports" }

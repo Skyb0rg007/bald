@@ -6852,6 +6852,7 @@ name = "bald-link-outcome"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-types",
  "bald-driver-reports",
@@ -6860,6 +6861,7 @@ dependencies = [
  "bald-input-cache-store",
  "bald-native-types",
  "bald-output-io",
+ "bald-output-retain",
  "bald-special-output",
  "bald-subprocess",
  "bald-timing",
@@ -10675,10 +10677,12 @@ name = "bald-output-retain"
 version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-name",
+ "bald-output-digest",
  "bald-retained-build-id",
  "libc",
  "memmap2",

@@ -268,6 +268,21 @@ fn holds(path: &Path, size: u64, digest: OutputDigest, keep: Option<&OutputDiges
     true
 }
 
+/// Verify an independently owned copy against a content seal, regardless of
+/// timestamp precision. Descriptor reads also handle truncation without SIGBUS.
+pub fn matches_file(file: &std::fs::File, size: u64, digest: OutputDigest) -> bool {
+    let Some(len) = usize::try_from(size).ok() else {
+        return false;
+    };
+    let zeroed = match digest.build_id_at().map(usize::try_from) {
+        None => 0..0,
+        Some(Ok(at)) => at..at.saturating_add(OUTPUT_DIGEST_LEN),
+        Some(Err(_)) => return false,
+    };
+    partials_of(file, size, zeroed, Some(digest.bytes()))
+        .is_some_and(|parts| bald_output_digest::digest_finish(&parts, len) == digest.bytes())
+}
+
 /// Manifest-only records carry an explicit content seal; validate it even
 /// when metadata appears precise. Derived-table caches keep their usual gate.
 pub fn matches_cached(

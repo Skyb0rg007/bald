@@ -1,24 +1,19 @@
 //! Retain sparse image extents without writing their reserved zero-filled gaps.
 use std::fs::{File, Metadata};
-use std::io;
+use std::io::{self, Seek as _};
 use std::os::fd::AsRawFd as _;
 use std::path::Path;
 
 const SPARSE_ABOVE: u64 = 16 << 20;
 
-fn identity(metadata: &Metadata) -> (bald_input_name::MetadataIdentity, u64) {
-    (
-        bald_input_name::metadata_identity(metadata),
-        bald_input_name::change_time_ns(metadata),
-    )
-}
-
 pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     let source = File::open(from)?;
     let before = source.metadata()?;
+    let expected = crate::seal::get(from);
     let modified = before.modified()?;
-    if before.len() < SPARSE_ABOVE || !before.is_file() {
+    if expected.is_none() && (before.len() < SPARSE_ABOVE || !before.is_file()) {
         std::fs::copy(from, to)?;
+        verify(&source, &File::open(to)?, &before, expected)?;
         File::options()
             .write(true)
             .open(to)?
@@ -27,8 +22,9 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     }
     let len = before.len();
     let extents = data_extents(&source, len);
-    if extents.as_slice() == [(0, len)] {
+    if expected.is_none() && extents.as_slice() == [(0, len)] {
         std::fs::copy(from, to)?;
+        verify(&source, &File::open(to)?, &before, expected)?;
         File::options()
             .write(true)
             .open(to)?
@@ -48,9 +44,7 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
         }
         // A consumer may strip the released output. Kernel reads return errors
         // on truncation; never map that mutable source or certify a torn copy.
-        if identity(&source.metadata()?) != identity(&before) {
-            return Err(io::Error::other("output changed while retaining it"));
-        }
+        verify(&source, destination, &before, expected)?;
         destination.set_permissions(before.permissions())?;
         destination.set_modified(modified)
     });
@@ -62,10 +56,31 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     }) {
         // Some kernels/file systems lack copy_file_range. Keep the ordinary
         // copy backend, whose own fallback can still retain this output.
-        std::fs::copy(from, to)?;
-        File::options().write(true).open(to)?.set_modified(modified)
+        bald_atomic_write::replace_with(to, |destination| {
+            // Read the same descriptor whose generation was captured above:
+            // reopening the published path could read a different inode.
+            let mut reader = &source;
+            reader.rewind()?;
+            io::copy(&mut reader, destination)?;
+            verify(&source, destination, &before, expected)?;
+            destination.set_permissions(before.permissions())?;
+            destination.set_modified(modified)
+        })
     } else {
         result
+    }
+}
+
+fn verify(
+    source: &File,
+    destination: &File,
+    before: &Metadata,
+    expected: Option<bald_input_cache_format::CacheOutputIdentity>,
+) -> io::Result<()> {
+    if crate::seal::verifies(before, &source.metadata()?, destination, expected) {
+        Ok(())
+    } else {
+        Err(io::Error::other("output changed while retaining it"))
     }
 }
 

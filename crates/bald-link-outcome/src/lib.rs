@@ -70,6 +70,18 @@ pub fn complete_link(
             .with_kind(ErrorKind::Environment)?;
     }
     bald_input_cache_store::settle_output_before_release(cache_commit, done_fd.is_some());
+    if elf
+        && bald_output_retain::driven_by_rustc(args.common.inputs.iter().filter_map(
+            |input| match (&input.kind, input.direct) {
+                (bald_args_common::InputKind::File(std::borrow::Cow::Borrowed(path)), true) => {
+                    Some(*path)
+                }
+                _ => None,
+            },
+        ))
+    {
+        bald_output_retain::published(cache_commit);
+    }
     if let Some(fd) = done_fd {
         subprocess::notify_parent(fd)
             .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))
