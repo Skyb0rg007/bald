@@ -24,6 +24,9 @@ pub fn roots(
             }
         }
     }
+    if names.is_empty() {
+        return Vec::new();
+    }
     let mut result = Vec::new();
     for (oi, object) in objects.iter().enumerate() {
         for si in 0..object.sections.len() {
