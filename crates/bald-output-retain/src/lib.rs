@@ -8,6 +8,7 @@
 //! keeps its identity, and a patch writes through to the uplifted copy cargo
 //! is about to replace with the same bytes anyway.
 
+pub mod digest;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod side;
@@ -184,6 +185,7 @@ pub fn restored(output: &Path) -> bool {
 /// the next copy.
 #[cfg(target_os = "linux")]
 fn put_back(kept: &Path, output: &Path) -> bool {
+    bald_retained_build_id::forget(kept);
     let _ = std::fs::remove_file(stamp_path(kept));
     std::fs::rename(kept, output).is_ok() || clone(kept, output)
 }
@@ -196,6 +198,8 @@ fn put_back(kept: &Path, output: &Path) -> bool {
 /// Drop the kept copy, when the cache it belongs to is no longer good.
 pub fn forget(cache: &Path) {
     let kept = path_beside(cache);
+    #[cfg(target_os = "linux")]
+    bald_retained_build_id::forget(&kept);
     let _ = std::fs::remove_file(stamp_path(&kept));
     let _ = std::fs::remove_file(kept);
 }

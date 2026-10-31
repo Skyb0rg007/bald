@@ -756,9 +756,7 @@ fn run(
                 for p in committed.take_superseded() {
                     bald_link_outcome::remove_file_after_success(&p);
                 }
-                // rustc deletes its output before every link; the next relink
-                // restores this copy instead of linking in full. It is taken
-                // after the cache records the output, off the caller's path.
+                // Retain after the cache records the output for rustc's next link.
                 if elf_input
                     && let Some(cache) = cache_handles.commit().cache_path()
                     && bald_output_retain::driven_by_rustc(direct_input_paths(
@@ -766,7 +764,9 @@ fn run(
                     ))
                 {
                     let (output, cache) = (parsed.common.output.to_path_buf(), cache.to_owned());
-                    input_context.defer(move |_| bald_output_retain::retain(&output, &cache));
+                    input_context.defer(move |context| {
+                        bald_output_retain::digest::retain_recorded(context, &output, &cache);
+                    });
                 }
                 if let Err(error) = strategy.finish(
                     cache_handles.commit(),

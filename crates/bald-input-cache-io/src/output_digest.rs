@@ -18,6 +18,7 @@ const _: () = assert!(OUTPUT_DIGEST_LEN == bald_output_digest::DIGEST_LEN);
 #[derive(Default)]
 pub struct OutputDigests {
     required: AtomicBool,
+    retained: OnceLock<(u64, OutputDigest)>,
     /// The size and digest of the output as this link wrote or patched it,
     /// taken from its bytes in memory rather than read back.
     written: OnceLock<(u64, [u8; OUTPUT_DIGEST_LEN])>,
@@ -28,6 +29,17 @@ pub struct OutputDigests {
 }
 
 impl OutputDigests {
+    /// Remember an already computed final content-hash ID; never request hashing.
+    pub fn record_retained(&self, size: u64, at: u64, digest: [u8; OUTPUT_DIGEST_LEN]) {
+        let _ = self
+            .retained
+            .set((size, OutputDigest::new(Some(at), digest)));
+    }
+    pub fn retained(&self, size: u64) -> Option<OutputDigest> {
+        let &(written, digest) = self.retained.get()?;
+        (size == written).then_some(digest)
+    }
+
     /// Request an explicit output-content seal even on fine timestamp hosts.
     pub fn require(&self) {
         self.required.store(true, Ordering::Relaxed);
@@ -99,6 +111,10 @@ impl OutputDigests {
 /// output's mtime moves at writeback.
 static FORKED: AtomicBool = AtomicBool::new(false);
 
+/// Whether this process is the teardown child of a forked link.
+pub fn forked() -> bool {
+    FORKED.load(Ordering::Relaxed)
+}
 /// Note that this process is the teardown child of a forked link.
 pub fn note_forked() {
     FORKED.store(true, Ordering::Relaxed);

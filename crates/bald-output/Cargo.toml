@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-retain = { path = "../bald-output-retain" }
 bald-relink-lazy-capture = { path = "../bald-relink-lazy-capture" }
 bald-output-content-tables = { path = "../bald-output-content-tables" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
@@ -57,3 +58,6 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-retained-build-id = { path = "../bald-retained-build-id" }

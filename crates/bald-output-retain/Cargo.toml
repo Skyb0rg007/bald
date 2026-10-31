@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-load = { path = "../bald-input-load" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-atomic-write = { path = "../bald-atomic-write" }
 libc.workspace = true
 memmap2.workspace = true
@@ -19,3 +21,6 @@ workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-retained-build-id = { path = "../bald-retained-build-id" }

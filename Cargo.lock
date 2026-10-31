@@ -9182,6 +9182,7 @@ dependencies = [
  "bald-output-prepare",
  "bald-output-prepopulate",
  "bald-output-record-copy",
+ "bald-output-retain",
  "bald-output-synthetic",
  "bald-output-tail",
  "bald-output-unmap",
@@ -9190,6 +9191,7 @@ dependencies = [
  "bald-rayon",
  "bald-relink-lazy-capture",
  "bald-resolve-types",
+ "bald-retained-build-id",
  "libc",
 ]
 
@@ -10623,7 +10625,10 @@ version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
  "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-load",
  "bald-input-name",
+ "bald-retained-build-id",
  "libc",
  "memmap2",
  "tempfile",
@@ -14837,6 +14842,18 @@ dependencies = [
  "anyhow",
  "bald-native-argv",
  "libc",
+]
+
+[[package]]
+name = "bald-retained-build-id"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-input-cache-format",
+ "bald-input-name",
+ "bald-output-digest",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]

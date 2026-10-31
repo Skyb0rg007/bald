@@ -341,16 +341,15 @@ impl<'a> InputContext<'a> {
         *self.cleanup_pool.lock_ignoring_poison() = Some(pool);
         pool
     }
+    /// Borrow this link's retained executor without creating a worker pool.
+    pub fn retention_executor(&self) -> Option<&'a rayon::ThreadPool> {
+        *self.cleanup_pool.lock_ignoring_poison()
+    }
     /// Reuse Darwin's link workers without starting a global teardown pool.
     pub fn mac_cleanup_executor(&self) -> Option<&'a rayon::ThreadPool> {
-        #[cfg(target_os = "macos")]
-        {
-            *self.cleanup_pool.lock_ignoring_poison()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            None
-        }
+        cfg!(target_os = "macos")
+            .then(|| self.retention_executor())
+            .flatten()
     }
     /// The mapped inputs as page-discard ranges, or nothing when they are too
     /// small for parallel discard to beat ordinary teardown.

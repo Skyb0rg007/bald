@@ -470,6 +470,7 @@ struct BuildIdRequest<'a, 'link> {
     retain: Option<&'a std::sync::OnceLock<bald_output_patch::RetainedBuildId>>,
     /// Where the cache needs the finished output's digest (see `digests`).
     digests: Option<&'a OutputDigests>,
+    snapshot: bool,
 }
 
 /// Write the build ID, and note the finished output's digest in `digests`
@@ -485,6 +486,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         tail_chunk,
         retain,
         digests,
+        snapshot,
     } = request;
     let whole = |out: &[u8]| {
         if let Some(digests) = digests {
@@ -545,6 +547,9 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
             };
             let digest = digest_finish(&partials, out.len());
             out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest[..descriptor_len]);
+            if snapshot && let Some(digests) = cache::output_digests(cache.read()) {
+                digests.record_retained(out.len() as u64, descriptor as u64, digest);
+            }
             if let Some(digests) = digests.filter(|d| descriptor_len != DIGEST_LEN || d.required())
             {
                 let id = descriptor..descriptor + descriptor_len;
@@ -893,7 +898,26 @@ fn write_inner(
     }
     // The descriptor is the final write because hash IDs cover everything
     // else in the finished output.
+    #[cfg(target_os = "linux")]
+    let snapshot = final_bytes
+        && !tail_follows
+        && storage.is_one_shot()
+        && cache.is_enabled()
+        && !bald_input_cache_io::output_digest::forked()
+        && layout
+            .metadata
+            .build_id
+            .as_ref()
+            .is_some_and(|m| matches!(m.value, BuildId::Hash(DIGEST_LEN)))
+        && out.len() as u64 >= bald_retained_build_id::MIN_SIZE
+        && rayon::current_thread_index().is_some()
+        && rayon::current_num_threads() > 1
+        && bald_output_retain::driven_by_rustc(files.iter().map(|file| file.name))
+        && bald_retained_build_id::supported(&file);
+    #[cfg(not(target_os = "linux"))]
+    let snapshot = false;
     write_build_id(BuildIdRequest {
+        snapshot,
         cache,
         out,
         build_id: layout
