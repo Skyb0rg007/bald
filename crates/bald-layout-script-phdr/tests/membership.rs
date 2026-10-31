@@ -106,7 +106,7 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
             phdr_members(&sections, &outputs, &ORDER).unwrap(),
             [vec![0], vec![]]
         );
-        assert_eq!(phdr_count(&sections, &outputs, &ORDER).unwrap(), 1);
+        assert_eq!(phdr_count(&sections, &outputs, &ORDER).unwrap(), 2);
         let phdrs = declared_phdrs(&DeclaredPhdrInputs {
             anchors: &[],
             sections: &sections,

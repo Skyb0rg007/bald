@@ -93,7 +93,10 @@ pub fn build_load_segments(
                 Some(seg)
                     if (seg.flags == perm
                         || gnu_insert.is_some() && segment_perm == grouping_perm
-                        || !rosegment && (segment_perm | grouping_perm) & PF_W == 0)
+                        || !rosegment
+                            && segment_perm != PF_X
+                            && grouping_perm != PF_X
+                            && (segment_perm | grouping_perm) & PF_W == 0)
                         && (!placed || lld && scriptless)
                         && !resumes
                         && !after_bss =>

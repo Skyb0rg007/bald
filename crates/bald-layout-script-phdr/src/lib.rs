@@ -206,21 +206,13 @@ fn omitted_load(sc: &Sections, index: usize, members: &[usize]) -> bool {
         && !declaration.phdrs
 }
 
-/// LLD drops unused LOADs from the table, including the reserved header size.
+/// Header expressions count declarations before unused LOADs are removed.
 pub fn phdr_count(
     sc: &Sections,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
 ) -> Result<u64> {
-    if !sc.lld {
-        return Ok(sc.phdrs().len() as u64 + implicit_phdrs(sc, outsecs, order).len() as u64);
-    }
-    Ok(phdr_members(sc, outsecs, order)?
-        .iter()
-        .enumerate()
-        .filter(|(index, members)| !omitted_load(sc, *index, members))
-        .count() as u64
-        + implicit_phdrs(sc, outsecs, order).len() as u64)
+    Ok(sc.phdrs().len() as u64 + implicit_phdrs(sc, outsecs, order).len() as u64)
 }
 
 fn implicit_phdrs(
@@ -324,6 +316,12 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             }
             flags |= o.perm();
             align = align.max(o.align);
+        }
+        if lld
+            && d.p_type == PT_LOAD
+            && let Some(&first) = secs.first()
+        {
+            offset = Some(outsecs[first].offset.get());
         }
         if let Some(segment) = loads[di] {
             offset = secs

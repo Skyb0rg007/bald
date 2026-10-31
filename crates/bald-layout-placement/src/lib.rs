@@ -686,7 +686,7 @@ impl LldSegments {
     /// bald section is readable, so `--no-xosegment` changes nothing).
     pub fn breaks(self, lead: u32, next: u32) -> bool {
         let mut incompatible = lead ^ next;
-        if next & PF_W == 0 && !self.rosegment {
+        if next & PF_W == 0 && !self.rosegment && lead != PF_X && next != PF_X {
             incompatible &= !PF_X;
         }
         incompatible != 0
