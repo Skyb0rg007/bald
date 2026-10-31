@@ -12,6 +12,7 @@ use rustc_hash::FxHashMap;
 
 fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resolution<'a> {
     Resolution {
+        lld_symbol_ranks: Vec::new(),
         name_hash_keys: keys,
         globals,
         file_globals: Vec::new(),

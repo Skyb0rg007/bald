@@ -98,6 +98,7 @@ fn main() {
         })
         .collect();
     let resolution = Resolution {
+        lld_symbol_ranks: Vec::new(),
         name_hash_keys: keys.keys(),
         globals,
         file_globals: Vec::new(),

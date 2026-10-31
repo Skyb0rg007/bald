@@ -89,6 +89,7 @@ impl Fixture {
         ];
         placements[1].out_sec = EH_FRAME_SEC;
         let resolution = Resolution {
+            lld_symbol_ranks: Vec::new(),
             name_hash_keys: storage.name_hash().keys(),
             globals: vec![],
             file_globals: vec![],

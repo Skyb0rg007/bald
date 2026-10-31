@@ -660,6 +660,7 @@ pub fn resolve_finish<'link>(
     }
 
     Ok(Resolution {
+        lld_symbol_ranks: Vec::new(),
         original_script_defs: injected.originals,
         active_script_provides: injected.provides,
         inherited_version_nodes: None,

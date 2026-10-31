@@ -1,13 +1,14 @@
 //! Archive (.a) file parsing: GNU format, including long-name tables and
 //! thin archives.
 //!
-//! We deliberately ignore the archive symbol table (the armap). It lacks
-//! binding information, and consulting it forces GNU ld's sequential
-//! rescan semantics. Instead — like mold — every member is parsed up front
+//! Extraction ignores the armap, which lacks binding information. LLD
+//! preserves its name order separately for PLT and dynamic-symbol numbering.
+//! Every member is parsed up front
 //! (cheap: members are zero-copy slices of the already-mapped archive) and
 //! lazy extraction is decided later by a reachability fixpoint over symbol
 //! references (see resolve::select_live).
 
+mod insertion;
 pub mod lto;
 use anyhow::{Context, Result, anyhow};
 use bald_error::implementation::message as msg;
@@ -189,7 +190,13 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         // Special members (symbol tables, long-name table) are always inline,
         // even in thin archives.
         if name_field.starts_with(b"/ ") || name_field.starts_with(b"/SYM64/") {
-            pos = next_inline_member(data, body_start, size, archive_name)?; // armap: ignored
+            if context.storage().lld_input_validation() {
+                let body = member_body(data, body_start, size, archive_name)?;
+                if let Some(names) = insertion::gnu(body, name_field.starts_with(b"/SYM64/")) {
+                    context.storage().note_archive_symbols(archive_name, names);
+                }
+            }
+            pos = next_inline_member(data, body_start, size, archive_name)?;
             continue;
         }
         // BSD armap (what macOS `ar` writes): the name lives in the member
@@ -205,6 +212,12 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
                 .and_then(|end| data.get(body_start..end))
                 .unwrap_or(&[]);
             if head.starts_with(b"__.SYMDEF") {
+                if context.storage().lld_input_validation() {
+                    let body = member_body(data, body_start, size, archive_name)?;
+                    if let Some(names) = insertion::bsd(body.get(bsd_name_len..).unwrap_or(&[])) {
+                        context.storage().note_archive_symbols(archive_name, names);
+                    }
+                }
                 pos = next_inline_member(data, body_start, size, archive_name)?;
                 continue;
             }

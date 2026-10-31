@@ -1,13 +1,10 @@
 //! Sharded global symbol resolution in deterministic input order.
 //! Per-file dense maps let relocations reference globals without hashing names.
-use rustc_hash::FxHashMap;
-
 use bald_elf_types::{STB_GLOBAL, STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
-
+use rustc_hash::FxHashMap;
 pub const NSHARDS: usize = bald_input_types::NAME_SHARDS;
-
 #[repr(C)]
 pub struct ShardEntry {
     confirm: u64,
@@ -448,6 +445,8 @@ pub enum ProvideActivation<'link> {
 }
 
 pub struct Resolution<'link> {
+    /// LLD parse-time global insertion ranks, independent of reference rewriting.
+    pub lld_symbol_ranks: Vec<usize>,
     pub lazy_definitions: Vec<&'link [u8]>,
     /// Key material shared with parse-time metadata and this link's cache.
     pub name_hash_keys: &'link NameHashKeys,

@@ -11,6 +11,9 @@ pub fn ranks(
         .then(|| symbol_ranks(resolution))
 }
 fn symbol_ranks(resolution: &Resolution<'_>) -> Vec<usize> {
+    if !resolution.lld_symbol_ranks.is_empty() {
+        return resolution.lld_symbol_ranks.clone();
+    }
     let mut ranks = vec![usize::MAX; resolution.globals.len()];
     let mut next = 0;
     for globals in &resolution.file_globals {

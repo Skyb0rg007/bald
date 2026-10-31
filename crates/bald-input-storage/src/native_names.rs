@@ -31,3 +31,28 @@ impl LinkStorage {
         self.parse.native_names.get().is_some() && bald_input_origin::native::get(name).is_some()
     }
 }
+
+impl LinkStorage {
+    pub fn note_archive_symbols(&self, path: &str, names: Vec<Vec<u8>>) {
+        self.parse
+            .archive_symbols
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), names);
+    }
+    pub fn archive_symbols<'a>(&'a self, path: &str) -> Option<Vec<&'a [u8]>> {
+        let map = self.parse.archive_symbols.get()?.lock().unwrap();
+        let names = map.get(path)?;
+        Some(self.with_arena(|arena| {
+            names
+                .iter()
+                .map(|n| {
+                    let bytes = arena.alloc(n.len());
+                    bytes.copy_from_slice(n);
+                    &*bytes
+                })
+                .collect()
+        }))
+    }
+}

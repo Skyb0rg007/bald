@@ -24,6 +24,7 @@ pub fn finish_link_expanded<'link>(
     prepared: PreparedLink<'link>,
 ) -> Result<()> {
     let PreparedLink {
+        lld_symbol_names,
         lto_undefined,
         lazy_definitions,
         early_defined,
@@ -346,6 +347,18 @@ pub fn finish_link_expanded<'link>(
     )?;
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
+    if args.elf.linking.ld_lld {
+        resolution.lld_symbol_ranks = bald_symbol_insertion::ranks(
+            &resolution,
+            args.elf
+                .diagnostics
+                .trace_symbols
+                .iter()
+                .map(|s| s.as_bytes())
+                .chain(undefined.iter().map(|s| s.as_ref()))
+                .chain(lld_symbol_names.iter().copied()),
+        );
+    }
     if let Some(comdat_discarded) = &comdat_discarded {
         bald_elf_reports::dependencies::print_dependencies(
             bald_elf_reports::dependencies::DependencyInputs {

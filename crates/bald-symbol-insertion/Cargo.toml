@@ -1,0 +1,10 @@
+[package]
+name = "bald-symbol-insertion"
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+[lints]
+workspace = true

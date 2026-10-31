@@ -1882,6 +1882,7 @@ dependencies = [
  "bald-script-object-values",
  "bald-script-page-types",
  "bald-script-wrap",
+ "bald-symbol-insertion",
  "bald-timing",
 ]
 
@@ -2390,6 +2391,7 @@ dependencies = [
  "bald-script-name",
  "bald-script-parse",
  "bald-script-sections",
+ "bald-symbol-insertion",
  "bald-timing",
  "rustc-hash",
 ]
@@ -15544,6 +15546,15 @@ version = "1.0.0"
 dependencies = [
  "bald-output-stage",
  "libc",
+]
+
+[[package]]
+name = "bald-symbol-insertion"
+version = "1.0.0"
+dependencies = [
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-resolve-types",
 ]
 
 [[package]]

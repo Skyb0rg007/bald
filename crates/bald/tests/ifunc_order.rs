@@ -272,3 +272,220 @@ fn aarch64_nonalloc_import_values_follow_output_kind() {
         );
     }
 }
+
+#[test]
+fn lld_raw_symbol_insertion_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let linker = dir.path().join("ld.lld");
+    bald_test_support_base::fs::make_file_link(Path::new(env!("CARGO_BIN_EXE_bald")), &linker)
+        .unwrap();
+    for target in ["x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu"] {
+        let a = object(
+            dir.path(),
+            target,
+            "a",
+            "extern int b2; int a1=1,a2=2; int *ref=&b2;",
+        );
+        let b = object(dir.path(), target, "b", "int b1=3,b2=4;");
+        for hash in ["sysv", "gnu", "both"] {
+            for extra in [
+                None,
+                Some("--wrap=b2"),
+                Some("-u"),
+                Some("--trace-symbol=b1"),
+            ] {
+                let exe = dir.path().join("order.so");
+                let mut cmd = Command::new(&linker);
+                cmd.args(["--no-fork", "-shared", "-o"])
+                    .arg(&exe)
+                    .arg(format!("--hash-style={hash}"));
+                if let Some(arg) = extra {
+                    cmd.arg(arg);
+                    if arg == "-u" {
+                        cmd.arg("b1");
+                    }
+                }
+                output(cmd.arg(&a).arg(&b));
+                let syms = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(&exe));
+                let names: Vec<_> = syms
+                    .lines()
+                    .filter(|s| s.contains("GLOBAL"))
+                    .filter_map(|s| s.split_whitespace().last())
+                    .collect();
+                let pos = |n| names.iter().position(|s| *s == n).unwrap();
+                if hash == "sysv" {
+                    if matches!(extra, Some("-u" | "--trace-symbol=b1")) {
+                        assert!(pos("b1") < pos("a1"), "{syms}");
+                    } else {
+                        assert!(pos("b2") < pos("b1"), "{syms}");
+                    }
+                }
+            }
+        }
+        let g = object(
+            dir.path(),
+            target,
+            "g",
+            "static int impl(void){return 1;} static void *r(void){return impl;} int g(void) __attribute__((ifunc(\"r\")));",
+        );
+        let f = object(
+            dir.path(),
+            target,
+            "f",
+            "int g(void); static int impl(void){return 2;} static void *r(void){return g()?impl:0;} int f(void) __attribute__((ifunc(\"r\")));",
+        );
+        let usef = object(
+            dir.path(),
+            target,
+            "usef",
+            "int f(void); int api(void){return f();}",
+        );
+        let archive = dir.path().join("liborder.a");
+        let _ = std::fs::remove_file(&archive);
+        output(
+            Command::new("ar")
+                .arg("rcs")
+                .arg(&archive)
+                .args([&g, &f, &usef]),
+        );
+        let exe = dir.path().join("archive.so");
+        output(
+            Command::new(&linker)
+                .args(["--no-fork", "-shared", "-z", "now", "-u", "api", "-o"])
+                .arg(&exe)
+                .arg(&archive),
+        );
+        let relocs = output(Command::new("readelf").args(["-rW"]).arg(exe));
+        let slots: Vec<_> = relocs.lines().filter(|l| l.contains("JUMP_SLOT")).collect();
+        let pos = |n| slots.iter().position(|l| l.contains(n)).unwrap();
+        assert!(pos(" g ") < pos(" f "), "{target}: {relocs}");
+        // Exchange armap rows without changing physical member order.
+        let mut bytes = std::fs::read(&archive).unwrap();
+        let count = u32::from_be_bytes(bytes[68..72].try_into().unwrap()) as usize;
+        let names = 72 + count * 4;
+        assert_eq!(&bytes[names..names + 4], b"g\0f\0");
+        for i in 0..4 {
+            bytes.swap(72 + i, 76 + i);
+        }
+        bytes.swap(names, names + 2);
+        std::fs::write(&archive, bytes).unwrap();
+        let exe = dir.path().join("reversed.so");
+        output(
+            Command::new(&linker)
+                .args(["--no-fork", "-shared", "-z", "now", "-u", "api", "-o"])
+                .arg(&exe)
+                .arg(&archive),
+        );
+        let relocs = output(Command::new("readelf").args(["-rW"]).arg(exe));
+        let slots: Vec<_> = relocs.lines().filter(|l| l.contains("JUMP_SLOT")).collect();
+        let pos = |n| slots.iter().position(|l| l.contains(n)).unwrap();
+        assert!(pos(" f ") < pos(" g "), "{target}: {relocs}");
+    }
+}
+
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn lld_local_and_option_ifunc_dependencies_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let linker = dir.path().join("ld.lld");
+    bald_test_support_base::fs::make_file_link(Path::new(env!("CARGO_BIN_EXE_bald")), &linker)
+        .unwrap();
+    let obj = object(
+        dir.path(),
+        "x86_64-linux-gnu",
+        "locals",
+        "static int one(void){return 1;} static int two(void){return 2;} static void *rg(void){return one;} int g(void) __attribute__((ifunc(\"rg\"))); static void *rf(void){return g()==1?one:two;} static int f(void) __attribute__((ifunc(\"rf\"))); int main(void){return f()!=1;}",
+    );
+    output(Command::new("objcopy").arg("--localize-symbol=f").arg(&obj));
+    for mode in ["-pie", "-no-pie", "-static"] {
+        let exe = dir.path().join("local");
+        output(
+            Command::new("clang")
+                .arg(format!("--ld-path={}", linker.display()))
+                .arg(&obj)
+                .args([mode, "-o"])
+                .arg(&exe),
+        );
+        output(&mut Command::new(exe));
+    }
+    let first = object(
+        dir.path(),
+        "x86_64-linux-gnu",
+        "first",
+        "int f(void),g(void); int main(void){return f()!=1 || g()!=1;}",
+    );
+    let defs = object(
+        dir.path(),
+        "x86_64-linux-gnu",
+        "defs",
+        "static int one(void){return 1;} static int two(void){return 2;} int g(void); static void *rf(void){return g()==1?one:two;} int f(void) __attribute__((ifunc(\"rf\"))); static void *rg(void){return one;} int g(void) __attribute__((ifunc(\"rg\")));",
+    );
+    let script = dir.path().join("extern.ld");
+    std::fs::write(&script, "EXTERN(g)").unwrap();
+    for option in ["--undefined=g", "--trace-symbol=g", "-T"] {
+        for mode in ["-pie", "-no-pie"] {
+            let exe = dir.path().join("forced");
+            let mut cmd = Command::new("clang");
+            cmd.arg(format!("--ld-path={}", linker.display()))
+                .args([&first, &defs])
+                .arg(format!("-Wl,{option}"));
+            if option == "-T" {
+                cmd.arg(format!("-Wl,{}", script.display()));
+            }
+            output(cmd.args([mode, "-o"]).arg(&exe));
+            output(&mut Command::new(exe));
+        }
+    }
+}
+
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn sysv_imported_ifunc_observes_initialized_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let linker = dir.path().join("ld.lld");
+    bald_test_support_base::fs::make_file_link(Path::new(env!("CARGO_BIN_EXE_bald")), &linker)
+        .unwrap();
+    let b = object(
+        dir.path(),
+        "x86_64-linux-gnu",
+        "provider",
+        "int cb(void); static int one(void){return 1;} static int two(void){return 2;} static void *r(void){return cb()==1?one:two;} int gif(void) __attribute__((ifunc(\"r\")));",
+    );
+    let a = object(
+        dir.path(),
+        "x86_64-linux-gnu",
+        "consumer",
+        "int sel=1; int cb(void){return sel;} int gif(void); int api(void){int (*volatile p)(void)=gif;return p()*10+cb();}",
+    );
+    let m = object(
+        dir.path(),
+        "x86_64-linux-gnu",
+        "main",
+        "int api(void); int main(void){return api()!=11;}",
+    );
+    let libb = dir.path().join("libb.so");
+    let liba = dir.path().join("liba.so");
+    output(
+        Command::new(&linker)
+            .args(["--no-fork", "-shared", "--hash-style=sysv", "-o"])
+            .arg(&libb)
+            .arg(b),
+    );
+    output(
+        Command::new(&linker)
+            .args(["--no-fork", "-shared", "--hash-style=sysv", "-o"])
+            .arg(&liba)
+            .arg(a)
+            .arg(&libb),
+    );
+    let exe = dir.path().join("run");
+    output(
+        Command::new("clang")
+            .arg(m)
+            .args([&liba, &libb])
+            .arg(format!("-Wl,-rpath,{}", dir.path().display()))
+            .arg("-o")
+            .arg(&exe),
+    );
+    output(&mut Command::new(exe));
+}

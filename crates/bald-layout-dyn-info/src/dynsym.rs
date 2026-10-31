@@ -70,65 +70,33 @@ pub(super) fn build(
         .chain(inputs.copies.iter().map(|copy| copy.global))
         .chain(inputs.exports.iter().copied())
         .collect();
-    if policy.lld && !inputs.exports.is_empty() {
-        let start = order.len() - inputs.exports.len();
-        let mut pending = vec![false; resolution.globals.len()];
-        for id in inputs.exports {
-            pending[id.index()] = true;
+    let sysv_order = policy.lld && matches!(policy.hash_style, HashStyle::Sysv);
+    let participating = if sysv_order {
+        order.extend_from_slice(inputs.participating_naked);
+        &[][..]
+    } else {
+        inputs.participating_naked
+    };
+    if policy.lld && !resolution.lld_symbol_ranks.is_empty() {
+        let start = if sysv_order {
+            0
+        } else {
+            undefined_imports.len()
+        };
+        // Dense insertion ranks permit a linear reorder even for huge export tables.
+        let mut ranked = vec![None; resolution.lld_symbol_ranks.len()];
+        let mut tail = Vec::new();
+        for &id in &order[start..] {
+            match resolution.lld_symbol_ranks.get(id.index()).copied() {
+                Some(rank) if rank < ranked.len() => ranked[rank] = Some(id),
+                _ => tail.push(id),
+            }
         }
-        let mut next = start;
-        for &id in resolution
-            .file_globals
-            .iter()
-            .flat_map(|ids| ids.iter())
-            .chain(inputs.exports)
+        for (destination, id) in order[start..]
+            .iter_mut()
+            .zip(ranked.into_iter().flatten().chain(tail))
         {
-            if std::mem::replace(&mut pending[id.index()], false) {
-                order[next] = id;
-                next += 1;
-            }
-        }
-    }
-    // Equal-name copies can also change runtime interposition.
-    let mut reordered = false;
-    if policy.lld && !inputs.copies.is_empty() {
-        let copy_names: FxHashSet<&[u8]> = inputs
-            .copies
-            .iter()
-            .map(|copy| split_symver(resolution.globals[copy.global.index()].name).0)
-            .collect();
-        let mut positions: FxHashMap<&[u8], Vec<usize>> = FxHashMap::default();
-        for (position, &id) in order.iter().enumerate().skip(undefined_imports.len()) {
-            let name = split_symver(resolution.globals[id.index()].name).0;
-            if copy_names.contains(name) {
-                positions.entry(name).or_default().push(position);
-            }
-        }
-        positions.retain(|_, positions| positions.len() > 1);
-        if !positions.is_empty() {
-            let mut ranks: FxHashMap<GlobalId, usize> = positions
-                .values()
-                .flatten()
-                .map(|&position| (order[position], usize::MAX))
-                .collect();
-            for (rank, &id) in resolution
-                .file_globals
-                .iter()
-                .flat_map(|ids| ids.iter())
-                .enumerate()
-            {
-                if let Some(first) = ranks.get_mut(&id) {
-                    *first = (*first).min(rank);
-                }
-            }
-            for positions in positions.values() {
-                let mut ids: Vec<_> = positions.iter().map(|&p| order[p]).collect();
-                ids.sort_by_key(|id| ranks[id]);
-                for (&position, id) in positions.iter().zip(ids) {
-                    order[position] = id;
-                }
-            }
-            reordered = true;
+            *destination = id;
         }
     }
     let cached_hashes = bald_performance_policy::symbols::PRODUCTION
@@ -148,17 +116,17 @@ pub(super) fn build(
             resolution,
             policy,
             inputs.explicit_versions,
-            if reordered { 0 } else { inputs.exports.len() },
-            inputs.participating_naked,
+            if policy.lld { 0 } else { inputs.exports.len() },
+            participating,
             order,
         )?;
     } else {
-        build_small(&mut symbols, resolution, inputs.participating_naked, order)?;
+        build_small(&mut symbols, resolution, participating, order)?;
     }
     insert_participating(
         &mut symbols,
         resolution,
-        inputs.participating_naked,
+        participating,
         undefined_imports.len(),
         policy.hash_style,
         cached_hashes,

@@ -531,6 +531,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     };
     undefined.extend(script_undefined.into_iter().flatten());
     Ok(PreparedLink {
+        lld_symbol_names: Vec::new(),
         lto_undefined: Vec::new(),
         lazy_definitions: Vec::new(),
         early_defined: None,

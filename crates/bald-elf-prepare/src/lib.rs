@@ -88,6 +88,11 @@ pub fn prepare_link_expanded<'link>(
         .unwrap_or_default();
     let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
+    let lld_symbol_names = if linking.ld_lld {
+        bald_symbol_insertion::names(input_context.storage(), &raw)
+    } else {
+        Vec::new()
+    };
     let mut raw = raw;
     let mut dependent_libraries = bald_elf_driver_inputs::DependentLibraries::default();
     dependent_libraries.append(
@@ -486,6 +491,7 @@ pub fn prepare_link_expanded<'link>(
             PreparedLink {
                 needed,
                 lazy_definitions,
+                lld_symbol_names,
                 ..prepared
             },
         )
@@ -523,6 +529,7 @@ pub fn prepare_link_expanded<'link>(
         PreparedLink {
             needed,
             lazy_definitions,
+            lld_symbol_names,
             ..prepared
         },
     )
