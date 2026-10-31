@@ -438,6 +438,11 @@ pub fn resolve_finish<'link>(
             files.first().map_or(0, |file| file.e_machine),
         )
     });
+    let merged_len = if symbols.ld_lld {
+        merged_len
+    } else {
+        globals.len()
+    };
     if symbols.ld_lld {
         bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
     }
