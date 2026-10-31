@@ -1,3 +1,4 @@
+mod alignment;
 use anyhow::{Context, Result};
 use bald_dynamic::validate_elf_string_table;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
@@ -113,7 +114,6 @@ fn parse_headers<'link>(
     } else {
         data
     };
-    // Validate the capacity of compact IDs and name lengths before hot loops.
     const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 - 1;
     if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
         return Err(msg(format!(
@@ -160,6 +160,7 @@ fn parse_headers<'link>(
         "section headers",
     )
     .map_err(|e| context_error(e, format!("{name}: bad section header table")))?;
+    let sections = alignment::normalize(storage, sections);
     if ehdr.e_machine == 0
         && sections
             .iter()
@@ -199,27 +200,20 @@ fn scan_sections<'link>(
         attributes_section: None,
     };
     for (i, shdr) in headers.sections.iter().enumerate() {
-        // Headers stream in order, but their names are scattered over the
-        // string table: fetch the name a few headers ahead.
         if let Some(ahead) = headers.sections.get(i + 16)
             && let Some(byte) = headers.shstrtab.get(ahead.sh_name as usize)
         {
             bald_parallel_write::prefetch_read(byte);
         }
-        // As LLD, reject padding alignments above 4 GiB.
         if shdr.sh_name as usize >= headers.shstrtab.len()
             || shdr.sh_addralign > u64::from(u32::MAX)
             || shdr.sh_addralign & shdr.sh_addralign.wrapping_sub(1) != 0
         {
             return Err(bad_section_header(name, i, shdr, headers.shstrtab.len()));
         }
-        // `.gnu.lto_*` marks LTO intermediate representation. When the caller
-        // asked for the probe (the expansion path, where a plugin may claim
-        // the file), stop immediately — the bits are the plugin's problem.
         let nm = name_at(headers.shstrtab, shdr.sh_name);
         scan.section_features.observe(shdr, nm);
         scan.name_facts.observe(shdr, nm);
-        // Prehashed declined archive claims still require slim-LTO rejection.
         if nm.get(1) == Some(&b'g') {
             if nm.starts_with(b".gnu.lto_") {
                 if options.probe_lto {
@@ -258,13 +252,7 @@ fn scan_sections<'link>(
             SHT_GROUP => scan.groups.push(SectionId::from_usize_unchecked(i)),
             _ => {}
         }
-        // Every section that carries file content must lie within the
-        // file. A malformed sh_size/sh_offset — e.g. a section claiming
-        // 0xffff_ffff_ffff_ffff bytes in a tiny object — would otherwise
-        // flow into layout as a section size and overrun the output
-        // image (panicking in the write-phase slice split). NOBITS
-        // occupies no file bytes, so its sh_size is a memory size and is
-        // left unchecked above.
+        // File-backed sections must fit the input; NOBITS sizes describe memory.
         let fits =
             bald_binary_read::slice_u64(headers.data, shdr.sh_offset, shdr.sh_size).is_some();
         if !fits {
@@ -493,7 +481,6 @@ fn lookup_cache<'link>(
     }
     CacheLookup { tables, probe }
 }
-
 fn global_symbol_metadata<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
@@ -531,7 +518,6 @@ fn global_symbol_metadata<'link>(
     }
     m
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "COMDAT parsing needs nine independent table views and policies"
@@ -672,7 +658,6 @@ fn parse_comdat_tables<'link>(
         signatures: &sig_out[..n.min(sig_out.len())],
     })
 }
-
 fn section_name_lengths<'link>(
     storage: &'link LinkStorage,
     headers: Headers<'link>,
@@ -705,7 +690,6 @@ fn section_name_lengths<'link>(
         }
     }
 }
-
 /// Parse one object, already arena-boxed: constructing in place spares each
 /// caller moves of the wide `ObjectFile` through result rewraps.
 fn object_parse_impl<'link>(
@@ -857,7 +841,6 @@ fn object_parse_impl<'link>(
     } else {
         None
     };
-
     // SAFETY: metadata teardown does not read borrowed input.
     Ok(ObjectParse::Object(storage.with_arena(|arena| unsafe {
         arena.boxed_borrowed(ObjectFile {
@@ -902,7 +885,6 @@ fn object_parse_impl<'link>(
         })
     })))
 }
-
 /// Parse an object during expansion, where a linker plugin may claim LTO
 /// input: `None` means the file carries `.gnu.lto_*` sections and stays raw
 /// for the claim pass. One section walk decides both.
@@ -931,7 +913,6 @@ pub fn parse_object_or_lto<'link>(
         ObjectParse::Lto => None,
     })
 }
-
 /// Borrow object content in place, including 2-aligned archive members;
 /// align only structural tables via `aligned_slice`.
 pub fn parse_object<'link>(
@@ -941,7 +922,6 @@ pub fn parse_object<'link>(
 ) -> Result<&'link mut ObjectFile<'link>> {
     parse_non_lto(storage, name, data, None)
 }
-
 fn parse_non_lto<'link>(
     storage: &'link LinkStorage,
     name: &'link str,
@@ -968,7 +948,6 @@ fn parse_non_lto<'link>(
         .and_then(require_object)
         .map_err(|e| context_error(e, format!("failed to parse {name}")))
 }
-
 /// Parse the slim LTO object emitted by GCC's plugin for a relocatable link.
 /// It is safe only as input to Bald's `-r` writer, which preserves its IR
 /// sections for a later final LTO link instead of treating them as machine

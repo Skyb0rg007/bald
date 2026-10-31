@@ -16,6 +16,7 @@ pub(super) fn members(
     dll: &[u8],
     exports: &[ExportSymbol],
     leading_underscore: bool,
+    compat_symbols: bool,
 ) -> Result<crate::Members> {
     let (rva, wide) = match machine {
         IMAGE_FILE_MACHINE_AMD64 => (IMAGE_REL_AMD64_ADDR32NB, true),
@@ -29,7 +30,7 @@ pub(super) fn members(
     );
     let mut members = Vec::new();
     let mut index = Vec::new();
-    for (bytes, name) in crate::descriptor::members(machine, dll)? {
+    for (bytes, name) in crate::descriptor::members(machine, dll, true)? {
         index.push((name, members.len()));
         members.push(bytes);
     }
@@ -39,7 +40,7 @@ pub(super) fn members(
         .map(|s| s.name.as_slice())
         .collect();
     let stem = dll.rfind_byte(b'.').map_or(dll, |at| &dll[..at]);
-    let descriptor = bstr::concat([b"__IMPORT_DESCRIPTOR_".as_slice(), stem]);
+    let descriptor = crate::descriptor::descriptor_name(stem, true);
     for export in exports.iter().filter(|s| !s.private) {
         let (name, kind) = bald_pe_implib_names::import_symbol(
             if leading_underscore {
@@ -63,10 +64,12 @@ pub(super) fn members(
         // Both exported pointer symbols name offset zero of .idata$5.
         let mut symbols = vec![
             (imp.as_slice(), 1, 2),
-            (compat.as_slice(), 1, 2),
             (b".idata$6".as_slice(), 3, 3),
             (descriptor.as_slice(), 0, 2),
         ];
+        if compat_symbols {
+            symbols.push((compat.as_slice(), 1, 2));
+        }
         let mut slot = vec![0; if wide { 8 } else { 4 }];
         let relocs = if export.noname {
             let ordinal = u64::from(export.ordinal) | if wide { 1u64 << 63 } else { 1u64 << 31 };
@@ -74,7 +77,7 @@ pub(super) fn members(
             slot.copy_from_slice(&ordinal.to_le_bytes()[..width]);
             Vec::new()
         } else {
-            vec![(0, 2, rva)]
+            vec![(0, 1, rva)]
         };
         let mut hint = export.ordinal.to_le_bytes().to_vec();
         hint.extend_from_slice(import);
@@ -134,7 +137,9 @@ pub(super) fn members(
             index.push((name.to_vec(), members.len()));
         }
         index.push((imp.clone(), members.len()));
-        index.push((compat.clone(), members.len()));
+        if compat_symbols {
+            index.push((compat.clone(), members.len()));
+        }
         members.push(object(machine, &sections, &symbols)?);
     }
     Ok((members, index))

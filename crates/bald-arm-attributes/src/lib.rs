@@ -537,11 +537,31 @@ pub fn merge_output(
     let big = inputs
         .first()
         .is_some_and(|s| files[s.file().index()].big_endian);
+    let thumb = thumb_only(&merged, big);
+    let m_profile = is_m_profile(&merged, big);
+    let mut arch = cpu_arch(&merged, big);
+    if m_profile && !thumb {
+        // M-profile requirements must not upgrade the ARM callers' thunk ISA.
+        let mut arm_arch = None;
+        for section in inputs {
+            let file = files[section.file().index()];
+            let parsed = parse(
+                file.section_bytes(section.section().index())?,
+                file.big_endian,
+                &mut BTreeMap::new(),
+            )?;
+            if int(&parsed, 8) != 0 {
+                let value = int(&parsed, TAG_CPU_ARCH);
+                arm_arch = Some(arm_arch.map_or(value, |old: u64| old.min(value)));
+            }
+        }
+        arch = arm_arch.unwrap_or(arch);
+    }
     let summary = Summary {
-        cpu_arch: cpu_arch(&merged, big),
+        cpu_arch: arch,
         v7a: is_v7a(&merged, big),
-        m_profile: is_m_profile(&merged, big),
-        thumb_only: thumb_only(&merged, big),
+        m_profile: m_profile && thumb,
+        thumb_only: thumb,
     };
     let bytes = if lld && let Some(first) = inputs.first() {
         files[first.file().index()]

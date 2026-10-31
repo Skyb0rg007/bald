@@ -208,7 +208,7 @@ pub fn write_symbols<'link>(
         })
         .flatten();
         let mut defined = None;
-        let (st_info, shndx, size, value) = match g.def {
+        let (mut st_info, shndx, mut size, value) = match g.def {
             Definition::Dynamic {
                 sym_type: resolved_type,
                 size,
@@ -503,6 +503,16 @@ pub fn write_symbols<'link>(
                 ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
             }
         };
+        if !layout.lld
+            && let Some(Definition::Dynamic {
+                sym_type,
+                size: original_size,
+                ..
+            }) = resolution.original_script_defs.get(&gidx)
+        {
+            st_info = (st_info & 0xf0) | sym_type;
+            size = *original_size;
+        }
         // Resolution already merged declaration visibility at the winner.
         // ppc64 also publishes where the definition's local entry point is.
         let mut st_other = g.visibility();

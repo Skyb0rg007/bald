@@ -100,7 +100,7 @@ fn binding<'link, T: ExtractionInput<'link>>(
                 }
             }
             ExtractionView::Dso(library) => {
-                if let Some(symbol) = library.defs.get(name) {
+                if let Some(symbol) = library.definition(name) {
                     dso = Some(!symbol.weak);
                 }
                 weak_reference |= library

@@ -1,7 +1,6 @@
 //! Shared object (DSO) inputs: parse the dynamic symbol table and soname.
 //!
-//! A DSO contributes definitions to symbol resolution (at lower precedence than any regular definition) and a DT_NEEDED entry; nothing of its
-//! contents is copied into the output.
+//! DSOs contribute lower-priority definitions and DT_NEEDED, without copying contents.
 mod security;
 mod warnings;
 use anyhow::{Context, Result};
@@ -164,6 +163,17 @@ pub fn export_candidate_names<'link>(
         .collect()
 }
 impl<'link> SharedObject<'link> {
+    /// Resolve @@ requests through the default definition, without extra DSO keys.
+    #[inline]
+    pub fn definition(&self, name: &[u8]) -> Option<&&'link DsoSym<'link>> {
+        self.defs.get(name).or_else(|| self.default_version(name))
+    }
+    #[cold]
+    fn default_version(&self, name: &[u8]) -> Option<&&'link DsoSym<'link>> {
+        let at = name.windows(2).position(|bytes| bytes == b"@@")?;
+        let symbol = self.defs.get(&name[..at])?;
+        (symbol.version == Some(&name[at + 2..])).then_some(symbol)
+    }
     pub fn definition_index(&self, symbol: &DsoSym<'_>) -> u32 {
         (((std::ptr::from_ref(symbol) as usize).saturating_sub(self.dynsym_base))
             / std::mem::size_of::<DsoSym<'_>>()) as u32
@@ -277,9 +287,7 @@ impl<'link> SharedObject<'link> {
                 std::mem::size_of::<Shdr>()
             )));
         }
-        // e_shnum == 0 means the real count is stored in section header 0.
-        // This is mandatory once the count reaches ELF's reserved-index
-        // range, but producers may use the extended encoding below it too.
+        // Extended section counts live in section header zero.
         let shnum = if ehdr.e_shnum == 0 && ehdr.e_shoff != 0 {
             let first: &[Shdr] = cast_slice(data, ehdr.e_shoff, 1, "section header 0")
                 .with_context(|| format!("{name}: bad section header 0"))?;
@@ -498,9 +506,7 @@ impl<'link> SharedObject<'link> {
                             versioned.push((nm, v, entry));
                         }
                     }
-                    // Pack every `base@version` key into one storage-owned
-                    // buffer and index the deferred entries, first of a key
-                    // winning.
+                    // Pack explicit-version keys into one buffer, first key winning.
                     let total: usize = versioned
                         .iter()
                         .map(|(nm, v, _)| nm.len() + 1 + v.len())

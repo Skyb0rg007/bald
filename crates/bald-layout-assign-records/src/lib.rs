@@ -153,9 +153,9 @@ pub fn bulk_copy_records(
 
 /// A `--defsym` alias is a GLOBAL symbol of size 0 in `.symtab`, as in
 /// ld.bfd and lld, even when its target is weak or GNU-unique. Version-script
-/// localization is applied afterward.
-pub fn alias_records(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
-    for alias in aliases {
+/// localization is applied afterward. GNU preserves displaced DSO metadata.
+pub fn alias_records(records: &mut GlobalRecords<'_>, resolution: &Resolution<'_>, lld: bool) {
+    for alias in &resolution.defsym_aliases {
         let symbol = record_mut(records, alias.index());
         if let Some(symbol) = symbol {
             symbol.st_size = 0;
@@ -167,6 +167,16 @@ pub fn alias_records(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
             && let Some(Some(record)) = records.get_mut(alias.index())
         {
             record.origin = None;
+        }
+    }
+    if !lld {
+        for (&id, definition) in &resolution.original_script_defs {
+            if let bald_resolve_types::Definition::Dynamic { sym_type, size, .. } = *definition
+                && let Some(symbol) = record_mut(records, id.index())
+            {
+                symbol.st_size = size;
+                symbol.st_info = (symbol.st_info & 0xf0) | sym_type;
+            }
         }
     }
 }
