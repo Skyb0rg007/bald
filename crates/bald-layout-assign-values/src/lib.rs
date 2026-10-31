@@ -934,8 +934,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     self.layout.sections.placements[reference.file.index()].get(shndx as usize)
                 && placement.out_sec.output_section().is_some()
             {
-                // The input section the deletions are keyed by, not the
-                // output section the record names below.
+                // Deletions use input section keys.
                 let section =
                     InputSectionId::from_usize_unchecked(reference.file.index(), shndx as usize);
                 let offset = if RELAXED {

@@ -225,8 +225,7 @@ impl RelocScan for X86<'_> {
         class & RC_ABS64 != 0
     }
 
-    /// The common classes need the symbol only for an import or an IFUNC
-    /// stub, which a static link without IFUNCs cannot have.
+    /// Common classes need symbols only for imports and IFUNCs.
     #[inline(always)]
     fn resolves(&self, _: &FileCx<'_>, class: u8) -> bool {
         class & (RC_FULL | RC_PIE_ABS | RC_SYMBOL) != 0
