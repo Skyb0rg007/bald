@@ -1,6 +1,5 @@
 //! Final SHF_MERGE liveness filtering, rebasing, and write planning.
 use bald_gc_edges::merge::MergeRoot;
-
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -164,6 +163,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     merge_inputs: &[InputSectionId],
     script: Option<&bald_script_sections::Sections>,
     merge_roots: Option<&[MergeRoot]>,
+    lld: bool,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let merge_index = MergeIndex::new(
@@ -188,7 +188,10 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 Some(bald_script_sections::Place::Into { keep: true, .. })
             )
         });
-        let whole = shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep;
+        let whole = (!lld && !dropped(section.file().index(), section.section().index()))
+            || shdr.sh_flags & SHF_ALLOC == 0
+            || shdr.sh_flags & SHF_GNU_RETAIN != 0
+            || keep;
         wholly_live_names[pd.sec_ni[si].index()] &= whole;
         whole_inputs[si] = whole;
     }
@@ -616,6 +619,7 @@ pub struct MergeDedupContext<'a, 'opts, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub gc_sections: bool,
+    pub lld: bool,
     pub script: Option<&'opts bald_script_sections::Sections>,
     pub merge_inputs: &'a [InputSectionId],
     pub merge_roots: Option<&'a [MergeRoot]>,
@@ -635,6 +639,7 @@ pub fn gc_prescanned<'link>(
         script,
         merge_inputs,
         merge_roots,
+        lld,
         ..
     } = context;
     match dedup {
@@ -646,6 +651,7 @@ pub fn gc_prescanned<'link>(
             merge_inputs,
             script,
             merge_roots,
+            lld,
         ),
         PreDedup::Large(pd) => gc_merge_fragments::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
             pd,
@@ -655,6 +661,7 @@ pub fn gc_prescanned<'link>(
             merge_inputs,
             script,
             merge_roots,
+            lld,
         ),
     }
 }
@@ -680,6 +687,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         files,
         resolution,
         gc_sections,
+        lld,
         script,
         merge_inputs,
         merge_roots,
@@ -713,6 +721,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             merge_inputs,
             script,
             merge_roots,
+            lld,
         )?,
         None => None,
     };

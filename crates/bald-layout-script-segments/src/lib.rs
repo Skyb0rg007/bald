@@ -127,6 +127,14 @@ pub fn layout(
         if is_tbss(o) {
             if let Some(group) = groups.last_mut() {
                 group.push((position, s));
+                if policy.rules.lld.is_none()
+                    && last.is_some_and(|(lma, vma, _, _)| {
+                        lma.wrapping_sub(vma) == o.lma.get().wrapping_sub(o.addr)
+                    })
+                {
+                    writable |= o.flags & SHF_WRITE != 0;
+                    executable |= o.flags & SHF_EXECINSTR != 0;
+                }
             }
             continue;
         }
@@ -189,6 +197,9 @@ pub fn layout(
                             && (rules.lld)
                                 .is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true)));
                         relro_end || skips || page_rules || lld
+                            || rules.lld.is_some()
+                                && o.script_index().and_then(|i| policy.script.commands().get(i))
+                                    .is_some_and(|c| matches!(c, bald_script_sections::Command::Output(output) if output.at.is_some()))
                     }
                 }
             }

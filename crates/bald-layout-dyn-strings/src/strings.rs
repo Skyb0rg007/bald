@@ -40,7 +40,8 @@ pub fn append_loader_strings(
         .iter()
         .enumerate()
         .filter(|(index, dso)| {
-            !dso.as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(*index))
+            !dso.indirect
+                && (!dso.as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(*index)))
         })
         .filter(|(index, _)| emitted.insert(identities[*index]))
         .map(|(_, dso)| dso)

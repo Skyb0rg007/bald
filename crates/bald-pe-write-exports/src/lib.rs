@@ -130,7 +130,7 @@ pub fn plan(
             i386,
         );
     }
-    if i386 {
+    if i386 || !opts.stdcall.msvc {
         stdcall_names(&mut requests, opts.stdcall);
     }
     let requests = assign_ordinals(requests, !opts.stdcall.msvc)?;
@@ -583,6 +583,19 @@ fn decorate_targets(
 /// `--kill-at` exports each `name@N` (or fastcall `@name@N`) as `name`;
 /// `--add-stdcall-alias` exports it as both. Whether `--kill-at` renamed
 /// any.
+fn export_rename(name: &[u8], stdcall: StdcallExports) -> Option<&[u8]> {
+    if stdcall.msvc {
+        return kill_at(name);
+    }
+    let name = name.strip_prefix(b"@").unwrap_or(name);
+    let at = if stdcall.kill_at {
+        name.iter().rposition(|&b| b == b'@')
+    } else {
+        name.iter().position(|&b| b == b'@')
+    }?;
+    Some(&name[..at])
+}
+
 fn stdcall_names(
     requests: &mut FxHashMap<BString, ExportRequest>,
     stdcall: StdcallExports,
@@ -594,11 +607,11 @@ fn stdcall_names(
     // `other`.
     let decorated: Vec<BString> = requests
         .keys()
-        .filter(|name| kill_at(name).is_some())
+        .filter(|name| export_rename(name, stdcall).is_some())
         .cloned()
         .collect();
     for name in &decorated {
-        let plain = BString::from(kill_at(name).expect("listed above"));
+        let plain = BString::from(export_rename(name, stdcall).expect("listed above"));
         let request = if stdcall.kill_at {
             requests.remove(name).expect("listed above")
         } else {
@@ -619,7 +632,7 @@ fn stdcall_names(
     }
     if stdcall.kill_at {
         for request in requests.values_mut() {
-            if !request.forwarder && kill_at(&request.target).is_some() {
+            if !request.forwarder && export_rename(&request.target, stdcall).is_some() {
                 request.renames.get_or_insert_default().killed = true;
             }
         }

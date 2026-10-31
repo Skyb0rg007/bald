@@ -294,6 +294,8 @@ fn main() {
             incremental_recording: true,
             pac_iplt: false,
             lld: mode == "lld" || mode == "tls",
+            empty_data_alignment: 4096,
+            ldata_segment: None,
         })
     };
     let mut resolution = make_resolution();

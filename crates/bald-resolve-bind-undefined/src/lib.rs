@@ -53,7 +53,7 @@ pub fn classify<'link, const HEADER_START: bool>(
     let undefined: Vec<usize> = candidates
         .iter()
         .map(|global| global.index())
-        .filter(|&index| globals[index].rank == RANK_UNDEF)
+        .filter(|&index| globals[index].rank == RANK_UNDEF && !globals[index].version_alias)
         .inspect(|&index| {
             let name = globals[index].name;
             let physical = inputs

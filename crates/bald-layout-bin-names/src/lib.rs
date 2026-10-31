@@ -133,6 +133,23 @@ pub fn orphan_output_name<'link>(
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
+    if lld && section_prefix(name, b".ltext") {
+        if keep_text_prefix {
+            for stem in [
+                b".ltext.hot".as_slice(),
+                b".ltext.unlikely",
+                b".ltext.startup",
+                b".ltext.exit",
+                b".ltext.split",
+                b".ltext.unknown",
+            ] {
+                if section_prefix(name, stem) {
+                    return stem;
+                }
+            }
+        }
+        return b".ltext";
+    }
     if lld && name.get(1) == Some(&b'c') && section_prefix(name, b".ctors") {
         return b".ctors";
     }
@@ -821,13 +838,17 @@ pub fn refresh_metadata_offsets(
             continue;
         }
         for item in &plan.items {
-            if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
-                && bald_layout_script_types::metadata_name(name)
-                && let Some(source) = outsecs
-                    .iter()
-                    .position(|section| section.name.as_ref() == *name)
-                && source != host
-            {
+            let source = match item {
+                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => Some(section.index()),
+                bald_layout_script_types::ScriptItem::Synthetic { name }
+                    if bald_layout_script_types::metadata_name(name)
+                        || matches!(*name, b".rela.dyn" | b".rel.dyn") =>
+                {
+                    outsecs.iter().position(|section| section.name.as_ref() == *name)
+                }
+                _ => None,
+            };
+            if let Some(source) = source.filter(|&source| source != host) {
                 outsecs[source].offset =
                     outsecs[host].offset + outsecs[source].addr - outsecs[host].addr;
             }

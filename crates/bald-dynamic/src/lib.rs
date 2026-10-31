@@ -119,6 +119,8 @@ pub struct SharedObject<'link> {
     pub refs: Vec<DsoRef<'link>>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
+    /// Loaded through DT_NEEDED: bind weak regular references without a direct dependency.
+    pub indirect: bool,
     /// Archive member, with its -static mode; None for an ordinary DSO input.
     pub archive_mode: Option<bool>,
     /// Read under `--copy-dt-needed-entries`: the libraries it needs join
@@ -610,6 +612,7 @@ impl<'link> SharedObject<'link> {
         ) && (defs.values().any(|symbol| symbol.variant_cc)
             || refs.iter().any(|symbol| symbol.variant_cc));
         Ok(SharedObject {
+            indirect: false,
             dynsym_base,
             has_variant_cc,
             has_tls_definitions: tls_definition

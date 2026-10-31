@@ -66,18 +66,15 @@ pub trait RelocScan {
     ) -> Result<Self::Section<'a>>;
     /// The relocation class, None to skip, or an unconditional refusal.
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<Self::Class>>;
-
     /// Is this an absolute pointer-sized word, whose site layout and the
     /// writers revisit for RELATIVE and symbolic dynamic relocations? Asked
     /// only in allocated sections.
     fn absolute(&self, class: Self::Class) -> bool;
-
     /// Whether scan can need the symbol; false skips its lookup.
     #[inline(always)]
     fn resolves(&self, _cx: &FileCx<'_>, _class: Self::Class) -> bool {
         true
     }
-
     /// Record what the relocation needs. Returns how many of the
     /// relocations that follow it it has consumed (a relaxed TLS sequence's
     /// call), which the loop then skips entirely.
@@ -88,20 +85,17 @@ pub trait RelocScan {
         section: &mut Self::Section<'_>,
         out: &mut Demands,
     ) -> Result<usize>;
-
     /// Scan a `.eh_frame` section's relocations, which the loop otherwise
     /// leaves to the frame parser.
     #[inline]
     fn eh_frame(&mut self, _cx: &FileCx<'_>, _shndx: usize, _out: &mut Demands) -> Result<()> {
         Ok(())
     }
-
     #[inline]
     fn finish(&mut self, _cx: &FileCx<'_>, _out: &mut Demands) -> Result<()> {
         Ok(())
     }
 }
-
 /// The file being scanned, and the link-wide inputs.
 #[derive(Clone, Copy)]
 pub struct FileCx<'a> {
@@ -115,7 +109,6 @@ pub struct FileCx<'a> {
     pub shared: bool,
     pub has_ifuncs: bool,
 }
-
 impl<'a> FileCx<'a> {
     #[inline]
     pub fn new(common: &'a ScanCommonInputs<'a>, file: FileId, obj: &'a ObjectFile<'a>) -> Self {
@@ -129,7 +122,6 @@ impl<'a> FileCx<'a> {
             has_ifuncs: common.has_ifuncs,
         }
     }
-
     /// The global symbol `si` names: `None` for a local or an out-of-range
     /// index.
     #[inline(always)]
@@ -662,7 +654,15 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
             rela,
             alloc,
         };
-        if IFUNCS && arch.collect_ifunc(class) {
+        if IFUNCS
+            && arch.collect_ifunc(class)
+            && !(cx.obj.e_machine == bald_elf_types::EM_X86_64
+                && rela.rtype() == bald_elf_types::R_X86_64_64
+                && site.gidx().is_some_and(|id| {
+                    cx.global_flags[id.index()] & (bald_reloc_scan::GF_IFUNC | GF_INTERPOSABLE)
+                        == (bald_reloc_scan::GF_IFUNC | GF_INTERPOSABLE)
+                }))
+        {
             match A::IFUNC {
                 Ifunc::Collect | Ifunc::CollectAllocated => {
                     if (A::IFUNC == Ifunc::Collect || alloc)

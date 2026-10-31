@@ -307,6 +307,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             resolution,
             naming: core_options.naming(),
             gc_sections: opts.gc_sections,
+            lld: core_options.mode.lld(),
             script: opts.script,
             merge_inputs: &merge_inputs,
             merge_roots,
@@ -580,8 +581,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut outsecs,
         opts.sframe_relocation,
     )?;
-    // Build-ID's descriptor receives the content hash after writing the output.
-    // /DISCARD/ takes synthetic notes too; warn if it discards the build ID.
+        // /DISCARD/ takes synthetic notes too; warn if it discards the build ID.
     let discarded = |name: &[u8]| {
         opts.script.and_then(|sc| sc.claim_linker_made(name))
             == Some(bald_script_sections::Place::Discard)
