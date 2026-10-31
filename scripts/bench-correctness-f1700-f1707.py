@@ -30,6 +30,15 @@ def controls(root, run, cases):
         (root / (section + '.s')).write_text(source)
         run(['as', section + '.s', '-o', section + '.o'])
         cases[section] = ['-flavor', 'gnu', section + '.o']
+    objects = []
+    for i in range(34):
+        name = 'crtbeginS' if i == 0 else 'crtendS' if i == 33 else f'ctor_member{i}'
+        source = ('.text\n.globl _start\n_start: ret\n' if i == 0 else '')
+        source += '.section .ctors,"aw",@progbits\n.quad _start\n'
+        (root / (name + '.s')).write_text(source)
+        run(['as', name + '.s', '-o', name + '.o'])
+        objects.append(name + '.o')
+    cases['ctors-crt'] = ['-flavor', 'gnu', *objects]
 
 
 if __name__ == '__main__':

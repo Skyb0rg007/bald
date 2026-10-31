@@ -69,34 +69,39 @@ pub fn sort_init_priority(
         }
         for (t, &output_section) in targets.iter().enumerate() {
             let mut contribs = std::mem::take(&mut per_target[t]);
-            // LLD keeps input order at equal priorities. GNU's built-in
-            // SORT_BY_INIT_PRIORITY breaks those ties by the original name,
+            // LLD keeps input order at equal priorities; GNU breaks ties by name,
             // including old .ctors/.dtors folded into modern arrays.
             if lld {
-                let legacy = matches!(
+                contribs.sort_by_key(|&(section, prio)| (prio, section));
+                if matches!(
                     outsecs.secs[output_section].name.as_ref(),
                     b".ctors" | b".dtors"
-                );
-                if !legacy {
-                    contribs.sort_by_key(|&(section, prio)| (prio, section));
-                } else {
-                    contribs.sort_by_cached_key(|&(section, prio)| {
-                        let path = files[section.file().index()].name;
-                        let path = path
-                            .strip_suffix(')')
-                            .and_then(|p| p.rsplit_once('(').map(|(_, member)| member))
-                            .unwrap_or(path);
-                        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-                        let legacy = name.ends_with(".o");
-                        let rank = if legacy && name.starts_with("crtbegin") {
-                            0
-                        } else if legacy && name.starts_with("crtend") {
-                            2
-                        } else {
-                            1
-                        };
-                        (rank, prio, section)
-                    });
+                ) {
+                    let mut ranks = vec![u8::MAX; files.len()];
+                    let mut boundaries = false;
+                    for &(section, _) in &contribs {
+                        let rank = &mut ranks[section.file().index()];
+                        if *rank == u8::MAX {
+                            let path = files[section.file().index()].name;
+                            let path = path
+                                .strip_suffix(')')
+                                .and_then(|p| p.rsplit_once('(').map(|(_, member)| member))
+                                .unwrap_or(path);
+                            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                            *rank = if name.ends_with(".o") && name.starts_with("crtbegin") {
+                                0
+                            } else if name.ends_with(".o") && name.starts_with("crtend") {
+                                2
+                            } else {
+                                1
+                            };
+                        }
+                        boundaries |= *rank != 1;
+                    }
+                    if boundaries {
+                        // Stable grouping preserves the priority/input order within each rank.
+                        contribs.sort_by_key(|&(section, _)| ranks[section.file().index()]);
+                    }
                 }
             } else {
                 let name = |section: InputSectionId| {
