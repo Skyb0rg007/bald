@@ -81,6 +81,10 @@ rather than written with zeros.
   full, as does adding zero-filled data to an unchanged object: the cache
   records where the full link copied each input section, but not where it
   put zero-filled ones.
+  Existing versioned COPY definitions resolve at their executable addresses,
+  including a plain reference whose `.symtab` definition has an `@VERSION`
+  suffix. They retain shared-library version, last-reference and replacement
+  definition checks; recognizing an existing copy does not add an import.
 * rustc hands a crate's items to codegen units as it sees fit, so an rlib's
   members come and go between builds. A member that went is a changed
   object that now defines nothing; one that came is an unselected member.

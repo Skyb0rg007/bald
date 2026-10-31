@@ -383,7 +383,8 @@ pub(super) fn transitions<'s>(
     }
     // A name the image defines needs no import.
     let defined = image.globals(&undefined.iter().map(Vec::as_slice).collect());
-    undefined.retain(|name| !defined.contains_key(name));
+    let copied = image.copied_imports(&undefined.iter().map(Vec::as_slice).collect())?;
+    undefined.retain(|name| !defined.contains_key(name) || copied.contains_key(name));
     let imports = image.imports(&undefined.iter().map(Vec::as_slice).collect());
     let mut queried = undefined;
     queried.extend(visible.iter().cloned());

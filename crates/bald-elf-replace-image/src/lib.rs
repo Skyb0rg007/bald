@@ -11,6 +11,7 @@ use bald_elf_types::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::OnceLock;
 
+mod copied;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +26,8 @@ pub struct Image<'a> {
     pub tls: Option<Tls>,
     /// Decoded once per immutable output image, only when a query needs it.
     symbols: OnceLock<Option<Vec<Symbol>>>,
+    relocations: OnceLock<Vec<Rela>>,
+    copied: OnceLock<Result<Vec<copied::Definition<'a>>, String>>,
 }
 
 /// The thread-local template: where it starts, where its initialized part
@@ -132,6 +135,8 @@ impl<'a> Image<'a> {
             pie,
             dynamic,
             symbols: OnceLock::new(),
+            relocations: OnceLock::new(),
+            copied: OnceLock::new(),
         })
     }
 
@@ -181,6 +186,7 @@ impl<'a> Image<'a> {
                     .or_insert(Some(symbol));
             }
         }
+        self.add_copied_globals(names, &mut found);
         found
     }
 
@@ -233,6 +239,12 @@ impl<'a> Image<'a> {
         (symbols.iter().skip(1))
             .filter(|symbol| symbol.shndx == u32::from(SHN_UNDEF))
             .filter_map(|symbol| self.elf.symbol_name(table, *symbol))
+            .chain(
+                self.copy_definitions()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|d| d.name),
+            )
             .collect()
     }
 
@@ -321,6 +333,7 @@ impl<'a> Image<'a> {
                 .or(import.got)
                 .and_then(|slot| plt_slots.get(&slot).copied());
         }
+        found.extend(self.copied_imports(names).unwrap_or_default());
         found
     }
 
@@ -418,18 +431,20 @@ impl<'a> Image<'a> {
     }
 
     /// Every record of every `SHT_RELA` section the dynamic loader reads.
-    pub fn dynamic_relocations(&self) -> Vec<Rela> {
-        let dynsym = self.dynsym.map(|i| i as u32);
-        (0..self.elf.sections.len())
-            .filter(|&i| {
-                let s = self.elf.sections[i];
-                s.kind == SHT_RELA
-                    && s.flags & bald_elf_types::SHF_ALLOC != 0
-                    && Some(s.link) == dynsym
-            })
-            .filter_map(|i| self.elf.relas(i))
-            .flatten()
-            .collect()
+    pub fn dynamic_relocations(&self) -> &[Rela] {
+        self.relocations.get_or_init(|| {
+            let dynsym = self.dynsym.map(|i| i as u32);
+            (0..self.elf.sections.len())
+                .filter(|&i| {
+                    let s = self.elf.sections[i];
+                    s.kind == SHT_RELA
+                        && s.flags & bald_elf_types::SHF_ALLOC != 0
+                        && Some(s.link) == dynsym
+                })
+                .filter_map(|i| self.elf.relas(i))
+                .flatten()
+                .collect()
+        })
     }
 
     /// The `.rela.dyn` records `DT_RELA` names, as the loader reads them.
