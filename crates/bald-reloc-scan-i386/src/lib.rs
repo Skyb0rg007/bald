@@ -177,6 +177,7 @@ impl RelocScan for I386 {
             // two would differ: refused, as by GNU ld.
             R_386_GOTOFF | R_386_PC32 | R_386_PC16 | R_386_PC8
                 if s.cx.common.pic
+                    && !s.cx.common.lld
                     && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target())
                         .is_some() =>
             {
@@ -303,9 +304,13 @@ impl RelocScan for I386 {
             // filled by the loader for an imported thread-local. `@indntpoff`
             // names the slot by its absolute address, which a PIC image has
             // not got: an executable's own thread-local relaxes to
-            // local-exec instead (GNU ld and lld), and lld refuses the rest.
-            R_386_TLS_IE | R_386_TLS_GOTIE if !shared && s.interposable().is_none() => {}
-            R_386_TLS_IE if s.cx.common.pic => {
+            // local-exec instead (GNU ld and lld). Other forms retain a slot;
+            // its absolute address in PIC output needs a text relocation.
+            R_386_TLS_IE | R_386_TLS_GOTIE
+                if !shared
+                    && s.interposable().is_none()
+                    && bald_elf_i386::ie_relaxable(s.section_bytes()?, s.rela.r_offset, rtype) => {}
+            R_386_TLS_IE if s.cx.common.pic && s.cx.common.lld && !*writable => {
                 return Err(bald_reloc_scan::pic_error(
                     bald_elf_i386::rtype_name,
                     s.cx.obj,
@@ -314,7 +319,15 @@ impl RelocScan for I386 {
                     "cannot be used in a position-independent output",
                 ));
             }
-            R_386_TLS_IE | R_386_TLS_GOTIE => out.tp_offset(s),
+            R_386_TLS_IE | R_386_TLS_GOTIE => {
+                out.tp_offset(s);
+                if rtype == R_386_TLS_IE && s.cx.common.pic && s.alloc {
+                    out.absolute
+                        .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
+                            s.shndx, s.index,
+                        ));
+                }
+            }
             // `@gottpoff`: code subtracts the slot from the thread pointer,
             // so it holds the offset negated.
             R_386_TLS_IE_32 => out.slot(

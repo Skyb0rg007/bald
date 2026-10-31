@@ -95,11 +95,8 @@ pub fn target_moves(
     }
 }
 
-/// Whether a relocation target is an object's SHN_ABS symbol: a fixed
-/// number, which a PC-relative reference in a position-independent image
-/// cannot reach (it would land at the load base plus the value). `flags` are
-/// the global's `GF_*` flags. `--defsym` values are not counted: like lld's
-/// script-defined symbols, they are left alone.
+/// An object's SHN_ABS target is fixed and cannot satisfy PC-relative PIC uses.
+/// Script-defined --defsym values are excluded, matching LLD.
 #[inline]
 pub fn target_is_absolute(
     obj: &ObjectFile,
@@ -249,14 +246,20 @@ impl<'a> EhInputs<'a> {
     pub unsafe fn new(files: &'a [FileRef<'a>], placements: &'a [(usize, usize)]) -> Self {
         Self { files, placements }
     }
-    pub fn dead_target(&self, resolution: &Resolution<'_>, file: FileId, symbol: u32) -> bool {
+    pub fn dead_target(
+        &self,
+        resolution: &Resolution<'_>,
+        file: FileId,
+        symbol: u32,
+        lld: bool,
+    ) -> bool {
         bald_eh_frame_policy::dead_target(
             self.files,
             &resolution.globals,
             &resolution.file_globals,
             file,
             symbol,
-            false,
+            lld,
             |section| {
                 let Some(&(address, len)) = self.placements.get(section.file().index()) else {
                     return false;
@@ -812,12 +815,28 @@ pub fn local_exec_error(
     ))
 }
 
-/// Direct addresses of locally bound x86-64 IFUNCs use a canonical IPLT in LLD.
+/// Direct addresses of locally bound IFUNCs use a canonical IPLT in LLD.
 pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
     use bald_elf_types::{
         EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
         R_X86_64_GOTOFF64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
     };
+    if machine == bald_elf_types::EM_386 {
+        return matches!(
+            kind,
+            bald_elf_types::R_386_32
+                | bald_elf_types::R_386_PC32
+                | bald_elf_types::R_386_PLT32
+                | bald_elf_types::R_386_GOTOFF
+                | bald_elf_types::R_386_PC16
+                | bald_elf_types::R_386_PC8
+        );
+    }
+    if machine == bald_elf_types::EM_AARCH64 {
+        // Direct ABS/PREL, ADR, MOVW and low-address fields; CALL26/JUMP26
+        // alone keep the resolver's IFUNC symbol.
+        return matches!(kind, 257..=280 | 284..=293 | 299);
+    }
     machine == EM_X86_64
         && matches!(
             kind,

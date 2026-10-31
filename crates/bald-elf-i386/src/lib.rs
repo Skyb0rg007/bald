@@ -98,3 +98,24 @@ pub fn got32_has_base(section: &[u8], r_offset: u64) -> bool {
         .and_then(|at| section.get(at));
     modrm.is_none_or(|modrm| modrm & 0xc7 != 0x05)
 }
+
+/// Whether initial-exec TLS bytes can be rewritten without a GOT slot.
+pub fn ie_relaxable(bytes: &[u8], offset: u64, kind: u32) -> bool {
+    let off = offset as usize;
+    if off.checked_add(4).is_none_or(|end| end > bytes.len()) {
+        return false;
+    }
+    if kind == R_386_TLS_IE && off >= 1 && bytes[off - 1] == 0xa1 {
+        return true;
+    }
+    let Some(start) = off.checked_sub(2) else {
+        return false;
+    };
+    let op = bytes[start];
+    let modrm = bytes[start + 1];
+    if kind == R_386_TLS_GOTIE {
+        matches!(op, 0x8b | 0x03 | 0x2b) && modrm & 0xc0 == 0x80 && modrm & 7 != 4
+    } else {
+        matches!(op, 0x8b | 0x03) && modrm & 0xc7 == 5
+    }
+}

@@ -82,7 +82,13 @@ pub fn apply_site(
         }),
         // An executable relaxes `@indntpoff` to local-exec for its own
         // thread-local, as the scan decided: no slot.
-        R_386_TLS_IE | R_386_TLS_GOTIE if !layout.shared && !imported() => None,
+        R_386_TLS_IE | R_386_TLS_GOTIE
+            if !layout.shared
+                && !imported()
+                && bald_elf_i386::ie_relaxable(dst, rela.r_offset, rtype) =>
+        {
+            None
+        }
         R_386_TLS_IE | R_386_TLS_GOTIE => Some(tls_slot(
             GotEntry::TpOff,
             if rtype == R_386_TLS_GOTDESC {
