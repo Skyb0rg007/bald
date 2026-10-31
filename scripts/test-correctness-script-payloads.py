@@ -40,10 +40,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 run(r/mode, '-pie', '-T', r/'s.ld', obj, r/'lib.so', '-o', r/'out')
                 syms = symbols(r/'out')
                 assert syms['te'] > syms['ts'], (mode, table, host, syms)
-    obj = source('copy', '.globl _start\n.text\n_start: mov foo(%rip),%rax; mov foo@GOTPCREL(%rip),%rax; ret\n.bss\n.space 8\n')
+    obj = source('copy', '.globl _start\n.text\n_start: mov foo(%rip),%edi; mov foo@GOTPCREL(%rip),%rax; add (%rax),%edi; sub $10,%edi; mov $60,%eax; syscall\n.bss\n.space 8\n')
     (r/'s.ld').write_text('SECTIONS { . = 0x400000; .text : { *(.text) } .bss : { cs = .; *(.dynbss) ce = .; *(.bss) *(.got) *(.got.plt) } }')
     for mode in ['ld', 'ld.lld']:
-        run(r/mode, '-T', r/'s.ld', obj, r/'lib.so', '-o', r/'out')
+        run(r/mode, '-dynamic-linker', '/lib64/ld-linux-x86-64.so.2', '-T', r/'s.ld', obj, r/'lib.so', '-o', r/'out')
+        run('/lib64/ld-linux-x86-64.so.2', r/'out')
         relocs = run('readelf', '-rW', r/'out')
         addresses = [int(line.split()[0], 16) for line in relocs.splitlines() if 'R_X86_64_COPY' in line or 'R_X86_64_GLOB_DAT' in line]
         assert len(addresses) == 2 and len(set(addresses)) == 2, relocs
