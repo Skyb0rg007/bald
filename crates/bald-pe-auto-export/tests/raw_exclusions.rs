@@ -14,3 +14,23 @@ fn raw_def_exclusions_are_used_before_export_and_gc_root_selection() {
         assert!(filter.allows("object.o", if i386 { b"_other" } else { b"other" }));
     }
 }
+
+#[test]
+fn current_runtime_archive_exclusions() {
+    let filter = AutoExportFilter {
+        lld: true,
+        ..Default::default()
+    };
+    for library in [
+        "libpthread",
+        "libwinpthread",
+        "libcygwin",
+        "libmsys-2.0",
+        "libflang_rt.runtime",
+    ] {
+        assert!(!filter.allows(&format!("dir/{library}.a(member.o)"), b"user"));
+    }
+    for library in ["libFortran_main", "libFortranRuntime", "libFortranDecimal"] {
+        assert!(filter.allows(&format!("dir/{library}.a(member.o)"), b"user"));
+    }
+}

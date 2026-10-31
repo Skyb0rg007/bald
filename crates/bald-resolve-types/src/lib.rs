@@ -760,12 +760,13 @@ pub fn is_other_iplt_bound(name: &[u8], rela: bool) -> bool {
 /// bounds when anything names them, a shared library's definition
 /// included (LLD's `addReservedSymbols`; GNU ld's default script). An
 /// executable defines its own and exports it, as both linkers do.
-pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 7] = [
+pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 8] = [
     b"__bss_start",
     b"end",
     b"_end",
     b"etext",
     b"_etext",
+    b"__etext",
     b"edata",
     b"_edata",
 ];

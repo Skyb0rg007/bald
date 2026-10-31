@@ -4,7 +4,9 @@
 //! for `--defsym` aliases and localized by a version script.
 
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
+use bald_elf_types::{
+    SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_TLS,
+};
 use bald_got_types::GotTarget;
 use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
@@ -136,6 +138,10 @@ pub fn bulk_copy_records(
         {
             (record.st_shndx, record.st_name) = symbol_section(shndx);
             record.st_value = copy.address;
+            if !dynamic.metadata.lld {
+                record.st_info =
+                    (record.st_info & 15) | (if copy.weak { STB_WEAK } else { STB_GLOBAL } << 4);
+            }
             record.st_size = dynamic
                 .metadata
                 .dynsym_undef_overrides

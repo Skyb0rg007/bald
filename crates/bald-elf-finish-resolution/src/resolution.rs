@@ -505,6 +505,7 @@ pub fn run<'link>(
             &discarded,
             &mut resolution,
             bald_elf_common_policy::Roots {
+                lld: resolve.symbols.ld_lld,
                 entry: gc.entry,
                 undefined,
                 header_roots: gc.roots,

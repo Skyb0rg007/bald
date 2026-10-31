@@ -131,8 +131,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.input.group(),
             diagnostics,
         )?,
-        // Both drivers accept a joined or separate compression algorithm.
-        // zlib-gabi is GNU's alias for the SHF_COMPRESSED format.
         s if s == "--compress-debug-sections" || s.starts_with("--compress-debug-sections=") => {
             let value = s
                 .strip_prefix("--compress-debug-sections=")
@@ -169,7 +167,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-soname=") => {
             state.common.soname = Some(s["-soname=".len()..].to_string())
         }
-        // GNU's text-segment address is unsupported by LLD.
         s if state.common.lld && (s == "-Ttext-segment" || s.starts_with("-Ttext-segment=")) => {
             bail!(
                 "-Ttext-segment is not supported. Use --image-base if you intend to set the base address"
@@ -207,11 +204,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // it says that bald can honor is applied; anything it cannot is
         // an error naming the construct, never a silent partial apply.
         // -dT/--default-script is read only after every option.
-        "-T" | "--script" | "-dT" | "--default-script" => apply_script(
+        "-T" | "--script" | "-dT" | "--dT" | "--default-script" => apply_script(
             &mut state,
             next(arg)?,
-            matches!(arg, "-dT" | "--default-script"),
+            matches!(arg, "-dT" | "--dT" | "--default-script"),
         )?,
+        s if s.starts_with("-dT=") || s.starts_with("--dT=") => {
+            apply_script(&mut state, s.split_once('=').unwrap().1, true)?;
+        }
         s if s.starts_with("--script=")
             || s.starts_with("--default-script=")
             || (s.starts_with("-T") && s.len() > 2) =>

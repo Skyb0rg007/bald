@@ -44,8 +44,7 @@ pub(super) fn filter(
             if before >= after {
                 continue;
             }
-            let Some(assigned) =
-                script.classify_global(&resolution.globals, id.index(), name, false)
+            let Some(assigned) = script.classify_explicit(name, resolution.globals.len() >= 4096)
             else {
                 continue;
             };
