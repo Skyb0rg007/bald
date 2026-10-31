@@ -405,6 +405,10 @@ fn walk_occurrences<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
+    // Sparse @@ references also participate when the smaller-map scan visits DSO keys.
+    let defaults: Vec<_> = files.iter().filter(|file| file.versioned_globals)
+        .flat_map(|file| file.symbols[file.first_global..].iter().filter(|symbol| symbol.is_undef()).map(move |symbol| file.sym_name(symbol)))
+        .filter(|name| name.windows(2).any(|pair| pair == b"@@")).collect();
     bald_layout_dyn_common::groups::walk(
         files,
         dsos,
@@ -459,6 +463,9 @@ fn walk_occurrences<'link>(
                 (state.unresolved.iter())
                     .any(|(name, demand)| dso.definition(*name).is_some_and(|s| answers(demand, s)))
             };
+            let demanded_directly = demanded_directly || defaults.iter().any(|name| {
+                state.unresolved.get(name).is_some_and(|demand| dso.definition(name).is_some_and(|symbol| answers(demand, symbol)))
+            });
             if dso.as_needed && !demanded_directly && !state.used_dsos.contains(&identities[index])
             {
                 if already_available {
