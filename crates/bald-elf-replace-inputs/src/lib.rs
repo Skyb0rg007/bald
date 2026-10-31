@@ -213,8 +213,15 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             // The cache keeps the records of codegen units a relink dropped:
             // the link's inputs are the ones its manifest notes.
             let noted: Option<FxHashSet<&str>> =
-                DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
-                    .map(|notes| notes.into_notes().map(|note| note.path).collect());
+                DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off).map(|notes| {
+                    notes
+                        .into_notes()
+                        // Directory listings were proved by the foreign probe;
+                        // they have no object bytes or symbol table to scan.
+                        .filter(|note| note.size != bald_input_cache_notes::directory::SIZE)
+                        .map(|note| note.path)
+                        .collect()
+                });
             let mut paths: Vec<String> = (self.loaded.index.keys())
                 .filter_map(|key| std::str::from_utf8(key).ok())
                 .filter(|key| !key.ends_with(')') && !changed.contains(key))
@@ -453,7 +460,9 @@ impl Shelf<'_, '_, '_> {
         let gone: FxHashSet<&str> = (self.changes.churn.iter())
             .flat_map(|c| c.removed.iter().map(String::as_str))
             .collect();
-        for note in notes.into_notes().filter(|note| !gone.contains(note.path)) {
+        for note in notes.into_notes().filter(|note| {
+            note.size != bald_input_cache_notes::directory::SIZE && !gone.contains(note.path)
+        }) {
             let path = renamed.get(note.path).copied().unwrap_or(note.path);
             let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
                 .map_err(|_| format!("{path} is unreadable"))?;

@@ -70,6 +70,64 @@ fn route(log: &str) -> &'static str {
     }
 }
 
+#[test]
+fn ld_so_conf_directory_notes_do_not_disable_structural_replacement() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    std::fs::create_dir_all(t.path("sysroot/etc/ld.so.conf.d")).unwrap();
+    std::fs::write(
+        t.path("sysroot/etc/ld.so.conf"),
+        "include ld.so.conf.d/*.conf\n",
+    )
+    .unwrap();
+    // Use the host's runtime files with a private configuration directory.
+    for name in ["lib", "lib64", "usr"] {
+        std::os::unix::fs::symlink(format!("/{name}"), t.path(&format!("sysroot/{name}"))).unwrap();
+    }
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let greet = t.obj(
+        "greet.c",
+        "const char *greet(void) { return \"hello\"; }",
+        FLAGS,
+    );
+    let value = t.obj("value.c", "int value(int x) { return x; }", FLAGS);
+    let link_private = |t: &TestDir| {
+        let mut command = driver(t, "cc");
+        command
+            .args(LINK)
+            .arg(format!("-Wl,--sysroot={}", t.path("sysroot").display()))
+            .arg("-o")
+            .arg(t.path("out"))
+            .args([&main, &greet, &value])
+            .env("BALD_CACHE", t.path("cache"));
+        let out = command.output().unwrap();
+        assert_success(&out);
+        String::from_utf8(out.stderr).unwrap()
+    };
+    link_private(&t);
+    let directory = t.path("sysroot/etc/ld.so.conf.d");
+    let bytes = std::fs::read(t.path("cache")).unwrap();
+    assert!(
+        bytes
+            .windows(directory.as_os_str().len())
+            .any(|w| w == directory.as_os_str().as_encoded_bytes())
+    );
+    t.obj(
+        "value.c",
+        "int helper(int x) { return x + 7; } int value(int x) { return helper(x); }",
+        FLAGS,
+    );
+    let log = link_private(&t);
+    assert_eq!(route(&log), "replace", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "hello 8\n");
+    std::fs::write(directory.join("new.conf"), "/lib/x86_64-linux-gnu\n").unwrap();
+    let log = link_private(&t);
+    assert_eq!(route(&log), "full", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "hello 8\n");
+}
+
 /// Each edit's relink must run as a fresh link of the same objects does.
 #[track_caller]
 fn assert_runs_like_fresh(t: &TestDir, inputs: &[std::path::PathBuf], log: &str, verdict: &str) {
