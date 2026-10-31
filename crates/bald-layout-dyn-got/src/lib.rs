@@ -122,12 +122,13 @@ pub fn configure_got_section(
     resolution: &Resolution,
     dynamic: bool,
     toc_base: bool,
+    force: bool,
 ) -> Option<OutputSectionId> {
     // ppc64 code names `.TOC.` (`.got` + 0x8000) wherever it sets up r2, and
     // TOC-relative references reach from there, so a link with either has a
     // GOT, writable to sit with `.toc`.
     let toc = toc_base || resolution.lookup(b".TOC.").is_some();
-    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc {
+    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc && !force {
         return None;
     }
     let flags = if dynamic || toc {

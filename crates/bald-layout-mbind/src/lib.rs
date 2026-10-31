@@ -149,7 +149,7 @@ pub fn merge_section(
         section.name.as_ref() == name
             && section.mbind_node == node
             && section.flags & mask == flags & mask
-            && section.script_command.is_none()
+            && section.script_index().is_none()
     });
     let id = old
         .map(OutputSectionId::from_usize_unchecked)

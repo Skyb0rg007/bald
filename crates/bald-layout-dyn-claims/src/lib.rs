@@ -329,3 +329,29 @@ fn separate_pool(
     info.layout.rela_dyn_sec = Some(first);
     first
 }
+
+/// GNU combreloc gives unclaimed loader and PLT relocations one ELF header,
+/// while keeping their payload spans distinct for writers and dynamic tags.
+pub fn combine_orphan_relocations(
+    script: &bald_script_sections::Sections, outsecs: &mut OutSecs, info: &DynInfo,
+) {
+    if info.metadata.no_combreloc { return; }
+    let Some(plt) = info.layout.rela_plt_sec else { return; };
+    let dynamic = info.layout.rela_dyn_sec;
+    if script.claim_linker_made(&outsecs.secs[plt].name).is_some()
+        || outsecs.secs[plt].script_index().is_some()
+        || dynamic.is_some_and(|id| script.claim_linker_made(&outsecs.secs[id].name).is_some()
+            || outsecs.secs[id].script_index().is_some()) { return; }
+    let kind = outsecs.secs[plt].sh_type;
+    if !matches!(kind, SHT_REL | SHT_RELA) { return; }
+    let name: &[u8] = if kind == SHT_RELA { b".rela.dyn" } else { b".rel.dyn" };
+    let first = dynamic.map_or(0, |id| outsecs.secs[id].size);
+    let size = first + outsecs.secs[plt].size;
+    let align = dynamic.map_or(outsecs.secs[plt].align, |id| outsecs.secs[id].align.max(outsecs.secs[plt].align));
+    let host = outsecs.add_unique(name, SHF_ALLOC, kind);
+    outsecs.by_name.insert(name.into(), host);
+    outsecs.secs[host].size = size;
+    outsecs.secs[host].set_generated_alignment(align);
+    if let Some(dynamic) = dynamic { outsecs.secs[dynamic].combine_with(host, false); }
+    outsecs.secs[plt].combine_with(host, true);
+}

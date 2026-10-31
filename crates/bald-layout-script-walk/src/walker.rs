@@ -840,10 +840,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if let Some(index) = lma_region
             && size != 0
             && (self.inputs.lld || contains_address(&self.regions[index], lma))
-            && (!self.outsecs[section].is_nobits() || self.inputs.lld)
+            && (!self.outsecs[section].is_nobits() || self.inputs.lld || output.is_some_and(|o| o.align_with_input))
         {
             let shared = self.inputs.lld && lma_region == vma_region;
-            self.regions[index].cursor = lma.saturating_add(if shared { 0 } else { size });
+            self.regions[index].cursor = lma.saturating_add(if shared || !self.inputs.lld && is_tbss(&self.outsecs[section]) { 0 } else { size });
             self.region_checks
                 .check(&self.regions[index], index, &self.outsecs[section].name);
         }

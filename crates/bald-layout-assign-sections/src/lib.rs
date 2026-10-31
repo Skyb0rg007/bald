@@ -114,7 +114,7 @@ fn order_sections(
                 &fed,
                 opts.orphan_diagnostics,
             )?;
-            let keys = order_keys(sc, outsecs, &fed, opts.lld, input_types);
+            let keys = order_keys(opts.arch, sc, outsecs, &fed, opts.lld, input_types);
             script_anchors = anchors(&keys);
             order.sort_by_key(|section| keys[section.index()]);
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
