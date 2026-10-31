@@ -478,14 +478,13 @@ pub fn bind_weak<'link>(
             }
         }
     }
+    if weak.is_empty() { return; }
     for library in libraries {
         let mut provider = library.clone();
         provider.defs.retain(|name, _| weak.contains(name));
-        if !provider.defs.is_empty() {
-            provider.indirect = true;
-            provider.as_needed = false;
-            indices.push(0);
-            dsos.push(provider);
-        }
+        provider.indirect = true;
+        provider.as_needed = true;
+        indices.push(indices.iter().copied().max().unwrap_or(0).saturating_add(1));
+        dsos.push(provider);
     }
 }

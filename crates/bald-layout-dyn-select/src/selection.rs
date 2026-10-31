@@ -460,6 +460,7 @@ fn walk_occurrences<'link>(
                     .any(|(name, demand)| dso.defs.get(*name).is_some_and(|s| answers(demand, s)))
             };
             if dso.as_needed && !demanded_directly && !state.used_dsos.contains(&identities[index])
+                && !(dso.indirect && already_available)
             {
                 if already_available {
                     activate_indirect_dependencies(index, dsos, identities, state);
