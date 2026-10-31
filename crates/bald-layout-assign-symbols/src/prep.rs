@@ -5,7 +5,6 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::SectionNames;
 use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
-
 /// Keep the missing-placement diagnostic off every resolved global's path.
 #[cold]
 #[inline(never)]
