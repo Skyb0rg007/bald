@@ -205,6 +205,7 @@ pub fn assign_addresses<'link>(
             .is_some_and(|sections| sections.pac),
         lld: options.sections.lld,
         ldata_segment: options.sections.control.ldata_segment,
+        bss_placed: options.sections.section_start.iter().any(|(name, _)| name == ".bss"),
         empty_data_alignment: if options.sections.magic == Default::default() {
             options.sections.common_page_size
         } else {
@@ -285,7 +286,6 @@ pub fn assign_addresses<'link>(
             resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None
         });
     let relocation_needed = if gc_undefined || all_relocation_needed {
-        // preserve the full walk for them and for relocation-retention modes.
         let candidates =
             (!all_relocation_needed && resolution.undefined_assigned.is_empty()).then(|| {
                 gc_relocation_candidates(
@@ -335,8 +335,6 @@ pub fn assign_addresses<'link>(
     if !resolution.linker_aliases.is_empty() {
         resolve_context.settle_alias_targets(resolution, bulk_copies.as_deref())?;
     }
-    // Reuse the compact record path during repeated RISC-V and LoongArch
-    // assignment too. Its ordinary-section fast path applies the shared
     // relaxation remapper; special definitions retain the general resolver.
     // Other architectures keep their established giant-table gate and
     // non-relaxed specialization.

@@ -373,6 +373,7 @@ pub fn inject<'link>(
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
                 && (!provide
                     || taken.contains(name)
+                    || inputs.lld && provides.as_ref().is_some_and(|names| names.contains(name))
                     || !inputs.lld && globals[index.index()].rank != RANK_UNDEF)
             {
                 let visibility = &mut globals[index.index()].visibility;

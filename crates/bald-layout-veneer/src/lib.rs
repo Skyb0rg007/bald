@@ -436,7 +436,7 @@ fn plan_spaced(
         let stubs = stub_ends.iter().filter(|&&(o, _)| o == output);
         let end = (stubs.map(|&(_, end)| end)).fold(layout.inputs_end(files, output), u64::max);
         let mut boundaries = BoundarySearch::new(layout, output, end, range);
-        if layout.outsecs[output].script_command.is_some() {
+        if layout.outsecs[output].script_index().is_some() {
             boundaries = boundaries.with_ends(layout.placements.iter().zip(files).flat_map(
                 |(placed, file)| {
                     placed.iter().enumerate().filter_map(move |(i, p)| {

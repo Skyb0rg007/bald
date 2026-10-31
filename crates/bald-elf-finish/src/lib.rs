@@ -214,11 +214,11 @@ pub fn finish_link_expanded<'link>(
         undefined,
         args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty(),
     );
-    let undefined = bald_script_wrap::roots::wrap_roots(
+    let undefined = bald_elf_partial_policy::used_roots(args, &files, bald_script_wrap::roots::wrap_roots(
         undefined,
         &args.elf.dynamic.wrap,
         args.elf.linking.ld_lld,
-    );
+    ));
     let arch = opts.target.arch;
     if !args.elf.linking.ld_lld && bald_elf_link_options::ignores_byte_order(args.elf, arch) {
         diagnostics.warn(format_args!(

@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as td:
     samples.append(int(next(l.split()[1] for l in pathlib.Path('cg').read_text().splitlines() if l.startswith('summary:'))))
    counts.append(statistics.median(samples))
    images.append(pathlib.Path("out").read_bytes())
+   if case == "copies2048":
+    assert run(["readelf", "-rW", "out"]).stdout.count(b"R_X86_64_COPY") == 2048
   assert images[0] == images[1], case
   report[case]={'baseline_instructions':counts[0],'candidate_instructions':counts[1],'percent':100*(counts[1]/counts[0]-1)}
 print(json.dumps(report,indent=2))

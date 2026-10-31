@@ -379,7 +379,7 @@ impl OutSecs {
             return index;
         }
         let index = match self.by_name.get(name).copied() {
-            Some(previous) if self.secs[previous].script_command.is_some() => {
+            Some(previous) if self.secs[previous].script_index().is_some() => {
                 let index = self.add_unique(name, flags & !SHF_GROUP, array_type(name, sh_type));
                 let earlier = Some(command) < self.secs[previous].script_index();
                 self.secs[index].script_name_primary = earlier;
@@ -458,7 +458,7 @@ impl OutSecs {
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
-            && (self.secs[index].script_command.is_some()
+            && (self.secs[index].script_index().is_some()
                 || if lld {
                     (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
                 } else {
@@ -492,7 +492,7 @@ impl OutSecs {
             }
         };
         if !lld
-            && self.secs[index].script_command.is_none()
+            && self.secs[index].script_index().is_none()
             && !(default && bald_layout_section_init::default_statement(name))
             && !compatible(
                 self.secs[index].flags,
@@ -515,7 +515,7 @@ impl OutSecs {
         if let Some(index) = self.secs.iter().position(|section| {
             section.name.as_ref() == name
                 && same_class(section.flags, section.sh_type, flags, sh_type, false)
-                && section.script_command.is_none()
+                && section.script_index().is_none()
         }) {
             return OutputSectionId::from_usize_unchecked(index);
         }
@@ -528,7 +528,7 @@ impl OutSecs {
         if self
             .by_name
             .get(name)
-            .is_some_and(|id| self.secs[*id].script_command.is_some())
+            .is_some_and(|id| self.secs[*id].script_index().is_some())
         {
             if let Some(index) = self.secs.iter().position(|section| {
                 section.name.as_ref() == name && section.backend_metadata.produced()
