@@ -275,11 +275,27 @@ fn priority_number(suffix: &str, lld: bool) -> Option<u32> {
 pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority {
     if lld {
         // LLD getPriority parses the last component as an int, without '+'.
-        let dot = in_name.iter().rposition(|&c| c == b'.');
-        let parsed = dot
-            .and_then(|pos| std::str::from_utf8(&in_name[pos + 1..]).ok())
-            .filter(|s| !s.starts_with('+'))
-            .and_then(|s| s.parse::<i32>().ok());
+        let mut dot = if in_name == out_name {
+            None
+        } else if in_name.get(out_name.len()) == Some(&b'.') {
+            Some(out_name.len())
+        } else {
+            in_name.iter().rposition(|&c| c == b'.')
+        };
+        let parse = |pos: usize| {
+            std::str::from_utf8(&in_name[pos + 1..])
+                .ok()
+                .filter(|s| !s.starts_with('+'))
+                .and_then(|s| s.parse::<i32>().ok())
+        };
+        let mut parsed = dot.and_then(parse);
+        if parsed.is_none()
+            && let Some(pos) = dot
+            && let Some(last) = in_name[pos + 1..].iter().rposition(|&c| c == b'.')
+        {
+            dot = Some(pos + 1 + last);
+            parsed = dot.and_then(parse);
+        }
         let value = parsed.map_or(65536, |n| {
             if dot == Some(6) && (in_name.starts_with(b".ctors") || in_name.starts_with(b".dtors"))
             {
