@@ -832,6 +832,7 @@ pub fn write<'link>(
     if layout.rel || sh4 {
         bald_output_rel_addends::write_rel_addends(
             arch,
+            options.lld,
             &bin.outsecs.secs,
             &plan.out_relas,
             &layout.sections,

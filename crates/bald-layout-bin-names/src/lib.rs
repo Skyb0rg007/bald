@@ -361,7 +361,6 @@ impl DebugOutput {
         }
     }
 }
-
 /// Keep the dependency closure of retained DWARF units. Gold's original
 /// GDB 7.4 list predates DWARF5 line strings and indexed location/range lists.
 fn non_gdb_debug_section(name: &[u8]) -> bool {
@@ -389,7 +388,6 @@ fn non_gdb_debug_section(name: &[u8]) -> bool {
         )
     )
 }
-
 /// The non-allocated sections BFD flags SEC_DEBUGGING, all of which GNU ld's
 /// `-S` drops; ld.lld's drops `.debug*`.
 pub fn gnu_debugging_section(name: &[u8]) -> bool {
@@ -399,19 +397,16 @@ pub fn gnu_debugging_section(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.debuglto_.debug_")
         || name == b".gdb_index"
 }
-
 #[inline]
 pub fn is_gnu_pubnames_section(name: &[u8]) -> bool {
     name == b".debug_gnu_pubnames" || name == b".debug_gnu_pubtypes"
 }
-
 #[derive(Clone, Copy)]
 pub enum SectionDisposition<'link> {
     Placed,
     Dropped,
     LinkWarning(&'link [u8]),
 }
-
 /// Decide whether an input section is copied, dropped, or retained only as a
 /// GNU link-warning diagnostic. Returning the warning symbol avoids decoding
 /// or comparing the name again in the classification pass.
@@ -424,7 +419,6 @@ pub fn section_disposition<'link>(
 ) -> SectionDisposition<'link> {
     section_disposition_in(shdr, name, debug, WarningSections::for_input(true, lld))
 }
-
 #[inline(always)]
 pub fn section_disposition_in<'link>(
     shdr: &Shdr,
@@ -468,7 +462,6 @@ pub fn section_disposition_in<'link>(
     }
     SectionDisposition::Placed
 }
-
 #[inline]
 pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
     matches!(
@@ -476,7 +469,6 @@ pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
         SectionDisposition::Placed
     )
 }
-
 /// These sections are consumed structurally (or ignored), never placed by
 /// their own name. Keep this guard ahead of `section_name`: relocation names
 /// duplicate long target names and are intentionally lazy in the parser.
@@ -495,14 +487,12 @@ pub fn name_irrelevant_type(sh_type: u32) -> bool {
             | SHT_LLVM_ADDRSIG
     )
 }
-
 /// GNU keeps object-owned stabs strings; other string tables stay structural.
 #[inline]
 pub fn name_irrelevant_section(obj: &ObjectFile<'_>, header: &Shdr, lld: bool) -> bool {
     name_irrelevant_type(header.sh_type)
         && !bald_section_class::stabs_strings(header, obj.shstrtab, lld)
 }
-
 /// Allocated COMMON retains its owning file and GNU's zero input flags.
 #[inline]
 pub fn script_place<'a, const COMMON: bool>(
@@ -517,7 +507,6 @@ pub fn script_place<'a, const COMMON: bool>(
         script.place(object.origin.source(object.name), name, flags)
     }
 }
-
 #[cold]
 #[inline(never)]
 fn common_place<'a>(
@@ -528,7 +517,6 @@ fn common_place<'a>(
         .common_place_for(Some(file))
         .or_else(|| script.common_place())
 }
-
 /// GNU attaches linker-created inputs to the first regular input. Ordinary
 /// selectors can keep matching the empty name when that gives the same answer.
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -559,7 +547,6 @@ pub fn bind_linker_file(
         script.set_linker_file(file);
     }
 }
-
 /// Backend availability packed into the resolution policy's existing padding.
 #[derive(Clone, Copy)]
 pub struct SyntheticPolicy(u8);
@@ -573,7 +560,6 @@ impl SyntheticPolicy {
     pub fn is_dynamic(self) -> bool {
         self.0 & 4 != 0
     }
-
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn new(arch: bald_elf_types::Arch, dynamic: bool, build_id: bool) -> Self {
         let machine = match arch {
@@ -584,7 +570,6 @@ impl SyntheticPolicy {
         Self(machine | (u8::from(dynamic) << 2) | (u8::from(build_id) << 3))
     }
 }
-
 /// GNU's backend inputs exist before deciding ONLY_IF_RO/ONLY_IF_RW, even
 /// when their contents will be empty. Relocatable links have no backend inputs.
 #[cold]
@@ -648,7 +633,6 @@ pub fn synthetic_constraints(
         })
         .collect()
 }
-
 /// mold's name for a mergeable `.rodata.*` input under
 /// `--relocatable-merge-sections`: `.rodata.str<entsize>.<align>` for
 /// strings and `.rodata.cst<entsize>` for constants, so a compiler's
@@ -675,7 +659,6 @@ pub fn merge_class_name<'link>(
         storage.retain(class.into_bytes()).as_slice()
     }
 }
-
 /// Notes whose contents are created after core binning.
 #[derive(Clone, Copy, Default)]
 pub struct SyntheticNotes(u8);
@@ -725,7 +708,6 @@ impl SyntheticNotes {
         self.0 & bit != 0
     }
 }
-
 /// GNU-stack and generated-note policy share one byte in core binning options.
 #[derive(Clone, Copy)]
 pub struct NotePolicy(u8);
@@ -749,7 +731,6 @@ impl NotePolicy {
         SyntheticNotes(self.0 >> 2)
     }
 }
-
 /// The ELF type of a section the linker makes, by its name.
 pub fn linker_made_type(name: &[u8]) -> u32 {
     use bald_elf_types::SHT_PROGBITS;
@@ -776,7 +757,6 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
         _ => SHT_PROGBITS,
     }
 }
-
 /// Whether a script's `/DISCARD/` claims a note the linker makes.
 pub fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
     script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
@@ -969,4 +949,52 @@ pub fn classified_name<'link>(
         }
     }
     Ok(Some(in_name))
+}
+/// GNU's partial-link script uses exact section names for ordinary data/code.
+pub fn named_by_relocatable_script(name: &[u8]) -> bool {
+    if name.starts_with(b".gnu.linkonce.") {
+        return false;
+    }
+    const EXACT: &[&[u8]] = &[
+        b".text",
+        b".stub",
+        b".gnu.warning",
+        b".rodata",
+        b".data",
+        b".data.rel.ro",
+        b".bss",
+        b".tdata",
+        b".tbss",
+        b".ctors",
+        b".dtors",
+        b".eh_frame",
+        b".eh_frame_entry",
+        b".gcc_except_table",
+        b".sframe",
+        b".lbss",
+        b".ldata",
+        b".lrodata",
+        b".init_array",
+        b".fini_array",
+    ];
+    if EXACT.contains(&name) {
+        return true;
+    }
+    for prefix in [
+        b".text.".as_slice(),
+        b".rodata.",
+        b".data.",
+        b".bss.",
+        b".tdata.",
+        b".tbss.",
+        b".eh_frame.",
+        b".gcc_except_table.",
+        b".sframe.",
+        b".lbss.",
+        b".ldata.",
+        b".lrodata.",
+    ] {
+        if name.starts_with(prefix) { return false; }
+    }
+    named_by_default_script(name)
 }

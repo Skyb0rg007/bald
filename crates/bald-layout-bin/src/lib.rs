@@ -124,7 +124,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             diagnostics,
             files,
             &placements,
-            opts.orphan_handling,
+            opts.orphan_handling, opts.relocatable,
         )?;
     }
     let relocatable = opts.relocatable;
@@ -581,7 +581,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut outsecs,
         opts.sframe_relocation,
     )?;
-        // /DISCARD/ takes synthetic notes too; warn if it discards the build ID.
+    // /DISCARD/ takes synthetic notes too; warn if it discards the build ID.
     let discarded = |name: &[u8]| {
         opts.script.and_then(|sc| sc.claim_linker_made(name))
             == Some(bald_script_sections::Place::Discard)

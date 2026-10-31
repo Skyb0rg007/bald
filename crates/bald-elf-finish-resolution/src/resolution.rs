@@ -36,7 +36,6 @@ pub struct ResolveOptions<'a> {
     pub layout_control: &'a bald_layout_control::LayoutControl,
     pub synthetic: bald_layout_bin_names::SyntheticPolicy,
 }
-
 #[derive(Clone, Copy)]
 pub struct PreLayoutOptions<'a> {
     pub enabled: bool,
@@ -54,7 +53,6 @@ pub struct ResolutionRequest<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub undefined: &'a [bald_script_name::Name],
-    /// Literal option/EXTERN names, before --wrap's GC-root redirection.
     pub force_undefined: &'a [bald_script_name::Name],
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
@@ -64,7 +62,6 @@ pub struct ResolutionRequest<'a, 'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub gc_work: GcWork<'link>,
 }
-/// Prepared GC work, with disabled/ready states making phase order explicit.
 pub enum GcWork<'link> {
     Disabled,
     Ready(GcPre<'link>),
@@ -221,6 +218,7 @@ pub fn run<'link>(
                 gc.version_script,
             )?;
         }
+        bald_resolve_dso_types::apply_common_provides(&mut result, &script_symbols, resolve.symbols.ld_lld);
         if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
             resolve_types::redirect_wrapped_definitions(files, &mut result, resolve.wrap);
         }

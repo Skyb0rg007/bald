@@ -679,7 +679,7 @@ pub fn gc_finish<'link>(
 ) -> Option<Vec<MergeRoot>> {
     let GcInputs {
         lld,
-        relocatable: _,
+        relocatable,
         files,
         resolution,
         discarded,
@@ -982,5 +982,8 @@ pub fn gc_finish<'link>(
             })
             .map(MergeRoot::whole),
     );
+    if relocatable {
+        bald_gc_state::sweep_partial_merge(files, resolution, &live, &roots, discarded);
+    }
     Some(roots)
 }

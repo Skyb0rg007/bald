@@ -571,3 +571,48 @@ pub fn after_gc(
 ) -> anyhow::Result<()> {
     bald_resolve_dso_commons::after_gc(resolution, files, dsos, discarded)
 }
+
+/// COMMON displaced by a shared definition no longer blocks GNU PROVIDE.
+pub fn apply_common_provides(
+    result: &mut Resolution<'_>,
+    script_symbols: &[(&[u8], bool, bool)],
+    lld: bool,
+) {
+    if lld || !result.has_common {
+        return;
+    }
+    let commons = std::cell::OnceCell::new();
+    for &(name, provide, _) in script_symbols {
+        if !provide {
+            continue;
+        }
+        let Some(id) = result.lookup_idx(name) else {
+            continue;
+        };
+        if !matches!(result.globals[id.index()].def, Definition::Dynamic { .. }) {
+            continue;
+        }
+        let displaced = commons.get_or_init(|| {
+            result
+                .positional_history
+                .iter()
+                .filter_map(|event| {
+                    if let bald_resolve_types::PositionalHistory::CommonDefinition {
+                        global, ..
+                    } = event
+                    {
+                        Some(*global)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<FxHashSet<_>>()
+        });
+        if displaced.contains(&id) {
+            let global = &mut result.globals[id.index()];
+            result.original_script_defs.entry(id).or_insert(global.def);
+            global.def = Definition::LinkerDefined;
+            global.rank = RANK_STRONG;
+        }
+    }
+}

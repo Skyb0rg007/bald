@@ -249,13 +249,17 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 if script.is_some() {
                     script_place.is_none()
                 } else {
-                    opts.mode.lld() || !named_by_default_script(in_name)
+                    opts.mode.lld()
+                        || !if relocatable {
+                            bald_layout_bin_names::named_by_relocatable_script(in_name)
+                        } else {
+                            named_by_default_script(in_name)
+                        }
                 }
             };
             let unique = (group_member[shndx] && rank.spec().is_none())
                 || (opts.orphan_policy.unique() && orphan())
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name));
-            // Explicit --unique patterns bypass GNU script input selectors.
             if !opts.mode.lld() && opts.unique.as_ref().is_some_and(|p| p.matches(in_name)) {
                 rank = ContribRank::ORPHAN;
             }

@@ -132,6 +132,7 @@ pub fn report(
 #[cold]
 pub fn default_discard(
     files: &[bald_input_types::FileRef<'_>],
+    relocatable: bool,
     discarded: &[Option<Vec<bool>>],
 ) -> Vec<Option<Vec<bool>>> {
     files
@@ -142,7 +143,7 @@ pub fn default_discard(
                 .clone()
                 .unwrap_or_else(|| vec![false; file.sections.len()]);
             for (index, section) in file.sections.iter().enumerate().skip(1) {
-                if !bald_layout_bin_names::named_by_default_script(file.section_name(section)) {
+                if !default_named(file.section_name(section), relocatable) {
                     mask[index] = true;
                 }
             }
@@ -156,6 +157,7 @@ pub fn report_default(
     files: &[bald_input_types::FileRef<'_>],
     placements: &[&mut [bald_layout_placement::Placement]],
     handling: OrphanHandling,
+    relocatable: bool,
 ) -> anyhow::Result<()> {
     if !matches!(handling, OrphanHandling::Warn | OrphanHandling::Error) {
         return Ok(());
@@ -164,7 +166,7 @@ pub fn report_default(
     for (file, placed) in files.iter().zip(placements) {
         for (index, section) in file.sections.iter().enumerate().skip(1) {
             if placed[index].out_sec == bald_layout_placement::DROPPED
-                || bald_layout_bin_names::named_by_default_script(file.section_name(section))
+                || default_named(file.section_name(section), relocatable)
             {
                 continue;
             }
@@ -200,5 +202,13 @@ impl CorePolicy {
     }
     pub fn discard(self) -> bool {
         self.0 & 2 != 0
+    }
+}
+
+fn default_named(name: &[u8], relocatable: bool) -> bool {
+    if relocatable {
+        bald_layout_bin_names::named_by_relocatable_script(name)
+    } else {
+        bald_layout_bin_names::named_by_default_script(name)
     }
 }

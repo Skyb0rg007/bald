@@ -30,6 +30,7 @@ fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
 /// output section `i` starts in the file.
 pub fn write_rel_addends(
     arch: Arch,
+    lld: bool,
     outsecs: &[OutputSection],
     out_relas: &[Vec<Rela>],
     section_offsets: &[u64],
@@ -92,9 +93,33 @@ pub fn write_rel_addends(
                     );
                 }
             } else {
+                if width < 4 && lld {
+                    check_narrow_i386(relocation.rtype(), width, addend, &output_section.name)?;
+                }
                 bald_elf_byteorder::write(field, 0, width, arch.big_endian(), addend as u64);
             }
         }
+    }
+    Ok(())
+}
+
+// Keep narrow-field validation out of the ordinary 32-bit REL write loop.
+#[cold]
+#[inline(never)]
+fn check_narrow_i386(rtype: u32, width: usize, addend: i64, name: &[u8]) -> Result<()> {
+    let bits = width * 8;
+    let min = -(1i64 << (bits - 1));
+    let pc = matches!(
+        rtype,
+        bald_elf_types::R_386_PC8 | bald_elf_types::R_386_PC16
+    );
+    let max = (1i64 << (bits - usize::from(pc))) - 1;
+    if !(min..=max).contains(&addend) {
+        bail!(
+            "relocation {} out of range: {addend} is not in [{min}, {max}] in section {}",
+            bald_elf_i386::rtype_name(rtype),
+            String::from_utf8_lossy(name)
+        );
     }
     Ok(())
 }
@@ -160,4 +185,20 @@ mod tests {
             -8
         ));
     }
+    #[test]
+    fn narrow_i386_addends_obey_lld_signed_and_unsigned_boundaries() {
+        use bald_elf_types::{R_386_8, R_386_16, R_386_PC8, R_386_PC16};
+        for (rtype, width, min, max) in [
+            (R_386_8, 1, -128, 255), (R_386_PC8, 1, -128, 127),
+            (R_386_16, 2, -32768, 65535), (R_386_PC16, 2, -32768, 32767),
+        ] {
+            for value in [min, 0, max] {
+                assert!(check_narrow_i386(rtype, width, value, b".text").is_ok());
+            }
+            for value in [min - 1, max + 1] {
+                assert!(check_narrow_i386(rtype, width, value, b".text").is_err());
+            }
+        }
+    }
+
 }
