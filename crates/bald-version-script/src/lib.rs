@@ -570,6 +570,10 @@ impl VersionScript {
         // global wildcard beats any matching local wildcard; if only the two
         // catch-alls match, global wins. The last non-star global match owns
         // the version.
+        // Anonymous definitions occupy VER_NDX_GLOBAL, before named nodes,
+        // independently of the order in which script files were read.
+        let rank = |i: usize| (self.lld && self.nodes[i].name.is_some(), i);
+        let later = |old: Option<usize>, i: usize| old.is_none_or(|old| rank(i) >= rank(old));
         let mut global = None;
         let mut local = None;
         let mut star_global = None;
@@ -589,26 +593,28 @@ impl VersionScript {
                     continue;
                 };
                 let (specific, star) = filters[0].matches(globals, name, accelerate);
-                if specific {
+                if specific && later(global, i) {
                     global = Some(i);
                 }
-                if star {
+                if star && later(star_global, i) {
                     star_global = Some(i);
                 }
                 let (specific, star) = filters[1].matches(locals, name, accelerate);
-                if specific {
+                if specific && later(local, i) {
                     local = Some(i);
                 }
-                star_local = star.then_some(i).or(star_local);
+                if star && later(star_local, i) {
+                    star_local = Some(i);
+                }
             }
         }
         // LLD applies specific wildcards in node order, with globals winning
         // within a node. Bare stars retain their lower-priority fallback.
-        if self.lld && global.zip(local).is_some_and(|(g, l)| l > g) {
+        if self.lld && global.zip(local).is_some_and(|(g, l)| rank(l) > rank(g)) {
             return None;
         }
         // So do their bare stars: the last node's wins.
-        let lld_star_local = |g| self.lld && star_local.is_some_and(|l| l > g);
+        let lld_star_local = |g| self.lld && star_local.is_some_and(|l| rank(l) > rank(g));
         if let Some(i) = global.or(star_global.filter(|&g| local.is_none() && !lld_star_local(g))) {
             return Some(ExportVersion::Node(i));
         }
