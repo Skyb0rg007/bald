@@ -31,14 +31,22 @@ pub(crate) struct Section<'a> {
 type Symbol<'a> = (&'a [u8], i16, u8);
 
 /// The three members and the symbols each defines, in archive order.
-pub(crate) fn members(machine: u16, dll_name: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     // llvm's sys::path::stem: `nd.dll` is `nd`.
     let library = dll_name
         .rfind_byte(b'.')
         .map_or(dll_name, |at| &dll_name[..at]);
-    let descriptor = bstr::concat([b"__IMPORT_DESCRIPTOR_".as_slice(), library]);
-    let null_descriptor = b"__NULL_IMPORT_DESCRIPTOR".to_vec();
-    let null_thunk = bstr::concat([b"\x7f".as_slice(), library, b"_NULL_THUNK_DATA".as_slice()]);
+    let descriptor = descriptor_name(library, gnu);
+    let null_descriptor = if gnu {
+        b"_head_bald_null_iname".to_vec()
+    } else {
+        b"__NULL_IMPORT_DESCRIPTOR".to_vec()
+    };
+    let null_thunk = if gnu {
+        bstr::concat([library, b"_iname".as_slice()])
+    } else {
+        bstr::concat([b"\x7f".as_slice(), library, b"_NULL_THUNK_DATA".as_slice()])
+    };
     let wide = matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64);
     let rva = match machine {
         IMAGE_FILE_MACHINE_AMD64 => IMAGE_REL_AMD64_ADDR32NB,
@@ -172,4 +180,20 @@ pub(crate) fn object(
     out.extend_from_slice(&u32_of(4 + strings.len())?.to_le_bytes());
     out.extend_from_slice(&strings);
     Ok(out)
+}
+
+pub(crate) fn descriptor_name(library: &[u8], gnu: bool) -> Vec<u8> {
+    bstr::concat([
+        if gnu {
+            b"_head_".as_slice()
+        } else {
+            b"__IMPORT_DESCRIPTOR_".as_slice()
+        },
+        library,
+        if gnu {
+            b"_iname".as_slice()
+        } else {
+            b"".as_slice()
+        },
+    ])
 }

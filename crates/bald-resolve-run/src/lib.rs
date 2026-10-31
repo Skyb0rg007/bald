@@ -363,6 +363,13 @@ pub fn resolve_finish<'link>(
         && !symbols.ld_lld
         && (standard_symbols
             || script_layout.is_some_and(|script| script.default_overrides(b"_end")));
+    let executable_start = standard_symbols
+        && !relocatable
+        && !shared
+        && !symbols.ld_lld
+        && dsos
+            .iter()
+            .any(|dso| dso.refs.iter().any(|r| r.name == b"__executable_start"));
     let dynamic_spare = if standard_symbols && !relocatable && !dsos.is_empty() {
         bald_resolve_types::STANDARD_LINKER_SYMBOLS
             .iter()
@@ -375,6 +382,7 @@ pub fn resolve_finish<'link>(
     };
     // Bound pending insertions before filling the final global table.
     let spare = [
+        usize::from(executable_start),
         defsyms.len(),
         just_symbols.0.len(),
         script_symbols.len(),
@@ -465,6 +473,15 @@ pub fn resolve_finish<'link>(
             intern_extra(&mut shards, &mut globals, name_hash_keys, target);
         }
     });
+    // GNU's default script PROVIDEs this even when only a DSO references it.
+    if executable_start {
+        intern_extra(
+            &mut shards,
+            &mut globals,
+            name_hash_keys,
+            b"__executable_start",
+        );
+    }
     // Define DSO-provided standard bounds and DSO-referenced section markers.
     if !relocatable {
         let standard = (bald_resolve_types::STANDARD_LINKER_SYMBOLS.iter()).filter(|&&name| {
