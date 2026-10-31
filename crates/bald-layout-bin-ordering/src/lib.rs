@@ -547,7 +547,7 @@ pub fn apply_section_order(
 #[expect(clippy::wildcard_enum_match_arm)]
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 pub fn apply_link_order(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    _diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     deletions: &Deletions,
     (link_order_inputs, plans): (&[InputSectionId], &mut [ScriptSecPlan]),
@@ -631,7 +631,7 @@ pub fn apply_link_order(
             .collect();
         for out_idx in outs {
             let mut contribs = by_out.remove(&out_idx).unwrap();
-            let name = String::from_utf8_lossy(&outsecs.secs[out_idx].name).into_owned();
+
             if total[&out_idx] != contribs.len() {
                 // Mixed outputs are rare: keep the ordinary hot path's
                 // compact recorded list, and gather all pieces only here.
@@ -674,9 +674,8 @@ pub fn apply_link_order(
                     )
                 })
                 .collect();
-            // All of them must describe sections in ONE output section, or
-            // the single sh_link the header carries would be a lie. The keys
-            // are still in input order: the first target found names it.
+            // GNU uses the first input target for sh_link; LLD uses the
+            // first sorted piece. Mixed targets also need final ordering.
             let mut targets = keyed.iter().filter(|key| !key.0).map(|key| key.1.0);
             let target_sec = targets.next();
             let mixed = target_sec.is_some_and(|first| targets.any(|t| t != first));
@@ -685,21 +684,10 @@ pub fn apply_link_order(
             // in several output sections, it names the first, as lld does.
             const SHT_ARM_EXIDX: u32 = 0x7000_0001;
             let exidx = outsecs.secs[out_idx].sh_type == SHT_ARM_EXIDX;
-            if mixed && !exidx && !lld {
-                // A self-target marks the rare mixed-output case for final
-                // address assignment. It is removed before header emission.
+            if mixed && !exidx && addresses.is_none() {
                 link_order_targets.push(LinkOrderTarget {
                     section: out_idx,
                     target: out_idx,
-                });
-            } else if mixed && !exidx {
-                diagnostics.warn(format_args!(
-                    "{name}: its SHF_LINK_ORDER sections point into several output sections"
-                ));
-            } else if let Some(t) = target_sec {
-                link_order_targets.push(LinkOrderTarget {
-                    section: out_idx,
-                    target: t,
                 });
             }
             keyed.par_sort_unstable_by_key(|&(unlinked, target, section)| {
@@ -725,6 +713,16 @@ pub fn apply_link_order(
                     section,
                 )
             });
+            if let Some(target) = if lld {
+                keyed.iter().find(|key| !key.0).map(|key| key.1.0)
+            } else {
+                target_sec
+            } {
+                link_order_targets.push(LinkOrderTarget {
+                    section: out_idx,
+                    target,
+                });
+            }
             // Replay must see the same order within every script wildcard.
             if let Some(plan) = plans.iter_mut().find(|p| p.out_sec == out_idx) {
                 let ranks: FxHashMap<_, _> = keyed
