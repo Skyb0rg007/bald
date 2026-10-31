@@ -201,6 +201,7 @@ pub fn scan_prepare(
                             || !lld_exports
                                 && bald_elf_reserved_symbols::gnu_export_bound(g.name))
                             || !lld_exports && !shared && g.name == b"__executable_start")
+                        || g.name == b"__global_pointer$"
                         || script_defined.contains(g.name)
                         || (resolution.linker_aliases.iter())
                             .any(|&(alias, _)| alias == g.name) =>
@@ -421,7 +422,8 @@ pub fn scan_prepare(
                 }
                 Definition::LinkerDefined => {
                     matches!(g.visibility(), 0 | 3)
-                        && (script_defined.contains(g.name)
+                        && (g.name == b"__global_pointer$"
+                            || script_defined.contains(g.name)
                             || resolution.is_defsym_alias(gidx)
                             || resolution.start_stop_defined.contains(&gidx)
                             || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
