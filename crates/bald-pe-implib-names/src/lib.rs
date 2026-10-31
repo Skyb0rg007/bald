@@ -25,6 +25,12 @@ pub fn import_symbol(
             IMPORT_NAME_NOPREFIX,
         );
     }
+    if machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64
+        && let Some(symbol) = &export.symbol
+        && kill_at(symbol) == Some(name.as_slice())
+    {
+        return (symbol.clone(), IMPORT_NAME_UNDECORATE);
+    }
     if machine != IMAGE_FILE_MACHINE_I386
         || name.first().is_some_and(|b| matches!(b, b'?' | b'@'))
         || name.find(b"@@").is_some()

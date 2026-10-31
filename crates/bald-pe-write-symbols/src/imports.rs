@@ -58,7 +58,7 @@ pub fn plan<'a>(
         thunk_seen: &mut thunk_seen,
     };
     select_relocation_imports(objects, &sections.placements, gc, &mut selection)?;
-    for object in objects.iter().filter(|_| safe_seh || guard_cf) {
+    for object in objects.iter().filter(|_| !gc && (safe_seh || guard_cf)) {
         for section in 0..object.sections.len() {
             if (safe_seh && object.section_name_at(section) == b".sxdata")
                 || (guard_cf && object.section_name_at(section) == b".gfids$y")
