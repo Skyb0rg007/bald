@@ -37,7 +37,7 @@ struct Evaluator<'a> {
     from_dot: bool,
     data: bool,
     dot_assignment: bool,
-    command_line: bool,
+    command_line: bool, invalid: bool,
 }
 impl<'a> Evaluator<'a> {
     fn new(env: &'a dyn Env, section: Option<&'a SectionRef>) -> Self {
@@ -49,7 +49,7 @@ impl<'a> Evaluator<'a> {
             from_dot: false,
             data: false,
             dot_assignment: false,
-            command_line: false,
+            command_line: false, invalid: false,
         }
     }
     fn command_line_zero(&self) -> Val {
@@ -439,6 +439,15 @@ impl<'a> Evaluator<'a> {
     #[expect(clippy::wildcard_enum_match_arm)]
     fn eval_pending(&mut self, e: &Expr, discard_alignment: bool) -> Result<Val, Error> {
         let env = self.env;
+        if !self.lld && self.section.is_some() && matches!(e, Expr::DataSegmentAlign(..) | Expr::DataSegmentRelroEnd(..) | Expr::DataSegmentEnd(..)) {
+            match e {
+                Expr::DataSegmentAlign(a, b) | Expr::DataSegmentRelroEnd(a, b) => { self.eval(a)?; self.eval(b)?; }
+                Expr::DataSegmentEnd(a) => { self.eval(a)?; }
+                _ => unreachable!(),
+            }
+            self.invalid = true;
+            return Ok(self.number(0));
+        }
         Ok(match e {
             Expr::Neg(a) => {
                 let v = self.eval(a)?;
@@ -610,18 +619,9 @@ fn evaluate_with(
     let mut evaluator = Evaluator::new(env, section);
     evaluator.dot_assignment = dot;
     let v = evaluator.eval(e)?;
-    if section.is_some()
-        && !env.lld()
-        && e.any(&|node| {
-            matches!(
-                node,
-                Expr::DataSegmentAlign(..)
-                    | Expr::DataSegmentRelroEnd(..)
-                    | Expr::DataSegmentEnd(..)
-            )
-        })
-    {
-        return Ok((0, SymbolSection::Absolute));
+    if evaluator.invalid {
+        let Some(name) = env.assignment_name() else { return Ok((0, SymbolSection::Absolute)); };
+        return Ok((env.symbol(name).unwrap_or(0), env.symbol_section(name).map_or(SymbolSection::Absolute, SymbolSection::Section)));
     }
     let value = evaluator.absolute(&v);
     let symbol_section = match (v.base, section) {

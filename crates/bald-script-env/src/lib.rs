@@ -56,6 +56,7 @@ pub trait Env {
     fn dot_section(&self) -> Option<SectionRef>;
     /// Dot's value is an early section offset in LLD partial links before placement.
     fn dot_provenance(&self) -> (Option<SectionRef>, bool);
+    fn assignment_name(&self) -> Option<&[u8]> { None }
     fn symbol(&self, name: &[u8]) -> Option<u64>;
     /// Relocation base of a symbol; absolute symbols read as plain numbers in bodies.
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef>;
@@ -118,6 +119,7 @@ pub trait BaseEnv {
     fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
         (BaseEnv::dot_section(self), false)
     }
+    fn assignment_name(&self) -> Option<&[u8]> { None }
     fn symbol(&self, name: &[u8]) -> Option<u64>;
     /// Relocation base of a symbol; absolute symbols read as plain numbers in bodies.
     fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
@@ -235,6 +237,7 @@ impl<T: BaseEnv> Env for T {
         BaseEnv::dot_provenance(self)
     }
     #[inline]
+    fn assignment_name(&self) -> Option<&[u8]> { BaseEnv::assignment_name(self) }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         BaseEnv::symbol(self, name)
     }

@@ -7,7 +7,6 @@ use bald_script_parse_expr::{AssignmentOrName, ExprParser};
 use bald_script_parse_state::{Acc, Parser, Result};
 use bald_script_sections::{Command, OutputSection, SecCommand};
 use bald_script_types::ScriptInput;
-
 pub trait TopParser {
     fn script_into(&mut self, acc: &mut Acc) -> Result<()>;
     fn include(
@@ -25,7 +24,6 @@ pub trait TopParser {
     fn output_section_body(&mut self, name: bald_script_name::Name) -> Result<OutputSection>;
     fn output_section(&mut self, name: bald_script_name::Name) -> Result<OutputSection>;
 }
-
 impl<'a> TopParser for Parser<'a> {
     fn script_into(&mut self, acc: &mut Acc) -> Result<()> {
         loop {
@@ -39,6 +37,12 @@ impl<'a> TopParser for Parser<'a> {
             let save = self.pos;
             let raw_command = self.command_bytes()?;
             let command = std::str::from_utf8(raw_command).unwrap_or("");
+            if command != "ASSERT" {
+                let end = self.pos;
+                self.pos = save;
+                if let Some(a) = self.lld_assignment()? { acc.commands.push(Command::Assign(a)); continue; }
+                self.pos = end;
+            }
             match if quoted { "" } else { command } {
                 "SECTIONS" => {
                     self.expect("{")?;
@@ -354,6 +358,12 @@ impl<'a> TopParser for Parser<'a> {
             } else {
                 std::str::from_utf8(raw_word).unwrap_or("")
             };
+            if !matches!(w, "ASSERT" | "OVERLAY" | "INCLUDE") {
+                let end = self.pos;
+                self.pos = save;
+                if let Some(a) = self.lld_assignment()? { out.push(Command::Assign(a)); continue; }
+                self.pos = end;
+            }
             match w {
                 "CLASS" if self.st.lld => bald_script_parse_class::parse(self)?,
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
@@ -422,7 +432,6 @@ impl<'a> TopParser for Parser<'a> {
             section_trailer,
         )
     }
-
     /// The `{ ... }` of an output section description.
     fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()> {
         let before = self.st.class_references.len();
@@ -430,7 +439,6 @@ impl<'a> TopParser for Parser<'a> {
         sec.class_reference = self.st.class_output(&sec.name, before);
         Ok(())
     }
-
     /// One `OVERLAY` member: `name { contents } [:phdr] [=fill]`.
     fn output_section_body(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
         let mut sec = OutputSection {
@@ -469,7 +477,6 @@ impl<'a> TopParser for Parser<'a> {
         }
         Ok(sec)
     }
-
     fn output_section(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
@@ -605,7 +612,6 @@ impl<'a> TopParser for Parser<'a> {
         Ok(sec)
     }
 }
-
 /// Discard input patterns while validating optional section layout clauses.
 fn discard_section(
     p: &mut Parser<'_>,
@@ -654,7 +660,6 @@ fn discard_section(
         .filter_map(|item| only_input(item).transpose())
         .collect()
 }
-
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`, `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
     let mut stage = bald_script_clause_policy::Sequence::default();
@@ -697,11 +702,9 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
     p.eat(",");
     Ok(())
 }
-
 fn trailer_name(p: &mut Parser<'_>) -> Result<bald_script_name::Name> {
     p.script_name_bytes()
 }
-
 fn trailer_stage(
     stage: &mut bald_script_clause_policy::Sequence,
     next: u8,
@@ -712,7 +715,6 @@ fn trailer_stage(
     }
     Ok(())
 }
-
 fn section_items(
     p: &mut Parser<'_>,
     name: &bald_script_name::Name,
@@ -734,6 +736,7 @@ fn section_items(
             return Err(format!("unterminated body of section {name}").into());
         }
         let save = p.pos;
+        if let Some(a) = p.lld_assignment()? { body.push(SecCommand::Assign(a)); continue; }
         if p.unquoted_word_is("INCLUDE") {
             let path = p.file_word()?;
             p.eat(";");
@@ -748,7 +751,6 @@ fn section_items(
         p.section_body_commands(body)?;
     }
 }
-
 fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc, start: usize) -> Result<()> {
     let where_ = parser.word()?;
     let after = match where_.as_str() {
@@ -770,14 +772,12 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc, start: usize) -> Result<
     parser.eat(";");
     Ok(())
 }
-
 // MEMORY { name (attrs) : ORIGIN = expr, LENGTH = expr ... }
 fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     acc.include_implicit_regions(parser.st);
     parser.expect("{")?;
     memory_regions(parser, acc, false)
 }
-
 /// The region declarations of a MEMORY command, up to its `}` or, in a file
 /// it INCLUDEs (which GNU ld allows there), the end of that file.
 fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Result<()> {
@@ -835,7 +835,6 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
         memory_separator(parser)?;
     }
 }
-
 // INCLUDE is itself a declaration, even when its file is empty. Each source
 // has its own end boundary: a trailing comma cannot escape an included list.
 fn memory_separator(parser: &mut Parser<'_>) -> Result<()> {
@@ -847,7 +846,6 @@ fn memory_separator(parser: &mut Parser<'_>) -> Result<()> {
     }
     Ok(())
 }
-
 fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes> {
     parser.expect("(")?;
     if parser.st.lld {
@@ -885,7 +883,6 @@ fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes> 
     }
     MemoryAttributes::parse(&text)
 }
-
 fn parse_memory_region(
     parser: &mut Parser<'_>,
     name: bald_script_name::Name,
@@ -921,13 +918,11 @@ fn parse_memory_region(
         length,
     })
 }
-
 fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let path = parser.file_word()?;
     parser.eat(";");
     parser.include(&path, |included, acc| included.script_into(acc), acc)
 }
-
 fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     acc.include_implicit_regions(parser.st);
     parser.expect("(")?;
@@ -941,7 +936,6 @@ fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.st.fill_aliases.push((alias, target));
     Ok(())
 }
-
 fn parse_top_assignment(
     parser: &mut Parser<'_>,
     acc: &mut Acc,
@@ -960,7 +954,6 @@ fn parse_top_assignment(
         None => Err(format!("unknown script command `{command}` {}", parser.here()).into()),
     }
 }
-
 fn memory_equals(parser: &mut Parser<'_>) -> Result<()> {
     if parser.src.get(parser.pos) == Some(&b'=') {
         return Err("MEMORY field keyword must be separated from `=`".into());
@@ -976,7 +969,6 @@ fn memory_equals(parser: &mut Parser<'_>) -> Result<()> {
     }
     parser.expect("=")
 }
-
 fn header_colon(parser: &Parser<'_>) -> Result<()> {
     if parser.st.lld
         && parser

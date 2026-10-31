@@ -142,3 +142,23 @@ pub fn evaluate_current(
         data,
     )
 }
+
+/// Keep the shared plan unless layout computed a different input alignment.
+pub fn subalignment(plan: &bald_layout_script_types::ScriptSecPlan, alignment: Option<u64>) -> std::borrow::Cow<'_, bald_layout_script_types::ScriptSecPlan> {
+    if alignment.is_none() || plan.subalign == alignment { return std::borrow::Cow::Borrowed(plan); }
+    let mut adjusted = plan.clone();
+    adjusted.subalign = alignment;
+    std::borrow::Cow::Owned(adjusted)
+}
+
+/// Only self-LMA reads need a provisional LMA before replaying the body.
+pub fn needs_lma(output: &bald_script_sections::OutputSection) -> bool {
+    output.body.iter().any(|c| {
+        let expression = match c {
+            bald_script_sections::SecCommand::Assign(a) => &a.expr,
+            bald_script_sections::SecCommand::Data(d) => &d.expr,
+            _ => return false,
+        };
+        expression.any(&|e| matches!(e, Expr::LoadAddr(name) if name == &output.name))
+    })
+}

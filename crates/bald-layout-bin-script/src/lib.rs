@@ -567,6 +567,10 @@ pub fn apply_script_order(
         let subalign = match &os.subalign {
             Some(e) => Some(output_alignment(
                 bald_script_expr::eval(e, &cenv)
+                    .or_else(|error| {
+                        let text = error.to_string();
+                        if !lld && (text.contains("division by zero") || text.contains("modulo by zero")) { Ok(1) } else { Err(error) }
+                    })
                     .map_err(|e| anyhow::anyhow!("{}: SUBALIGN: {e}", os.name))?,
                 lld,
             )?),

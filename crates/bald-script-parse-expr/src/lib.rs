@@ -14,6 +14,7 @@ pub enum AssignmentOrName {
     Name(Name),
 }
 pub trait ExprParser {
+    fn lld_assignment(&mut self) -> Result<Option<Assign>>;
     fn section_body_command(&mut self) -> Result<SecCommand>;
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()>;
     fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>);
@@ -51,7 +52,23 @@ pub trait ExprParser {
     fn number(&mut self) -> Result<Expr>;
 }
 impl<'a> ExprParser for Parser<'a> {
+    fn lld_assignment(&mut self) -> Result<Option<Assign>> {
+        if !self.st.lld { return Ok(None); }
+        let save = self.pos;
+        if let Some(name) = self.optional_statement_name()? {
+            if name == "ASSERT" || !bald_script_parse_selectors::assignment_boundaries(self) { self.pos = save; return Ok(None); }
+            if let Some(a) = self.assign_rest(name, false, false)? {
+                self.assignment_end()?;
+                return Ok(Some(a));
+            }
+        }
+        self.pos = save;
+        Ok(None)
+    }
     fn section_body_command(&mut self) -> Result<SecCommand> {
+        if !self.src[self.pos..].starts_with(b"ASSERT") {
+            if let Some(a) = self.lld_assignment()? { return Ok(SecCommand::Assign(a)); }
+        }
         let save = self.pos;
         let raw = self.wild_slice()?;
         let w = std::str::from_utf8(raw).unwrap_or("");
@@ -139,6 +156,7 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(SecCommand::Input(self.input_item()?))
     }
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
+        if let Some(a) = self.lld_assignment()? { out.push(SecCommand::Assign(a)); return Ok(()); }
         let save = self.pos;
         if self.st.lld && self.eat("KEEP") {
             self.expect("(")?;
@@ -177,7 +195,6 @@ impl<'a> ExprParser for Parser<'a> {
             {
                 self.eat(";");
             }
-            // LLD ignores tokens through the first closing parenthesis.
             "SQUAD" if self.st.lld && self.src[self.pos - 1] != b'"' => {
                 self.expect("(")?;
                 while !self.eat(")") {
@@ -258,12 +275,10 @@ impl<'a> ExprParser for Parser<'a> {
             let mut quoted = self.peek() == Some(b'"');
             let mut bytes = bald_script_parse_selectors::filename_token(self)?;
             let mut w = std::str::from_utf8(bytes).unwrap_or("");
-            // GNU: [INPUT_SECTION_FLAGS(...)] [EXCLUDE_FILE(...)] file, each once.
             let mut prefix = bald_script_clause_policy::Sequence::default();
             while !quoted && (w == "INPUT_SECTION_FLAGS" || (!self.st.lld && w == "EXCLUDE_FILE")) {
                 if !prefix.advance(if w == "EXCLUDE_FILE" { 2 } else { 1 }, false) {
                     if self.st.lld {
-                        // LLD reads a second INPUT_SECTION_FLAGS as a file pattern.
                         break;
                     }
                     return Err(
@@ -323,7 +338,6 @@ impl<'a> ExprParser for Parser<'a> {
             spec.common = true;
             return Ok(spec);
         }
-        // `EXCLUDE_FILE(...)` inside the list applies to the pattern after it.
         let mut exclusions = Vec::new();
         let mut pending_exclusion = false;
         let mut common_sort = SortKind::None;
@@ -499,7 +513,6 @@ impl<'a> ExprParser for Parser<'a> {
                     "unrecognized INPUT_SECTION_FLAG {}",
                     String::from_utf8_lossy(bytes)
                 ));
-                // An impossible existing-bit predicate also rejects negated unknowns.
                 spec.want_flags |= 1;
                 spec.reject_flags |= 1;
             }
@@ -684,14 +697,12 @@ impl<'a> ExprParser for Parser<'a> {
         }
         fold_constants_for(c, self.st.lld).map_err(|error| error.to_string().into())
     }
-    /// `( expr )`
     fn paren_expr(&mut self) -> Result<Expr> {
         self.expect("(")?;
         let e = self.expr()?;
         self.expect(")")?;
         Ok(e)
     }
-    /// `( a , b )`: a two-argument function's operands.
     fn paren_pair(&mut self) -> Result<(Expr, Expr)> {
         self.expect("(")?;
         let a = self.expr()?;

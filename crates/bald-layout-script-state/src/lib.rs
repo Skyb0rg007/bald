@@ -277,6 +277,7 @@ impl LayoutEnv<'_> {
     }
 }
 impl BaseEnv for LayoutEnv<'_> {
+    fn assignment_name(&self) -> Option<&[u8]> { self.assignment }
     fn lld(&self) -> bool {
         self.sc.lld
     }
@@ -576,6 +577,14 @@ impl BaseEnv for LayoutEnv<'_> {
             .map(|o| bald_layout_script_bounds::alignment(o, made, defaults))
             .or_else(|| self.empty.alignments.get(name).copied())
             .or(made)
+            .or_else(|| {
+                if self.sc.lld { return None; }
+                let output = self.sc.output(name)?;
+                let retention = bald_script_empty_policy::Retention::default();
+                let made = retention.has_statements(output) || self.sc.commands().iter().enumerate().find(|(_, c)| c.output().is_some_and(|o| o.name.as_bytes() == name)).is_some_and(|(index, _)| retention.address_referenced(self.sc, index, self.outsecs.iter().filter_map(|o| o.script_index())));
+                if !made { return None; }
+                Some(output.align.as_ref().and_then(|e| bald_script_expr::eval(e, self).ok()).unwrap_or(1))
+            })
             // Listed but not reached yet: the next pass has it.
             .or_else(|| {
                 self.sc

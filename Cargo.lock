@@ -5976,6 +5976,7 @@ dependencies = [
  "bald-layout-script-output",
  "bald-layout-script-regions",
  "bald-layout-script-state",
+ "bald-layout-script-types",
  "bald-relink-reuse",
  "bald-script-early",
  "bald-script-env",
