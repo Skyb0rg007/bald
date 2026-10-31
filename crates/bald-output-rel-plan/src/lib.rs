@@ -84,7 +84,6 @@ pub fn plan<'link>(
             .context("relocatable COMDAT-group count overflows usize")
     })?;
     let n_content = outsecs.len();
-    // Real ET_REL section indices can exceed 65535.
     let first_section = n_groups
         .checked_add(1)
         .and_then(|index| u32::try_from(index).ok())
@@ -139,7 +138,6 @@ pub fn plan<'link>(
             .filter(|index| *index != 0)
             .context("relocation refers to a hidden output section")
     };
-    // Symbol order: null, section symbols, named locals, then globals (sh_info).
     let symbol_capacity = (n_headers + 1)
         .checked_next_power_of_two()
         .context("relocatable section-symbol capacity exceeds usize")?;
@@ -346,7 +344,12 @@ pub fn plan<'link>(
     if options.lld {
         for (fi, obj) in files.iter().enumerate() {
             for (si, symbol) in obj.symbols.iter().enumerate().skip(obj.first_global) {
-                if symbol.is_undef() {
+                if symbol.is_undef()
+                    || resolution.globals
+                        [resolution.file_globals[fi][si - obj.first_global].index()]
+                    .lost_copy
+                        != bald_resolve_types::LostCopy::None
+                {
                     object_references[resolution.file_globals[fi][si - obj.first_global].index()] =
                         true;
                 }
@@ -355,8 +358,13 @@ pub fn plan<'link>(
     }
     let mut script_locals = false;
     for (index, g) in resolution.globals.iter().enumerate() {
-        if retained.get(index) == Some(&false)
+        if !options.lld
+            && g.lost_copy == bald_resolve_types::LostCopy::Strong
+            && g.strong_ref.is_none()
+            || retained.get(index) == Some(&false)
             || omitted[index]
+                && !(g.lost_copy != bald_resolve_types::LostCopy::None
+                    && (options.lld || g.lost_copy == bald_resolve_types::LostCopy::Weak))
             || (options.lld && !object_references[index] || needed.get(index) == Some(&false))
                 && matches!(
                     g.def,
@@ -467,19 +475,20 @@ pub fn plan<'link>(
                 size,
             ),
             Definition::WeakUndef => (
-                ((if g.strong_reference().is_some() {
-                    STB_GLOBAL
-                } else {
-                    STB_WEAK
-                }) << 4)
-                    | g.unresolved_type(),
+                (g.unresolved_binding() << 4) | g.unresolved_type(),
                 g.visibility(),
                 SecIdx::Reserved(SHN_UNDEF),
                 0,
                 0,
             ),
             Definition::Dynamic { weak, sym_type, .. } => {
-                let bind = if weak { STB_WEAK } else { STB_GLOBAL };
+                let bind = if g.lost_copy == bald_resolve_types::LostCopy::Unique {
+                    bald_elf_types::STB_GNU_UNIQUE
+                } else if weak {
+                    STB_WEAK
+                } else {
+                    STB_GLOBAL
+                };
                 (
                     (bind << 4) | sym_type,
                     g.visibility(),
@@ -530,12 +539,7 @@ pub fn plan<'link>(
             }
             // Left for the final link to define: keep how it was referenced.
             Definition::LinkerDefined | Definition::DeferredUndef => (
-                ((if g.strong_reference().is_some() {
-                    STB_GLOBAL
-                } else {
-                    STB_WEAK
-                }) << 4)
-                    | g.unresolved_type(),
+                (g.unresolved_binding() << 4) | g.unresolved_type(),
                 g.visibility(),
                 SecIdx::Reserved(SHN_UNDEF),
                 0,
@@ -938,8 +942,6 @@ pub fn plan<'link>(
                     );
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }
-                // LLD preserves explicit addends on neutralized section-symbol
-                // relocations and retains non-section local relocation kinds.
                 let (source, rewritten_target) = if options.lld && target.is_none() {
                     let section_symbol = sym.sym_type() == STT_SECTION;
                     (

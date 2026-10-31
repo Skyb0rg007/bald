@@ -686,11 +686,14 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     }
                     if sym.binding() == STB_WEAK {
                         g.lost_copy = bald_resolve_types::LostCopy::Weak;
-                    } else if g.strong_ref.is_none() {
+                    } else if (lld_duplicates || excluded) && g.strong_ref.is_none() {
                         g.strong_ref = Some(StrongReference::File(FileId::from_usize_unchecked(
                             file_idx,
                         )));
                         g.undef_type = sym.sym_type();
+                    }
+                    if lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE {
+                        g.lost_copy = bald_resolve_types::LostCopy::Unique;
                     }
                     if g.undef_type == STT_NOTYPE {
                         g.undef_type = sym.sym_type();

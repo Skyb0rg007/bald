@@ -13,7 +13,11 @@ pub struct View {
 /// A changed input's bytes: read into memory, or mapped.
 pub enum InputBytes {
     Read(Vec<u8>),
-    Mapped(memmap2::Mmap, Option<bald_input_name::NoteTime>),
+    Mapped(
+        memmap2::Mmap,
+        Option<bald_input_name::NoteTime>,
+        Option<bald_input_probe_digests::Generation>,
+    ),
     View(View),
 }
 
@@ -22,7 +26,7 @@ impl std::ops::Deref for InputBytes {
     fn deref(&self) -> &[u8] {
         match self {
             Self::Read(bytes) => bytes,
-            Self::Mapped(map, _) => map,
+            Self::Mapped(map, _, _) => map,
             Self::View(view) => &view.owner[view.range.clone()],
         }
     }
@@ -44,6 +48,7 @@ impl InputBytes {
     ) -> Option<(Self, Option<bald_input_name::NoteTime>)> {
         let file = std::fs::File::open(path).ok()?;
         let (metadata, before) = bald_input_cache_io::stat_file_with_metadata(&file)?;
+        let generation = bald_input_probe_digests::Generation::opened(&metadata);
         let raw_time = bald_input_name::note_time(&metadata);
         if before.size > limit || observed.is_some_and(|observed| observed != before) {
             return None;
@@ -74,7 +79,9 @@ impl InputBytes {
             || bald_input_name::timestamp_tick(std::time::Duration::from_nanos(changed_ns))
                 .is_zero())
         .then_some(raw_time);
-        Some((Self::Mapped(map, read_time), Some(time)))
+        let generation = generation
+            .filter(|g| Some(*g) == bald_input_probe_digests::Generation::opened(&metadata));
+        Some((Self::Mapped(map, read_time, generation), Some(time)))
     }
 
     /// Read small candidates and map large candidates, preserving stable-read
@@ -105,8 +112,16 @@ impl InputBytes {
     pub fn read_time(&self) -> Option<bald_input_name::NoteTime> {
         match self {
             Self::Read(_) => None,
-            Self::Mapped(_, time) => *time,
+            Self::Mapped(_, time, _) => *time,
             Self::View(view) => view.owner.read_time(),
+        }
+    }
+
+    /// Opened generation of a complete mapped input; member views cannot qualify.
+    pub fn generation(&self) -> Option<bald_input_probe_digests::Generation> {
+        match self {
+            Self::Mapped(_, _, generation) => *generation,
+            Self::Read(_) | Self::View(_) => None,
         }
     }
 
@@ -114,7 +129,7 @@ impl InputBytes {
     pub fn leak(self) -> &'static [u8] {
         match self {
             Self::Read(bytes) => bytes.leak(),
-            Self::Mapped(map, _) => Box::leak(Box::new(map)),
+            Self::Mapped(map, _, _) => Box::leak(Box::new(map)),
             view @ Self::View(_) => Box::leak(Box::new(view)),
         }
     }

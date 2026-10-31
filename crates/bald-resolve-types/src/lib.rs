@@ -8,13 +8,10 @@ use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
 
 pub const NSHARDS: usize = bald_input_types::NAME_SHARDS;
 
-/// A compact confirmation/length/index entry; `Global` owns the name slice.
 #[repr(C)]
 pub struct ShardEntry {
     confirm: u64,
     name_len: u32,
-    /// Shard-local while resolution is parallel; rebased to an index in the
-    /// final `globals` table when the shards are concatenated.
     global_index: u32,
 }
 
@@ -53,7 +50,6 @@ const _: [(); 16] = [(); std::mem::size_of::<ShardEntry>()];
 
 pub type Shard = hashbrown::HashTable<ShardEntry, bald_input_storage::ArenaAlloc>;
 
-/// Keyed confirmation for by-name entries (lookup, --defsym, drain names).
 #[inline]
 pub fn name_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
     bald_input_name::name_confirm(keys, name)
@@ -162,10 +158,7 @@ pub struct Global<'link> {
     pub rank: u8,
     /// Origin of a non-weak undefined reference, if one was seen.
     pub strong_ref: Option<StrongReference>,
-    /// Type of the undefined regular-object declaration that determines an
-    /// unresolved import's dynsym metadata. GNU keeps the first non-NOTYPE
-    /// declaration, independent of binding; LLD keeps the first declaration's
-    /// type, including NOTYPE, when later references strengthen the binding.
+    /// ELF type preserved from the unresolved input declaration.
     pub undef_type: u8,
     /// Merged ELF visibility; non-default undefined symbols cannot bind dynamically.
     pub visibility: u8,
@@ -173,8 +166,7 @@ pub struct Global<'link> {
     pub tls: u8,
     /// Definition discarded with COMDAT; weak losses affect only their own references.
     pub lost_copy: LostCopy,
-    /// Redundant spelling folded into a version's canonical definition.
-    /// Kept distinct from redirects that preserve a losing version's body.
+    /// Redundant spelling folded into a canonical version.
     pub version_alias: bool,
     /// AArch64 variant PCS / RISC-V variant calling convention.
     pub variant_cc: bool,
@@ -217,6 +209,7 @@ impl UniqueState {
 pub enum LostCopy {
     None,
     Strong,
+    Unique,
     Weak,
 }
 
@@ -319,11 +312,20 @@ impl<'link> Global<'link> {
         self.strong_ref.is_none() && self.is_undefined_weak()
     }
 
-    /// Earliest strong regular-object reference, or a command-line `-u`
-    /// reference. Dynamic dependency selection uses the file ordinal to keep
-    /// `--as-needed` decisions positional after global resolution completes.
+    /// Earliest strong input or forced reference, for positional DSO selection.
     pub fn strong_reference(&self) -> Option<StrongReference> {
         self.strong_ref
+    }
+
+    /// Binding preserved for a definition lost during COMDAT selection.
+    pub fn unresolved_binding(&self) -> u8 {
+        if self.lost_copy == LostCopy::Unique {
+            bald_elf_types::STB_GNU_UNIQUE
+        } else if self.strong_ref.is_some() {
+            bald_elf_types::STB_GLOBAL
+        } else {
+            bald_elf_types::STB_WEAK
+        }
     }
 
     /// ELF type carried by an unresolved regular-object declaration.

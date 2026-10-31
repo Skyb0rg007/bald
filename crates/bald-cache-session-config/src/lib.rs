@@ -46,6 +46,7 @@ pub struct Configuration<'a> {
     pub output_path: PathBuf,
     pub name_hash_keys: &'a NameHashKeys,
     pub incremental: bool,
+    pub probe_digests: bald_input_probe_digests::Digests,
     pub chroot: Option<PathBuf>,
 }
 impl<'a> Configuration<'a> {
@@ -65,6 +66,7 @@ impl<'a> Configuration<'a> {
             arguments,
             incremental,
             chroot: None,
+            probe_digests: Default::default(),
             recovery: None,
             recovering: AtomicBool::new(false),
             capture: std::sync::OnceLock::new(),

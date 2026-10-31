@@ -91,7 +91,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .map(|(o, section)| (o.addr, o.addr + o.size, prep.sec_shndx[section.index()]))
             .collect();
         by_addr.sort_unstable();
-        // Unused PROVIDEs need no fallback metadata or names index.
         let absolute_syms = policy
             .script
             .filter(|_| !symbols.script_syms.is_empty())
@@ -203,7 +202,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         STT_NOTYPE
     }
-    /// Linker values follow script assignments and `--defsym` aliases.
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         if let Some(at) = name.iter().position(|&byte| byte == b'@') {
             name = &name[..at];
@@ -340,7 +338,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
         let ordinary = matches!(global.strong_ref, None | Some(StrongReference::File(_)));
-        (self.gc_sections || global.lost_copy != bald_resolve_types::LostCopy::None)
+        (self.gc_sections || !self.lld && global.lost_copy == bald_resolve_types::LostCopy::Strong)
             && (ordinary || self.gc_sections && self.lld)
             && self.relocation_needed.get(index).copied() != Some(true)
     }
@@ -442,7 +440,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                // compiler-rt crtend's hidden __EH_FRAME_LIST_END__ names its terminator.
                 let value = if let Some((section, placement)) = placed
                     && placement.out_sec == EH_FRAME_SEC
                 {
@@ -465,7 +462,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let ifunc_target = GotTarget::global(GlobalId::from_usize_unchecked(global_index));
                 let canonical_ifunc = self.prep.canonical_ifunc(symbol, iplt, ifunc_target);
                 global.value = SymbolValue::resolved(value);
-                // IFUNC addresses use .iplt; IRELATIVE takes the raw resolver.
                 if symbol.sym_type() == STT_GNU_IFUNC
                     && let Some(&slot) = iplt.slots.get(&ifunc_target)
                 {
@@ -614,12 +610,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
-                        st_info: ((if self.lld && global.strong_ref.is_some() {
-                            STB_GLOBAL
-                        } else {
-                            STB_WEAK
-                        }) << 4)
-                            | STT_NOTYPE,
+                        st_info: plain_binding(
+                            ((if self.lld { global.unresolved_binding() } else { STB_WEAK }) << 4)
+                                | if global.lost_copy == bald_resolve_types::LostCopy::None { STT_NOTYPE } else { global.unresolved_type() },
+                            self.gnu_unique,
+                        ),
                         st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                         st_shndx: SHN_UNDEF,
                         st_value: 0,
@@ -731,7 +726,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     GlobalOut {
                         symbol: Sym {
                             st_name,
-                            st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4) | sym_type,
+                            st_info: (if global.lost_copy == bald_resolve_types::LostCopy::Unique
+                                && self.gnu_unique
+                            {
+                                bald_elf_types::STB_GNU_UNIQUE
+                            } else if weak {
+                                STB_WEAK
+                            } else {
+                                STB_GLOBAL
+                            } << 4)
+                                | sym_type,
                             st_other: 0,
                             st_shndx,
                             st_value,
@@ -928,8 +932,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     self.layout.sections.placements[reference.file.index()].get(shndx as usize)
                 && placement.out_sec.output_section().is_some()
             {
-                // The input section the deletions are keyed by, not the
-                // output section the record names below.
+                // Deletions use input section keys.
                 let section =
                     InputSectionId::from_usize_unchecked(reference.file.index(), shndx as usize);
                 let offset = if RELAXED {
@@ -975,7 +978,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         })
     }
 }
-/// The section `symbol` is defined in, for `.symtab` filtering.
 fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId> {
     let Definition::Section(origin) = global.def else {
         return None;
@@ -984,7 +986,6 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
     let section = object.sym_real_section(origin.sym.index())?;
     Some(InputSectionId::new(origin.file, section))
 }
-/// Omit ICF-folded records immediately after resolution, while definitions are cached.
 #[inline]
 pub fn defined_in_folded(
     files: &[FileRef],
@@ -993,7 +994,6 @@ pub fn defined_in_folded(
 ) -> bool {
     defining_section(files, global).is_some_and(|section| folded.contains(&section))
 }
-/// Final-output localization of hidden/internal, GOT and marked script records.
 #[inline]
 pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
     bald_layout_symbol_range::is_local_record(symbol, name)

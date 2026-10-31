@@ -238,7 +238,14 @@ pub fn write_symbols<'link>(
                 } else {
                     weak
                 };
-                let bind = if weak { STB_WEAK } else { STB_GLOBAL };
+                let bind =
+                    if g.lost_copy == bald_resolve_types::LostCopy::Unique && layout.gnu_unique {
+                        bald_elf_types::STB_GNU_UNIQUE
+                    } else if weak {
+                        STB_WEAK
+                    } else {
+                        STB_GLOBAL
+                    };
                 ((bind << 4) | sym_type, shndx, size, value)
             }
             Definition::Section(r) => {

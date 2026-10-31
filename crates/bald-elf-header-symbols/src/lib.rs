@@ -107,6 +107,7 @@ pub fn rebind_missing<'link>(
             script_layout: inputs.options.script.sections,
             script_symbols: &script_symbols,
             files: inputs.files,
+            discarded: inputs.discarded,
             dsos: inputs.dsos,
             // BFD's unavailable optional header symbol is not an unresolved
             // shared-output import, though a real DSO can still provide it.

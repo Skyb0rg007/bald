@@ -575,7 +575,10 @@ pub fn precompute<'link>(
                 for si in 0..nsec {
                     offset_writer.begin_section(edge_writer.len());
                     // Compact flags skip unneeded metadata before decoding names.
-                    if !obj.sec_class[si].gc_source() {
+                    if !obj.sec_class[si].gc_source()
+                        && !(obj.may_have_link_order
+                            && obj.sections[si].sh_flags & bald_elf_types::SHF_LINK_ORDER != 0)
+                    {
                         continue;
                     }
                     // The parse records these name facts for GC links, so

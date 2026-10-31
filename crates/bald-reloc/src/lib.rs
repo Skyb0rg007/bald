@@ -109,9 +109,10 @@ pub fn build_global_flags(
                     }
                 }
             }
-            // A default-visible weak name can be supplied by the dynamic scope.
             Definition::WeakUndef
                 if loader_weak != 0
+                    && !(glob.lost_copy == bald_resolve_types::LostCopy::Strong
+                        && glob.strong_ref.is_none())
                     && !(local_weak_tls && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
                     && glob.visibility() == 0
                     && (loader_strong_undefs || glob.strong_ref.is_none()) =>
@@ -969,7 +970,6 @@ pub fn got_target_dynsym(
     loader_bound.then(|| dynsym_map.index(global_index))
 }
 
-/// A GOT slot target's link-time value.
 pub fn got_target_value(
     target: GotTarget,
     resolution: &Resolution,

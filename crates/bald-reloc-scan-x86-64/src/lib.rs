@@ -225,8 +225,7 @@ impl RelocScan for X86<'_> {
         class & RC_ABS64 != 0
     }
 
-    /// The common classes need the symbol only for an import or an IFUNC
-    /// stub, which a static link without IFUNCs cannot have.
+    /// Common classes need symbols only for imports and IFUNCs.
     #[inline(always)]
     fn resolves(&self, _: &FileCx<'_>, class: u8) -> bool {
         class & (RC_FULL | RC_PIE_ABS | RC_SYMBOL) != 0
@@ -328,6 +327,7 @@ impl RelocScan for X86<'_> {
                 }
                 RK_SIZE => loader_site(out, s.shndx, s.index, global, ImportKind::Size),
                 RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global) => {}
+                RK_TLSERR if !s.shared() && s.flags() & GF_DYNAMIC == 0 => {}
                 RK_TLSERR
                     if !s.shared()
                         && (!s.cx.common.lld || !s.cx.common.pic)
@@ -466,6 +466,8 @@ fn record_interposable_import(
         | R_X86_64_CODE_6_GOTPC32_TLSDESC => out.import(global, ImportKind::Tls),
         R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
             if s.shared() && (s.flags & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global)) => {}
+        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
+            if !s.shared() && s.flags & GF_DYNAMIC == 0 => {}
         R_X86_64_TPOFF32 | R_X86_64_TPOFF64
             if !s.shared()
                 && (!s.cx.common.lld || !s.cx.common.pic)

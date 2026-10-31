@@ -619,6 +619,13 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         (racy && source_size > context.racy_hash_limit.load(Ordering::Relaxed) as u64)
             .then_some(bald_input_fingerprint::UNKNOWN_CONTENT_HASH)
     });
+    if !racy
+        && content_hash.is_none()
+        && let Some(digests) = context.cache_read().probe_digests()
+        && let Some(metadata) = meta.as_ref()
+    {
+        digests.bind(&file, metadata, data, time);
+    }
     let private = stable && cfg!(any(target_os = "linux", target_os = "macos"));
     cache::note_input_with_size(
         context.cache_recorder(),

@@ -67,7 +67,6 @@ pub struct ScanOptions<'a> {
     pub x86_far_got: Option<&'a rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
     pub prepare: ScanPrepareOptions<'a>,
 }
-
 pub struct ScanPrepare {
     exports: Vec<GlobalId>,
     dso_name_globals: Vec<Option<GlobalId>>,
@@ -80,7 +79,6 @@ pub struct ScanPrepare {
     has_absolute: bool,
     has_ifuncs: bool,
 }
-
 mod collected;
 pub fn drop_unneeded_exports(
     files: &[FileRef],
@@ -90,6 +88,7 @@ pub fn drop_unneeded_exports(
     used_dsos: &FxHashSet<DsoId>,
     (exports, library_exports): (&mut Vec<GlobalId>, usize),
     explicit_ver: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
+    bindings: (&mut GlobalSet, &mut [u8], &mut Vec<GlobalId>),
 ) {
     bald_layout_gnu_got_exports::drop_unneeded_exports(
         files,
@@ -99,6 +98,7 @@ pub fn drop_unneeded_exports(
         used_dsos,
         (exports, library_exports),
         explicit_ver,
+        bindings,
     );
 }
 
@@ -302,9 +302,6 @@ pub fn scan_prepare(
         }
     }
 
-    // A shared library cannot define a version nothing declares: GNU ld
-    // ("version node not found") and lld both refuse `foo@VER` when no
-    // version-script node is named VER, script or no script.
     if shared {
         let declared = |version: &[u8]| {
             version.is_empty()
@@ -353,7 +350,6 @@ pub fn scan_prepare(
         )?;
     }
 
-    // GNU emits version-node ABS symbols even without --export-dynamic.
     if !shared
         && !export_dynamic
         && !lld_exports
@@ -488,8 +484,19 @@ pub fn scan_prepare(
         lld: lld_exports,
         excluded_lto_symbols,
     };
-    let preemptible = if binding.may_preempt_any(files) {
-        let classify = |&gidx: &GlobalId| binding.preemptible_export(files, resolution, gidx, true);
+    let gnu_executable_tls = !lld_exports
+        && !shared
+        && files
+            .iter()
+            .any(|file| file.e_machine == bald_elf_types::EM_X86_64);
+    let preempt_exports = binding.may_preempt_any(files);
+    let preemptible = if preempt_exports || gnu_executable_tls {
+        let classify = |&gidx: &GlobalId| {
+            preempt_exports && binding.preemptible_export(files, resolution, gidx, true)
+                || gnu_executable_tls
+                    && matches!(resolution.globals[gidx.index()].def,
+                    Definition::Section(r) if files[r.file.index()].symbols[r.sym.index()].sym_type() == bald_elf_types::STT_TLS)
+        };
         let indices: Vec<GlobalId> =
             if bald_performance_policy::symbols::PRODUCTION.parallel_export_filter(exports.len()) {
                 exports.par_iter().copied().filter(classify).collect()
@@ -501,14 +508,7 @@ pub fn scan_prepare(
         GlobalSet::default()
     };
 
-    // Most links define no IFUNCs; settle that once to skip scan_file's
-    // per-relocation probe when none exist.
     let has_ifuncs = files.par_iter().any(|obj| obj.symbol_features.has_ifunc());
-    // One dense flag byte per global replaces the hot relocation scan's
-    // three-deep symbol-resolution loads.
-    // Unresolved weak references bind through the loader unless explicitly
-    // disabled. With only an interpreter, LLD defaults them to zero;
-    // retain an explicit request for dynamic weak binding.
     let loader_present = shared
         || !dsos.is_empty()
         || pie_loader && (!lld_exports || dynamic_undefined_weak == Some(true))

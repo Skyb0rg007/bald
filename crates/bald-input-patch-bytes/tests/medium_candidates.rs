@@ -16,7 +16,7 @@ fn medium_candidates_keep_views_alive_and_reject_oversized_or_moved_reads() {
         assert_eq!(bytes.len(), len);
         assert_eq!(bytes[0], 7);
         assert_eq!(
-            matches!(&bytes, InputBytes::Mapped(_, _)),
+            matches!(&bytes, InputBytes::Mapped(..)),
             len > MAP_ABOVE_BYTES
         );
         let owner = Arc::new(bytes);

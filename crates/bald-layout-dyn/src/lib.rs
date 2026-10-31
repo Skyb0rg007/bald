@@ -133,7 +133,6 @@ impl DynamicMetadataState {
         }
     }
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "dynamic layout consumes independent narrow phase inputs"
@@ -258,6 +257,7 @@ pub fn build_dynamic_shape(
             &selection.used_dsos,
             (&mut exports, library_exports),
             &mut explicit_ver,
+            (&mut preemptible, &mut global_flags, &mut import_order),
         );
         access.finish(
             files,

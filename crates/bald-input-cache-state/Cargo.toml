@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-probe-digests = { path = "../bald-input-probe-digests" }
 bald-relink-lazy-layout = { path = "../bald-relink-lazy-layout" }
 bald-cache-session-config = { path = "../bald-cache-session-config" }
 bald-input-snapshots = { path = "../bald-input-snapshots" }

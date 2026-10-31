@@ -52,6 +52,7 @@ pub fn fast_relink_with_routes<'arg>(
         })
     };
     let reads = inspect::Reads {
+        digests: None,
         limit: FAST_RELINK_POLICY.max_rehash_bytes(),
         map: false,
         map_medium: false,
@@ -114,6 +115,7 @@ pub fn null_relink<'arg>(
     changed: FastRelinkMiss,
 ) -> FastVerdict {
     let reads = inspect::Reads {
+        digests: None,
         limit: FAST_RELINK_POLICY.max_rehash_bytes(),
         map: false,
         map_medium: false,
@@ -140,7 +142,7 @@ pub fn foreign_relink<'arg>(
     match prove(
         cache,
         current_direct_inputs,
-        foreign_reads(fixed_macho_inputs),
+        foreign_reads(cache, fixed_macho_inputs),
         &foreign_input,
     ) {
         Err(miss) => ForeignVerdict::Full(miss),
@@ -157,15 +159,23 @@ pub fn foreign_relink_manifest(
     manifest: InputManifest<'_>,
 ) -> Result<(CacheUpdatePlan, Vec<ChangedInput>), FastRelinkMiss> {
     let loaded = cache.loaded().ok_or(FastRelinkMiss::CacheUnavailable)?;
-    prove_inputs(cache, loaded, manifest, foreign_reads(None), &foreign_input)
+    prove_inputs(
+        cache,
+        loaded,
+        manifest,
+        foreign_reads(cache, None),
+        &foreign_input,
+    )
 }
 
 /// The patch keeps the changed inputs' bytes for the rest of the process,
 /// so they are mapped rather than copied.
-fn foreign_reads(
-    fixed_macho_inputs: Option<&dyn bald_fast_relink_plan::ResizeProof>,
-) -> inspect::Reads<'_> {
+fn foreign_reads<'a, 'link: 'a>(
+    cache: CacheRead<'link>,
+    fixed_macho_inputs: Option<&'a dyn bald_fast_relink_plan::ResizeProof>,
+) -> inspect::Reads<'a> {
     inspect::Reads {
+        digests: cache.probe_digests(),
         limit: FAST_RELINK_POLICY.max_foreign_rehash_bytes(),
         map: true,
         map_medium: false,

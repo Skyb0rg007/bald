@@ -81,6 +81,9 @@ impl<'link> CacheHandles<'link> {
 }
 
 impl<'link> CacheRead<'link> {
+    pub fn probe_digests(self) -> Option<&'link bald_input_probe_digests::Digests> {
+        self.0.map(|s| &s.configuration.probe_digests)
+    }
     pub fn null_committed(self) -> bool {
         self.0
             .is_some_and(|s| s.status.fast_relink_committed.is_null())

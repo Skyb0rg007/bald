@@ -181,6 +181,7 @@ pub fn run<'link>(
             bald_resolve_run::ResolveInputs {
                 storage: input_context.storage(),
                 files,
+                discarded: &discarded,
                 dsos,
                 shared: resolve.shared,
                 dynamic: resolve.synthetic.is_dynamic(),
@@ -564,6 +565,9 @@ pub fn run<'link>(
         resolve.symbols.ld_lld,
         resolve.relocatable,
     )?;
+    if resolve.symbols.ld_lld && !resolve.shared && !resolve.relocatable {
+        bald_gc_start_stop::unbind_unprovided_markers(&mut resolution, dsos);
+    }
     let policy = bald_elf_lto_diagnostics::Policy {
         unresolved: resolve.unresolved,
         action: resolve.undef_action,
