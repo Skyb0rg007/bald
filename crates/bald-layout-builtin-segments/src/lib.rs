@@ -448,7 +448,7 @@ pub fn layout_reusing(
             seg.vaddr = seg_vaddr;
             seg.paddr = seg_vaddr;
             seg.offset = seg_off;
-            seg.align = if control.ld_lld && magic == Magic::NMagic {
+            seg.align = if magic != Magic::Normal {
                 widest
             } else if magic == Magic::Normal {
                 if seg_vaddr.wrapping_sub(seg_off) & widest.wrapping_sub(1) == 0 {
