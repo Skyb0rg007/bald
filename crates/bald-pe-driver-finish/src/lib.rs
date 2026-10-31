@@ -15,7 +15,6 @@ use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE};
 use bstr::BString;
 mod lld_options;
 use bald_pe_definition_types::override_sizes;
-/// The most loose objects an incremental link records in detail.
 const MAX_DETAILED_LOOSE_OBJECTS: usize = 4096;
 pub fn finish<'link>(
     input_context: &InputContext<'link>,
