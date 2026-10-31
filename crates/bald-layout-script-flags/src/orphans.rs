@@ -202,7 +202,7 @@ impl<'a, 'link> Classes<'a, 'link> {
         if let Some(index) = outputs.secs.iter().position(|o| {
             o.name.as_ref() == name
                 && !o.script_name_primary
-                && o.script_command.is_none()
+                && o.script_index().is_none()
                 && (o.flags & SHF_ALLOC) == (flags & SHF_ALLOC)
                 && (o.sh_type == SHT_NOBITS) == (kind == SHT_NOBITS)
         }) {

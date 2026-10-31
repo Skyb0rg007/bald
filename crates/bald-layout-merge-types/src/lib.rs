@@ -70,7 +70,7 @@ pub struct OutputSection {
     pub name: Box<[u8]>,
     pub flags: u64,
     pub sh_type: u32,
-    /// Script command index plus one; names alone do not identify descriptions.
+    /// Script command index plus one, or a combined backend owner (high bit).
     pub script_command: Option<std::num::NonZeroU32>,
     pub align: u64,
     pub size: u64,
@@ -153,8 +153,19 @@ impl OutputSection {
     }
 
     pub fn script_index(&self) -> Option<usize> {
-        self.script_command
+        self.script_command.filter(|command| command.get() & (1 << 31) == 0)
             .map(|command| (command.get() - 1) as usize)
+    }
+    /// Combined payloads retain independent writer spans without another ELF header.
+    pub fn combined_host(&self) -> Option<OutputSectionId> {
+        self.script_command.filter(|id| id.get() & (1 << 31) != 0)
+            .map(|id| OutputSectionId::from_usize_unchecked(((id.get() & !(1 << 31)) - 1) as usize))
+    }
+    pub fn combine_with(&mut self, host: OutputSectionId, tail: bool) {
+        assert!(host.index() < (1 << 31) - 1);
+        self.script_command = std::num::NonZeroU32::new((host.index() as u32 + 1) | (1 << 31));
+        self.inputs.set_combined_tail(tail);
+        self.script_name_primary = false;
     }
     pub fn ignores_input_contents(&self) -> bool {
         self.inputs.cleared()
