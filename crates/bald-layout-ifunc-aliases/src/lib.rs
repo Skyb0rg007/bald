@@ -66,6 +66,7 @@ pub fn canonicalize(resolution: &Resolution<'_>, iplt: &mut IpltTable, global_fl
 }
 
 /// Whether a GOT address is the resolver result rather than a canonical stub.
+#[inline]
 pub fn resolver_got(arch: bald_elf_types::Arch, lld: bool, pic: bool, direct: bool) -> bool {
     use bald_elf_types::Arch;
     if lld {
@@ -75,6 +76,7 @@ pub fn resolver_got(arch: bald_elf_types::Arch, lld: bool, pic: bool, direct: bo
         && (pic || !direct && (arch.is_aarch64() || matches!(arch, Arch::X86_64 | Arch::X86)))
 }
 
+#[inline]
 pub fn is_ifunc(
     files: &[bald_input_types::FileRef<'_>],
     global_flags: &[u8],
