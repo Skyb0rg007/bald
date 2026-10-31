@@ -44,7 +44,7 @@ pub fn run<'a>(
                     }
                 }
             }
-            _ => {}
+            Command::Discard(_) | Command::Assert(..) => {}
         }
     }
     let mut initial_defined = FxHashSet::default();
