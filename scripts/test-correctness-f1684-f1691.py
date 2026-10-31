@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runtime and ELF metadata regressions for F1684–F1691 (Linux x86-64)."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -65,6 +66,15 @@ class Correctness(unittest.TestCase):
         self.cc('-mcmodel=medium', '-fno-pie', '-no-pie', 'm.c', '-Wl,--section-start=.lrodata=0x100000000', '-o', 'out')
         self.run_tool(['./out'])
 
+        self.source('large.s', '.globl _start\n_start: ret\n.section .lrodata,"a"\n.quad 1\n.section .ldata,"aw"\n.quad 2\n.section .lbss,"aw",@nobits\n.skip 8\n')
+        self.run_tool(['as', 'large.s', '-o', 'large.o'])
+        self.run_tool([self.root / 'ld', '--section-start=.lrodata=0x9000000', 'large.o', '-o', 'out'])
+        sections = self.run_tool(['readelf', '-SW', 'out']).stdout
+        addresses = {name: int(addr, 16) for name, addr in re.findall(r'\]\s+(\.\w+)\s+\S+\s+([0-9a-f]+)', sections)}
+        self.assertGreaterEqual(addresses['.ldata'], addresses['.lrodata'])
+        self.assertLess(addresses['.text'], addresses['.lrodata'])
+        self.assertLess(addresses['.lbss'], addresses['.lrodata'])
+
     def test_f1688(self):
         for name, note in [('a', True), ('b', False)]:
             self.source(name+'.s', '.text\n.globl '+name+'\n'+name+': ret\n'+ ('.section .note.gnu.property,"a",@note\n.p2align 3\n.long 4,16,5\n.asciz "GNU"\n.long 0xc0000000,4,4\n.p2align 3\n' if note else ''))
@@ -94,6 +104,14 @@ class Correctness(unittest.TestCase):
         self.cc('-fno-pic', '-no-pie', '-Wl,-E', 'm.c', '-o', 'out')
         lines = self.run_tool(['readelf', '--dyn-syms', '-W', 'out']).stdout
         self.assertRegex(lines, r'\s0 FUNC\s+GLOBAL\s+DEFAULT\s+\d+ ifn')
+        sections = {int(i): (name, int(addr, 16), int(size, 16)) for i, name, addr, size in re.findall(r'\[\s*(\d+)\]\s+(\S+)\s+\S+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)', self.run_tool(['readelf', '-SW', 'out']).stdout)}
+        for line in self.run_tool(['readelf', '-sW', 'out']).stdout.splitlines():
+            if line.endswith(' ifn'):
+                fields = line.split()
+                self.assertEqual(fields[2:4], ['0', 'FUNC'])
+                name, addr, size = sections[int(fields[6])]
+                self.assertIn(name, ['.plt', '.iplt'])
+                self.assertTrue(addr <= int(fields[1], 16) < addr + size)
         self.run_tool(['./out'])
 
     def test_f1691(self):
