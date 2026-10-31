@@ -227,10 +227,11 @@ pub fn write_elf_headers(
         // memory (nothing written follows `.got`): the file holds no more of
         // it than of that LOAD, as in lld. Past the end of the file,
         // llvm-objcopy refuses the image.
-        if let Some(seg) = layout
-            .segments
-            .iter()
-            .find(|seg| seg.vaddr <= relro.addr && relro.addr < seg.vaddr + seg.memsz)
+        if !layout.lld
+            && let Some(seg) = layout
+                .segments
+                .iter()
+                .find(|seg| seg.vaddr <= relro.addr && relro.addr < seg.vaddr + seg.memsz)
         {
             phdr.p_filesz = relro
                 .size
