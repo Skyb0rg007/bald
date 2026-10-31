@@ -826,7 +826,6 @@ pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
             kind,
             bald_elf_types::R_386_32
                 | bald_elf_types::R_386_PC32
-                | bald_elf_types::R_386_PLT32
                 | bald_elf_types::R_386_GOTOFF
                 | bald_elf_types::R_386_PC16
                 | bald_elf_types::R_386_PC8
