@@ -1,6 +1,4 @@
-//! Shared object (DSO) inputs: parse the dynamic symbol table and soname.
-//!
-//! DSOs contribute lower-priority definitions and DT_NEEDED, without copying contents.
+//! DSO inputs: parse symbols/soname, contributing definitions and DT_NEEDED without copying contents.
 mod security;
 mod warnings;
 use anyhow::{Context, Result};
@@ -33,8 +31,7 @@ pub struct DsoSym<'link> {
     pub size: u64,
     /// Address within the DSO — used to find aliases for COPY relocations.
     pub value: u64,
-    /// Version name (e.g. b"GLIBC_2.14") this default definition carries, or None if the symbol is unversioned. References must bind to this exact
-    /// version at runtime.
+    /// Default version name (e.g. b"GLIBC_2.14"), or None. References must bind to this exact version.
     pub version: Option<&'link [u8]>,
 }
 #[cold]
