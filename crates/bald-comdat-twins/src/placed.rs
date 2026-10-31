@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 #[derive(Default)]
 pub struct Survivors<'link> {
-    twins: Option<FxHashMap<InputSectionId, InputSectionId>>,
+    twins: Option<crate::index::TwinIndex<'link>>,
     names: Option<FxHashMap<&'link [u8], (u32, u64)>>,
 }
 impl<'link> Survivors<'link> {
@@ -23,16 +23,11 @@ impl<'link> Survivors<'link> {
             || object.section_name(section).starts_with(b".gnu.linkonce.")
         {
             let twins = self.twins.get_or_insert_with(|| {
-                crate::twins(
-                    false,
-                    files,
-                    |_, _| true,
-                    |file, section| {
-                        placements[file]
-                            .get(section)
-                            .is_none_or(|p| p.out_sec == DROPPED)
-                    },
-                )
+                crate::index::TwinIndex::new(files, false, |file, section| {
+                    placements[file]
+                        .get(section)
+                        .is_none_or(|p| p.out_sec == DROPPED)
+                })
             });
             let twin = twins.get(&InputSectionId::new(
                 FileId::from_usize_unchecked(fi),

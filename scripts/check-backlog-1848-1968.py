@@ -110,5 +110,6 @@ with tempfile.TemporaryDirectory(prefix="bald-backlog-") as directory:
         assert ("pc=%016x" % (entry+1)) in frames, ("F1968", frames)
     Path("dead.cc").write_text("int f(int x){try{if(x>100)throw x;}catch(int e){return e;}return x;} int main(){return 0;}")
     run("g++", "-ffunction-sections", "-fno-pic", "-c", "dead.cc", "-o", "dead.o")
-    link(True, "dead", "--gc-sections", "-e", "main", "dead.o", "-L/usr/lib/x86_64-linux-gnu", "-L/usr/lib/gcc/x86_64-linux-gnu/14", "-lstdc++")
+    stdcpp = run("g++", "-print-file-name=libstdc++.so").strip()
+    link(True, "dead", "--gc-sections", "-e", "main", "dead.o", stdcpp)
     print("backlog regression fixtures passed")
