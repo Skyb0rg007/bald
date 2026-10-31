@@ -85,6 +85,9 @@ with tempfile.TemporaryDirectory() as td:
     a = obj('riscv64-linux-gnu', '.globl f\n.type f,@function\nf: ret\n.globl g\ng: j f\n')
     _, p = link(gnu, [a], '-shared', ok=False)
     assert p.returncode, 'jump without PLT accepted'
+    link(gnu, [a], '-pie', '-e', 'g')
+    link(gnu, [a], '-shared', '-Bsymbolic')
+    link(gnu, [a], '-shared', '-Bsymbolic-functions')
 
     d = obj('riscv64-linux-gnu', '.globl f\n.type f,@function\nf: ret\n', 'rvprovider')
     lib = root/'librv.so'
@@ -94,6 +97,10 @@ with tempfile.TemporaryDirectory() as td:
     a = obj('riscv64-linux-gnu', '.globl _start\n_start: j f\n')
     _, p = link(gnu, [a, lib], '-pie', ok=False)
     assert p.returncode, 'import jump without PLT accepted'
+
+    for target in ['riscv32-linux-gnu', 'riscv64-linux-gnu']:
+        a = obj(target, '.option norvc\n.globl f,g\n.protected f\n.type f,@function\nf: ret\ng: .reloc .,R_RISCV_JAL,f\n.word 0xef\n')
+        link(gnu, [a], '-shared')
 
     # PPC64 conditional calls use the same TOC restoration as REL24 calls.
     d = obj('powerpc64le-linux-gnu', '.abiversion 2\n.globl f\n.type f,@function\nf: blr\n', 'd')

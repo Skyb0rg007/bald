@@ -161,16 +161,9 @@ pub fn apply_section<'link, const BE: bool>(
     let sec_dels = layout.deletions.section(job.section);
     let padding_checked = sec_dels.is_some();
     let mut remapper = sec_dels.map(|sd| sd.remapper());
-    // instruction deleted, and does this one read from a new base register —
-    // are answered from the same per-section record.
     let gp = layout.gp_addr.unwrap_or(0) as i64;
     let set_rs1 = |insn: u32, reg: u8| (insn & !(0x1f << 15)) | ((reg as u32) << 15);
-    // RV64 checks each 32-bit field, as GNU ld and lld do (RV32 wraps).
     let rv64 = !layout.arch.is_32bit();
-    // GNU ld's rewrite in a position-dependent image: an `auipc` whose
-    // target `t` is out of its reach from `p`, but whose absolute address a
-    // `lui` reaches (an undefined weak symbol's 0, from code linked above
-    // 2 GiB), becomes that `lui`, and its low part adds to 0, not the PC.
     let pic = layout.shared || layout.pie;
     let lui_instead = |t: i64, p: i64| -> bool {
         rv64 && !pic
@@ -179,7 +172,6 @@ pub fn apply_section<'link, const BE: bool>(
     };
     let symbol_flags = &layout.symbol_flags[job.section.file().index()];
     let unallocated = obj.sections[shndx].sh_flags & SHF_ALLOC == 0;
-    // An absolute reference's TLS base, after `sym_val` checked the index.
     let tls_base = |sym: u32| tls::tls_base(layout, unallocated, symbol_flags[sym as usize]) as i64;
     let sym_val = |idx: u32, addend: i64| -> Result<i64> {
         let i = idx as usize;
@@ -198,8 +190,6 @@ pub fn apply_section<'link, const BE: bool>(
                 .get(i)
                 .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
         {
-            // Map the original symbol plus addend to its merged fragment;
-            // adding to the symbol's mapped first byte can cross fragments.
             return Ok((merged(i, addend)? as i64).wrapping_sub(addend));
         }
         let Some(value) = values[i].get(symbol_flags[i]) else {
@@ -209,8 +199,6 @@ pub fn apply_section<'link, const BE: bool>(
                 String::from_utf8_lossy(obj.sym_name(&obj.symbols[i]))
             );
         };
-        // Match merge handling above: callers add A after this answer.
-        // Section-symbol offsets into relaxed code must move with S+A.
         let mapped = if addend != 0 {
             bald_reloc::relaxed_addend(
                 obj,
@@ -223,10 +211,7 @@ pub fn apply_section<'link, const BE: bool>(
         };
         Ok((value as i64).wrapping_add(mapped).wrapping_sub(addend))
     };
-    // S + A, wrapping as GNU ld and lld compute it; range checks come after.
     let sa = |idx: u32, addend: i64| sym_val(idx, addend).map(|v| v.wrapping_add(addend));
-    // A call target's effective address. In a shared library a call to a
-    // preemptible export routes through that symbol's PLT entry so the loader
     // can bind (and interpose) it; everything else resolves straight to the
     // definition. Mirrors the aarch64 apply and the CALL_PLT scan decision.
     let call_target = |idx: u32, addend: i64| -> Result<i64> {
@@ -254,13 +239,17 @@ pub fn apply_section<'link, const BE: bool>(
         }
         Ok(value)
     };
-    let jump_target = |idx: u32, addend: i64| -> Result<i64> {
+    let jump_target = |idx: u32, addend: i64, kind: u32| -> Result<i64> {
         if !layout.lld
             && (layout.pie || layout.shared)
             && let Some(i) = (idx as usize).checked_sub(obj.first_global)
         {
             let g = resolution.file_globals[job.section.file().index()][i];
-            if layout.global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0 {
+            if layout.global_flags[g.index()] & bald_reloc_scan::GF_DYNAMIC != 0
+                || layout.dynamic.as_ref().is_some_and(|d| {
+                    resolution.globals[g.index()].visibility() == 0 && d.preemptible.contains(&g)
+                })
+            {
                 if let Some(address) = layout
                     .dynamic
                     .as_ref()
@@ -269,10 +258,18 @@ pub fn apply_section<'link, const BE: bool>(
                     return Ok(address as i64);
                 }
                 bail!(
-                    "{}: jump to preemptible symbol requires a PLT entry",
-                    obj.name
+                    "{}: {} against a preemptible symbol requires a PLT entry",
+                    obj.name,
+                    if kind == R_RISCV_JAL {
+                        "R_RISCV_JAL"
+                    } else {
+                        "R_RISCV_RVC_JUMP"
+                    }
                 );
             }
+        }
+        if !layout.lld && pic {
+            return sym_val(idx, addend);
         }
         call_target(idx, addend)
     };
@@ -708,7 +705,7 @@ pub fn apply_section<'link, const BE: bool>(
                 let v = relative_branch(
                     rela.sym(),
                     rela.r_addend,
-                    jump_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    jump_target(rela.sym(), rela.r_addend, rtype)?.wrapping_add(rela.r_addend),
                     p,
                 )?;
                 if !fits_branch(v, 20) {
@@ -737,7 +734,7 @@ pub fn apply_section<'link, const BE: bool>(
                 let v = relative_branch(
                     rela.sym(),
                     rela.r_addend,
-                    jump_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    jump_target(rela.sym(), rela.r_addend, rtype)?.wrapping_add(rela.r_addend),
                     p,
                 )?;
                 if !fits_branch(v, 11) {

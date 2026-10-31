@@ -53,7 +53,7 @@ fn source(rtype: &str, field: &str, visibility: &str) -> String {
 }
 
 #[test]
-fn shared_direct_fields_refuse_preemptible_definitions() {
+fn shared_direct_fields_follow_gnu_binding_rules() {
     for arch in ["riscv32", "riscv64"] {
         let Some(dir) = setup(arch) else { continue };
         for (rtype, field) in FORMS {
@@ -67,6 +67,10 @@ fn shared_direct_fields_refuse_preemptible_definitions() {
                 for args in [&["-shared"][..], &["-shared", "--no-relax"]] {
                     let output = link(dir.path(), args, &["input"]);
                     let stderr = String::from_utf8_lossy(&output.stderr);
+                    if matches!(rtype, "R_RISCV_BRANCH" | "R_RISCV_RVC_BRANCH") {
+                        assert!(output.status.success(), "{arch} {rtype}: {output:?}");
+                        continue;
+                    }
                     assert!(!output.status.success(), "{arch} {rtype} was accepted");
                     assert!(stderr.contains(rtype), "{stderr}");
                     assert!(stderr.contains("preemptible symbol"), "{stderr}");
@@ -82,11 +86,15 @@ fn shared_direct_fields_refuse_preemptible_definitions() {
                 assert!(link(dir.path(), &["-r"], &["input"]).status.success());
                 std::fs::copy(dir.path().join("out.elf"), dir.path().join("partial.o")).unwrap();
                 let output = link(dir.path(), &["-shared"], &["partial"]);
-                assert!(
-                    !output.status.success(),
-                    "{arch} {rtype} partial was accepted"
-                );
-                assert!(String::from_utf8_lossy(&output.stderr).contains("preemptible symbol"));
+                if matches!(rtype, "R_RISCV_BRANCH" | "R_RISCV_RVC_BRANCH") {
+                    assert!(output.status.success(), "{output:?}");
+                } else {
+                    assert!(
+                        !output.status.success(),
+                        "{arch} {rtype} partial was accepted"
+                    );
+                    assert!(String::from_utf8_lossy(&output.stderr).contains("preemptible symbol"));
+                }
             }
         }
     }
@@ -110,8 +118,12 @@ fn valid_labels_and_debug_fields_do_not_bypass_later_binding_checks() {
             );
             assert!(compile(dir.path(), arch, "input", &source));
             let output = link(dir.path(), &["-shared"], &["input"]);
-            assert!(!output.status.success(), "{arch} {rtype} was accepted");
-            assert!(String::from_utf8_lossy(&output.stderr).contains("preemptible symbol"));
+            if matches!(rtype, "R_RISCV_BRANCH" | "R_RISCV_RVC_BRANCH") {
+                assert!(output.status.success(), "{output:?}");
+            } else {
+                assert!(!output.status.success(), "{arch} {rtype} was accepted");
+                assert!(String::from_utf8_lossy(&output.stderr).contains("preemptible symbol"));
+            }
         }
     }
 }
