@@ -126,6 +126,13 @@ pub fn write_symbols<'link>(
         .filter(|(o, _)| o.flags & SHF_ALLOC != 0 && o.flags & SHF_TLS == 0)
         .map(|(o, shndx)| (o.addr, o.addr + o.size, shndx))
         .collect();
+    let image_end = layout
+        .order
+        .iter()
+        .rev()
+        .map(|id| &layout.outsecs[*id])
+        .find(|s| s.flags & SHF_ALLOC != 0 && s.flags & SHF_TLS == 0 && s.size != 0)
+        .map_or(0, |s| s.addr + s.size);
     by_addr.sort_unstable();
     let section_of_value = |value: u64| -> Option<u16> {
         let below = &by_addr[..by_addr.partition_point(|&(addr, _, _)| addr <= value)];
@@ -491,7 +498,15 @@ pub fn write_symbols<'link>(
                             index => sec_shndx.get(index as usize).copied(),
                         })
                         .filter(|&index| index != 0)
-                        .or_else(|| section_of_value(g.value.resolved_value()))
+                        .or_else(|| {
+                            section_of_value(bald_layout_symbol_range::lookup_address(
+                                g.name,
+                                g.value.resolved_value(),
+                                image_end,
+                                layout.arch.word_size(),
+                                !layout.lld,
+                            ))
+                        })
                         .unwrap_or(SHN_ABS),
                 },
                 script_metadata

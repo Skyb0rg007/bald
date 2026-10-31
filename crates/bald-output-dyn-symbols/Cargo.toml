@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-symbol-range = { path = "../bald-layout-symbol-range" }
 bald-got-types = { path = "../bald-got-types" }
 bald-layout-segments = { path = "../bald-layout-segments" }
 bald-layout-placement = { path = "../bald-layout-placement" }

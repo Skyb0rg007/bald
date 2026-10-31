@@ -10,9 +10,6 @@ use bald_layout_insert_contract::{
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
-/// Whether an output section belongs to the RELRO run: the TLS template,
-/// the loader-filled tables and, under `-z now`, the PLT's slots: `.got.plt`,
-/// or ppc64's data `.plt` (not SPARC's code).
 pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
     flags & SHF_TLS != 0
         || matches!(
@@ -132,7 +129,14 @@ pub fn layout_reusing(
     let data_start = gnu_insert
         .filter(|_| magic == Magic::Normal)
         .and_then(|script| insert_data_position(script, outsecs, order));
-    let requested = user_placement::segment_addresses(control, segments, outsecs, order, page);
+    let requested = user_placement::segment_addresses(
+        control,
+        segments,
+        outsecs,
+        order,
+        page,
+        separate != SeparateCode::Off,
+    );
     let relative = |section: &OutputSection| {
         script_addresses.is_some()
             && gnu_insert.is_some_and(|script| {
@@ -334,9 +338,6 @@ pub fn layout_reusing(
             }
             let placed_addr = placed[seg_idx];
             let detached = detached[seg_idx];
-            // `-Ttext` at the image base, or just above it: the headers and what
-            // precedes the text move down to end on the page below it, as GNU
-            // ld places them, rather than share a page the text maps over.
             if let Some(addr) = placed_addr
                 && !detached
                 && !headerless
@@ -351,9 +352,6 @@ pub fn layout_reusing(
                     && rotation.is_none()
                     && align_up(initial_off, page) + (addr & (page - 1)) <= addr
                 {
-                    // No room below it (a PIE's `-Ttext=0x1000`): the text
-                    // carries the headers on the page below it and what
-                    // preceded it follows the image, as lld lays it out.
                     rotation = Some((seg_idx, false));
                     continue 'attempt;
                 }
@@ -433,7 +431,7 @@ pub fn layout_reusing(
                 headers_taken = true;
             }
             // Runtime alignment needs matching p_align and file-offset congruence.
-            if address_first && !leads_headers {
+            if address_first && !leads_headers && (control.ld_lld || placed_addr.is_none()) {
                 let aligned = align_up(*vaddr, outsecs[order[seg.first]].align.max(1));
                 *off += aligned - *vaddr;
                 *vaddr = aligned;
@@ -542,11 +540,22 @@ pub fn layout_reusing(
                         |script| insert_relro(script, section, now, outsecs),
                     );
                 let section = &mut outsecs[sec];
+                let exact = !control.ld_lld
+                    && section_start
+                        .iter()
+                        .any(|(name, _)| name.as_bytes() == section.name.as_ref());
                 if bss == Some(sec.index()) {
-                    let start = bald_arithmetic::checked_align_up_pow2(*vaddr, section.align)
-                        .ok_or_else(|| {
-                            bald_error::implementation::missing("GNU BSS start alignment overflow")
-                        })?;
+                    let start = if exact {
+                        *vaddr
+                    } else {
+                        bald_arithmetic::checked_align_up_pow2(*vaddr, section.align).ok_or_else(
+                            || {
+                                bald_error::implementation::missing(
+                                    "GNU BSS start alignment overflow",
+                                )
+                            },
+                        )?
+                    };
                     let end = start
                         .checked_add(bss_size)
                         .and_then(|end| bald_arithmetic::checked_align_up_pow2(end, bss_word))
@@ -554,6 +563,10 @@ pub fn layout_reusing(
                             bald_error::implementation::missing("GNU BSS end alignment overflow")
                         })?;
                     section.size = end - start;
+                }
+                let alignment = section.align;
+                if exact {
+                    section.align = 1;
                 }
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
@@ -585,11 +598,8 @@ pub fn layout_reusing(
                         String::from_utf8_lossy(&section.name)
                     ))
                 })?;
+                section.align = alignment;
             }
-            // A terminal RELRO run still protects a whole page. Map its
-            // padding even without a following writable section: otherwise
-            // a 4 KiB kernel cannot mprotect a 64 KiB RELRO range whose LOAD
-            // ends in its first page (notably aarch64 shared libraries).
             if prev_relro {
                 *vaddr = align_up(*vaddr, page);
             }
@@ -672,14 +682,7 @@ fn shared_page_offset(
         (offset >= segment.offset.checked_add(segment.filesz)?).then_some(offset)
     })
 }
-/// Whether the headers below a `-Ttext` (or other `--section-start`) that
-/// places the first, executable segment get a read-only LOAD of their own,
-/// as GNU ld maps them under `-z separate-code`, rather than ride in the
-/// code's: the caller says whether the code is kept apart. Only when that
-/// address is the lowest placed, with room for the headers on a page below
-/// it, so that the code's segment is laid out first and takes the headers
-/// (see `layout`): the first segment, or one placed below the image, which
-/// restarts the layout there (`-Ttext=0x10000` after a build-id note).
+
 pub fn headers_apart(
     segments: &[Segment],
     outsecs: &[OutputSection],
@@ -688,7 +691,14 @@ pub fn headers_apart(
     base: u64,
     page: u64,
 ) -> bool {
-    let requested = user_placement::segment_addresses(control, segments, outsecs, order, page);
+    let requested = user_placement::segment_addresses(
+        control,
+        segments,
+        outsecs,
+        order,
+        page,
+        control.separate_code != Some(SeparateCode::Off),
+    );
     if !requested.is_empty()
         && (control.ld_lld || requested.iter().any(|&(_, addr, _)| addr < base))
     {
@@ -755,9 +765,7 @@ pub fn headers_apart(
         && addr & !(page - 1) >= page
         && (section_start.iter()).all(|(n, other)| *other >= addr || !mapped(n))
 }
-/// The segment after the first that a `--section-start` below the image
-/// makes the lowest, which restarts the layout there, with its address:
-/// none when the first segment is placed lower still.
+
 fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Option<(u64, usize)> {
     (1..placed.len())
         .filter(|&i| !detached[i])
@@ -874,9 +882,7 @@ pub fn insert_data_prefix(
             .any(|segment| segment.first < position && position <= segment.last)
     })
 }
-/// A virtual default statement gives INSERT its permission and data-alignment
-/// context even when the target statement has no emitted output section.
-/// Retain the ultimate anchor side for the RELRO boundary; defaults are AFTER.
+
 pub fn insert_position(
     script: &bald_script_sections::Sections,
     section: &OutputSection,
@@ -909,7 +915,6 @@ fn insert_relro(
     outsecs: &[OutputSection],
 ) -> bool {
     let (rank, after) = insert_position(script, section, outsecs);
-    // GNU splices BEFORE .data ahead of DATA_SEGMENT_RELRO_END under -z now.
     let limit = if now { DATA_ORDER } else { GOT_ORDER };
     !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (now || !section.inputs.lazy_binding_slots())
@@ -949,8 +954,6 @@ pub fn insert_perm(rank: u16) -> u32 {
     }
 }
 
-/// GNU keeps RELRO when any RELRO statement matches input. Its ONLY_IF_RW
-/// unwind descriptions also count, even when their input is read-only.
 pub fn has_ld_relro(outsecs: &[OutputSection], now: bool) -> bool {
     outsecs.iter().any(|section| {
         section.flags & bald_elf_types::SHF_ALLOC != 0
@@ -963,7 +966,6 @@ pub fn has_ld_relro(outsecs: &[OutputSection], now: bool) -> bool {
     })
 }
 
-/// Whether a mapped nonempty output contributes to the default RELRO range.
 pub fn has_relro(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
@@ -982,7 +984,6 @@ pub fn has_relro(
     })
 }
 
-/// INSERT uses effective default-script ranks for the same RELRO test as layout.
 pub fn has_insert_relro(
     script: &bald_script_sections::Sections,
     outsecs: &[OutputSection],

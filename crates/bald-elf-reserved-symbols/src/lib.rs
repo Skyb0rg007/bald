@@ -19,6 +19,14 @@ impl Policy {
             && (!shared || name != b"__global_pointer$")
             && !(shared
                 && !self.lld
+                && (name == b"__tdata_start"
+                    || self.arch.is_some_and(Arch::is_riscv)
+                        && matches!(
+                            name,
+                            b"__DATA_BEGIN__" | b"__SDATA_BEGIN__" | b"__BSS_END__"
+                        )))
+            && !(shared
+                && !self.lld
                 && self.arch == Some(Arch::Ppc32)
                 && matches!(
                     name,
@@ -212,4 +220,19 @@ pub fn local_symbol(name: &[u8]) -> bool {
         || name.starts_with(b"__preinit_array_")
         || name.starts_with(b"__init_array_")
         || name.starts_with(b"__fini_array_")
+}
+
+/// Default-script bounds with ordinary, preemptible ELF visibility.
+pub fn gnu_export_bound(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"__data_start"
+            | b"__bss_start__"
+            | b"__bss_end__"
+            | b"_bss_end__"
+            | b"__end__"
+            | b"__DATA_BEGIN__"
+            | b"__SDATA_BEGIN__"
+            | b"__BSS_END__"
+    )
 }

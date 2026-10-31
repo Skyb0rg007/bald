@@ -238,6 +238,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         Ok(match name {
             b"__ehdr_start" => self.headers.address.unwrap_or(0),
+            b"__executable_start" | b"__dso_handle" if self.lld => {
+                self.headers.address.unwrap_or(0)
+            }
             b"__executable_start" | b"__dso_handle" => self.layout.image.base,
             b"__GNU_EH_FRAME_HDR" => self
                 .layout

@@ -57,19 +57,41 @@ type LinkerAliases<'link> = Vec<(&'link [u8], &'link [u8])>;
 
 /// The GNU default script's unconditional assignments follow command-line
 /// definitions. Keep their IDs so the final restore needs no name lookups.
-pub struct DefaultBounds([GlobalId; 3]);
+pub struct DefaultBounds(Vec<GlobalId>);
 
 pub fn default_bounds<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
     keys: &NameHashKeys,
+    machine: u16,
 ) -> DefaultBounds {
-    DefaultBounds([b"_edata".as_slice(), b"__bss_start", b"_end"].map(|name| {
-        let id = intern_extra(shards, globals, keys, name);
-        globals[id.index()].def = Definition::LinkerDefined;
-        globals[id.index()].rank = RANK_STRONG;
-        id
-    }))
+    let mut names = vec![b"_edata".as_slice(), b"__bss_start", b"_end"];
+    match machine {
+        183 => names.extend([
+            b"__bss_start__".as_slice(),
+            b"__bss_end__",
+            b"_bss_end__",
+            b"__end__",
+        ]),
+        243 => names.extend([
+            b"__DATA_BEGIN__".as_slice(),
+            b"__SDATA_BEGIN__",
+            b"__BSS_END__",
+            b"__global_pointer$",
+        ]),
+        _ => {}
+    }
+    DefaultBounds(
+        names
+            .into_iter()
+            .map(|name| {
+                let id = intern_extra(shards, globals, keys, name);
+                globals[id.index()].def = Definition::LinkerDefined;
+                globals[id.index()].rank = RANK_STRONG;
+                id
+            })
+            .collect(),
+    )
 }
 
 impl DefaultBounds {

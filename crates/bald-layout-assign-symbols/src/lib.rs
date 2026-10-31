@@ -136,16 +136,6 @@ pub fn relocation_globals(
     Ok(needed)
 }
 
-/// Resolve globals in parallel while keeping the rare malformed-input error
-/// off Rayon's per-item result plumbing.
-///
-/// Each worker walks a run of globals in order. A global's definition
-/// symbol and its section placement are scattered reads (two dependent
-/// cache misses per global on a large link), so `prefetch` is asked to
-/// fetch them a few globals ahead: first the defining object's fields that
-/// locate both, `FARTHEST` globals ahead, then the symbol, `FAR` globals
-/// ahead, and last what the then-cached symbol points at, `NEAR` globals
-/// ahead. Only large links ask (`prefetch_ahead`).
 #[inline]
 pub fn collect_global_records<'link, T, F, P>(
     globals: &mut [Global<'link>],

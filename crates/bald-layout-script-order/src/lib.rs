@@ -569,7 +569,7 @@ pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
     let address = |command: usize| {
         script.command_owns_address(command)
             || matches!(&script.commands()[command], Command::Output(output)
-                if output.addr.is_some() || !bald_script_decls::default_script_section(output.name.as_bytes()))
+                if !output.overwrite_orphan && (output.addr.is_some() || !bald_script_decls::default_script_section(output.name.as_bytes())))
     };
     (cursor
         || script.has_output_addresses()

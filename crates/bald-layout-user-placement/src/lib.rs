@@ -36,6 +36,7 @@ pub fn segment_addresses(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     page: u64,
+    separate: bool,
 ) -> Vec<(usize, u64, &'static str)> {
     let mut placed = Vec::new();
     if control.rodata_segment.is_none() && control.ldata_segment.is_none() {
@@ -52,7 +53,9 @@ pub fn segment_addresses(
     // The read-only data segment is the first one after the text that is
     // neither writable nor executable. With no such segment, the script
     // cursor still moves: the following writable segment starts there.
-    if let Some(addr) = control.rodata_segment {
+    if let Some(addr) = control.rodata_segment
+        && (control.ld_lld || separate)
+    {
         let text_end = segments
             .iter()
             .position(|seg| seg.flags & PF_X != 0)

@@ -294,6 +294,8 @@ fn main() {
             incremental_recording: true,
             pac_iplt: false,
             lld: mode == "lld" || mode == "tls",
+            relro_range: (0, 0),
+            empty_data_skew: false,
             empty_data_alignment: 4096,
             ldata_segment: None,
         })

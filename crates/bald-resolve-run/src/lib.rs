@@ -426,8 +426,14 @@ pub fn resolve_finish<'link>(
             &mut globals,
         );
     }
-    let default_bounds = gnu_bounds
-        .then(|| bald_resolve_defsym::default_bounds(&mut shards, &mut globals, name_hash_keys));
+    let default_bounds = gnu_bounds.then(|| {
+        bald_resolve_defsym::default_bounds(
+            &mut shards,
+            &mut globals,
+            name_hash_keys,
+            files.first().map_or(0, |file| file.e_machine),
+        )
+    });
     let merged_len = globals.len();
     if symbols.ld_lld {
         bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);

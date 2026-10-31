@@ -175,47 +175,58 @@ pub fn assign_addresses<'link>(
         &mut sections.merge,
         &mut sections.merge_writes,
     )?;
-    let prep = prepare_globals(GlobalPrepRequest {
-        crossrefs: options.no_cross_refs,
-        script: options.sections.script,
-        vaddr: symbols.vaddr,
-        base: layout.image.base,
-        outsecs: &layout.sections.outsecs,
-        by_name: &symbols.by_name,
-        arch: options.sections.arch,
-        relax_gp: options.relax_gp && !options.sections.pie,
-        shared: options.sections.shared,
-        strip_all: options.strip_all,
-        emit_relocs: options.emit_relocs,
-        resolution,
-        dyn_info: &mut layout.synthetic.dyn_info,
-        common_sec: symbols.common_sec,
-        tls_common_sec: symbols.tls_common_sec,
-        common_sec_base: symbols.block_bases.commons,
-        common_offsets: &symbols.common_offsets,
-        order: &layout.sections.order,
-        tls: layout.synthetic.tls,
-        script_gp: (symbols.script_syms)
-            .get(b"__global_pointer$".as_slice())
-            .copied(),
-        incremental_recording,
-        pac_iplt: layout
-            .synthetic
-            .ifunc_sections
-            .is_some_and(|sections| sections.pac),
-        lld: options.sections.lld,
-        ldata_segment: options.sections.control.ldata_segment,
-        bss_placed: options
-            .sections
-            .section_start
-            .iter()
-            .any(|(name, _)| name == ".bss"),
-        empty_data_alignment: if options.sections.magic == Default::default() {
-            options.sections.common_page_size
-        } else {
-            1
-        },
-    });
+    let prep =
+        prepare_globals(GlobalPrepRequest {
+            crossrefs: options.no_cross_refs,
+            script: options.sections.script,
+            vaddr: symbols.vaddr,
+            base: layout.image.base,
+            outsecs: &layout.sections.outsecs,
+            by_name: &symbols.by_name,
+            arch: options.sections.arch,
+            relax_gp: options.relax_gp && !options.sections.pie,
+            shared: options.sections.shared,
+            strip_all: options.strip_all,
+            emit_relocs: options.emit_relocs,
+            resolution,
+            dyn_info: &mut layout.synthetic.dyn_info,
+            common_sec: symbols.common_sec,
+            tls_common_sec: symbols.tls_common_sec,
+            common_sec_base: symbols.block_bases.commons,
+            common_offsets: &symbols.common_offsets,
+            order: &layout.sections.order,
+            tls: layout.synthetic.tls,
+            script_gp: (symbols.script_syms)
+                .get(b"__global_pointer$".as_slice())
+                .copied(),
+            incremental_recording,
+            pac_iplt: layout
+                .synthetic
+                .ifunc_sections
+                .is_some_and(|sections| sections.pac),
+            lld: options.sections.lld,
+            ldata_segment: options.sections.control.ldata_segment,
+            bss_placed: options.sections.section_start.iter().any(|(name, _)| {
+                name == ".bss" || name == ".sbss" && options.sections.arch.is_riscv()
+            }),
+            relro_range: (
+                layout.image.relro_addr,
+                layout.image.relro_addr + layout.image.relro_size,
+            ),
+            empty_data_skew: options.sections.magic == Default::default()
+                && options
+                    .sections
+                    .control
+                    .builtin_separate_code(options.sections.arch, false)
+                    == bald_layout_control::SeparateCode::Off,
+            empty_data_alignment: if options.sections.magic == Default::default() {
+                options.sections.page_size
+            } else if options.sections.magic == bald_args_elf::Magic::NMagic {
+                options.sections.page_size
+            } else {
+                1
+            },
+        });
     let bulk_copies = layout.synthetic.dyn_info.as_mut().and_then(|dynamic| {
         bald_performance_policy::symbols::PRODUCTION
             .bulk_copy_assignment(dynamic.metadata.copies.len())
@@ -339,9 +350,6 @@ pub fn assign_addresses<'link>(
     if !resolution.linker_aliases.is_empty() {
         resolve_context.settle_alias_targets(resolution, bulk_copies.as_deref())?;
     }
-    // relaxation remapper; special definitions retain the general resolver.
-    // Other architectures keep their established giant-table gate and
-    // non-relaxed specialization.
     let relaxing = options.sections.arch.is_riscv() || options.sections.arch.is_loongarch();
     let fast_regular_globals = prep.emit_symtab
         && !prep.record_origins
@@ -602,11 +610,6 @@ pub fn assign_addresses<'link>(
         .retain_symbols
         .map(|names| names.iter().map(Vec::as_slice).collect());
     if let Some(retain) = &retain_set {
-        // A global that a kept relocation names stays whichever way the file
-        // votes: the record has to point at a symbol, and ld keeps the ones
-        // relocations need for the same reason. Locals need no rescue — a
-        // dropped local's relocation is described by its section and an
-        // offset within it, exactly as a compiler temporary's already is.
         filter_global_records(&mut global_records, retain, &relocation_needed);
     }
     // Script-localized definitions are local in `.symtab`, like hidden ones (`is_local_record`).
@@ -826,10 +829,6 @@ fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'lin
         *chunk = unsafe { storage.retain_borrowed(renamed) }.as_slice();
     }
 }
-/// ARMv8-M entry functions: the global `foo` in `.symtab` names its Secure
-/// Gateway veneer, the generated object's local `foo`, as in GNU ld; the
-/// local goes unless `--emit-relocs` numbers it. Relocations keep the
-/// function's own address.
 fn claim_veneers<'link>(
     storage: &'link LinkStorage,
     globals: &mut [(Sym, &'link [u8])],

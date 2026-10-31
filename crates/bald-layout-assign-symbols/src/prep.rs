@@ -219,6 +219,8 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub ldata_segment: Option<u64>,
     pub bss_placed: bool,
     pub empty_data_alignment: u64,
+    pub empty_data_skew: bool,
+    pub relro_range: (u64, u64),
 }
 
 pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
@@ -249,6 +251,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         ldata_segment,
         bss_placed,
         empty_data_alignment,
+        empty_data_skew,
+        relro_range,
     } = request;
     // The traditional end symbols mark positions in the section order, as
     // GNU ld's default script and lld define them, not address maxima: a
@@ -264,6 +268,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 && s.size != 0
                 && !(s.flags & SHF_TLS != 0 && s.is_nobits())
                 && (lld || s.rank != 99)
+                && !(!lld
+                    && script.is_some_and(|script| script.default_precedes)
+                    && s.script_index().is_some())
         })
         .collect();
     let end_of = |s: &&OutputSection| s.addr + s.size;
@@ -283,6 +290,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     };
     let initialized = |s: &&&OutputSection| {
         !s.is_nobits()
+            && (lld || !(relro_range.0 <= s.addr && s.addr < relro_range.1))
             && ordinary(s)
             && (lld
                 || inserted_at(s).is_none_or(|(position, after)| {
@@ -301,6 +309,11 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .any(|s| s.flags & bald_elf_types::SHF_WRITE != 0)
     {
         file_backed_end.next_multiple_of(empty_data_alignment.max(1))
+            + if empty_data_skew {
+                file_backed_end % empty_data_alignment.max(1)
+            } else {
+                0
+            }
     } else {
         file_backed_end
     };
@@ -311,9 +324,12 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .into_iter()
             .chain(bss.map(|section| section.addr))
             .min()
-            .unwrap_or(missing_data_cursor)
+            .unwrap_or(missing_data_cursor.max(relro_range.1))
     } else {
-        bss.map_or(missing_data_cursor, |section| section.addr)
+        bss.map_or(
+            missing_data_cursor.max(if !lld { relro_range.1 } else { 0 }),
+            |section| section.addr,
+        )
     };
     // Empty data descriptions still establish the cursor. An INSERT inside
     // the data statements, including BEFORE .data1, precedes edata too.
@@ -335,7 +351,15 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 section.addr + section.size
             });
     }
-    if !lld && bss_placed && script.is_none_or(|s| s.insert().is_some()) {
+    if !lld
+        && (bss_placed
+            || arch.is_riscv()
+                && image.iter().any(|section| {
+                    inserted_at(section)
+                        .is_some_and(|(position, after)| position == bss_statement && !after)
+                }))
+        && script.is_none_or(|s| s.insert().is_some())
+    {
         bss_start = file_backed_end;
     }
     // The default end assignment follows even an empty BSS description.
@@ -365,7 +389,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     }
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
-    let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0 && ordinary(s);
+    let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0 && (!lld || ordinary(s));
     let exec_end = image
         .iter()
         .skip_while(|s| !is_exec(s))
@@ -430,15 +454,6 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         );
         (sdata_begin + 0x800).min((data_begin + 0x800).max(image_end.saturating_sub(0x800)))
     });
-    // Only when something referenced the name, because that reference is
-    // what puts the value in `gp` at runtime: the startup code's
-    // `la gp, __global_pointer$`. Nothing referencing it means nothing sets
-    // it, and a gp-relative instruction would read from a garbage register.
-    // Not in a shared library: `gp` is loaded once by the executable's
-    // startup code and points at *its* small-data window, so an access
-    // inside a library that named gp would read the wrong module's data.
-    // The caller also disables relaxation for PIE: its IFUNC resolvers
-    // may run before startup initializes gp.
     let gp_addr = (arch.is_riscv()
         && relax_gp
         && !shared
@@ -454,7 +469,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                     .get(b".data.rel.ro".as_slice())
                     .map_or(0, |s| outsecs[*s].addr)
             } else {
-                bss_start
+                bss.map_or(bss_start, |section| section.addr)
             };
         }
     }

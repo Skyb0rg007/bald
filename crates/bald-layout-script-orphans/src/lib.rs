@@ -213,6 +213,40 @@ pub fn positions(
                 | Command::Assert(..) => return None,
             },
         };
+        let empty = command_sections
+            .get(command)
+            .copied()
+            .flatten()
+            .is_none_or(|oi| !fed.get(oi).copied().unwrap_or(false) && outsecs[oi].size == 0);
+        if empty
+            && matches!(
+                name,
+                b".got.plt" | b".igot.plt" | b".rela.dyn" | b".rel.dyn"
+            )
+        {
+            return Some(Statement {
+                flags: 0,
+                sh_type: None,
+                inputs: false,
+            });
+        }
+        if empty
+            && (name == b".interp"
+                || matches!(
+                    arch,
+                    bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+                ) && matches!(name, b".got" | b".iplt"))
+        {
+            return Some(Statement {
+                flags: if name == b".iplt" {
+                    ALLOC
+                } else {
+                    CONTENTS | ALLOC | LOAD | if name == b".interp" { READONLY } else { 0 }
+                },
+                sh_type: None,
+                inputs: true,
+            });
+        }
         let named = if name == b".sdata" {
             CONTENTS | ALLOC | LOAD
         } else {

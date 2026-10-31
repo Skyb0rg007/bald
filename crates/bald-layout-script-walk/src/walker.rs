@@ -12,6 +12,7 @@ use bald_layout_script_early::defer;
 use bald_layout_script_empty::EmptySections;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
+use bald_layout_script_phdr::LldLoadLmas as Lmas;
 use bald_layout_script_regions::{ RegionChecks, declared_in, insert_dot, insert_entry, needs_region, replay, };
 use bald_layout_script_state::{ Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions, };
 use bald_layout_script_types::{ReplayOut, ScriptSecPlan, region_slot};
@@ -69,12 +70,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let regions = layout_regions(&inputs.layout)?;
         let (symbols, symbol_sections) = provide::initial(inputs, default_cursor.as_ref());
         Ok(Self {
-            load_lmas: bald_layout_script_phdr::LldLoadLmas::new(
-                sections,
-                outsecs,
-                inputs.layout.order,
-                inputs.relocatable,
-            )?,
+            load_lmas: Lmas::new(sections, outsecs, inputs.layout.order, inputs.relocatable)?,
             loads: LoadTracking::new(regions.len(), inputs.lld && sections.insert().is_some()),
             regions,
             region_checks: RegionChecks::default(),
@@ -512,6 +508,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.regions[index].cursor;
                 vma_region = Some(index);
             } else {
+                if output.overwrite_orphan && script.default_precedes && output.addr.is_none() {
+                    self.dot = self.outsecs[section].addr;
+                }
                 vma_region = None;
             }
             if output.overwrite_orphan
