@@ -186,7 +186,8 @@ impl<'a> BindingPolicy<'a> {
                 self.bsymbolic,
                 Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
             )
-            && sym_type != Some(bald_elf_types::STT_FUNC)
+            && (matches!(global.def, Definition::LinkerDefined)
+                || sym_type != Some(bald_elf_types::STT_FUNC))
         {
             return true;
         }
