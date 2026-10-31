@@ -297,12 +297,31 @@ pub fn imported_version_names<'link>(
         .unwrap_or(0);
     let mut versions = vec![None; count];
     for auxiliary in metadata.verneeds.iter().flat_map(|need| &need.auxes) {
-        versions[usize::from(auxiliary.index)] = Some(auxiliary.name);
+        let tail = &metadata.dynstr[auxiliary.name.index()..];
+        let size = tail
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(tail.len());
+        versions[usize::from(auxiliary.index)] = Some(&tail[..size]);
     }
+    let suffix_bytes: usize = metadata
+        .versym
+        .iter()
+        .filter_map(|version| {
+            versions
+                .get(usize::from(version & 0x7fff))
+                .copied()
+                .flatten()
+        })
+        .map(|version| version.len() + 1)
+        .sum();
     storage.with_arena(|arena| {
+        // Every bare base spelling is already present in dynstr. Packing
+        // suffixes here avoids a separate arena reservation for each name.
+        let mut remaining = arena.alloc(metadata.dynstr.len() + suffix_bytes);
         for (index, global) in metadata.dynsyms.iter().enumerate() {
             let version = metadata.versym.get(index + 1).copied().unwrap_or(0) & 0x7fff;
-            let Some(Some(version_name)) = versions.get(usize::from(version)) else {
+            let Some(Some(version)) = versions.get(usize::from(version)) else {
                 continue;
             };
             let name = match records {
@@ -318,13 +337,10 @@ pub fn imported_version_names<'link>(
             let Some(name) = name.filter(|name| !name.contains(&b'@')) else {
                 continue;
             };
-            let version = &metadata.dynstr[version_name.index()..];
-            let version = &version[..version
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(version.len())];
+            let length = name.len() + 1 + version.len();
+            let (bytes, rest) = remaining.split_at_mut(length);
+            remaining = rest;
             *name = {
-                let bytes = arena.alloc(name.len() + 1 + version.len());
                 bytes[..name.len()].copy_from_slice(name);
                 bytes[name.len()] = b'@';
                 bytes[name.len() + 1..].copy_from_slice(version);

@@ -257,7 +257,7 @@ fn reachable(
     let expand = |atom: &AtomId| {
         let mut dependencies = edges[atom.object().index()][atom.section().index()].clone();
         graph::add_dependencies(objects, *atom, definitions, object_names, &mut dependencies);
-        for reloc in named.get(atom).into_iter().flatten() {
+        named.visit(*atom, |reloc| {
             graph::add_named_target(
                 &objects[atom.object().index()],
                 atom.object(),
@@ -266,7 +266,7 @@ fn reachable(
                 reloc,
                 &mut dependencies,
             );
-        }
+        });
         dependencies.retain(|dependency| claim(dependency));
         for dependency in dependencies.iter().filter(|_| record_parents) {
             let at = starts[dependency.object().index()] + dependency.section().index();

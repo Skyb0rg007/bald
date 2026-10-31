@@ -7,7 +7,38 @@ use std::borrow::Cow;
 
 use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, X86_64_RELOC_SUBTRACTOR};
 
-pub type NamedEdges = std::collections::HashMap<AtomId, Vec<RelocationInfo>>;
+/// Sparse per-object tables; CIE bytes are stored once, not per function.
+pub struct NamedEdges {
+    rows: Vec<Option<NamedRow>>,
+}
+struct NamedRow {
+    heads: Vec<usize>,
+    links: Vec<NamedLink>,
+    relocations: Vec<RelocationInfo>,
+}
+struct NamedLink {
+    cie: std::ops::Range<usize>,
+    fde: std::ops::Range<usize>,
+    next: usize,
+}
+impl NamedEdges {
+    pub fn visit(&self, atom: AtomId, mut take: impl FnMut(&RelocationInfo)) {
+        let Some(Some(row)) = self.rows.get(atom.object().index()) else {
+            return;
+        };
+        let mut head = row.heads[atom.section().index()];
+        while head != 0 {
+            let link = &row.links[head - 1];
+            for relocation in row.relocations[link.cie.clone()]
+                .iter()
+                .chain(&row.relocations[link.fde.clone()])
+            {
+                take(relocation);
+            }
+            head = link.next;
+        }
+    }
+}
 
 pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
     let _ = add_edges(objects, edges);
@@ -17,20 +48,22 @@ pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomI
 pub fn add_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) -> NamedEdges {
     use rayon::prelude::*;
     let rows: Vec<&mut [Vec<AtomId>]> = edges.iter_mut().collect();
-    rows.into_par_iter()
+    let mut rows: Vec<Option<NamedRow>> = rows
+        .into_par_iter()
         .zip(objects)
         .enumerate()
         .map(|(object_index, (row, object))| {
             let object_id = ObjectId::from_usize_unchecked(object_index);
-            let mut named = NamedEdges::new();
+            let mut named = None;
             add_compact_unwind_edges(object, object_id, row);
             add_eh_frame_edges(object, object_id, row, &mut named);
             named
         })
-        .reduce(NamedEdges::new, |mut left, right| {
-            left.extend(right);
-            left
-        })
+        .collect();
+    if rows.iter().all(Option::is_none) {
+        rows.clear();
+    }
+    NamedEdges { rows }
 }
 
 fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
@@ -81,7 +114,7 @@ fn add_eh_frame_edges(
     object: &MachoObject,
     object_id: ObjectId,
     row: &mut [Vec<AtomId>],
-    named: &mut NamedEdges,
+    named: &mut Option<NamedRow>,
 ) {
     for section in object
         .sections
@@ -97,7 +130,7 @@ fn index_eh_frame(
     object_id: ObjectId,
     section: &MachoSection,
     row: &mut [Vec<AtomId>],
-    named: &mut NamedEdges,
+    named: &mut Option<NamedRow>,
 ) {
     let bytes = object.section_bytes(section);
     let subtractor = subtractor_type(object);
@@ -117,7 +150,16 @@ fn index_eh_frame(
         let relocs = take_before(&mut remaining, record.end() as u64);
         if record.is_cie() {
             if !relocs.is_empty() {
-                cies.insert(record.offset(), relocs);
+                let named = named.get_or_insert_with(|| NamedRow {
+                    heads: vec![0; object.sections.len()],
+                    links: Vec::new(),
+                    relocations: Vec::new(),
+                });
+                let begin = named.relocations.len();
+                named
+                    .relocations
+                    .extend(relocs.iter().copied().filter(|r| r.r_type() != subtractor));
+                cies.insert(record.offset(), begin..named.relocations.len());
             }
             continue;
         }
@@ -129,15 +171,17 @@ fn index_eh_frame(
                     .checked_sub(record.id() as usize)
                     .and_then(|offset| cies.get(&offset))
                 {
+                    let named = named.as_mut().expect("indexed CIE has a row");
+                    let begin = named.relocations.len();
                     named
-                        .entry(AtomId::new(object_id, function))
-                        .or_default()
-                        .extend(
-                            cie.iter()
-                                .chain(relocs)
-                                .copied()
-                                .filter(|r| r.r_type() != subtractor),
-                        );
+                        .relocations
+                        .extend(relocs.iter().copied().filter(|r| r.r_type() != subtractor));
+                    named.links.push(NamedLink {
+                        cie: cie.clone(),
+                        fde: begin..named.relocations.len(),
+                        next: named.heads[function.index()],
+                    });
+                    named.heads[function.index()] = named.links.len();
                 }
                 for &(_, other) in &references[1..] {
                     if object

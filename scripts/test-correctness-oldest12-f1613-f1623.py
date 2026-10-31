@@ -49,6 +49,24 @@ class Remaining(Audit):
                     nm=self.checked(['llvm-nm',image]).decode()
                     self.assertEqual('_pers_only_dead' in nm,live,(arch,reference,nm))
 
+    def test_f1613_multiple_personalities_and_unsplit_atoms(self):
+        for arch in ('x86_64','arm64'):
+            for split in (False,True):
+                call='callq' if arch=='x86_64' else 'bl'
+                source='.text\n.globl _main\n_main: '+call+' _f2\n'+call+' _f4\nret\n'
+                for index in range(6):
+                    source+=f'_f{index}: .cfi_startproc\n.cfi_personality 155, _pers{index}\n.cfi_escape 0x2e,0\nret\n.cfi_endproc\n.globl _pers{index}\n_pers{index}: ret\n'
+                if split:source+='.subsections_via_symbols\n'
+                obj=self.obj('many-unwind',source,target=arch+'-apple-macos13')
+                expected=None
+                for reference in REFERENCES:
+                    image=self.image('ld64.lld',[obj],['-static','-arch',arch,'-e','_main','-platform_version','macos','13.0','13.0','-dead_strip'],reference)
+                    nm=self.checked(['llvm-nm',image]).decode()
+                    kept={index for index in range(6) if f' _pers{index}\n' in nm}
+                    if reference:expected=kept
+                    else:self.assertEqual(kept,expected)
+                    if split:self.assertEqual(kept,{2,4})
+
     def test_f1614_missing_alias_warning(self):
         for arch in ('x86_64','arm64'):
             obj=self.obj('alias','.text\n.globl _main\n.p2align 2\n_main: ret\n',target=arch+'-apple-macos13')

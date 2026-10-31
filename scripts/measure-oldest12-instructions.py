@@ -40,6 +40,11 @@ dense_versions=root/'dense.map';dense_versions.write_text(''.join(f'V{i} {{ glob
 dense_shared=root/'libdense.so';run(['ld','-shared',dense,'--version-script='+str(dense_versions),'-o',dense_shared])
 dense_user=obj('dense-user','.text\n.globl _start\n_start:\n'+''.join(f'call f{i}@PLT\n' for i in range(128))+'ret\n')
 controls.append(('elf-dense-version-imports','bald',[dense_user,dense_shared]))
+for arch in ['x86_64','arm64']:
+ source='.text\n.globl _main\n_main: '+('callq _f0' if arch=='x86_64' else 'bl _f0')+'\nret\n.globl _pers\n_pers: ret\n'+''.join(f'_f{i}: .cfi_startproc\n.cfi_personality 155, _pers\n.cfi_escape 0x2e,0\nret\n.cfi_endproc\n' for i in range(512))+'.subsections_via_symbols\n'
+ personality=obj('personalities-'+arch,source,arch+'-apple-macos13')
+ controls.append(('macho-512-'+arch+'-personality-gc','ld64.lld',[personality,'-arch',arch,'-platform_version','macos','13.0','13.0','-static','-e','_main','-dead_strip']))
+controls.sort(key=lambda row: 0 if '-personality-gc' in row[0] else 1)
 for kind,binary in [('baseline',a.baseline),('candidate',a.candidate)]:
  d=root/kind;d.mkdir(exist_ok=True)
  for flavor in ['bald','ld.lld','ld64.lld','wasm-ld']:
