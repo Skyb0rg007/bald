@@ -5773,6 +5773,7 @@ name = "bald-layout-import-flags"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-dyn-select",
  "bald-layout-types",

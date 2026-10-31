@@ -32,20 +32,18 @@ use bald_elf_types::{
 };
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
+use bald_output_apply_routing::tls;
+use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::read32;
+use bald_output_apply_util::riscv::read_uleb128;
 use bald_ragged_table::dense::DenseRange;
+use bald_resolve_types::Resolution;
 use bald_riscv_encoding::{
     fits_branch, is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20,
     patch_lo12_i as set_lo12_i, patch_lo12_s as set_lo12_s, set_branch, set_jal, set_rvc_branch,
     set_rvc_jump,
 };
 use rustc_hash::FxHashMap;
-
-use bald_output_apply_routing::tls;
-use bald_output_apply_types::{Job, RelocationLayout};
-use bald_output_apply_util::riscv::read_uleb128;
-use bald_resolve_types::Resolution;
-
 // Most function sections contain one PC-relative pair. Keep that index inline;
 // larger sections allocate their complete index once, without repeated growth.
 #[derive(Default)]
@@ -112,11 +110,9 @@ enum TlsDescForm {
     /// Executable, local: the TP-relative offset itself.
     LocalExec(i64),
 }
-
 const NOP: u32 = 0x0000_0013;
 /// c.lui's 6-bit high part; not in bald-elf-types.
 const R_RISCV_RVC_LUI: u32 = 46;
-
 // Keep recovery for unusual record order out of the relocation loop's
 // register allocation. Ordinary ordered sequences use their existing cache.
 #[cold]
@@ -322,6 +318,18 @@ pub fn apply_section<'link, const BE: bool>(
             bald_output_apply_routing::discarded::value(job, obj, layout, sym as usize, 0, 0)?;
         }
         let id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym));
+        let target = bald_reloc::got_target(obj, resolution, id)?;
+        let entry = kind(target);
+        if let Some(offset) = layout.got.get(&entry) {
+            return Ok((layout.got_addr + offset) as i64);
+        }
+        if matches!(entry, GotEntry::Addr(_))
+            && layout.pie
+            && let Some(slot) =
+                bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, id)?
+        {
+            return Ok(slot as i64);
+        }
         Ok(layout.got_slot(obj, resolution, id, kind)? as i64)
     };
 
@@ -371,7 +379,17 @@ pub fn apply_section<'link, const BE: bool>(
             // is where the base changes from the (gone) PC to gp.
             R_RISCV_PCREL_HI20 if deleted => sa(rela.sym(), rela.r_addend)?.wrapping_sub(gp),
             R_RISCV_PCREL_HI20 => {
-                let t = sa(rela.sym(), rela.r_addend)?;
+                let ifunc = !layout.lld && layout.shared
+                    && (rela.sym() as usize).checked_sub(obj.first_global)
+                        .and_then(|i| resolution.file_globals[job.section.file().index()].get(i))
+                        .is_some_and(|id| matches!(resolution.globals[id.index()].def,
+                            bald_resolve_types::Definition::Section(origin)
+                            if layout.files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC));
+                let t = if ifunc {
+                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend)
+                } else {
+                    sa(rela.sym(), rela.r_addend)?
+                };
                 t.wrapping_sub(if lui_instead(t, p) { 0 } else { p })
             }
             R_RISCV_GOT_HI20 => slot_of(rela.sym(), GotEntry::Addr)?

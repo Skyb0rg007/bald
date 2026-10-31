@@ -107,6 +107,19 @@ pub fn collect(
             }
             (ImportFlags::Sparse(flags), order)
         });
+    let symbol_order = bald_layout_import_flags::order::ranks(
+        resolution,
+        scan_options.prepare.lld_exports,
+        import_order.len(),
+        &per_file_got,
+    );
+    if let Some(ranks) = &symbol_order {
+        import_order.sort_by_key(|id| ranks[id.index()]);
+    } else if scan_options.prepare.shared
+        && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv())
+    {
+        bald_layout_import_flags::order::gnu_ifuncs_last(files, resolution, &mut import_order);
+    }
     let mut abs64_sites = Vec::with_capacity(files.len());
     let mut auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>> = None;
     let mut notoc_plt = false;
@@ -164,9 +177,11 @@ pub fn collect(
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
         for key in scan.got {
-            if scan_options.prepare.lld_exports
-                && (scan_options.pie || scan_options.prepare.shared)
+            if (scan_options.prepare.lld_exports
                 && scan_options.arch == bald_elf_types::Arch::X86_64
+                || !scan_options.prepare.lld_exports
+                    && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()))
+                && (scan_options.pie || scan_options.prepare.shared)
                 && let bald_got_types::GotEntry::Addr(target) = key
                 && match target {
                     bald_got_types::GotTarget::Global(global) => {
@@ -235,7 +250,9 @@ pub fn collect(
             }
         }
     }
-
+    if let Some(ranks) = &symbol_order {
+        bald_layout_import_flags::order::iplt(&mut iplt, ranks);
+    }
     // Symbol-table-only strong references retain as-needed providers separately
     // from relocation imports. Under GC only live relocations import a symbol:
     // LLD drops both symbol and provider used solely by collected code, whereas

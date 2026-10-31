@@ -133,7 +133,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             absolute_syms,
         }
     }
-    /// Value alias targets first; `bulk` is the detached COPY table.
     pub fn settle_alias_targets(
         &mut self,
         resolution: &Resolution<'link>,
@@ -329,6 +328,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             None => (self.layout.image.base, self.layout.image.base),
         }
+    }
+    pub fn script_ifunc_resolver(&self, name: &[u8]) -> Option<u64> {
+        (!self.lld && (self.prep.arch.is_aarch64() || self.prep.arch.is_riscv()))
+            .then(|| self.symbols.script_syms.get(name).copied())
+            .flatten()
     }
     pub fn tls_vaddr(&self) -> u64 {
         self.prep.tls_vaddr
@@ -656,11 +660,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                // Canonical PLT for functions, COPY for direct data, otherwise GLOB_DAT.
                 global.value = SymbolValue::ZERO;
                 let (mut copied, mut canonical, mut sym_type, mut size) =
                     (false, false, sym_type, size);
-                // GC-unused imports enter neither table unless --emit-relocs needs them.
                 let mut listed = true;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
@@ -669,7 +671,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         && global.strong_ref == Some(StrongReference::Forced))
                         || dynamic.metadata.dynsym_map.get(global_id).is_some()
                         || self.relocation_needed.get(global_index).copied() == Some(true);
-                    // A weak call-only x86 import keeps the loader's address, zero.
                     let calls_only = weak
                         && !dynamic.metadata.shared
                         && matches!(dynamic.metadata.arch, Arch::X86_64 | Arch::X86)
@@ -683,14 +684,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             || (!self.lld
                                 && !dynamic.metadata.shared
                                 && (dynamic.metadata.arch == Arch::X86_64
-                                    || dynamic.metadata.arch == Arch::X86
+                                    || (dynamic.metadata.arch == Arch::X86
+                                        || dynamic.metadata.arch.is_aarch64())
                                         && dynamic.layout.dt_flags_1 & bald_elf_types::DF_1_PIE
                                             == 0))
                         {
                             let address = if canonical
                                 && matches!(dynamic.metadata.arch, Arch::Ppc64 | Arch::Ppc64Be)
                             {
-                                // A function pointer may arrive with another module's TOC.
                                 address + plt_notoc_shift(dynamic.metadata.plt_syms.len() as u64)
                             } else {
                                 address
@@ -749,7 +750,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::LinkerDefined => {
-                // The outer header pass rebinds real providers and diagnoses missing anchors.
                 if self.headers.missing(
                     global,
                     self.relocation_needed.get(global_index) == Some(&true),
@@ -936,7 +936,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     self.layout.sections.placements[reference.file.index()].get(shndx as usize)
                 && placement.out_sec.output_section().is_some()
             {
-                // Deletions use input section keys.
                 let section =
                     InputSectionId::from_usize_unchecked(reference.file.index(), shndx as usize);
                 let offset = if RELAXED {

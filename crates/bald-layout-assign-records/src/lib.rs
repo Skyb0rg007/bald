@@ -68,7 +68,25 @@ pub fn script_symbol_records(
         let Some(record) = record.filter(|record| record.st_shndx != SHN_UNDEF) else {
             continue;
         };
+        let pic = context
+            .layout()
+            .synthetic
+            .dyn_info
+            .as_ref()
+            .is_some_and(|d| {
+                d.metadata.shared || d.layout.dt_flags_1 & bald_elf_types::DF_1_PIE != 0
+            });
+        let resolver = (pic && symbol.sym_type == STT_GNU_IFUNC)
+            .then(|| context.script_ifunc_resolver(resolution.globals[symbol.global.index()].name))
+            .flatten();
+        if let Some(value) = resolver {
+            record.st_value = value;
+            if let Some(section) = context.section_of_value(value) {
+                (record.st_shndx, record.st_name) = symbol_section(section);
+            }
+        }
         let sym_type = if symbol.sym_type == STT_GNU_IFUNC
+            && resolver.is_none()
             && context
                 .layout()
                 .synthetic

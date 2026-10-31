@@ -231,11 +231,11 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                     let symbol =
                         (u64::from(rela.sym()) << 1) | u64::from(gnu_local_direct(cx, rtype));
                     if symbol != self.direct_symbol.get() {
-                        let import = check_direct_binding::<PIC>(cx, rela)?;
+                        let import = check_direct_binding::<PIC>(cx, rela, self.files)?;
                         self.direct_symbol.set(symbol);
                         self.direct_import.set(import);
                     }
-                    !IMPORTS || !self.direct_import.get()
+                    !self.direct_import.get()
                 } else {
                     true
                 }
@@ -382,9 +382,17 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // Register-computed addresses and relative words take an
             // import's address: publish a canonical PLT for a function,
             // or a copy for data. Branches only need a callable PLT entry.
-            R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL if alloc && IMPORTS => {
-                out.import_if(dso, ImportKind::Direct);
-                out.import_if(dso, ImportKind::AbsRef);
+            R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL if alloc && (IMPORTS || self.ifunc(s)) => {
+                let target = if gnu_ifunc_direct(s.cx, s.rela, self.files) {
+                    s.interposable()
+                } else {
+                    dso
+                };
+                out.import_if(target, ImportKind::PltCall);
+                if !gnu_ifunc_direct(s.cx, s.rela, self.files) {
+                    out.import_if(target, ImportKind::Direct);
+                    out.import_if(target, ImportKind::AbsRef);
+                }
             }
             R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP
                 if alloc && IMPORTS =>
@@ -521,14 +529,21 @@ fn ifunc_error(s: &Site<'_>, what: &str) -> anyhow::Error {
 /// Direct jumps and relative words have no loader fixup or PLT indirection.
 /// Use prepared global flags; ordinary local labels need only SHN_ABS checked.
 #[inline(always)]
-fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela) -> Result<bool> {
+fn check_direct_binding<const PIC: bool>(
+    cx: &FileCx<'_>,
+    rela: &Rela,
+    files: &[FileRef<'_>],
+) -> Result<bool> {
     let si = rela.sym() as usize;
     let (absolute, imported) = if let Some(global) = cx.global(si) {
         let flags = cx.global_flags[global.index()];
         if PIC
             && flags & (GF_INTERPOSABLE | GF_RELAXABLE) == GF_INTERPOSABLE
             && (cx.shared || flags & GF_UNDEFINED_WEAK != 0)
-            && !(gnu_local_direct(cx, rela.rtype()) && flags & GF_DYNAMIC == 0)
+            && !(gnu_local_direct(cx, rela.rtype())
+                && flags & GF_DYNAMIC == 0
+                && !defined_ifunc(cx, rela, files))
+            && !gnu_ifunc_direct(cx, rela, files)
         {
             return Err(pic_error(
                 rtype_name,
@@ -542,7 +557,10 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela) -> Result
                 },
             ));
         }
-        (PIC && absolute_global(flags), flags & GF_DYNAMIC != 0)
+        (
+            PIC && absolute_global(flags),
+            flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files),
+        )
     } else {
         (
             PIC && cx.obj.symbols.get(si).is_some_and(|symbol| symbol.is_abs()),
@@ -564,4 +582,18 @@ fn gnu_local_direct(cx: &FileCx<'_>, rtype: u32) -> bool {
             rtype,
             R_RISCV_PCREL_HI20 | R_RISCV_BRANCH | R_RISCV_RVC_BRANCH
         )
+}
+
+/// An exported IFUNC's PC-relative address is its dynamically bound PLT.
+fn gnu_ifunc_direct(cx: &FileCx<'_>, rela: &Rela, files: &[FileRef<'_>]) -> bool {
+    gnu_local_direct(cx, rela.rtype())
+        && rela.rtype() == R_RISCV_PCREL_HI20
+        && defined_ifunc(cx, rela, files)
+}
+fn defined_ifunc(cx: &FileCx<'_>, rela: &Rela, files: &[FileRef<'_>]) -> bool {
+    cx.has_ifuncs
+        && cx.global(rela.sym() as usize).is_some_and(|id| {
+            matches!(cx.common.resolution.globals[id.index()].def, Definition::Section(origin)
+            if files[origin.file.index()].symbols[origin.sym.index()].sym_type() == STT_GNU_IFUNC)
+        })
 }

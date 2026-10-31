@@ -143,7 +143,13 @@ pub fn apply_site<const BE: bool>(
             }
             let target = got_target(obj, resolution, target_id)?;
             let offset = layout.got.get(&GotEntry::Addr(target));
-            offset.map(|offset| layout.got_addr + offset)
+            match offset {
+                Some(offset) => Some(layout.got_addr + offset),
+                None if layout.pie => bald_output_apply_routing::ifunc_address_slot(
+                    obj, resolution, layout, target_id,
+                )?,
+                None => None,
+            }
         }
         R_AARCH64_GOT_LD_PREL19 | R_AARCH64_GOTPCREL32 => {
             if !layout.lld && rtype == R_AARCH64_GOT_LD_PREL19 {

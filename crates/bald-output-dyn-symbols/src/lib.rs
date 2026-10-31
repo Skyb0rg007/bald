@@ -196,7 +196,8 @@ pub fn write_symbols<'link>(
             .get(gidx.index())
             .internal_context("internal error: dynamic symbol references missing global")?;
         let script_resolver = (layout.pic
-            && matches!(layout.arch, Arch::X86 | Arch::X86_64)
+            && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
+                || !layout.lld && (layout.arch.is_aarch64() || layout.arch.is_riscv()))
             && matches!(g.def, Definition::LinkerDefined))
         .then(|| {
             dynamic
@@ -312,7 +313,9 @@ pub fn write_symbols<'link>(
                         || (!layout.lld
                             || !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && layout.pic
-                            && matches!(layout.arch, Arch::X86 | Arch::X86_64));
+                            && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
+                                || !layout.lld
+                                    && (layout.arch.is_aarch64() || layout.arch.is_riscv())));
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
                 } else if sym.sym_type() == STT_TLS && sym.is_abs() {
