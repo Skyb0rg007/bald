@@ -1,6 +1,5 @@
 //! Sharded global symbol resolution in deterministic input order.
 //! Per-file dense maps let relocations reference globals without hashing names.
-
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::{STB_GLOBAL, STB_WEAK, STT_NOTYPE};

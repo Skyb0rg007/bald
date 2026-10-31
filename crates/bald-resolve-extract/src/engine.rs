@@ -83,12 +83,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward_from_dsos,
         excluded_libraries,
     } = roots;
-    let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
-    if ld_lld {
-        for name in wrap {
-            wrap_rename.remove(name.as_bytes());
-        }
-    }
+    let wrap_rename =
+        bald_resolve_types::build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -268,7 +264,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                         seed.names.push(names[slot]);
                     }
                 } else if !shadows.hides(&entry, index, lazy.order()) {
-                    // backend-generated references in its archive rescan.
                     entry.after_provider = true;
                     codegen.queue.push(entry);
                     codegen.causes.push((
@@ -304,6 +299,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     });
     let load_order = bald_resolve_load_order::needed(files, !ld_lld, lazy.order());
     let link = Link {
+        wrap: if ld_lld { wrap } else { &[] },
         load_order,
         storage,
         files,
@@ -330,7 +326,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let mut why = why;
     let recorded = why.as_ref().map_or(0, |records| records.len());
     let compact = bald_resolve_extract_worklist::restart_on_conflict() || (ld_lld && why.is_some());
-    // Conditional providers make speculative definitions provisional; settle them once in order.
     let conditional = ld_lld
         && file_seeds.iter().any(|seed| {
             !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty()
@@ -395,8 +390,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             why.as_deref_mut(),
         )?;
     }
-    // A newly extracted member can activate a DSO before later references.
-    // Rebind its complete definition set and replay only when activation grows.
     if !ld_lld
         && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
         && bald_resolve_extract_members::metadata::conditional_definitions(&selected.live, &shadows)
@@ -455,6 +448,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 }
 struct Link<'a, 'link, 'table, T, R> {
     load_order: bool,
+    wrap: &'a [String],
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [bald_script_name::Name],
@@ -487,6 +481,7 @@ where
 {
     let &Link {
         load_order,
+        wrap,
         storage,
         files,
         undefined,
@@ -665,6 +660,19 @@ where
                 }
             }
             continue;
+        }
+        if !chosen.needs_restart() && !released && !wrap.is_empty() {
+            let roots = bald_resolve_extract_types::wrap::late_roots(files, &worklist.live, wrap);
+            seed_command_line(
+                storage,
+                name_hash_keys,
+                (&roots, &[]),
+                want_why,
+                &mut worklist,
+            );
+            if !worklist.queue.is_empty() {
+                continue;
+            }
         }
         if chosen.needs_restart() || !released {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);

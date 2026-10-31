@@ -433,6 +433,23 @@ pub fn write_symbols<'link>(
                         .unwrap_or(SHN_ABS)
                     }
                     None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
+                    // Layout has evaluated import aliases against COPY/PLT storage.
+                    // Its owner supersedes the pre-layout expression classification.
+                    None if let Some(&index) = resolution
+                        .script_sections
+                        .as_deref()
+                        .and_then(|indices| indices.get(&gidx)) =>
+                    {
+                        if index == bald_resolve_types::SCRIPT_ABSOLUTE {
+                            SHN_ABS
+                        } else {
+                            sec_shndx
+                                .get(index as usize)
+                                .copied()
+                                .filter(|&index| index != 0)
+                                .unwrap_or(SHN_ABS)
+                        }
+                    }
                     // Placed as in .symtab: absolute, or where ld.lld puts
                     // `f + 1` (in `f`'s section).
                     None if let Some(script) = resolution.script_symbol(gidx)
