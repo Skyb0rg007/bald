@@ -56,10 +56,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert '.meta_other' in run('readelf','-SW','out').stdout
         assert '00000000 00000000' not in run('objdump','-s','-j','.meta_other','out').stdout
     for name in ['__libc_atexit','__libc_IO_vtables','__libc_subfreeres','__libc_freeres_ptrs','other_set']:
-        for referenced in [False,True]:
-            obj = asm('set', '.text\n.globl _start\n_start: '+('lea __start_'+name+'(%rip),%rax\n' if referenced else '')+'ret\n.section '+name+',"a",@progbits\n.quad 123\n')
+        for referenced in [False,"strong","weak"]:
+            obj = asm('set', (('.weak __start_'+name+'\n') if referenced == 'weak' else '')+'.text\n.globl _start\n_start: '+('lea __start_'+name+'(%rip),%rax\n' if referenced else '')+'ret\n.section '+name+',"a",@progbits\n.quad 123\n')
             result=link(True,'--gc-sections',obj,ok=False)
-            if referenced and name == 'other_set':
+            if referenced == 'strong' and name == 'other_set':
                 assert result.returncode != 0
                 continue
             assert result.returncode == 0, result.stderr

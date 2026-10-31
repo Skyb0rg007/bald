@@ -235,6 +235,10 @@ fn restore_markers(
         if !live[name as usize] {
             let global = &mut resolution.globals[gi.index()];
             global.def = Definition::WeakUndef;
+            global.rank = bald_resolve_types::RANK_UNDEF;
+            if !resolution.undefined.contains(&gi) {
+                resolution.undefined.push(gi);
+            }
             if lld_shared {
                 // Undo the synthesized marker visibility; explicit input
                 // declarations still constrain an undefined dynamic reference.
