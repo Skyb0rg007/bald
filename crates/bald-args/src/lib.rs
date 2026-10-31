@@ -185,6 +185,14 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if let Some(script) = sections.as_deref_mut() {
         script.lld = state.common.lld;
     }
+    if state.common.lld {
+        bald_script_wrap::rename_value_names(&mut dynamic.defsyms, &dynamic.wrap);
+        bald_script_wrap::rename_assignments(
+            sections.as_deref_mut(),
+            &mut dynamic.defsym_aliases,
+            &dynamic.wrap,
+        );
+    }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
     if let (Some(size), Some(sections)) = (
         state.elf_link.z.flags.common_page_size,

@@ -700,6 +700,9 @@ pub fn apply_implicit_scripts(
             literal_bindings = Some(bindings);
         }
         bald_args_implicit_directives::apply(common, elf, &mut script, &mut format_selected)?;
+        if elf.linking.ld_lld {
+            bald_script_wrap::rename_implicit_assignments(&mut script, &wrap);
+        }
         bald_script_wrap::rename_implicit(&mut script, &wrap);
         if !elf.linking.ld_lld {
             bald_input_script::opening::record(&mut elf.script.cli_script_order, &script);

@@ -83,6 +83,25 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward_from_dsos,
         excluded_libraries,
     } = roots;
+    let active_wrap;
+    let wrap = if ld_lld && !wrap.is_empty() {
+        active_wrap = wrap
+            .iter()
+            .filter(|name| {
+                files.iter().any(|file| {
+                    match file.extraction_view() {
+                        ExtractionView::Object(obj) => obj.symbols[obj.first_global..].iter().any(|sym| obj.sym_name(sym) == name.as_bytes()),
+                        ExtractionView::Summary { syms, .. } => syms.iter().any(|sym| { use bald_input_types::LazySym; let (LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) | LazySym::StrongUndef(n) | LazySym::WeakUndef(n)) = sym; *n == name.as_bytes() }),
+                        ExtractionView::Dso(dso) => dso.defs.contains_key(name.as_bytes()) || dso.refs.iter().any(|r| r.name == name.as_bytes()),
+                    }
+                })
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        active_wrap.as_slice()
+    } else {
+        wrap
+    };
     let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     if ld_lld {
         for name in wrap {
@@ -268,7 +287,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                         seed.names.push(names[slot]);
                     }
                 } else if !shadows.hides(&entry, index, lazy.order()) {
-                    // backend-generated references in its archive rescan.
                     entry.after_provider = true;
                     codegen.queue.push(entry);
                     codegen.causes.push((
@@ -330,7 +348,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let mut why = why;
     let recorded = why.as_ref().map_or(0, |records| records.len());
     let compact = bald_resolve_extract_worklist::restart_on_conflict() || (ld_lld && why.is_some());
-    // Conditional providers make speculative definitions provisional; settle them once in order.
     let conditional = ld_lld
         && file_seeds.iter().any(|seed| {
             !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty()
@@ -395,8 +412,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             why.as_deref_mut(),
         )?;
     }
-    // A newly extracted member can activate a DSO before later references.
-    // Rebind its complete definition set and replay only when activation grows.
     if !ld_lld
         && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
         && bald_resolve_extract_members::metadata::conditional_definitions(&selected.live, &shadows)
@@ -472,8 +487,6 @@ struct Link<'a, 'link, 'table, T, R> {
     archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
 }
-/// Select the live members from the eager inputs' references, choosing
-/// providers as `chosen` says.
 fn extract<'link, 'table, T, R>(
     link: &Link<'_, 'link, 'table, T, R>,
     lazy: &'table LazyTable,
@@ -688,8 +701,6 @@ where
         }
     }
 }
-/// Queue the held references of each library a member extracted since now
-/// needs. Returns whether there is more to drain.
 fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
@@ -763,9 +774,6 @@ where
         Some(parsed) => rayon::scope(|scope| {
             let spawned = Cell::new(false);
             let schedule = |member: usize, name: &'link str, data: &'link [u8]| {
-                // Large archive sets have idle parse workers from the
-                // first extraction. Schedule each member only once across
-                // drains/replay, even if its slot was prefilled by a caller.
                 if EXTRACTION.spawn_parsed_member(archive_bytes, data.len())
                     && parsed_scheduled[member]
                         .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
@@ -786,9 +794,6 @@ where
                     });
                 }
             };
-            // Depth-first extraction can reach other roots late. Start their
-            // independent parses now, without changing liveness or definition
-            // states; errors are consumed only for the final selected members.
             if chosen.lld_order && worklist.lazy.is_partitioned() {
                 for entry in &worklist.queue {
                     let Some(member) = entry.member.map(|member| member.index()) else {

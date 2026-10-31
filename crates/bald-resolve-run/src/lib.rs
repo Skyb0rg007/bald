@@ -55,6 +55,7 @@ pub struct ResolveInputs<'a, 'link> {
 
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
+    pub pic: bool,
     pub relocatable: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub discarded: &'a [Option<Vec<bool>>],
@@ -681,11 +682,15 @@ pub fn diagnose_live_undefined<'link>(
             {
                 return None;
             }
-            // Like lld and GNU ld, even a weak reference to an unprovided `name@VERSION` is
-            // an error: there is no file to record the requirement against.
+            // GNU non-PIE executables may resolve an unprovided weak version to zero.
+            // Other output personalities require a version provider.
             let reference = match global.strong_ref {
                 Some(reference) => Some(reference),
-                None if bald_byte_search::find(b'@', global.name).is_some() => None,
+                None if bald_byte_search::find(b'@', global.name).is_some()
+                    && (inputs.ld_lld || inputs.pic || inputs.shared) =>
+                {
+                    None
+                }
                 // Only the lost copy's own references: the relocation scan
                 // counts just those made through a defined symbol.
                 None if !inputs.ld_lld

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+rustc-hash.workspace = true
 bald-input-types = { path = "../bald-input-types" }
 bald-input-name = { path = "../bald-input-name" }
 bald-resolve-types = { path = "../bald-resolve-types" }

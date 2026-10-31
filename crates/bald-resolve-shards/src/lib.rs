@@ -30,6 +30,7 @@ pub struct Phase1<'link> {
     /// Per shard, the estimated distinct names on links large enough to
     /// sketch them.
     distinct: Option<[usize; NSHARDS]>,
+    real_bindings: rustc_hash::FxHashMap<Vec<u8>, bool>,
 }
 const SKETCH_REGISTERS: usize = 512;
 /// One HyperLogLog register set per resolution shard, shared by the phase-1
@@ -77,6 +78,7 @@ pub fn resolve_phase1<'link>(
     files: &[FileRef<'link>],
     wrap: &[String],
 ) -> Result<Phase1<'link>> {
+    let real_bindings = bald_resolve_wrap_metadata::real_bindings(files, wrap);
     let name_hash_keys = storage.name_hash().keys();
     // --wrap: redirect *undefined references* only. `sym` -> `__wrap_sym`,
     // `__real_sym` -> `sym`. Definitions keep their own names, so the
@@ -228,6 +230,7 @@ pub fn resolve_phase1<'link>(
         per_file,
         wrapped,
         distinct,
+        real_bindings,
     })
 }
 /// Prefix sums of per-shard counts: shard `s` owns `offsets[s]..offsets[s + 1]`.
@@ -471,6 +474,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
         per_file,
         wrapped,
         distinct,
+        real_bindings,
     } = phase1;
 
     // Each name belongs to one parallel shard. Walking occurrences in
@@ -731,6 +735,8 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     continue;
                 }
 
+                let weak = sym.binding() == STB_WEAK
+                    || (lld_duplicates && real_bindings.get(g.name) == Some(&false));
                 let unique = lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE;
                 if g.rank == RANK_UNDEF {
                     record_displaced(&mut positional_history, g, gidx);
@@ -741,7 +747,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     } else {
                         UniqueState::NONE
                     };
-                    g.rank = if sym.binding() == STB_WEAK || unique {
+                    g.rank = if weak || unique {
                         RANK_WEAK
                     } else {
                         RANK_STRONG
@@ -761,7 +767,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     }
                     continue;
                 }
-                let rank = if sym.binding() == STB_WEAK || unique {
+                let rank = if weak || unique {
                     RANK_WEAK
                 } else {
                     RANK_STRONG
