@@ -18,6 +18,8 @@ use bald_output_digest::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 #[derive(Clone, Copy)]
 pub struct TailLayout<'a> {
     pub arch: Arch,
+    pub dynamic_tables: Option<(OutputSectionId, OutputSectionId)>,
+    pub plt_relocations: Option<(OutputSectionId, OutputSectionId)>,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
     pub emit_relocs: &'a [OutputRelocationSection],
@@ -618,8 +620,40 @@ pub fn write_tail(
                 .map(|p| numbering.output(p))
                 .unwrap_or(0)
         };
-        let dynsym_shndx = shdr_index(b".dynsym");
-        let dynstr_shndx = shdr_index(b".dynstr");
+        // Backend IDs can remain private after a script absorbs their bytes.
+        // Prefer identity; otherwise require containment in both file and virtual
+        // address space so an overlapping VMA alone cannot select the host.
+        let table_index = |id: OutputSectionId| {
+            let host = layout.outsecs[id].combined_host().unwrap_or(id);
+            layout
+                .order
+                .iter()
+                .position(|&section| section == host)
+                .or_else(|| {
+                    let target = &layout.outsecs[host];
+                    layout.order.iter().position(|&section| {
+                        let output = &layout.outsecs[section];
+                        target.size != 0
+                            && (output.flags & bald_elf_types::SHF_ALLOC)
+                                == (target.flags & bald_elf_types::SHF_ALLOC)
+                            && target.addr >= output.addr
+                            && target.offset >= output.offset
+                            && target.addr - output.addr == (target.offset - output.offset)
+                            && (target.offset - output.offset)
+                                <= output.size.saturating_sub(target.size)
+                            && target.size <= output.size
+                    })
+                })
+                .map_or(0, |position| numbering.output(position))
+        };
+        let (dynsym_shndx, dynstr_shndx) = layout
+            .dynamic_tables
+            .map(|(symbols, strings)| (table_index(symbols), table_index(strings)))
+            .unwrap_or_else(|| (shdr_index(b".dynsym"), shdr_index(b".dynstr")));
+
+        let plt_links = layout
+            .plt_relocations
+            .map(|(relocations, target)| (table_index(relocations), table_index(target)));
 
         // --emit-relocs sections point at the static symbol table and at the
         // section they describe, not at .dynsym like the loader's own.
@@ -679,12 +713,15 @@ pub fn write_tail(
                     } else {
                         dynsym_shndx
                     },
-                    match osec.name.as_ref() {
-                        b".rela.plt" | b".rel.plt" => match shdr_index(b".got.plt") {
-                            0 => shdr_index(b".plt"),
-                            got => got,
+                    match plt_links {
+                        Some((relocations, target)) if relocations == numbering.output(k) => target,
+                        _ => match osec.name.as_ref() {
+                            b".rela.plt" | b".rel.plt" => match shdr_index(b".got.plt") {
+                                0 => shdr_index(b".plt"),
+                                got => got,
+                            },
+                            _ => 0,
                         },
-                        _ => 0,
                     },
                     if osec.sh_type == SHT_RELA {
                         layout.arch.reloc_entry_size()

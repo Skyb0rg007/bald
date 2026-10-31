@@ -315,6 +315,21 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         bald_output_tail::write_tail(
             bald_output_tail::TailRequest {
                 layout: bald_output_tail::TailLayout {
+                    plt_relocations: layout
+                        .dynamic
+                        .info
+                        .as_ref()
+                        .filter(|_| layout.target.lld)
+                        .and_then(|dynamic| {
+                            let plt = dynamic.layout.plt.entries()?;
+                            Some((dynamic.layout.rela_plt_sec?, plt.got))
+                        }),
+                    dynamic_tables: layout
+                        .dynamic
+                        .info
+                        .as_ref()
+                        .filter(|_| layout.target.lld)
+                        .map(|dynamic| (dynamic.layout.dynsym_sec, dynamic.layout.dynstr_sec)),
                     arch: layout.target.arch,
                     outsecs: &layout.sections.outsecs,
                     order: &layout.sections.order,
