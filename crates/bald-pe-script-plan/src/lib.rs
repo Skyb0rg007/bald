@@ -99,7 +99,7 @@ pub fn apply<'a>(
                 );
                 let mut cursor = plan.outsecs[id.index()].size;
 
-                for expr in output.alignments() {
+                if let Some(expr) = &output.align {
                     let a = bald_script_expr::eval(
                         expr,
                         &environment::Environment::new(cursor, &values),

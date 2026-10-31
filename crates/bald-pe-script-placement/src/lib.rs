@@ -115,11 +115,7 @@ pub fn define<'a>(
         }
         symbols.absolutes.remove(assignment.name);
         symbols.unresolved.remove(assignment.name);
-        if let Some(out) = assignment.out {
-            ensure!(
-                assignment.value >= opts.image_base,
-                "PE script section symbol is below image base"
-            );
+        if let Some(out) = assignment.out.filter(|_| assignment.value >= opts.image_base) {
             symbols.replace_definition(
                 assignment.name,
                 Def::synthetic(assignment.value - opts.image_base, out),
