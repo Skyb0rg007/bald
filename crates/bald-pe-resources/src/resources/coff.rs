@@ -196,6 +196,10 @@ pub(super) fn object<'a>(
                 describe(&resource.name, false),
                 resource.language
             );
+            let default_manifest = gnu
+                && resource.typ == Name::Id(24)
+                && resource.name == Name::Id(1)
+                && resource.language == 0;
             let string_table = gnu && resource.typ == Name::Id(6);
             let languages = types
                 .entry(resource.typ)
@@ -208,6 +212,9 @@ pub(super) fn object<'a>(
                     owners.insert(key, source.clone());
                 }
                 std::collections::btree_map::Entry::Occupied(mut slot) => {
+                    if default_manifest {
+                        continue;
+                    }
                     if string_table
                         && let Some(merged) = bald_pe_resource_values::strings::merge_strings(
                             &slot.get().0,
@@ -230,6 +237,15 @@ pub(super) fn object<'a>(
             if languages.len() > 1 {
                 languages.remove(&0);
             }
+        }
+    }
+    if gnu
+        && let Some(languages) = types
+            .get_mut(&Name::Id(24))
+            .and_then(|names| names.get_mut(&Name::Id(1)))
+    {
+        if languages.len() == 2 {
+            languages.remove(&0);
         }
     }
     if types.is_empty() {

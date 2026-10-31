@@ -16,7 +16,7 @@ fn block(slot: usize, text: &str) -> Vec<u8> {
 }
 
 #[test]
-fn disjoint_unicode_slots_merge_but_overlap_and_malformed_blocks_fail() {
+fn disjoint_and_identical_unicode_slots_merge_but_conflicts_fail() {
     let (a, b) = (block(1, "first"), block(15, "Ω🐧"));
     let merged = merge_strings(&a, &b).unwrap();
     assert_eq!(merged, merge_strings(&b, &a).unwrap());
@@ -24,7 +24,8 @@ fn disjoint_unicode_slots_merge_but_overlap_and_malformed_blocks_fail() {
         merge_strings(&merged, &block(3, "third")).unwrap().len(),
         58
     );
-    assert!(merge_strings(&a, &a).is_none());
+    assert_eq!(merge_strings(&a, &a), Some(a.clone()));
+    assert!(merge_strings(&a, &block(1, "other")).is_none());
     assert!(merge_strings(&a[..a.len() - 1], &b).is_none());
     assert!(merge_strings(&a, &[0; 34]).is_none());
     assert!(merge_strings(&a, &[255; 32]).is_none());
