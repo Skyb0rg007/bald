@@ -180,6 +180,7 @@ mod tests {
                 Hook::EffectCheckpoint
                 | Hook::NoteRelroEnd
                 | Hook::NoteDataSegment
+                | Hook::NoteHeadersRead
                 | Hook::NoteAssert => assert!(probe.forwards_hook(&partial, hook), "{hook:?}"),
             }
         }
