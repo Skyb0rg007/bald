@@ -54,7 +54,12 @@ pathlib.Path("div.t").write_text(
     "SECTIONS { . = 0x1000; .text : { *(.text) } x = 64 / ALIGN(16); y = 64 % ALIGN(16); }"
 )
 run("./ld", "-T", "div.t", o, "--defsym", "s1=0", "-o", "div")
-print("1770", run("nm", "div").stdout)
+symbols = {
+    line.split()[-1]: int(line.split()[0], 16)
+    for line in run("nm", "div").stdout.splitlines()
+}
+assert symbols["x"] == 0 and symbols["y"] == 64
+print("1770 pass")
 for section, flags in [(".plt", "aw"), (".iplt", "aw"), (".got.plt", "a")]:
     o = asm(
         "flags",
@@ -156,7 +161,7 @@ for align in [3, 12]:
 print("1774 pass")
 o = asm(
     "rel",
-    '.text\n.globl main\nmain: sub $8,%rsp\nlea msg(%rip),%rdi\ncall puts@PLT\nmov val(%rip),%eax\nadd $8,%rsp\nret\n.data\nval: .long 42\n.quad msg+3\n.section .rodata\nmsg: .asciz "hello"\n.section .note.GNU-stack,"",@progbits\n',
+    '.text\n.globl main\nmain: sub $8,%rsp\nlea msg(%rip),%rdi\ncall puts@PLT\nlea msg+3(%rip),%rcx\ncmp stored(%rip),%rcx\njne bad_pointer\nmov val(%rip),%eax\nadd $8,%rsp\nret\nbad_pointer: mov $99,%eax\nadd $8,%rsp\nret\n.data\nval: .long 42\nstored: .quad msg+3\n.section .rodata\nmsg: .asciz "hello"\n.section .note.GNU-stack,"",@progbits\n',
 )
 data = bytearray(pathlib.Path(o).read_bytes())
 hs = headers(data)
