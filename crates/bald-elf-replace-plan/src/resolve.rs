@@ -223,6 +223,7 @@ fn symbol_target(
     if symbol.binding() == STB_WEAK
         && symbol.shndx == u32::from(SHN_UNDEF)
         && !bald_elf_reserved_symbols::is_linker_defined(name)
+        && name != b"__GNU_EH_FRAME_HDR"
         && !name.starts_with(b"__start_")
         && !name.starts_with(b"__stop_")
     {

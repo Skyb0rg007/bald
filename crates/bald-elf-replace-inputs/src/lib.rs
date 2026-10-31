@@ -1,8 +1,6 @@
 //! Unchanged objects' references and definitions for names affected by a relink.
-
 pub mod dso;
 mod selection;
-
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
 use bald_elf_replace_index::{Global, Lookup, Symbols, name_hash};
@@ -15,7 +13,6 @@ use bald_input_load::InputContext;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
-
 /// An object the relink is not changing that defines a name asked about.
 pub struct Held<'a> {
     /// The key the cache records it under, or for an archive member the
@@ -35,6 +32,7 @@ pub struct Seen {
     pub defined: FxHashMap<Vec<u8>, usize>,
     /// An input that could not be read, so `used` may miss a use.
     pub incomplete: Option<String>,
+    pub competing: FxHashSet<Vec<u8>>,
 }
 
 type Mapped<'a> = (String, Option<&'a [u8]>);
@@ -432,6 +430,9 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             let index = held.len() - 1;
             for name in defined {
                 // A selected definition wins over an unselected one.
+                if seen.defined.contains_key(&name) {
+                    seen.competing.insert(name.clone());
+                }
                 let slot = seen.defined.entry(name).or_insert(index);
                 if !held[*slot].selected && selected {
                     *slot = index;
@@ -446,6 +447,40 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
 mod tests;
 
 impl Shelf<'_, '_, '_> {
+    /// Script definitions are conditional bindings, not object-owned pins.
+    pub fn script_names(&self) -> Result<FxHashSet<Vec<u8>>, String> {
+        let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
+            .ok_or("the script input manifest is unreadable")?;
+        let mut names = FxHashSet::default();
+        for note in notes.into_notes().filter(|n| {
+            n.size != bald_input_cache_notes::directory::SIZE
+                && self.loaded.index.get(n.path.as_bytes()).is_none()
+        }) {
+            let data =
+                bald_input_load::shared::read_raw(self.context, std::path::Path::new(note.path))
+                    .map_err(|_| "a script dependency is unreadable")?;
+            // Non-script dependencies (loader configuration, archives, DSOs)
+            // cannot introduce PROVIDE bindings. Avoid parsing their syntax.
+            if data.starts_with(b"\x7fELF")
+                || data.contains(&0)
+                || !data.windows(7).any(|w| w.eq_ignore_ascii_case(b"PROVIDE"))
+            {
+                continue;
+            }
+            let script = bald_input_script::parse(data, None)
+                .map_err(|e| format!("script dependency {}: {e}", note.path))?;
+            if let Some(sections) = script.and_then(|s| s.sections) {
+                names.extend(
+                    sections
+                        .symbols()
+                        .into_iter()
+                        .filter(|(_, provide, _)| *provide)
+                        .map(|(name, ..)| name.to_vec()),
+                );
+            }
+        }
+        Ok(names)
+    }
     /// DSOs already mapped for this link; malformed tables force a cold link.
     pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<dso::Facts, String> {
         let mut facts = dso::Facts::default();

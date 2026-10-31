@@ -74,7 +74,6 @@ pub struct Areas {
     pub rodata: Cursor,
     pub data: Cursor,
 }
-
 pub struct Options {
     pub gc: bool,
     pub pie: bool,
@@ -83,7 +82,6 @@ pub struct Options {
     /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: FxHashSet<Vec<u8>>,
 }
-
 /// One changed object's layout.
 pub struct Laid {
     pub live: Vec<bool>,
@@ -95,7 +93,6 @@ pub struct Laid {
     pub eh: Option<Selected>,
     pub eh_section: Option<usize>,
 }
-
 /// A GOT slot a patch adds, and what it holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -103,7 +100,6 @@ pub enum Slot {
     Absolute(u64),
     Import(u32),
 }
-
 pub struct Plan {
     pub objects: Vec<Laid>,
     /// `jmp rel32`s at pinned addresses whose functions moved: (at, to).
@@ -116,7 +112,6 @@ pub struct Plan {
     /// The names each object defines, for the next patch's pinning.
     pub defined: Vec<FxHashMap<Vec<u8>, Pinned>>,
 }
-
 /// Lay out `objects` (each with where it is now) in `areas`.
 pub fn plan(
     image: &Image<'_>,
@@ -127,6 +122,15 @@ pub fn plan(
     // Patches recognize only exact .eh_frame, unlike full links.
     for (object, old) in objects {
         if old.present.is_none() {
+            if old.globals.keys().any(|n| n.contains(&b'@'))
+                || object
+                    .symbols
+                    .iter()
+                    .enumerate()
+                    .any(|(i, s)| s.in_section() && object.symbol_name(i).contains(&b'@'))
+            {
+                return Err("versioned definitions need a full binding rebuild".into());
+            }
             image.check_metadata(&object.elf)?;
             for (i, section) in image.elf.sections.iter().enumerate() {
                 let name = image.elf.section_name(i).unwrap_or_default();
@@ -330,7 +334,6 @@ pub fn plan(
     }
     Ok(plan)
 }
-
 /// Every global name the objects define or use.
 fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
     let mut names = FxHashSet::default();
@@ -346,19 +349,16 @@ fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
     }
     names
 }
-
 /// Pinned section names and provided globals (section, value, function).
 struct Definitions {
     pinned_in: Vec<Vec<(u64, Pinned)>>,
     defined: FxHashMap<Vec<u8>, (usize, u64, bool, u64)>,
 }
-
 type ImageNames<'m> = (
     &'m FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
     &'m FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
     &'m bald_elf_replace_elf::Elf<'m>,
 );
-
 fn definitions_of<'o>(
     (object, present): (&Object<'o>, Option<&FxHashMap<usize, u64>>),
     discarded: &[bool],
@@ -477,7 +477,6 @@ fn definitions_of<'o>(
 }
 /// An object's live sections, and its unwind records for them.
 type Live = (Vec<bool>, Option<Selected>);
-
 /// Live sections from `roots`, their unwind records and reachable exception tables.
 fn live_from(
     (object, old): (&Object<'_>, &Old),
@@ -522,7 +521,6 @@ fn live_from(
         live = object.live(roots, &skip);
     }
 }
-
 /// Live sections, including definitions used by other changed objects' live sections.
 fn liveness(
     objects: &[(&Object<'_>, &Old)],

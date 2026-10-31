@@ -8,7 +8,6 @@ use bald_elf_types::{
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, TCB_SIZE_AARCH64};
 use bald_layout_types::TlsInfo;
-
 #[expect(
     clippy::too_many_arguments,
     reason = "segment construction keeps independent layout policies explicit"

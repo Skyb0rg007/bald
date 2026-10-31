@@ -1,10 +1,8 @@
 //! The re-placing ELF patch in a relink (`docs/elf-incremental.md`): which
 //! objects changed, where they are in the image now, and the commit.
-
 mod capacity;
 mod complete;
 pub mod verified;
-
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options};
 use bald_elf_replace_object::Object;
@@ -13,7 +11,6 @@ use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignChanges, Foreign
 use bald_input_cache_state::{CacheCommit, CacheRead};
 use bald_input_load::InputContext;
 use std::os::unix::fs::FileExt as _;
-
 /// A relink the re-placing patch may take, with its changed inputs.
 pub struct Attempt {
     changes: ForeignChanges,
@@ -23,9 +20,9 @@ pub struct Attempt {
     /// Why the in-place patch declined, for `--stats`.
     miss: FastRelinkMiss,
     stats: bool,
+    provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
 }
-
 /// Add `verified` to the members the state knows unchanged; a member a
 /// patch placed is its record's.
 fn remember(state: &mut State, verified: Vec<(String, u64)>) {
@@ -40,7 +37,6 @@ fn remember(state: &mut State, verified: Vec<(String, u64)>) {
     unchanged.sort_unstable();
     state.unchanged = unchanged;
 }
-
 fn save_state(cache: &std::path::Path, state: &State) {
     let saved = state_path(cache);
     let temporary = bald_input_cache_io::side_file(cache, ".elf-replace.tmp");
@@ -50,11 +46,9 @@ fn save_state(cache: &std::path::Path, state: &State) {
         let _ = std::fs::remove_file(&saved);
     }
 }
-
 fn state_path(cache: &std::path::Path) -> std::path::PathBuf {
     bald_input_cache_io::side_file(cache, ".elf-replace")
 }
-
 /// The state the last re-placing patch left, if it describes this cache's
 /// output.
 fn load_state(cache: CacheRead<'_>) -> Option<State> {
@@ -64,7 +58,6 @@ fn load_state(cache: CacheRead<'_>) -> Option<State> {
         state.generation == loaded.generation && state.output_size == loaded.out_size
     })
 }
-
 /// Whether a re-placing patch changed the output since its full link: the
 /// in-place patch's records then describe another image.
 pub fn active(cache: CacheRead<'_>) -> bool {
@@ -140,6 +133,13 @@ pub fn prepare(
         miss: *miss,
         stats: args.common.stats,
         required: required.clone(),
+        provided: elf
+            .dynamic
+            .extraction_definitions
+            .iter()
+            .filter(|(_, _, provide, _)| *provide)
+            .map(|(name, _, _, _)| name.clone())
+            .collect(),
     };
     if churned {
         // A dependency file would list the cached link's inputs.
@@ -269,12 +269,22 @@ pub fn run(
             old: input.old,
         });
     }
+    let provided = shelf.script_names()?;
+    for c in &changed {
+        for (i, symbol) in c.object.symbols.iter().enumerate() {
+            let name = c.object.symbol_name(i);
+            if symbol.binding() != bald_elf_types::STB_LOCAL
+                && (attempt.provided.contains(name) || provided.contains(name))
+            {
+                return Err("an edited script-provided binding needs a full link".into());
+            }
+        }
+    }
     let parsed = bald_elf_replace_image::Image::parse(image)?;
     let named = changed.len();
     let (changed, mut unused) =
         complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
-    // Pulled archive members can change bindings in unchanged code too.
     complete::transitions(&parsed, &changed, &shelf, &tables)?;
     unused.retain(|name| !attempt.required.contains(name));
     timer.phase("replace-scan");

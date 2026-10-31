@@ -171,6 +171,18 @@ pub fn complete<'a>(
             .collect();
         let tables = tables.get_or_init(|| shelf.tables());
         let (seen, held) = shelf.scan(tables, &fresh, &skip);
+        let candidates: FxHashSet<Vec<u8>> = seen
+            .defined
+            .iter()
+            .filter(|(_, i)| !held[**i].selected)
+            .map(|(name, _)| name.clone())
+            .collect();
+        if candidates.iter().any(|name| seen.competing.contains(name)) {
+            return Err("competing archive providers need command-line resolution".into());
+        }
+        if !candidates.is_empty() && !shelf.dsos(&candidates)?.defined.is_empty() {
+            return Err("archive and DSO providers need command-line resolution".into());
+        }
         let mut pulled: Vec<usize> = Vec::new();
         for name in dropped.iter().filter(|name| fresh.contains(*name)) {
             if let Some(input) = &seen.incomplete {
