@@ -465,6 +465,9 @@ fn missing_entry(
             }
         }
         if !lld {
+            if text.is_empty() {
+                return Some(0);
+            }
             let body = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
             let (negative, body) = if let Some(body) = body.strip_prefix('-') {
                 (true, body)
@@ -532,4 +535,22 @@ fn scan_vma(text: &str) -> Option<u64> {
             .wrapping_mul(u64::from(radix))
             .wrapping_add(u64::from(c.to_digit(radix).unwrap_or(0)))
     }))
+}
+
+#[cfg(test)]
+mod entry_regressions {
+    #[test]
+    fn empty_gnu_entry_is_silent_zero() {
+        assert_eq!(
+            super::missing_entry(
+                b"",
+                false,
+                false,
+                bald_elf_types::Arch::X86_64,
+                &[],
+                |_| panic!("unexpected warning")
+            ),
+            0
+        );
+    }
 }
