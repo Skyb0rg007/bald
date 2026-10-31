@@ -1,5 +1,5 @@
 //! Final base-relative classifications after dynamic selection.
-use bald_input_types::{FileRef, GlobalId};
+use bald_input_types::FileRef;
 use bald_layout_types::GlobalSet;
 use bald_reloc::BaseRelativeDynamic;
 use bald_reloc_scan::GF_BASE_REL;
@@ -52,7 +52,8 @@ pub fn finalize_global_flags(
         }
     }
     #[cfg(debug_assertions)]
-    for gidx in (0..resolution.globals.len()).map(GlobalId::from_usize_unchecked) {
+    for gidx in (0..resolution.globals.len()).map(bald_input_types::GlobalId::from_usize_unchecked)
+    {
         debug_assert_eq!(
             global_flags[gidx.index()] & GF_BASE_REL != 0,
             bald_reloc::base_relative_global(_files, resolution, dynamic, gidx),
