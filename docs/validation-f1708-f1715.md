@@ -18,7 +18,7 @@ LLD's signed priority order, with inversion only for a dot immediately after
 
 ## Integration checks
 
-After merging upstream through 91e04754a4, the development binary also passes
+After merging upstream through 34955638d3, the development binary also passes
 the full regression script. The i386 PIE case checks both a RELATIVE data word
 containing the canonical stub address and the resolver's IRELATIVE slot.
 

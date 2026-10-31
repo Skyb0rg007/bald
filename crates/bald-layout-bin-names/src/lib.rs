@@ -60,6 +60,7 @@ fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
 /// GNU legacy constructors fold into init/fini arrays walked by the C runtime.
 /// crtbegin/crtend terminators stay in legacy lists, as in GNU's script,
 /// so null and -1 sentinels never become array function pointers.
+#[inline(always)]
 pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8] {
     let legacy = match name.get(1) {
         Some(b'c') => section_prefix(name, b".ctors"),

@@ -95,11 +95,8 @@ pub fn target_moves(
     }
 }
 
-/// Whether a relocation target is an object's SHN_ABS symbol: a fixed
-/// number, which a PC-relative reference in a position-independent image
-/// cannot reach (it would land at the load base plus the value). `flags` are
-/// the global's `GF_*` flags. `--defsym` values are not counted: like lld's
-/// script-defined symbols, they are left alone.
+/// An object's SHN_ABS target is fixed and cannot satisfy PC-relative PIC uses.
+/// Script-defined --defsym values are excluded, matching LLD.
 #[inline]
 pub fn target_is_absolute(
     obj: &ObjectFile,
