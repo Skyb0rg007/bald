@@ -1,6 +1,7 @@
 //! Resolve generated selection objects before LLVM performs cross-module optimization.
 use anyhow::Result;
 use bald_coff::CoffObject;
+use bald_coff_types::{IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
 use bald_llvm_lto_bridge::Probe;
 use bald_pe_comdat::{Comdat, comdat_info, select_comdats};
 use rustc_hash::FxHashMap;
@@ -28,14 +29,39 @@ impl Selection {
         positions: (&[usize], &[usize]),
         weak: &[rustc_hash::FxHashSet<Vec<u8>>],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
+        let mut rejected = self.weak.select(native, weak)?;
         // Reparse original views: prior extraction rounds may carry decisions
         // that must be reconsidered when another archive member is selected.
         let mut objects = native
             .iter()
-            .map(|o| CoffObject::parse(o.name.clone(), o.data))
+            .map(|o| -> bald_error::Result<_> {
+                let mut object = CoffObject::parse(o.name.clone(), o.data)?;
+                self.weak.apply(&mut object);
+                Ok(object)
+            })
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for probe in probes {
-            objects.push(CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?);
+            let mut object = CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?;
+            // A native strong definition already displaced these IR weak
+            // definitions. Their private COFF fallback leaders must not
+            // collide under NODUPLICATES before codegen can reject them.
+            let targets = object
+                .symbols
+                .iter()
+                .enumerate()
+                .filter_map(|(index, symbol)| {
+                    (symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                        && rejected.iter().any(|(module, name)| {
+                            *module == probe.module && name.strip_prefix(b"\0") == Some(object.symbol_name(symbol))
+                        }))
+                    .then(|| object.weak_external(SymbolId::from_usize_unchecked(index)).map(|(target, _)| target))
+                    .flatten()
+                })
+                .collect::<Vec<_>>();
+            for target in targets {
+                object.symbols[target.index()].storage_class = IMAGE_SYM_CLASS_STATIC;
+            }
+            objects.push(object);
         }
         let mut order: Vec<_> = (0..objects.len()).collect();
         order.sort_by_key(|&index| {
@@ -71,7 +97,6 @@ impl Selection {
                     .collect(),
             );
         }
-        let mut rejected = self.weak.select(native, weak)?;
         for (i, probe) in probes.iter().enumerate() {
             let index = inverse[native.len() + i];
             for (role, keep) in roles[index].iter().zip(&kept[index]) {

@@ -89,7 +89,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             c.env("BALD_CACHE", path("link-cache"));
             c.args(["--no-fork", "--stats", "-o"]).arg(output);
             if macho {
-                c.args(["-platform_version", "macos", "13", "13"]);
+                c.args(["-arch", "arm64", "-platform_version", "macos", "13", "13"]);
                 c.arg("-lto_library");
             } else {
                 c.args(["/entry:main", "/nodefaultlib", "/subsystem:console", "/incremental", "--lto-library"]);
@@ -580,7 +580,7 @@ fn macho_lld_lto_options_reach_the_helper() {
     text("pruned", &policy);
     assert_eq!(entries(), 1);
     for (flag, why) in [
-        ("--lto-emit-asm", "ld64.lld does not take it"),
+        ("--lto-emit-asm", "not supported for Mach-O LTO"),
         ("--lto-obj-path=x.o", "-object_path_lto"),
         ("--lto-whole-program-visibility", "visibility"),
     ] {
@@ -734,6 +734,7 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
     let main = compile("x86_64-w64-windows-gnu", "-flto=thin", "gmain", main_source);
     let sum = compile("x86_64-w64-windows-gnu", "-flto=thin", "gsum", sum_source);
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command.args(["-flavor", "gnu"]);
     lto(&mut command);
     command.args(["-m", "i386pep", "--entry", "main", "--lto-emit-asm", "-o"]).arg(path("g.exe")).args([&main, &sum]);
     success(&mut command);
