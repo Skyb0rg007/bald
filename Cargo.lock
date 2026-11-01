@@ -12798,6 +12798,7 @@ dependencies = [
  "bald-pdb-model",
  "bald-pe-comdat",
  "bald-pe-guid",
+ "bald-pe-guid-policy",
  "bald-pe-image-layout",
  "bald-pe-incr-image",
  "bald-pe-incremental-debug",

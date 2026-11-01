@@ -93,7 +93,7 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         timestamp,
         pdb_page_size,
         pdb_source_path,
-        pdb_environment,
+        pdb_environment: _,
         natvis,
         pdb_streams,
         print_symbol_order: _,
@@ -209,7 +209,6 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         timestamp,
         pdb_page_size,
         pdb_source_path,
-        pdb_environment,
         natvis,
         pdb_streams,
         gc_sections,
@@ -242,9 +241,11 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         large_address_aware,
         allow_multiple_definition,
         dll,
-        dll_name,
         pdb_names,
     );
+    if *dll || !exports.is_empty() || *auto_export_all || *export_all_symbols {
+        dll_name.hash(&mut hash);
+    }
     let mut inputs = incremental_inputs.as_ref().map(|set| set.iter().collect::<Vec<_>>());
     if let Some(inputs) = &mut inputs {
         inputs.sort_unstable();

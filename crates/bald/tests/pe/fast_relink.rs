@@ -2720,29 +2720,44 @@ fn patches_make_relative_source_names_absolute() {
     assert_eq!(text.matches("rel.c (MD5: ").count(), 1, "{text}");
 }
 
-/// An incremental link keeps what /OPT:REF would drop, so an edit may call
-/// a function a linked member defines that nothing called before.
+/// Incremental defaults retain unused functions; an explicit /OPT:REF disables patching.
 #[test]
-fn incremental_links_keep_unreferenced_sections() {
+fn incremental_defaults_keep_unreferenced_sections_and_explicit_ref_rebuilds() {
     if !tools() {
         return;
     }
-    let t = P::new();
-    let peer =
-        t.cc_flags(X64, "peer.c", "int used(void){return 40;}int unused(void){return 3;}", &["-ffunction-sections"]);
-    let archive = t.llvm_ar("peer.lib", &[&peer]);
-    let entry = |body: &str| t.cc("entry.c", body);
-    let object = entry("int used(void);int entry(void){return used()+2;}");
-    let link = || {
-        let out = nopdb_command(&t, &[&object, &archive]).arg("/opt:ref").output().unwrap();
-        assert_ok(&out);
-        out
-    };
-    link();
-    assert_exit(&t, 42);
-    entry("int used(void);int unused(void);int entry(void){return used()+unused();}");
-    assert_patched(&link(), "a call to a function only /OPT:REF would have dropped");
-    assert_exit(&t, 43);
+    for reference in [false, true] {
+        let t = P::new();
+        let peer = t.cc_flags(
+            X64,
+            "peer.c",
+            "int used(void){return 40;}int unused(void){return 3;}",
+            &["-ffunction-sections"],
+        );
+        let archive = t.llvm_ar("peer.lib", &[&peer]);
+        let entry = |body: &str| t.cc("entry.c", body);
+        let object = entry("int used(void);int entry(void){return used()+2;}");
+        let link = || {
+            let mut command = nopdb_command(&t, &[&object, &archive]);
+            if reference {
+                command.arg("/opt:ref");
+            }
+            let out = command.output().unwrap();
+            assert_ok(&out);
+            out
+        };
+        link();
+        assert_exit(&t, 42);
+        entry("int used(void);int unused(void);int entry(void){return used()+unused();}");
+        let out = link();
+        if reference {
+            assert_full(&out, "explicit REF disables incremental linking");
+            assert!(stderr(&out).contains("ignoring '/incremental' because REF is enabled"));
+        } else {
+            assert_patched(&out, "a call to a previously unused retained function");
+        }
+        assert_exit(&t, 43);
+    }
 }
 
 /// Data that only objects of the same patch use may move: they are all

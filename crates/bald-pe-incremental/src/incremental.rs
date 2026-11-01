@@ -14,7 +14,7 @@ use bald_pe_incremental_proof::{DebugSlot, Slot, shape, write_slot};
 use bald_pe_write_plan::coff_content_digest;
 use bald_pe_write_prepare::Prepared;
 use std::collections::BTreeMap;
-const MAGIC: &[u8; 8] = b"BPEPTCH5";
+const MAGIC: &[u8; 8] = b"BPEPTCH6";
 /// The committed PE update's identity; initially the full generation.
 pub fn recorded_generation(bytes: &[u8]) -> Option<[u8; 16]> {
     (bytes.get(..8)? == MAGIC).then_some(())?;
@@ -181,6 +181,7 @@ pub fn record(
             blob(&mut out, bytes);
         }
     }
+    out.extend_from_slice(&bald_pe_guid_policy::fingerprint(options));
     seal(out)
 }
 
@@ -647,10 +648,12 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         import_hash.record(fields);
     }
     import_hash.mix_into(&mut guid);
+    let policy = cur.array::<16>().ok_or(CORRUPT)?;
+    snapshot.extend_from_slice(&policy);
     if !cur.is_done() {
         return Err(CORRUPT.into());
     }
-    let guid = if fixed_guid { old_guid } else { guid.finish() };
+    let guid = if fixed_guid { old_guid } else { bald_pe_guid::codec::mix_policy(guid.finish(), policy) };
     if guid_offset != usize::MAX && !fixed_guid {
         writes.push((guid_offset, guid.to_vec()));
         snapshot[32..48].copy_from_slice(&guid);

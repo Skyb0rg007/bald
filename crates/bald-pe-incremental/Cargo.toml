@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-pe-relocation-routing = { path = "../bald-pe-relocation-routing" }
 bald-pe-guid = { path = "../bald-pe-guid" }
+bald-pe-guid-policy = { path = "../bald-pe-guid-policy" }
 bald-pe-incremental-proof = { path = "../bald-pe-incremental-proof" }
 bald-pe-incr-image = { path = "../bald-pe-incr-image" }
 bald-relink-reason = { path = "../bald-relink-reason" }
