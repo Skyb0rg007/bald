@@ -347,7 +347,12 @@ fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
             .unwrap();
         if !lld {
             assert!(!output.status.success());
-            assert!(String::from_utf8_lossy(&output.stderr).contains("bump()::cnt"), "{output:?}");
+            assert!(
+                ["bump()::cnt", "_ZZ4bumpvE3cnt"]
+                    .iter()
+                    .any(|name| String::from_utf8_lossy(&output.stderr).contains(name)),
+                "{output:?}"
+            );
             continue;
         }
         assert_success(&output);

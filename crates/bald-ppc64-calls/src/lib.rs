@@ -262,7 +262,10 @@ impl<'a, 'link> Calls<'a, 'link> {
         let plan = self
             .plan(file, obj, rela, sym, value)
             .ok_or_else(|| bald_error::unsupported("ppc64 conditional branch has a reserved local entry"))?;
-        if plan.forced.is_some() || plan.restore_r2 && !here && !obj.symbols[sym].is_undef() {
+        let defined_elsewhere = sym >= obj.first_global
+            && matches!(self.resolution.globals[self.resolution.file_globals[file][sym - obj.first_global].index()].def,
+                Definition::Section(target) if target.file.index() != file);
+        if plan.forced.is_some() || plan.restore_r2 && !here && (!obj.symbols[sym].is_undef() || defined_elsewhere) {
             bail!("{}: ppc64 conditional branch requires a TOC interworking stub", obj.name);
         }
         Ok(plan.target)

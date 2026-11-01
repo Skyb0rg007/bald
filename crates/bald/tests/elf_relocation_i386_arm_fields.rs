@@ -356,18 +356,16 @@ fn arm_notext_text_words_stay_symbolic() {
         assert_eq!(symbolic.len(), 4, "lld={lld} {output}: {symbolic:?}");
         assert!(records(&image, "COPY").is_empty(), "lld={lld} {output}");
     }
-    // GNU ld's position-dependent executable copies `d` and gives `f` a
-    // canonical PLT entry, but keeps the protected `pd` and `pf` words
-    // symbolic, which neither could stand for (Y30-8).
-    success(link_as(&t, false, &image, &[&object, &library], &["-no-pie", "-z", "notext"]));
-    let symbolic = records(&image, "R_ARM_ABS32");
-    assert_eq!(symbolic.len(), 2, "{symbolic:?}");
-    assert!(symbolic.iter().all(|r| r.contains(" pd") || r.contains(" pf")));
-    assert_eq!(records(&image, "R_ARM_COPY").len(), 1);
-    // Under -z text a word naming a protected symbol is refused.
-    let flags = ["-no-pie", "-z", "text"];
-    let out = link_as(&t, false, &image, &[&object, &library], &flags);
-    assert!(!out.status.success());
+    // GNU ld's ARM backend copies protected data with a warning and uses
+    // canonical PLT entries for both function pointers, even under -z text.
+    for text in ["notext", "text"] {
+        let out = link_as(&t, false, &image, &[&object, &library], &["-no-pie", "-z", text]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("protected"));
+        assert!(records(&image, "R_ARM_ABS32").is_empty());
+        assert_eq!(records(&image, "R_ARM_COPY").len(), 2);
+        assert_eq!(records(&image, "R_ARM_JUMP_SLOT").len(), 2);
+    }
 }
 
 /// R_ARM_TLS_LDO32 against another module's thread-local is refused, as by

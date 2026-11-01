@@ -422,21 +422,21 @@ fn x86_64_ifunc_word_with_addend_is_relative_to_its_stub() {
          f: lea g(%rip), %rax\nret\ng: ret\n.data\n.globl word\nword: .quad f+8\n.quad f\n",
     );
     let image = t.path("image");
-    for (lld, flags) in [
-        (false, &["-pie"][..]),
-        (true, &["-pie"][..]),
-        (false, &["-shared"][..]),
-        (true, &["-pie", "-z", "pack-relative-relocs"][..]),
-    ] {
-        success(link_as(&t, lld, &image, &[&object], flags));
+    // GNU ld rejects IFUNC addends; this is LLD's canonical-stub contract.
+    for flags in [&["-pie"][..], &["-shared"][..], &["-pie", "-z", "pack-relative-relocs"][..]] {
+        success(link_as(&t, true, &image, &[&object], flags));
         let word = sym_addr(&image, "word");
         let relocations = readelf_stdout(&["-rW"], &image);
         let at = |address: u64| {
             relocations.lines().find(|line| line.starts_with(&format!("{address:016x}"))).unwrap_or_default().to_owned()
         };
-        // The word with the addend: never IRELATIVE; the plain one still is.
+        // Both pointers name the canonical stub; its GOT slot alone calls
+        // the resolver. This also keeps the addend away from IRELATIVE.
         assert!(!at(word).contains("IRELATIVE"), "{flags:?}:\n{relocations}");
-        assert!(at(word + 8).contains("IRELATIVE"), "{flags:?}:\n{relocations}");
+        assert!(!at(word + 8).contains("IRELATIVE"), "{flags:?}:\n{relocations}");
+        assert_eq!(records(&image, "R_X86_64_IRELATIVE").len(), 1);
+        let pointers = le_words(&image, "word", 2);
+        assert_eq!(pointers[0], pointers[1] + 8);
         if !flags.contains(&"pack-relative-relocs") {
             assert!(at(word).contains("R_X86_64_RELATIVE"), "{relocations}");
         }
@@ -622,8 +622,8 @@ fn aarch64_riscv64_notext_text_words_stay_symbolic() {
             assert!(records(&image, "COPY").is_empty(), "{target} lld={lld}");
         }
         // A position-dependent executable: lld's records again, GNU ld's
-        // copy of `d`. GNU ld's AArch64 refuses the protected `pd`, its
-        // RISC-V keeps that word a symbolic text relocation (Y33-3).
+        // copies of both data symbols in RISC-V, warning for protected pd.
+        // GNU ld's AArch64 refuses the protected pd (Y33-3).
         let flags = ["-no-pie", "-z", "notext"];
         success(link_as(&t, true, &image, &[&object, &library], &flags));
         assert_eq!(records(&image, record).len(), 2, "{target}");
@@ -631,13 +631,13 @@ fn aarch64_riscv64_notext_text_words_stay_symbolic() {
         assert_eq!(out.status.success(), target.starts_with("riscv64"), "{target}");
         if out.status.success() {
             let symbolic = records(&image, record);
-            assert_eq!(symbolic.len(), 1, "{symbolic:?}");
-            assert!(symbolic[0].contains(" pd"), "{symbolic:?}");
-            assert_eq!(records(&image, "R_RISCV_COPY").len(), 1);
-            // Under -z text the protected word is refused again.
-            let flags = ["-no-pie", "-z", "text"];
-            let out = link_as(&t, false, &image, &[&object, &library], &flags);
-            assert!(!out.status.success());
+            assert!(symbolic.is_empty(), "{symbolic:?}");
+            assert_eq!(records(&image, "R_RISCV_COPY").len(), 2);
+            assert!(String::from_utf8_lossy(&out.stderr).contains("protected"));
+            // BFD also permits protected COPY under -z text, with a warning.
+            let out = link_as(&t, false, &image, &[&object, &library], &["-no-pie", "-z", "text"]);
+            assert!(out.status.success(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("protected"));
         }
     }
 }
