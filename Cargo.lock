@@ -1815,6 +1815,7 @@ dependencies = [
 name = "bald-elf-extraction-dependencies"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-input-types",
  "bald-layout-dyn-common",
  "rustc-hash",
