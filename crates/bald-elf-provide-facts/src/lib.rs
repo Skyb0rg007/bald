@@ -237,26 +237,15 @@ pub fn adjusted(
                         .any(|(n, ..)| *n == wrapper.as_bytes())
                 });
             let defined = files.iter().any(|file| {
-                file.symbols[file.first_global..]
-                    .iter()
-                    .any(|sym| !sym.is_undef() && file.sym_name(sym) == name.as_bytes())
+                file.symbols[file.first_global..].iter().any(|sym| {
+                    let raw = file.sym_name(sym);
+                    !sym.is_undef()
+                        && (raw == name.as_bytes()
+                            || raw
+                                .strip_prefix(name.as_bytes())
+                                .is_some_and(|suffix| suffix.starts_with(b"@@")))
+                })
             });
-            if let Some(script) = &mut elf.script.script_sections {
-                std::sync::Arc::make_mut(script).edit_commands(|commands| {
-                    for command in commands {
-                        if let bald_script_sections::Command::Assign(a) = command
-                            && a.provide
-                            && a.name.as_bytes() == wrapper.as_bytes()
-                        {
-                            if defined {
-                                a.name = name.as_str().into();
-                            } else {
-                                a.provide = false;
-                            }
-                        }
-                    }
-                });
-            }
             if assigned
                 && !defined
                 && !dsos

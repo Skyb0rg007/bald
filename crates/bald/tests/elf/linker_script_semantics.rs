@@ -9710,3 +9710,44 @@ fn large_code_empty_bss_bounds_run_in_both_personalities() {
     assert_success(&std::process::Command::new(lld).arg(object).arg("-o").arg(&image).output().unwrap());
     assert!(std::process::Command::new(image).status().unwrap().success());
 }
+
+#[test]
+fn gnu_provide_ordered_retries_follow_expression_activation() {
+    if !x86_64_host() { return; }
+    let mut t = TestDir::new();
+    t.compile("a.s", ".text\n.globl _start\n_start: ret\n.data\n.quad p\n", &[]);
+    for (index, body, expected) in [
+        (0, "PROVIDE(p = 16); observed = DEFINED(p); PROVIDE(p = 32); x = p;", 16),
+        (1, "PROVIDE(q = 5); PROVIDE(p = q + 1); x = p; PROVIDE(q = 7);", 8),
+    ] {
+        // The object is after -T; its reference becomes visible on final passes.
+        let exe = link_ok(&t, &format!("retry{index}"),
+            &format!("SECTIONS {{ . = 0x10000; .text : {{ *(.text) }} .data : {{ *(.data) }} {body} }}"), &[]);
+        assert_eq!(sym(&exe, "p"), expected);
+        assert_eq!(sym(&exe, "x"), expected);
+        if index == 0 { assert_eq!(sym(&exe, "observed"), 1); }
+    }
+    let exe = link_ok(&t, "forced_retry", "SECTIONS { .text : { *(.text) } .data : { *(.data) } PROVIDE(p = 16); x = p; p = 5; }", &["--undefined=p"]);
+    assert_eq!(sym(&exe, "x"), 16);
+    let exe = link_ok(&t, "section_retry", "SECTIONS { .text : { *(.text) } .data : { *(.data) } .tab : { tab_start = .; PROVIDE(p = 16); QUAD(p) PROVIDE(p = 32); } }", &[]);
+    assert_eq!(sym(&exe, "p"), sym(&exe, "tab_start") + 16);
+    assert_eq!(contents(&exe, ".tab"), sym(&exe, "p").to_le_bytes());
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(&t, "nested_retry", "SECTIONS { .text : { *(.text) } PROVIDE(p = 16); PROVIDE(x = p); PROVIDE(p = 32); y = x; }", &[]);
+    assert_eq!((sym(&exe, "p"), sym(&exe, "x"), sym(&exe, "y")), (32, 32, 32));
+    let exe = link_ok(&t, "phdr_retry", "PHDRS { load PT_LOAD AT(p); } SECTIONS { .text : { *(.text) } :load PROVIDE(p = 16); PROVIDE(p = 32); }", &[]);
+    assert_eq!(sym(&exe, "p"), 16);
+    let mut t = TestDir::new();
+    t.compile("a.s", ".text\n.globl _start,__wrap_foo\n_start: call foo\nret\n__wrap_foo: ret\n", &[]);
+    let exe = link_ok(&t, "wrapped_retry", "SECTIONS { .text : { *(.text) } PROVIDE(foo = 16); PROVIDE(x = __real_foo); PROVIDE(foo = 32); y = x; }", &["--wrap=foo"]);
+    assert_eq!((sym(&exe, "foo"), sym(&exe, "x"), sym(&exe, "y")), (32, 32, 32));
+    let mut library = TestDir::new();
+    library.compile("u.s", ".data\n.quad p\n", &[]);
+    let (dso, output) = library.link(&["-shared"]);
+    assert_success(&output);
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(&t, "library_retry", "SECTIONS { . = 0x400000; .text : { *(.text) } .data : { *(.data) } PROVIDE(p = 16); PROVIDE(p = 32); }", &[dso.to_str().unwrap()]);
+    assert_eq!(sym(&exe, "p"), 16);
+}

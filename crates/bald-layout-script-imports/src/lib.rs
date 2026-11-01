@@ -78,30 +78,53 @@ pub fn provided(
             .map(|a| a.id)
             .collect();
     }
-    let unconditional: FxHashSet<_> = sc
-        .effective_assignments()
-        .filter(|a| !a.provide)
-        .map(|a| a.name.as_bytes())
-        .collect();
+    // With one candidate per name and no ordinary assignment to that name,
+    // ordering cannot change the winner. Resolution already computed this
+    // monotone demand closure; keep the common default-script path linear.
+    let mut names = FxHashSet::default();
+    let unique = sc
+        .symbol_assignments()
+        .filter(|a| a.provide)
+        .all(|a| names.insert(a.name.as_bytes()));
+    if unique
+        && sc
+            .symbol_assignments()
+            .filter(|a| !a.provide)
+            .all(|a| !names.contains(a.name.as_bytes()))
+    {
+        return sc
+            .effective_assignments()
+            .filter(|a| a.provide && resolution.active_provide(a.name.as_bytes()))
+            .map(|a| a.id)
+            .collect();
+    }
     let mut events = Vec::new();
+    let mut delayed = FxHashSet::default();
     for command in sc.commands() {
         match command {
             bald_script_sections::Command::Assign(a) => events.push((&a.expr, Some(a))),
             bald_script_sections::Command::Assert(e, _) => events.push((e, None)),
             bald_script_sections::Command::Output(o) => {
-                events.extend(
-                    o.addr
-                        .iter()
-                        .chain(&o.align)
-                        .chain(&o.at)
-                        .map(|e| (e, None)),
-                );
+                for expr in o
+                    .addr
+                    .iter()
+                    .chain(&o.align)
+                    .chain(&o.subalign)
+                    .chain(&o.at)
+                {
+                    delayed.insert(events.len());
+                    events.push((expr, None));
+                }
                 for c in &o.body {
                     match c {
                         bald_script_sections::SecCommand::Assign(a) => {
                             events.push((&a.expr, Some(a)))
                         }
-                        bald_script_sections::SecCommand::Data(d) => events.push((&d.expr, None)),
+                        bald_script_sections::SecCommand::Data(d) => {
+                            // Data expressions are evaluated after inputs open.
+                            delayed.insert(events.len());
+                            events.push((&d.expr, None));
+                        }
                         bald_script_sections::SecCommand::Input(_)
                         | bald_script_sections::SecCommand::Fill(_) => {}
                     }
@@ -110,46 +133,114 @@ pub fn provided(
             bald_script_sections::Command::Discard(_) => {}
         }
     }
-    let references: FxHashMap<_, _> = facts.into_iter().flatten().filter(|f| f.kind == bald_script_early::FactKind::Reference).filter_map(|f| f.assignment.map(|id| (id, f.value))).collect();
+    for declaration in sc.phdrs() {
+        if let Some(expr) = &declaration.at {
+            delayed.insert(events.len());
+            events.push((expr, None));
+        }
+    }
+    let references: FxHashMap<_, _> = facts
+        .into_iter()
+        .flatten()
+        .filter(|f| f.kind == bald_script_early::FactKind::Reference)
+        .filter_map(|f| {
+            f.assignment
+                .map(|id| (id, (f.value, f.boundary != usize::MAX)))
+        })
+        .collect();
     let mut seen = FxHashSet::default();
     let mut reads = FxHashSet::default();
     let mut result = FxHashSet::default();
-    for (expr, assignment) in events {
+    // Cache expression references once; retries only traverse the cold script
+    // graph, never the input symbol tables.
+    let events: Vec<_> = events
+        .into_iter()
+        .map(|(expr, assignment)| {
+            let mut names = Vec::new();
+            expr.value_refs(&mut names);
+            (names, assignment)
+        })
+        .collect();
+    // A priority queue is equivalent to ordered passes, but revisits only
+    // providers whose demand changed. Reverse chains stay O(E log E), rather
+    // than rescanning the entire script once per link in the chain.
+    let mut waiting: FxHashMap<&[u8], Vec<usize>> = FxHashMap::default();
+    let mut queue = std::collections::BinaryHeap::new();
+    for (index, (_, assignment)) in events.iter().enumerate() {
+        let Some(a) = assignment.filter(|a| a.provide) else {
+            queue.push(std::cmp::Reverse((
+                usize::from(delayed.contains(&index)),
+                index,
+            )));
+            continue;
+        };
+        let Some(g) = resolution
+            .lookup(a.name.as_bytes())
+            .filter(|g| matches!(g.def, Definition::LinkerDefined))
+        else {
+            continue;
+        };
+        waiting.entry(a.name.as_bytes()).or_default().push(index);
+        if matches!(
+            g.strong_ref,
+            Some(bald_resolve_types::StrongReference::Forced)
+        ) {
+            queue.push(std::cmp::Reverse((0, index)));
+            continue;
+        }
+        if let Some(&(early, true)) = references.get(&a.id) {
+            queue.push(std::cmp::Reverse((usize::from(!early), index)));
+            continue;
+        }
+        if matches!(&resolution.active_script_provides,
+            bald_resolve_types::ProvideActivation::Overrides(names)
+                if names.get(a.name.as_bytes()) == Some(&true))
+        {
+            queue.push(std::cmp::Reverse((1, index)));
+        }
+        use bald_resolve_types::StrongReference;
+        match g.strong_ref {
+            Some(StrongReference::Forced) => queue.push(std::cmp::Reverse((0, index))),
+            Some(StrongReference::File(_)) => {
+                let pass = usize::from(!references.get(&a.id).is_none_or(|r| r.0));
+                queue.push(std::cmp::Reverse((pass, index)));
+            }
+            None => {
+                if resolution.lookup_idx(a.name.as_bytes()).is_some_and(|id| {
+                    matches!(
+                        resolution.original_script_defs.get(&id),
+                        Some(Definition::Dynamic { .. })
+                    )
+                }) {
+                    queue.push(std::cmp::Reverse((1, index)));
+                }
+            }
+            Some(StrongReference::Expression) => {}
+        }
+    }
+    let mut visited = vec![false; events.len()];
+    while let Some(std::cmp::Reverse((pass, index))) = queue.pop() {
+        if std::mem::replace(&mut visited[index], true) {
+            continue;
+        }
+        let (names, assignment) = &events[index];
         if let Some(a) = assignment {
             if a.provide {
-                let active = !seen.contains(a.name.as_bytes())
-                    && resolution.lookup(a.name.as_bytes()).is_some_and(|g| {
-                        matches!(g.def, Definition::LinkerDefined)
-                            && (reads.contains(a.name.as_bytes())
-                                || g.strong_ref.is_some_and(|r| {
-                                    use bald_resolve_types::StrongReference;
-                                    match r {
-                                        StrongReference::Forced => true,
-                                        StrongReference::Expression => false,
-                                        StrongReference::File(_) => references.get(&a.id).copied().unwrap_or(true),
-                                    }
-                                }))
-                    });
-                if !active {
+                if seen.contains(a.name.as_bytes()) {
                     continue;
                 }
                 result.insert(a.id);
             }
             seen.insert(a.name.as_bytes());
         }
-        let mut names = Vec::new();
-        expr.value_refs(&mut names);
-        reads.extend(names);
-    }
-    // If no later statement supplied a referenced name, GNU retries its
-    // first PROVIDE in the next evaluation pass.
-    for a in sc.effective_assignments().filter(|a| a.provide) {
-        if !seen.contains(a.name.as_bytes())
-            && !unconditional.contains(a.name.as_bytes())
-            && resolution.active_provide(a.name.as_bytes())
-        {
-            result.insert(a.id);
-            seen.insert(a.name.as_bytes());
+        for &name in names {
+            if reads.insert(name)
+                && let Some(providers) = waiting.remove(name)
+            {
+                for next in providers {
+                    queue.push(std::cmp::Reverse((pass + usize::from(next <= index), next)));
+                }
+            }
         }
     }
     result

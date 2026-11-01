@@ -343,3 +343,114 @@ fn lld_extracted_weak_original_does_not_fetch_strong_wrapper() {
     let syms = readelf_stdout(&["-sW"], &t.path("exe"));
     assert!(!syms.lines().any(|l| l.ends_with(" marker")), "{syms}");
 }
+
+#[test]
+fn lld_wrapped_provide_uses_wrapper_definition_state() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "m.s",
+        ".text\n.globl _start,xf\n_start: call xf\nret\nxf: ret\n",
+        &[],
+    );
+    std::fs::write(t.path("s.ld"), "PROVIDE(xf = 123);").unwrap();
+    link(&t, "out", &["--wrap=xf", "-T", "s.ld", "m.o"], true);
+    let syms = readelf_stdout(&["-sW"], &t.path("out"));
+    assert!(
+        syms.lines()
+            .any(|line| line.contains("000000000000007b") && line.ends_with(" __wrap_xf")),
+        "{syms}"
+    );
+}
+
+#[test]
+fn lld_default_version_definition_blocks_provide() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "m.s",
+        ".text\n.globl _start,impl\n_start: ret\nimpl: ret\n.symver impl,xf@@V\n.data\n.quad xf\n",
+        &[],
+    );
+    std::fs::write(t.path("s.ld"), "PROVIDE(xf = 123);").unwrap();
+    std::fs::write(t.path("v.map"), "V { global: xf; };").unwrap();
+    for args in [
+        vec!["-T", "s.ld", "m.o"],
+        vec!["-shared", "--version-script=v.map", "-T", "s.ld", "m.o"],
+    ] {
+        link(&t, "out", &args, true);
+        let syms = readelf_stdout(&["-sW"], &t.path("out"));
+        assert!(
+            !syms
+                .lines()
+                .any(|line| line.contains("000000000000007b") && line.ends_with(" xf")),
+            "{syms}"
+        );
+    }
+}
+
+#[test]
+fn lld_extracted_default_version_blocks_provide() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "m.s",
+        ".text\n.globl _start\n_start: call needed\nret\n.data\n.quad xf\n",
+        &[],
+    );
+    let member = t.compile(
+        "v.s",
+        ".text\n.globl needed,impl\nneeded: ret\nimpl: ret\n.symver impl,xf@@V\n",
+        &[],
+    );
+    t.archive("libv.a", &[&member], "crs");
+    std::fs::write(t.path("s.ld"), "PROVIDE(xf = 123);").unwrap();
+    link(&t, "out", &["-T", "s.ld", "m.o", "libv.a"], true);
+    let syms = readelf_stdout(&["-sW"], &t.path("out"));
+    assert!(
+        !syms
+            .lines()
+            .any(|line| line.contains("000000000000007b") && line.ends_with(" xf")),
+        "{syms}"
+    );
+}
+
+#[test]
+fn shared_symver_own_node_matches_only_base() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "v.s",
+        ".text\n.globl impl,plain\nimpl: ret\nplain: ret\n.symver impl,api@V\n",
+        &[],
+    );
+    for lld in [false, true] {
+        for (pattern, exported) in [("\"api@V\"", false), ("api", true)] {
+            std::fs::write(
+                t.path("v.map"),
+                format!("V {{ global: {pattern}; plain; local: *; }};"),
+            )
+            .unwrap();
+            link(
+                &t,
+                "out.so",
+                &["-shared", "--version-script=v.map", "v.o"],
+                lld,
+            );
+            let syms = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out.so"));
+            assert_eq!(
+                syms.lines().any(|line| line.ends_with(" api@V")),
+                exported,
+                "{lld} {pattern}: {syms}"
+            );
+        }
+    }
+}

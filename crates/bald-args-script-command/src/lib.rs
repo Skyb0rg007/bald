@@ -64,7 +64,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
         .as_ref()
         .and_then(|script| {
             script
-                .effective_assignments()
+                .symbol_assignments()
                 .map(|assign| assign.id.get())
                 .max()
         })
@@ -132,7 +132,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
     {
         state.elf_dynamic.extraction_definitions.extend(
             script
-                .effective_assignments()
+                .symbol_assignments()
                 .filter(|assign| assign.id.get() >= first_assignment)
                 .map(|assign| {
                     (
