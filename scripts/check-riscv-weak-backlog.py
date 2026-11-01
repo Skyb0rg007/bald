@@ -44,6 +44,12 @@ with tempfile.TemporaryDirectory() as tmp:
             (root/'script').write_text('sz = 0x12345;')
             extra = {'object': [], 'defsym': ['--defsym=sz=0x12345'], 'script': ['-T', str(root/'script')]}[definition]
             link(mode, *extra)
+            run('llvm-objcopy', '--dump-section', f'.text={root}/field', str(root/'out'))
+            fields = (root/'field').read_bytes()
+            load = int.from_bytes(fields[:4], 'little')
+            store = int.from_bytes(fields[4:8], 'little')
+            assert load >> 20 == 0x345, fields.hex()
+            assert ((store >> 25) << 5 | (store >> 7) & 31) == 0x345, fields.hex()
     assemble('riscv64', '.text\n.globl _start\n_start: addi a0,a0,%lo(sz)\nret\n')
     (root/'script').write_text('SECTIONS { .text : { *(.text) sz = .; } }')
     assert link('-pie', '-T', str(root/'script'), ok=False).returncode != 0
@@ -54,13 +60,19 @@ with tempfile.TemporaryDirectory() as tmp:
                 code += f'.section {section},"' + ('aw' if section.startswith('.data') else 'ax' if section == '.text' else 'a') + f'"\n{word} wk - .\n'
                 if got:
                     code += '.data\n' + ('.long wk@GOT\n' if arch == 'i386' else '.long wk@GOTPCREL\n')
-                assemble(arch, code)
-                link('-pie', '--dynamic-linker=/lib/ld.so', '-z', 'notext')
-                relocs = inspect('-r')
-                dynamic = arch == 'i386' or got and section != '.text'
-                assert (relocation in relocs) == dynamic, (arch, section, got, relocs)
-                assert ('GLOB_DAT' in relocs) == (got and (arch == 'i386' or section != '.text')), relocs
-    for word in ['.long', '.short', '.byte']:
+                for unrelated in ["", ".globl unrelated\n.set unrelated,42\n"]:
+                    assemble(arch, code + unrelated)
+                    link('-pie', '--dynamic-linker=/lib/ld.so', '-z', 'notext')
+                    relocs = inspect('-r')
+                    dynamic = arch == 'i386' or got and section != '.text'
+                    assert (relocation in relocs) == dynamic, (arch, section, got, relocs)
+                    assert ('GLOB_DAT' in relocs) == (got and (arch == 'i386' or section != '.text')), relocs
+    for arch, word, got in [('i386', '.long', 'wk@GOT'), ('x86_64', '.quad', 'wk@GOTPCREL')]:
+        for unrelated in ['', '.globl unrelated\n.set unrelated,42\n']:
+            assemble(arch, f'.text\n.globl _start\n_start: ret\n.weak wk\n{word} wk\n.data\n{word} wk-.\n.long {got}\n' + unrelated)
+            link('-pie', '--dynamic-linker=/lib/ld.so', '-z', 'notext')
+            assert 'wk' not in inspect('-r'), inspect('-r')
+    for word in ['.long' , '.short', '.byte']:
         assemble('x86_64', f'.text\n.globl _start\n_start: ret\n.weak wk\n.section .rodata,"a"\n{word} wk - .\n')
         assert link('-pie', '--dynamic-linker=/lib/ld.so', '-z', 'notext', ok=False).returncode != 0
     print('All five backlog regression matrices passed')

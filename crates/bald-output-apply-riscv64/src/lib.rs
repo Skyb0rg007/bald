@@ -490,14 +490,15 @@ pub fn apply_section<'link, const BE: bool>(
                 dst.len()
             );
         }
-        if rtype == R_RISCV_SUB_ULEB128 && tombstone_uleb.take() == Some(off) { continue; }
-        if rtype == R_RISCV_SET_ULEB128 { tombstone_uleb = None; }
-        if let Some(debug) = &debug_tombstones
-            && let Some(value) = debug.value(obj, layout, resolution, job, rela.sym() as usize)
-            && debug.write(rtype, dst, off, value)?
-        {
-            if rtype == R_RISCV_SET_ULEB128 { tombstone_uleb = Some(off); }
-            continue;
+        if let Some(debug) = &debug_tombstones {
+            if rtype == R_RISCV_SUB_ULEB128 && tombstone_uleb.take() == Some(off) { continue; }
+            if rtype == R_RISCV_SET_ULEB128 { tombstone_uleb = None; }
+            if let Some(value) = debug.value(obj, layout, resolution, job, rela.sym() as usize)
+                && debug.write(rtype, dst, off, value)?
+            {
+                if rtype == R_RISCV_SET_ULEB128 { tombstone_uleb = Some(off); }
+                continue;
+            }
         }
         let p = (job.addr + mapped) as i64;
         let err = |what: &str| {

@@ -307,24 +307,17 @@ impl RelocScan for X86<'_> {
                 }
                 RK_PLTCALL if s.flags() & bald_reloc_scan::GF_RELAXABLE != 0 => {}
                 RK_PLTCALL => out.import(global, ImportKind::PltCall),
-                // A position-dependent executable's weak reference nothing
-                // defines has size 0 at link time, as in GNU ld and lld (the
-                // apply writes it in place); a record naming it would have
-                // the loader read a null symbol. GNU ld does so in a PIE too.
+                // Undefined weak SIZE fields are link-time zero, including GNU PIE.
                 RK_SIZE
                     if s.flags() & GF_UNDEFINED_WEAK != 0
                         && (!s.cx.common.pic || !s.cx.common.lld && !s.shared()) => {}
-                // ld.lld under `-z text`: a read-only one takes the import's
-                // copy or canonical PLT entry, whose size the apply writes
-                // (GNU ld refuses it as a text relocation).
+                // LLD read-only SIZE fields require a copy or canonical PLT.
                 RK_SIZE
                     if s.cx.common.lld
                         && !s.shared()
                         && !section.writable
                         && s.flags() & GF_DYNAMIC != 0 =>
                 {
-                    // Keep SIZE demand so as-needed selection can settle a
-                    // discarded provider's size before relocation application.
                     out.import(global, ImportKind::Size);
                     out.import(global, ImportKind::Direct);
                 }
@@ -637,6 +630,14 @@ impl X86<'_> {
     ) -> Result<usize> {
         if s.shared() && matches!(s.rtype, R_X86_64_TPOFF32 | R_X86_64_TPOFF64) {
             shared_local_exec(s.cx.obj, s.rela, s.cx.common.report_errors, s.cx.common.lld)?;
+            return Ok(0);
+        }
+        if !s.shared() && !s.cx.common.lld && section.executable
+            && s.flags & GF_UNDEFINED_WEAK != 0
+            && matches!(s.rtype, R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC64)
+            && let Some(global) = s.gidx
+        {
+            out.import(global, ImportKind::WeakCodeZero);
             return Ok(0);
         }
         if self.reject_pie_absolute(s)? {
