@@ -271,6 +271,11 @@ fn once<D: AsRef<[u8]>>(
             })
         });
         let Some(&(index, _)) = owner else {
+            // Native archive extraction ran first. Generated aliases whose
+            // real provider disappeared now require their exact ledger replay.
+            if bald_pe_incr_pseudo_live::lifecycle::managed(&state, key) {
+                continue;
+            }
             return Err(Miss {
                 kind: bald_relink_reason::Kind::Proof,
                 reason: format!(
@@ -436,7 +441,8 @@ fn finish(
     policy::check(&mut state, &objects, &layouts, tables.headers, &mut image)?;
     bald_pe_incr_ordered::content::aggregate(&state, tables.headers, &mut image)?;
     bald_pe_incr_ordered::clear(&state, tables.headers, &mut image)?;
-    bald_pe_incr_symtab::retire_bounds(&mut state, &objects, &layouts)?;
+    let synthetic_outputs = bald_pe_incr_pseudo_live::definitions::live_outputs(&state);
+    bald_pe_incr_symtab::retire_bounds(&mut state, &objects, &layouts, &synthetic_outputs)?;
     let removed = image::merged(
         layouts
             .iter()
@@ -464,6 +470,13 @@ fn finish(
     let imports::Bound { imports: imported, headers: import_headers } =
         imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image, &mut bases, &mut auto_requests)?;
     let headers = import_headers.as_ref().unwrap_or(tables.headers);
+    let iat_bounds = if !auto_lifecycle.retired_slots.is_empty() || !imported.is_empty() {
+        bald_pe_incr_symtab::refresh_iat(&mut state, headers, &image)?
+    } else {
+        Vec::new()
+    };
+    replay::bindings(&state, &iat_bounds)?;
+    aliases.extend(iat_bounds);
     aliases.extend(auto_definitions.apply(&mut state, true)?);
     if pdb.is_none()
         && state.guid_imports.is_some()
@@ -567,7 +580,16 @@ fn finish(
     bald_pe_incr_metadata::guard::rewrite(&state, headers, &mut image)?;
     bald_pe_incr_directories::pdata::rewrite(&mut state, headers, &mut image, &removed, &pdata)?;
     bald_pe_incr_directories::relocs::rewrite(headers, &mut image, &removed, &bases)?;
-    let debug_bindings = tables.absolute.debug_bindings(&imported);
+    let mut debug_bindings = tables.absolute.debug_bindings(&imported);
+    if pdb.is_some() && state.pseudo.is_some() {
+        let publics = bald_pe_incr_pseudo_live::definitions::publics(&state, &objects);
+        debug_bindings.to_mut().extend(publics.values);
+        tables.retired.extend(publics.retired);
+    }
+    if pdb.is_some() && state.symtab_policy.first().copied().unwrap_or(0) & 8 != 0 {
+        debug_bindings.to_mut().extend(bald_pe_incr_symtab::public_bounds(&state));
+        tables.retired.extend(bald_pe_incr_symtab::public_names().into_iter().map(name_key));
+    }
     use bald_pe_incr_symtab::Plan;
     match &overlay {
         Plan::Fixed { .. } if debug_bindings.is_empty() => phase("pe-symbols-fixed"),

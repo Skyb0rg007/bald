@@ -61,7 +61,10 @@ pub fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) -> Resu
         let Some(users) = bald_pe_incr_live_users::source::request(state, key) else {
             return Err(Miss::from(bald_relink_reason::Decline::new(
                 bald_relink_reason::Kind::Capability,
-                "a changed generated binding has an external or unproved root",
+                format!(
+                    "a changed generated binding {key:032x} has an external or unproved root: {:?}",
+                    state.roots.as_ref().map(|roots| roots.for_key(key).map(|r| r.action).collect::<Vec<_>>())
+                ),
             )));
         };
         for input in users {
