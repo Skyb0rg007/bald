@@ -137,18 +137,18 @@ class Notes(unittest.TestCase):
             record_route(args, r)
             self.assertEqual(r.returncode, 0, r.stderr.decode(errors='replace'))
             return r
-        def note(owner, kind, payload):
+        def note(owner, kind, payload, alignment):
             data = struct.pack('<III', len(owner), len(payload), kind) + owner
-            data += bytes((-len(data)) % 4)
+            data += bytes((-len(data)) % alignment)
             data += payload
-            return data + bytes((-len(data)) % 4)
+            return data + bytes((-len(data)) % alignment)
         with tempfile.TemporaryDirectory(prefix='bald-f104-') as directory:
             root = Path(directory)
             for bits in [32, 64]:
                 payload = struct.pack('<III', 0xc0000002, 4, 3) + (bytes(4) if bits == 64 else b'')
-                gnu = note(b'GNU\0', 5, payload)
+                gnu = note(b'GNU\0', 5, payload, bits//8)
                 for size in range(9):
-                    foreign = note(b'X' * size, 5, payload)
+                    foreign = note(b'X' * size, 5, payload, bits//8)
                     for reverse in [False, True]:
                         data = gnu + foreign if reverse else foreign + gnu
                         (root/'notes').write_bytes(data)
@@ -159,6 +159,7 @@ class Notes(unittest.TestCase):
                             run([driver, '-m', 'elf_x86_64' if bits == 64 else 'elf_i386', root/'input.o', '-o', out])
                             # The property output is canonical and must not contain the foreign payload.
                             elf = Elf(out)
+                            self.assertIn('.note.gnu.property', elf.sections, (bits, size, reverse, str(driver)))
                             output = elf.section_bytes(elf.sections['.note.gnu.property'])
                             notes = []; offset = 0
                             while offset+12 <= len(output):
