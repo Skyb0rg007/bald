@@ -549,7 +549,8 @@ mod tests {
 
         let alone = parse_lld("OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) } }");
         let alone = alone.sections.unwrap();
-        assert!(alone.insert().is_some(), "joins the built-in layout");
+        assert!(alone.default_precedes, "joins the built-in layout");
+        assert!(alone.insert().is_none(), "does not invent an INSERT anchor");
         assert!(alone.place("a.o", b".bar", 0x2).is_some());
 
         for (src, needle) in [
@@ -580,8 +581,8 @@ mod tests {
     }
 
     #[test]
-    fn archive_members_match_by_either_half() {
-        let s = parse("SECTIONS { .text : { *libfoo.a(.text) } .data : { *bar.o(.data) } }");
+    fn archive_members_match_explicit_archive_qualifications() {
+        let s = parse("SECTIONS { .text : { *libfoo.a:(.text) } .data : { *bar.o(.data) } }");
         let sec = s.sections.unwrap();
         assert!(
             sec.place(
@@ -678,8 +679,11 @@ mod tests {
         for (src, needle) in [
             // Misplaced rather than unsupported, and the message says which.
             ("OVERLAY 0x10 : { .a { *(.a) } }", "SECTIONS"),
-            // A :phdr with no PHDRS command to name.
-            ("SECTIONS { .t : { *(.text) } :nodecl }", "PHDRS"),
+            // With an explicit PHDRS table, a section must name a declared segment.
+            (
+                "PHDRS { text PT_LOAD; } SECTIONS { .t : { *(.text) } :nodecl }",
+                "no PHDRS segment `nodecl`",
+            ),
             ("MEMORY { ram : ORIGIN = 0 }", "expects LENGTH"),
             (
                 "MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }",

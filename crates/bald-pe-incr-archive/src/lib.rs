@@ -524,10 +524,13 @@ mod tests {
             forwarder: None,
             renames: None,
         };
-        let data = bald_pe_implib::import_library(
+        // This proof covers short import records, as emitted by lld-link.
+        // GNU import libraries instead carry native COFF members.
+        let data = bald_pe_implib::lld_link_import_library(
             bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
             b"provider.dll",
             &[export],
+            false,
         )
         .unwrap();
         let parsed = Archive::parse(&data).unwrap();
