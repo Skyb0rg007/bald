@@ -222,7 +222,10 @@ fn locally_bound_script_ifunc_aliases_call_the_implementation() {
                     let library = link(&t, linker, &[threads, "-Bsymbolic", "--gc-sections", strip]);
                     output_ok(Command::new(&loader).arg(&library), "run scripted IFUNC alias and its export");
                     let relocations = readelf_stdout(&["-rW"], &library);
-                    assert!(relocations.contains("IRELATIVE"), "{relocations}");
+                    // GNU retains symbolic IFUNC dispatch under -Bsymbolic;
+                    // LLD binds the alias locally through IRELATIVE.
+                    let kind = if linker == &linkers[1] { "IRELATIVE" } else { "JUMP_SLOT" };
+                    assert!(relocations.contains(kind), "{relocations}");
                 }
             }
         }
