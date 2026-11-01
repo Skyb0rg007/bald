@@ -20,14 +20,9 @@ use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 use bald_script_symbol_types::snapshots::SectionSnapshot;
 use rustc_hash::{FxHashMap, FxHashSet};
-#[derive(PartialEq, Eq)]
-struct SectionAddress {
-    virtual_address: u64,
-    load_address: u64,
-}
 struct SettledState {
     segment_count: usize,
-    sections: Vec<SectionAddress>,
+    sections: Vec<(u64, u64)>,
     symbols: FxHashMap<Vec<u8>, u64>,
     symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
     common_block: Option<(bald_layout_merge_types::OutputSectionId, u64)>,
@@ -48,7 +43,7 @@ pub struct AssignInputs<'a> {
     pub load_headers: bool,
     pub lld: bool,
     pub relro_phdr: bool,
-    pub default_relro: Option<(u64, u64)>,
+    pub default_snapshot: Option<(&'a bald_args_diagnostics::Diagnostics, bald_layout_builtin_reuse::SnapshotOptions<'a>)>,
 }
 fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
     script_dots
@@ -253,8 +248,11 @@ pub fn assign(
         load_headers,
         lld,
         relro_phdr,
-        default_relro,
+        default_snapshot,
     } = inputs;
+    let initial = default_snapshot.map(|(d, o)| bald_layout_builtin_reuse::positional_snapshot(d, outsecs, order, o)).transpose()?;
+    let mut default_relro = initial.as_ref().and_then(|s| s.relro);
+    let mut default_headers = initial.map_or(0, |s| s.headers_size);
     check_discarded_plt(sc, outsecs)?;
     let planned_attributes = attribute_phdrs(outsecs, arch);
     let dots = dot_offsets(script_dots);
@@ -300,6 +298,11 @@ pub fn assign(
             phnum + dropped_header_load
         };
         let headers_size = ehdr_size(arch) + header_count * phdr_size(arch);
+        if let Some((diagnostics, mut options)) = default_snapshot && default_headers != headers_size {
+            options.minimum_headers = headers_size;
+            default_relro = bald_layout_builtin_reuse::positional_snapshot(diagnostics, outsecs, order, options)?.relro;
+            default_headers = headers_size;
+        }
         let (mut pass, queries) = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
@@ -373,12 +376,9 @@ pub fn assign(
         let live_relro = live_relro(&pass, outsecs, order, inputs.lld);
         let has_relro = relro_phdr && live_relro.is_some();
         let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch) + u64::from(has_relro);
-        let sections: Vec<SectionAddress> = outsecs
+        let sections: Vec<(u64, u64)> = outsecs
             .iter()
-            .map(|section| SectionAddress {
-                virtual_address: section.addr,
-                load_address: section.lma.get(),
-            })
+            .map(|section| (section.addr, section.lma.get()))
             .collect();
         let next_relro = if lld {
             None

@@ -94,6 +94,7 @@ fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool
     };
     let d = make();
     let mut expected = SectionPlan {
+        script_outputs: Vec::new(),
         contribution_order: Vec::new(),
         comdats: Vec::new(),
         outsecs: d.outsecs,

@@ -410,3 +410,43 @@ fn explicit_layout_replays_late_cli_aliases_without_an_implicit_script() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn gnu_positional_layout_keeps_default_with_interleaved_assignments() {
+    for options in [
+        ["pm.ld", "a.ld", "--defsym=zz=."],
+        ["pm.ld", "--defsym=zz=.", "a.ld"],
+        ["a.ld", "pm.ld", "--defsym=zz=."],
+        ["a.ld", "--defsym=zz=.", "pm.ld"],
+        ["--defsym=zz=.", "pm.ld", "a.ld"],
+        ["--defsym=zz=.", "a.ld", "pm.ld"],
+    ] {
+        let mut args = parsed("ld", &options);
+        let mut scripts: Vec<_> = options
+            .iter()
+            .filter(|arg| !arg.starts_with('-'))
+            .enumerate()
+            .map(|(position, name)| {
+                script(
+                    position,
+                    if *name == "pm.ld" {
+                        b"SECTIONS { .mine : { *(.tag) } }"
+                    } else {
+                        b"yy = 4;"
+                    },
+                )
+            })
+            .collect();
+        scripts.reverse(); // Input expansion can discover assignment scripts first.
+        bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, scripts).unwrap();
+        let layout = args.elf.script.script_sections.as_ref().unwrap();
+        assert!(layout.default_precedes, "{options:?}");
+        assert!(layout.insert().is_some(), "{options:?}");
+        let index = layout
+            .commands()
+            .iter()
+            .position(|c| matches!(c, Command::Assign(a) if a.name.as_bytes() == b"zz"))
+            .unwrap();
+        assert!(layout.cli_defined.is_command(index));
+    }
+}

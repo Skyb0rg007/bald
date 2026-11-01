@@ -206,7 +206,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     }
     let numbers = std::mem::take(&mut elf.dynamic.defsyms);
     elf.dynamic.defsym_aliases.clear();
-    elf.script.defsyms_only = false;
+    elf.script.defsyms_only = order.original_sections.is_none();
     if let (Some(original), Some(finalized)) =
         (&mut order.original_sections, &elf.script.script_sections)
     {
@@ -340,8 +340,12 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
                 script.position,
             );
         } else if let Some(layout) = &script.sections {
+            if !ordered.lld && layout.insert().is_some_and(|i| i.section.is_empty()) && layout.names().next().is_none() && layout.regions().is_empty() && layout.phdrs().is_empty() {
+                ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + layout.commands().len());
+            }
             ordered.extend(layout.commands(), source == Some(index), 0, script.position);
         } else {
+            if !ordered.lld { ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + script.assignments.len()); }
             if let Some(positions) = &mut ordered.positions {
                 positions.extend(std::iter::repeat_n(
                     script.position,
@@ -400,7 +404,10 @@ impl OrderedCommands {
         {
             positions.push(position);
         }
-        if matches!(event, CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) | CliScriptEvent::Defsym(_)) {
+        if matches!(
+            event,
+            CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) | CliScriptEvent::Defsym(_)
+        ) {
             self.cli_defined.command(self.commands.len());
         }
         match event {
@@ -503,6 +510,9 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         && let Some(insert) = sections.inserts.first_mut()
     {
         insert.start = 0;
+    }
+    if !elf.linking.ld_lld && sections.default_precedes && sections.inserts.iter().all(|i| i.section.is_empty()) {
+        ordered.cli_defined.move_commands_first(&mut ordered.commands);
     }
     let mut next = 0;
     let mut flags = Vec::new();

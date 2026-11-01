@@ -162,6 +162,7 @@ pub fn build_elf_args(
         print_dependencies,
     } = diagnostics;
     let ScriptState {
+        file_remap: _,
         default_script: _,
         explicit_script,
         script_sections,

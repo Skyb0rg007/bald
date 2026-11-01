@@ -81,6 +81,7 @@ pub fn read_remap_file(
     bald_args_script_files::read_remap_file(aux_files, root, path, rules, aux_hash)
 }
 pub struct LinkerScriptState<'a, 'arg> {
+    pub file_remap: Option<&'a bald_args_elf::InputRemap>,
     pub pages: (Option<u64>, Option<u64>),
     pub default_max_page_size: u64,
     pub lld: bool,
@@ -174,7 +175,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let text = bytes;
     let dirs = state.lib_dirs.clone();
     let parsed_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
-    // Replay earlier INCLUDEs in source order when joining INSERT scripts.
     let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
     let included_files = std::cell::RefCell::new(std::collections::BTreeMap::<
@@ -186,6 +186,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         if let Some(text) = replay.borrow_mut().next() {
             return Ok(text);
         }
+        let original_name = name;
+        let mapped = state.file_remap.and_then(|remap| remap(name, usize::MAX));
+        let name = mapped.as_deref().unwrap_or(name);
         let direct = name.to_path_buf();
         let found = if chroot(root, &direct).exists() {
             direct
@@ -197,7 +200,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 .unwrap_or_else(|| PathBuf::from(name))
         };
         included_files.borrow_mut().insert(
-            name.as_os_str().to_owned(),
+            original_name.as_os_str().to_owned(),
             std::sync::Arc::from(found.as_path()),
         );
         let bytes = std::fs::read(chroot(root, &found))
@@ -682,8 +685,9 @@ fn implicit_script_args_for<'view, 'arg>(
 pub fn apply_implicit_scripts(
     common: &mut bald_args_common::CommonArgs<'_>,
     elf: &mut bald_args_elf::ElfArgs,
-    scripts: Vec<bald_input_script::ImplicitScript>,
+    mut scripts: Vec<bald_input_script::ImplicitScript>,
 ) -> Result<()> {
+    scripts.sort_by_key(|script| script.position);
     let ordered = bald_args_defsym_order::implicit::prepare(elf, &scripts)?;
     bald_args_implicit_directives::capture_entry(common, elf, &scripts);
     let mut provides = (!elf.linking.ld_lld).then(bald_input_script::provide::Capture::default);
@@ -816,17 +820,14 @@ pub fn apply_implicit_scripts(
     }
     Ok(())
 }
-/// An input script's SECTIONS command. GNU ld warns that `-T` was likely
-/// meant and appends it after its default script, retaining its tail cursor.
-/// LLD applies the positional layout as `-T`. Assignments `--defsym` made
-/// into a script of their own move into it.
+/// GNU appends positional SECTIONS after its default script, retaining the tail cursor.
+/// LLD applies the positional layout as `-T`.
 fn replace_layout(
     elf: &mut bald_args_elf::ElfArgs,
     common: &bald_args_common::CommonArgs<'_>,
     path: &str,
     mut layout: Sections,
 ) -> Result<()> {
-    // A MEMORY command alone describes no output section: ld says nothing.
     if bald_script_overwrite::warns_positional(layout.commands()) {
         eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
     }

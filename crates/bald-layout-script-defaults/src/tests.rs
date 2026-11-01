@@ -214,11 +214,16 @@ fn positional_entry_distinguishes_early_tail_and_leading_command_phases() {
             vec![Some(0x404008), Some(0x404008)],
         ),
         ("target = .;", vec![Some(0)]),
+        ("/* CLI */ before = .; after = .; .text : { *(.text) }", vec![Some(0), None, Some(0x404008)]),
     ] {
-        let script = bald_script_parse::parse(&format!("SECTIONS {{ {body} }}"))
+        let mut script = bald_script_parse::parse(&format!("SECTIONS {{ {body} }}"))
             .unwrap()
             .sections
             .unwrap();
+        if body.starts_with("/* CLI */") {
+            script.cli_defined.command(0);
+            script.cli_defined.command(1);
+        }
         cursor.prepare(&script);
         let mut pending = true;
         let mut dots = DotSections::default();

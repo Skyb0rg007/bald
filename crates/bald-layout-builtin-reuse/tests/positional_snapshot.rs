@@ -33,6 +33,7 @@ fn options<'a>(
     relro: bool,
 ) -> SnapshotOptions<'a> {
     SnapshotOptions {
+        minimum_headers: 0,
         lld: false,
         arch: Arch::X86_64,
         control,
@@ -108,4 +109,20 @@ fn section_start_and_default_relro_are_available_to_positional_convergence() {
     assert_eq!(start, protected[1].addr);
     assert!(end >= start + protected[1].size);
     assert_eq!(relro.headers_size, plain.headers_size + 56);
+}
+
+#[test]
+fn growing_program_headers_reflows_the_default_prefix() {
+    let policy = LayoutControl::default();
+    let mut opts = options(&policy, &[], false);
+    opts.base = 0;
+    let mut sections = [section(b".hash", 2), section(b".text", 6)];
+    let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+    let first = positional_snapshot(&Diagnostics::default(), &mut sections, &order, opts).unwrap();
+    let address = sections[0].addr;
+    opts.minimum_headers = first.headers_size + 56;
+    let next = positional_snapshot(&Diagnostics::default(), &mut sections, &order, opts).unwrap();
+    assert_eq!(next.headers_size, opts.minimum_headers);
+    assert_eq!(sections[0].addr, address + 56);
+    assert_eq!(sections[1].addr, 4096);
 }

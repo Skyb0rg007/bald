@@ -73,6 +73,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
     apply_linker_script(
         path,
         LinkerScriptState {
+            file_remap: state.script.file_remap.as_ref(),
             pages: (
                 state.elf_link.z.max_page_size,
                 state.elf_link.z.flags.common_page_size,

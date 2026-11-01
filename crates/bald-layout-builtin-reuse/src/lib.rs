@@ -185,6 +185,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
 }
 
 /// Cold policy for freezing the default-owned prefix before positional replay.
+#[derive(Clone, Copy)]
 pub struct SnapshotOptions<'a> {
     pub lld: bool,
     pub arch: bald_elf_types::Arch,
@@ -201,6 +202,7 @@ pub struct SnapshotOptions<'a> {
     pub page: u64,
     pub extra_phdrs: u64,
     pub relro_phdr: bool,
+    pub minimum_headers: u64,
 }
 /// Ordinary header and RELRO bounds, available to the positional convergence.
 pub struct AddressSnapshot {
@@ -236,6 +238,7 @@ pub fn positional_snapshot(
         page,
         extra_phdrs,
         relro_phdr,
+        minimum_headers,
     } = options;
     let (mut segments, _) = bald_layout_segments::build_load_segments(
         diagnostics,
@@ -271,7 +274,7 @@ pub fn positional_snapshot(
         + u64::from(ordinary_relro)
         + u64::from(apart);
     bald_layout_segments::validate_elf_program_header_count(count)?;
-    let headers_size = ehdr_size(arch) + count * phdr_size(arch);
+    let headers_size = (ehdr_size(arch) + count * phdr_size(arch)).max(minimum_headers);
     let (mut vaddr, mut off) = if headerless {
         (base, bald_arithmetic::align_up_pow2(headers_size, page))
     } else {

@@ -31,6 +31,7 @@ struct EntryPlan {
 #[derive(Clone, Copy)]
 enum EntryCommand {
     Leading,
+    Cli,
     Dot,
     Output { zero: bool, unobserved: bool },
 }
@@ -55,11 +56,11 @@ impl DefaultCursor {
                                 .all(|c| matches!(c, SecCommand::Input(_))),
                     }
                 }
+                Command::Assign(_) if script.cli_defined.is_command(index) => EntryCommand::Cli,
                 Command::Assign(a) if a.is_dot() => {
                     leading = true;
                     EntryCommand::Dot
                 }
-                Command::Assign(_) if script.cli_defined.is_command(index) => EntryCommand::Leading,
                 Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
                     leading = true;
                     EntryCommand::Leading
@@ -81,14 +82,16 @@ impl DefaultCursor {
         dots: &mut bald_script_symbol_types::offsets::DotSections,
         pending: &mut bool,
     ) -> Option<u64> {
-        if !*pending {
-            return None;
-        }
         let index = match event {
             bald_layout_script_state::Event::Command(index)
             | bald_layout_script_state::Event::Section(_, Some(index)) => index,
             bald_layout_script_state::Event::Section(..) => return None,
         };
+        if matches!(self.entry.commands[index], EntryCommand::Cli) {
+            dots.previous = None;
+            return (index == 0).then_some(0);
+        }
+        if !*pending { return None; }
         if !self.entry.has_output {
             *pending = false;
             return Some(0);
@@ -105,6 +108,7 @@ impl DefaultCursor {
                 0
             }
             EntryCommand::Leading => self.image.value,
+            EntryCommand::Cli => 0,
         })
     }
 }

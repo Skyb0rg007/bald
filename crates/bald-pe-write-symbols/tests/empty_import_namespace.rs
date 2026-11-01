@@ -48,6 +48,7 @@ fn plan(bytes: &[u8], gc: bool, safe_seh: bool) -> anyhow::Result<(u64, usize, u
     let objects = [CoffObject::parse("native.obj", bytes)?];
     let defined = NameMap::from_groups(&[], |_, _| {});
     let mut sections = SectionPlan {
+        script_outputs: Vec::new(),
         contribution_order: Vec::new(),
         comdats: vec![],
         outsecs: vec![],

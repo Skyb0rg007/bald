@@ -47,9 +47,11 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     let lld = program.is_some_and(names_ld_lld);
-    if lld {
-        remap::option_files(&mut argv, chroot.as_deref())?;
-    }
+    let script_remap = if lld {
+        remap::option_files(&mut argv, chroot.as_deref())?
+    } else {
+        None
+    };
     let driver = bald_driver_options::Driver::for_program(program, pe_gnu, lld);
     let driver = if driver == bald_driver_options::Driver::Gnu
         && bald_args_spelling::program::macho_options(&argv)
@@ -71,6 +73,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             driver,
         ),
         native_argv,
+        script_remap,
         &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
     )? {
         ControlFlow::Continue(mut state) => {

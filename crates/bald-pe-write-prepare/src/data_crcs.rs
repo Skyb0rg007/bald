@@ -1,7 +1,4 @@
-//! lld-link's data CRC of each input section (`bald_pdb_model::data_crc`),
-//! for a PDB's section contributions. The relocation pass computes it as it
-//! copies a section's bytes into the image, while they are in cache: read
-//! again later, cold, the inputs' bytes cost a large link measurable time.
+//! PDB contribution CRCs are computed during relocation while input bytes are hot.
 use bald_coff::CoffObject;
 use std::sync::atomic::{AtomicU32, Ordering};
 

@@ -5,6 +5,7 @@ use bald_pe_write_types::OutputSectionId;
 
 fn fixture(count: usize, shape: &str) -> Prepared<'static> {
     let mut p = Prepared {
+        script_outputs: Vec::new(),
         deferred_merges: Default::default(),
         merged: Default::default(),
         original_sizes: Default::default(),

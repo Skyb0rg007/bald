@@ -582,6 +582,7 @@ pub struct DiagnosticsState {
 
 #[derive(Default)]
 pub struct ScriptState {
+    pub file_remap: Option<bald_args_elf::InputRemap>,
     pub default_script: Option<String>,
     pub explicit_script: bool,
     pub script_sections: Option<bald_script_sections::Sections>,

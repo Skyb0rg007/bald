@@ -38,6 +38,7 @@ fn check(script: &str, archive: bool, reverse: bool) -> Vec<Vec<Placement>> {
         order.reverse();
     }
     let mut plan = SectionPlan {
+        script_outputs: Vec::new(),
         contribution_order: order,
         comdats: vec![],
         outsecs: vec![OutSec {

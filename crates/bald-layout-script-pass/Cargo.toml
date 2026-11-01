@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-builtin-reuse = { path = "../bald-layout-builtin-reuse" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-layout-script-segments = { path = "../bald-layout-script-segments" }
 bald-script-class-spill = { path = "../bald-script-class-spill" }
 bald-layout-script-regions = { path = "../bald-layout-script-regions" }

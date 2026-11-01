@@ -22,10 +22,12 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         Driver,
     ),
     native_argv: bald_native_argv::Parse,
+    script_remap: Option<bald_args_elf::InputRemap>,
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
     state.common.chroot = chroot;
+    state.script.file_remap = script_remap;
     state.input.native_argv = native_argv;
     state.set_lld(lld, argv.lld_library_dirs());
     diagnostics.set_lld(lld);
