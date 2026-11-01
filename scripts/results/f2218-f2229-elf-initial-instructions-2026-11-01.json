@@ -1,0 +1,29 @@
+{
+  "method": "Callgrind Ir",
+  "binaries": {
+    "baseline": "acc46b85ffb67fc7bde6017a851ed08f2248c14c254ccf01daa69687d2e24980",
+    "candidate": "82f9865e4f01697c2886769b53e613e8b4ad12c74f4ca7bbd4bc4019bf3278a1"
+  },
+  "cases": {
+    "ordinary": {
+      "baseline": 1881459,
+      "candidate": 1887674,
+      "ratio": 1.0033032875018801
+    },
+    "unused-wrap-many-symbols": {
+      "baseline": 16169771,
+      "candidate": 16169417,
+      "ratio": 0.999978107296634
+    },
+    "unused-wrap-command-definition": {
+      "baseline": 16664823,
+      "candidate": 17379402,
+      "ratio": 1.0428794833284458
+    },
+    "unused-wrap-many-assignments": {
+      "baseline": 166997062,
+      "candidate": 167734642,
+      "ratio": 1.0044167244091995
+    }
+  }
+}
