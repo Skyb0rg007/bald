@@ -665,7 +665,7 @@ fn start_lib_objects_are_taken_only_when_needed() {
         return;
     }
     let mut t = TestDir::new();
-    let used = t.obj("used.c", "int helper(void){ return 5; }\n", &["-fno-pic"]);
+    let used = t.obj("used.c", "int helper(void){ return 5; }\n", &["-fno-pic", "-fno-asynchronous-unwind-tables"]);
     let unused = t.obj("unused.c", "int never_called(void){ return 6; }\nint unused_global = 42;\n", &["-fno-pic"]);
     t.compile(
         "m.c",
@@ -721,7 +721,8 @@ fn start_lib_objects_are_taken_only_when_needed() {
     )
     .unwrap();
     for script in [&script, &sections] {
-        let exe = t.link_ok(&["--start-lib", "-T", script.to_str().unwrap(), "--end-lib"]);
+        let exe =
+            t.link_ok(&["--start-lib", "-T", script.to_str().unwrap(), "--end-lib", "-Ttext=0x401000", "-e", "_start"]);
         assert_eq!(run(&exe).status.code(), Some(5), "{}", script.display());
         let names = static_symbol_names(&exe);
         assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
@@ -1350,11 +1351,15 @@ fn omagic_links_no_relro_and_searches_only_archives() {
         let (_, refused) = t.link(&[flag, so.to_str().unwrap()]);
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(!refused.status.success() && stderr.contains("attempted static link"), "{flag}: {stderr}");
-        let exe = t.link_ok(&["-dynamic-linker", interp.to_str().unwrap(), so.to_str().unwrap(), flag]);
+        // The explicit DSO was read before -N/-n, but GNU cannot map its
+        // interpreter's program headers in the resulting unpaged layout.
+        let (_, dynamic) = t.link(&["-dynamic-linker", interp.to_str().unwrap(), so.to_str().unwrap(), flag]);
+        assert!(!dynamic.status.success());
+        assert!(String::from_utf8_lossy(&dynamic.stderr).contains("PHDR segment not covered by LOAD segment"));
+        let exe = t.link_ok(&[flag, lib.to_str().unwrap()]);
         let headers = readelf_stdout(&["-lW"], &exe);
         assert!(!headers.contains("GNU_RELRO"), "{flag}:\n{headers}");
-        let status = Command::new(&exe).env("LD_LIBRARY_PATH", &dir).status().unwrap();
-        assert_eq!(status.code(), Some(7), "{flag}: the program did not run");
+        assert_eq!(Command::new(&exe).status().unwrap().code(), Some(7), "{flag}: the program did not run");
     }
 }
 

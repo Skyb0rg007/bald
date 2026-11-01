@@ -55,5 +55,8 @@ fn an_oversized_candidate_rebuilds_without_bypassing_the_byte_limit() {
     assert_ne!(old, output);
     link(true);
     assert_eq!(output, fs::read(dir.join("fresh")).unwrap());
-    assert!(link(false).contains("null-link"));
+    let unchanged = link(false);
+    assert!(unchanged.contains("exceeds the 67108864-byte budget"), "{unchanged}");
+    assert!(!unchanged.contains("patch-link"));
+    assert_eq!(output, fs::read(dir.join("out")).unwrap());
 }

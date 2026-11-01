@@ -408,7 +408,16 @@ fn dead_reloc_in_nonalloc_chooses_the_tombstone() {
         ),
     ];
     for (args, want) in cases {
-        let exe = t.link_ok(&[&["--gc-sections"][..], args].concat());
+        let exe = t.path("out");
+        let out = Command::new(bald_test_support_base::bald_executable())
+            .args(["-flavor", "gnu", "--gc-sections"])
+            .args(args)
+            .args(&t.objects)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert_success(&out);
         for (section, want) in [".debug_info", ".debug_ranges", ".foo"].into_iter().zip(want) {
             assert!(words(&exe, section).starts_with(&want[..17]), "{args:?} {section}: {}", words(&exe, section));
         }
@@ -1249,7 +1258,13 @@ fn eh_frame_pointers_a_pic_output_cannot_hold_are_refused() {
             ),
             &[],
         );
-        let (_, out) = t.link(&[mode, "-e", "foo"]);
+        let out = Command::new(bald_test_support_base::bald_executable())
+            .args(["-flavor", "gnu", mode, "-e", "foo"])
+            .args(&t.objects)
+            .arg("-o")
+            .arg(t.path("out"))
+            .output()
+            .unwrap();
         assert!(!out.status.success(), "{personality} {mode} linked");
         assert_stderr_has(&out, needle);
         assert_stderr_has(&out, "recompile with -fPIC");

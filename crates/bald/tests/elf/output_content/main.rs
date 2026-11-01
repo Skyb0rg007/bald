@@ -191,7 +191,8 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
         "user.c",
         "#include <stdio.h>\nint twice(void);\nint main(void) { printf(\"%d\\n\", twice()); return 0; }\n",
     );
-    let exe = gcc_ok(&t, &[lib_arg.as_str(), "-lcaller", "-lro"], &[&user], "user");
+    let dependencies = format!("-Wl,-rpath-link,{}", t.dir.path().display());
+    let exe = gcc_ok(&t, &[lib_arg.as_str(), "-lcaller", "-lro", &dependencies], &[&user], "user");
     assert_eq!(stdout_of(&exe, Some(t.dir.path())), "84\n");
 }
 

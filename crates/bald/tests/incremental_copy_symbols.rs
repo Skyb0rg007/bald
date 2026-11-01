@@ -73,7 +73,7 @@ fn removing_the_last_copy_reference_requires_a_full_link() {
     link(&t, &inputs, false);
     t.obj("value.c", "int value(void) { volatile int n = 9; return n + 1; }", FLAGS);
     let log = link(&t, &inputs, false);
-    assert!(log.contains("stderr loses its last import reference"), "{log}");
+    assert!(log.contains("an import lost its last strong reference"), "{log}");
     assert!(!log.contains("replace-link"), "{log}");
     link(&t, &inputs, true);
     assert_eq!(run(&t.path("out")), run(&t.path("fresh")));
