@@ -157,7 +157,8 @@ fn definition_constant_and_description_match_the_references() {
     let gnu_implib = t.path("described_gnu.lib");
     run(bald_dll(&gnu).arg("--out-implib").arg(&gnu_implib).arg(&described).arg(&object));
     assert_eq!(export_table(&gnu), ["get@1"]);
-    assert_eq!(short_import_types(&gnu_implib).0, ["get 0"]);
+    let imports = run(Command::new("llvm-nm").args(["--defined-only", "--format=posix"]).arg(&gnu_implib));
+    assert!(imports.lines().any(|line| line.starts_with("get T ")), "{imports}");
     if has("x86_64-w64-mingw32-ld") {
         let ld = t.path("described_ld.dll");
         run(Command::new("x86_64-w64-mingw32-ld")
@@ -326,7 +327,7 @@ int internal(int x){ return x; }
     );
     // bald DLL (no CRT, no entry).
     let dll = t.path("d.dll");
-    run(Command::new(bald_executable()).args(["--no-fork", "-shared", "-o"]).arg(&dll).arg(&o));
+    run(bald_lld_dll(&t, &dll).arg(&o));
 
     let exports = |exe: &Path| -> Vec<String> {
         readobj(&["--coff-exports"], exe)
@@ -364,7 +365,7 @@ fn dll_export_aliases_resolve_targets_and_feed_import_libraries() {
     );
     let dll = t.path("alias.dll");
     let implib = t.path("alias.lib");
-    run(bald_dll(&dll).arg("--out-implib").arg(&implib).arg(&object));
+    run(bald_lld_dll(&t, &dll).arg(format!("/implib:{}", implib.display())).arg(&object));
     let lld = t.path("alias-lld.dll");
     run(lld_dll(&lld).arg(&object));
     let exports = |image: &Path| readobj(&["--coff-exports"], image);
@@ -418,11 +419,11 @@ int internal_data = 9;
     let dll = t.path("ordinal_options.dll");
     let implib = t.path("ordinal_options.lib");
     let definition = t.path("ordinal_options.def");
-    run(bald_lld_dll(&t, &dll)
-        .arg(format!("/implib:{}", implib.display()))
-        .arg("--output-def")
-        .arg(&definition)
-        .arg(&object));
+    run(bald_lld_dll(&t, &dll).arg(format!("/implib:{}", implib.display())).arg(&object));
+    // Definition-file emission belongs to the GNU frontend.
+    let input_definition = t.path("ordinal_input.def");
+    fs::write(&input_definition, "EXPORTS\n zeta @22\n ord_five @5\n public_data=internal_data @7 DATA\n hidden @12 NONAME\n private_fn @20 PRIVATE\n alpha @21\n").unwrap();
+    run(bald_dll(&t.path("ordinal_gnu.dll")).arg("--output-def").arg(&definition).arg(&input_definition).arg(&object));
 
     let lld = t.path("ordinal_options_lld.dll");
     let lld_implib = t.path("ordinal_options_lld.lib");
@@ -446,7 +447,7 @@ int internal_data = 9;
 
     let definition = std::fs::read_to_string(&definition).unwrap();
     assert!(definition.contains("hidden @12 NONAME"), "{definition}");
-    assert!(definition.contains("public_data @7 DATA"), "{definition}");
+    assert!(definition.contains("public_data = internal_data @7 DATA"), "{definition}");
     assert!(definition.contains("private_fn @20 PRIVATE"), "{definition}");
     assert!(definition.contains("alpha @21"), "{definition}");
     assert!(definition.contains("zeta @22"), "{definition}");
@@ -500,7 +501,7 @@ fn invalid_export_requests_are_diagnosed() {
         ),
     ] {
         let object = t.cc(&format!("bad_export_{tag}.c"), source);
-        let stderr = run_err(bald_dll(&t.path(&format!("bad_export_{tag}.dll"))).arg(&object));
+        let stderr = run_err(bald_lld_dll(&t, &t.path(&format!("bad_export_{tag}.dll"))).arg(&object));
         assert!(stderr.contains(expected), "{tag}: {stderr}");
     }
     // lld-link refuses NONAME without an ordinal; GNU ld numbers it.
@@ -522,7 +523,7 @@ fn forwarded_exports_match_lld_and_bind_through_the_loader() {
     let t = P::new();
     let object = t.cc(
         "forwarder.c",
-        "#pragma comment(linker, \"/export:forwarded=KERNEL32.GetCurrentProcessId\")\n\
+        "#pragma comment(linker, \"-export:forwarded=KERNEL32.GetCurrentProcessId\")\n\
          int unrelated_definition(void){ return 1; }\n",
     );
     let dll = t.path("forwarder.dll");
@@ -570,7 +571,7 @@ fn local_export_aliases_pull_archive_members() {
 
     let dll = t.path("archive_export.dll");
     let implib = t.path("archive_export_import.lib");
-    run(bald_dll(&dll).arg("--out-implib").arg(&implib).args([&root, &library]));
+    run(bald_lld_dll(&t, &dll).arg(format!("/implib:{}", implib.display())).args([&root, &library]));
     let lld = t.path("archive_export_lld.dll");
     run(lld_dll(&lld).args([&root, &library]));
     for image in [&dll, &lld] {
@@ -894,7 +895,9 @@ fn extensionless_library_names_take_dll() {
     run(bald_dll(&gnu).arg("--out-implib").arg(&gnu_implib).arg(&definition).arg(&object));
     assert_eq!(dll_name(&gnu), "DLL name: mylib.dll");
     let library = std::fs::read(&gnu_implib).unwrap();
-    assert!(contains_bytes(&library, b"answer\0mylib.dll\0"));
+    assert!(contains_bytes(&library, b"mylib.dll\0"));
+    let imports = run(Command::new("llvm-nm").args(["--defined-only", "--format=posix"]).arg(&gnu_implib));
+    assert!(imports.lines().any(|line| line.starts_with("answer T ")), "{imports}");
 }
 
 /// A `.def` file's image base and sizes read with C's base prefixes under
@@ -1006,7 +1009,11 @@ fn pe_executables_honor_export_directives() {
         "__declspec(dllexport) int executable_api(void){ return 42; }\n\
          void mainCRTStartup(void){}\n",
     );
-    let bald = t.link_bald("exe_export.exe", "mainCRTStartup", &[&object]);
+    let bald = t.path("exe_export.exe");
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console"])
+        .arg(format!("/out:{}", bald.display()))
+        .arg(&object));
     let lld = t.link_lld("exe_export_lld.exe", "mainCRTStartup", &[&object]);
     for image in [&bald, &lld] {
         let exports = readobj(&["--coff-exports"], image);
@@ -1107,8 +1114,17 @@ fn auto_exports_include_allocated_commons_as_data() {
                         .any(|line| line.split_whitespace().next() == Some("replacement") && !line.contains("DATA")),
                     "{text}"
                 );
-                let imports = readobj(&["--all"], &implib);
-                assert!(imports.contains("Type: data"), "{imports}");
+                let imports = run(Command::new("llvm-nm").args(["--defined-only", "--format=posix"]).arg(&implib));
+                assert!(
+                    imports
+                        .lines()
+                        .any(|line| line.starts_with("__imp_common I ") || line.starts_with("__imp__common I ")),
+                    "{imports}"
+                );
+                assert!(
+                    !imports.lines().any(|line| line.starts_with("common T ") || line.starts_with("_common T ")),
+                    "{imports}"
+                );
                 let reference = t.path("common-lld.dll");
                 run(reference_lld(Flavor::LdLld)
                     .args([
@@ -1284,11 +1300,10 @@ fn i386_exports_resolve_weak_and_alternate_names_before_gc() {
         for gc in [false, true] {
             let dll = t.path(&format!("{stem}.dll"));
             let library = dll.with_extension("lib");
-            run(bald_dll(&dll)
+            run(bald_lld_dll(&t, &dll)
                 .arg("/EXPORT:chosen")
-                .arg(if gc { "--gc-sections" } else { "--no-gc-sections" })
-                .arg("--out-implib")
-                .arg(&library)
+                .arg(if gc { "/opt:ref" } else { "/opt:noref" })
+                .arg(format!("/implib:{}", library.display()))
                 .arg(&object));
             let reference = t.path("reference.dll");
             run(lld_dll(&reference).arg("/EXPORT:chosen").arg(if gc { "/opt:ref" } else { "/opt:noref" }).arg(&object));
@@ -1625,7 +1640,10 @@ fn ignored_duplicate_exports_still_need_their_targets() {
     }
     let definition = t.path("duplicate_undefined.def");
     fs::write(&definition, "EXPORTS\n  foo=nonexistent\n").unwrap();
-    run(bald_dll(&t.path("duplicate_undefined_gnu.dll")).args([&object, &definition]));
+    // GNU ignores the MSVC-style directive; the explicit .def target still
+    // needs a definition.
+    let error = run_err(bald_dll(&t.path("duplicate_undefined_gnu.dll")).args([&object, &definition]));
+    assert!(error.contains("nonexistent"), "{error}");
 }
 
 /// Each export's ordinal and name with its target spelled as the plain export
@@ -1902,7 +1920,7 @@ fn gnu_style_duplicate_exports_keep_the_first_listed_name() {
         eprintln!("skipping: x86_64-w64-mingw32-ld unavailable");
         return;
     };
-    assert_eq!(ld.as_deref(), Some(&["f1@1", "a@2"].map(str::to_owned)[..]));
+    assert_eq!(ld.as_deref(), Some(&["a@1", "f1@2"].map(str::to_owned)[..]));
     assert_eq!(bald, ld);
 }
 

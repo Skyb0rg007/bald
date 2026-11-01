@@ -202,11 +202,15 @@ pub fn positions(
                     && matches!(name, b".got" | b".iplt" | b".got.plt" | b".igot.plt"))
         {
             return Some(Statement {
-                flags: if matches!(name, b".iplt" | b".got.plt" | b".igot.plt") {
-                    ALLOC
-                } else {
-                    CONTENTS | ALLOC | LOAD | if name == b".interp" { READONLY } else { 0 }
-                },
+                flags: ALLOC
+                    | LOAD
+                    | if name == b".interp" {
+                        CONTENTS | READONLY
+                    } else if name == b".iplt" {
+                        READONLY | CODE
+                    } else {
+                        0
+                    },
                 sh_type: None,
                 inputs: true,
             });
@@ -271,9 +275,14 @@ pub fn positions(
                 .map(Entry::Command);
         }
     }
+    let mut note_group = false;
     for (oi, o) in orphans {
         let flags = flags_of(o);
-        let class = Class::of(o, flags);
+        let class = if o.sh_type == SHT_NOTE && flags & LOAD != 0 && !script_names(b".interp") {
+            if script_names(b".rodata") { Class::Rodata } else { Class::Text }
+        } else {
+            Class::of(o, flags)
+        };
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
         let entry = Entry::Orphan(oi);
         let mut after = class_last[ci].or(class_anchor[ci]).or_else(|| {
@@ -288,15 +297,32 @@ pub fn positions(
                 .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, false))?;
             Some(found)
         });
+        // Classes sharing an anchor append after the orphans already attached
+        // there, as GNU's per-anchor insertion cursor does.
+        if let Some(index) = class_anchor.iter().position(|anchor| anchor.is_some() && *anchor == after) {
+            after = class_last[index].or(after);
+        }
         if o.sh_type == SHT_NOTE && flags & LOAD != 0 {
             if o.name.as_ref() == b".note.gnu.build-id" && class_last[ci].is_none() {
                 after = class_anchor[ci].or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true));
             }
             if let Some(anchor) = note_anchor(&list, &statement_of, outsecs, command_sections, o.align) {
+                note_group = true;
                 after = anchor;
             }
         }
-        let at = insert_after(&list, commands, after, &statement_of);
+        let mut at = insert_after(&list, commands, after, &statement_of);
+        // GNU records this cursor only after placing a note among existing
+        // notes. A later non-note skips every remaining note, even across a
+        // script separator, if its insertion cursor points into that group.
+        let is_note = |entry| statement_of(entry).is_some_and(|s| s.sh_type == Some(SHT_NOTE) && s.flags & LOAD != 0);
+        if note_group
+            && o.sh_type != SHT_NOTE
+            && list.get(at).is_some_and(|&entry| is_note(entry))
+            && let Some(&last) = list.iter().skip(at).rfind(|&&entry| is_note(entry))
+        {
+            at = insert_after(&list, commands, Some(last), &statement_of);
+        }
         list.insert(at, entry);
         class_last[ci] = Some(entry);
     }
