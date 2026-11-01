@@ -536,6 +536,12 @@ impl X86<'_> {
             shared_local_exec(s.cx.obj, s.rela, s.cx.common.report_errors, s.cx.common.lld)?;
             return Ok(0);
         }
+        if self.reject_pie_absolute(s)? {
+            if let Some(global) = s.gidx {
+                out.import(global, ImportKind::AbsRef);
+            }
+            return Ok(0);
+        }
         if !s.shared()
             && !s.cx.common.lld
             && section.executable
@@ -544,12 +550,6 @@ impl X86<'_> {
             && let Some(global) = s.gidx
         {
             out.import(global, ImportKind::WeakCodeZero);
-            return Ok(0);
-        }
-        if self.reject_pie_absolute(s)? {
-            if let Some(global) = s.gidx {
-                out.import(global, ImportKind::AbsRef);
-            }
             return Ok(0);
         }
         if self.options.pie

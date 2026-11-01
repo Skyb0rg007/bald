@@ -188,13 +188,14 @@ fn riscv_preemptible_ifunc_label_fields_are_refused_in_both_modes() {
             ),
             &["--target=riscv64-linux-gnu"],
         );
-        for driver in [bald_executable(), lld.clone()] {
+        for (driver, is_lld) in [(bald_executable(), false), (lld.clone(), true)] {
             let result = link(&driver, &t.path("library.so"), &[&object], &["-shared"]);
             assert!(!result.status.success(), "{kind}: {result:?}");
             let message = String::from_utf8_lossy(&result.stderr);
             assert!(message.contains(&format!("R_RISCV_{kind}")), "{message}");
             let bound = link(&driver, &t.path("library.so"), &[&object], &["-shared", "-Bsymbolic"]);
-            assert!(bound.status.success(), "{kind}: {bound:?}");
+            // GNU rejects arithmetic IFUNC fields even with local binding.
+            assert_eq!(bound.status.success(), is_lld, "{kind}: {bound:?}");
         }
     }
 }
