@@ -150,3 +150,29 @@ fn generated_tables_are_initialized_after_dot_reservations() {
     let relocations = pe_section(&exe, b".reloc").1;
     assert!(u32::from_le_bytes(relocations[..4].try_into().unwrap()) > 0);
 }
+
+#[test]
+fn generated_tables_preserve_real_bss_input_permissions() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let obj = t.assemble(
+        "mixed",
+        "x86_64-windows-gnu",
+        ".text\n.globl entry\nentry: ret\n.bss\n.space 8\n",
+    );
+    for inputs in ["*(.bss) *(.edata)", "*(.edata) *(.bss)"] {
+        std::fs::write(
+            t.path("script.ld"),
+            format!("SECTIONS {{ .text : {{ *(.text) }} .tab : {{ {inputs} . = . + 16; }} }}"),
+        )
+        .unwrap();
+        let exe = t.path("mixed.dll");
+        run(bald("entry", &exe)
+            .args(["-m", "i386pep", "--shared", "--export-all-symbols", "-T"])
+            .arg(t.path("script.ld"))
+            .arg(&obj));
+        assert_eq!(flags(&exe, b".tab"), 0xc0000040, "{inputs}");
+    }
+}

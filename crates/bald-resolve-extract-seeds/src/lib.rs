@@ -24,7 +24,6 @@ pub struct DefinitionSeed<'table> {
     target: &'table std::sync::atomic::AtomicU8,
     state: u8,
 }
-
 impl<'table> DefinitionSeed<'table> {
     pub fn new(target: LazyMatch<'table>, state: u8) -> Self {
         Self {
@@ -63,7 +62,6 @@ impl<'table> DefinitionSeed<'table> {
         raise_definition_state(self.target, self.state);
     }
 }
-
 #[derive(Default)]
 pub struct FileSeed<'link, 'table> {
     pub ordered_dso: Vec<DefinitionSeed<'table>>,
@@ -233,6 +231,7 @@ where
                             qualified.extend_from_slice(name);
                             qualified.push(b'@');
                             qualified.extend_from_slice(version.name);
+                            let resolved = dso.extraction_resolved.contains(qualified.as_slice());
                             let target =
                                 lazy.entry_by_name(name_hash_keys, &qualified).or_else(|| {
                                     if lld {
@@ -242,6 +241,7 @@ where
                                     lazy.entry_by_name(name_hash_keys, &qualified)
                                 });
                             if let Some(target) = target {
+                                if resolved && lazy.order().backward(target.as_match(lazy).member.index(), file_index) { continue; }
                                 seed.queue.push(dso_reference(lazy, target, file_index));
                                 if want_why {
                                     seed.names.push(name);

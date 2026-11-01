@@ -76,6 +76,7 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
         let old_size = p.outsecs[id.index()].size;
         let mut old_cursor = 0;
         let mut cursor = 0;
+        let mut writable_input = false;
         for body in &output.body {
             match body {
                 SecCommand::Input(spec) => {
@@ -100,6 +101,10 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                         }
                         inputs.sort_by_key(|x| x.0);
                         for (off, oi, si, h) in inputs {
+                            writable_input |= h.characteristics & 0x80000000 != 0;
+                            if writable_input {
+                                p.outsecs[id.index()].chars |= 0x80000000;
+                            }
                             old_cursor = old_cursor
                                 .max(off + u64::from(h.size_of_raw_data.max(h.virtual_size)));
                             claimed[oi][si] = true;
@@ -133,7 +138,7 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                             matched[ti] = false;
                             cursor = bald_pe_script_plan::environment::align(cursor, 4)?;
                             let out = &mut p.outsecs[id.index()];
-                            if out.chars & 0x60 == 0 {
+                            if !writable_input {
                                 out.chars &= !0x80000000;
                             }
                             out.chars = (out.chars | p_chars(kind)) & !0x80;
@@ -195,14 +200,16 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                 .ok_or_else(|| anyhow::anyhow!("PE synthetic tail overflows"))
         };
         for (oi, o) in objects.iter().enumerate() {
-            for (si, _) in o.sections.iter().enumerate() {
+            for (si, header) in o.sections.iter().enumerate() {
                 let pl = &mut p.placements[oi][si];
                 if !claimed[oi][si] && !pl.dropped && pl.out == id {
                     pl.off = shift(pl.off)?;
+                    p.outsecs[id.index()].chars |= header.characteristics & 0x80000000;
                 }
             }
         }
         if p.common_out == Some(id) {
+            p.outsecs[id.index()].chars |= 0x80000000;
             for off in p.common_place.values_mut() {
                 *off = shift(*off)?;
             }
@@ -212,6 +219,9 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
         }
         cursor = shift(old_size)?;
         p.outsecs[id.index()].size = cursor;
+        if output.readonly {
+            p.outsecs[id.index()].chars &= !0x80000000;
+        }
     }
     Ok(())
 }

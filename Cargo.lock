@@ -1814,6 +1814,7 @@ dependencies = [
 name = "bald-elf-extraction-dependencies"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-input-types",
  "bald-layout-dyn-common",
  "rustc-hash",
@@ -2425,6 +2426,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-types",
  "bald-script-early",
+ "bald-script-expr",
  "bald-script-linker-made",
  "bald-script-sections",
  "bald-script-wrap",

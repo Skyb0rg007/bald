@@ -326,3 +326,28 @@ fn active_wrap_preserves_command_definition_order() {
         assert!(row.contains(expected), "{table}");
     }
 }
+
+#[test]
+fn unused_wrap_exports_original_names_from_shared_outputs() {
+    let t = TestDir::new();
+    let input = x86_64(&t, "entry.s", ".globl other\nother: ret\n");
+    let script = t.path("script.ld");
+    std::fs::write(&script, "s0 = 42;").unwrap();
+    for definitions in [
+        vec!["--defsym=s0=42"],
+        vec!["--defsym=s0=other"],
+        vec!["-T", script.to_str().unwrap()],
+    ] {
+        let mut flags = vec!["-shared", "--wrap=s0"];
+        flags.extend(definitions);
+        success(&link(&t, true, &[&input], &flags));
+        let table = readelf_stdout(&["--dyn-syms", "-W"], &t.path("image"));
+        assert!(
+            table
+                .lines()
+                .any(|l| l.split_whitespace().last() == Some("s0")),
+            "{table}"
+        );
+        assert!(!table.contains("__wrap_s0"), "{table}");
+    }
+}
