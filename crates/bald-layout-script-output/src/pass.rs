@@ -170,7 +170,7 @@ pub fn load_address(
         } else {
             align_up(cursor, if lld { section.align.max(1) } else { declared_align })
         }
-    } else if !lld && named_address || lld && previous_load && !named_address {
+    } else if lld && previous_load && !named_address {
         address
     } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
         if !lld && address < last_vma && size != 0 && address + size <= last_vma {
