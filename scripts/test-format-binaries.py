@@ -108,7 +108,11 @@ def main():
         source.write_text("int value=42; int entry(void){return value;}\n")
         cases = [
             ("bald-elf", "x86_64-unknown-linux-gnu", ["--no-fork", "-e", "entry"]),
-            ("bald-macho", "x86_64-apple-darwin", ["--no-fork", "-static", "-e", "_entry"]),
+            (
+                "bald-macho", "x86_64-apple-macos11.0",
+                ["--no-fork", "-static", "-e", "_entry", "-arch", "x86_64",
+                 "-platform_version", "macos", "11.0", "11.0"],
+            ),
             ("bald-pe", "x86_64-pc-windows-msvc", ["--no-fork", "-e", "entry"]),
             ("bald-wasm", "wasm32-unknown-unknown", ["--no-entry", "--export=entry"]),
         ]

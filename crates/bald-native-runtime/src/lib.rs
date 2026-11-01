@@ -273,6 +273,8 @@ fn run(
     if let Some(target) = target
         && target != input_format
     {
+        // Rejecting another format is not a failed link of the existing output.
+        failure_cleanup.commit();
         return Err(CliFailure::categorized(
             ErrorKind::InvalidInvocation,
             anyhow::anyhow!("this executable links {target:?} inputs; detected {input_format:?}"),
