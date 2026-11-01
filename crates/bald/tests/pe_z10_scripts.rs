@@ -157,3 +157,18 @@ fn gnu_pe_insert_accepts_empty_default_output_statements() {
         }
     }
 }
+
+#[test]
+fn script_repacking_keeps_zero_size_file_sorted_inputs() {
+    if !tools() { return; }
+    let t = P::new();
+    let full = t.assemble("zfull", "x86_64-windows-gnu", ".text\n.globl entry\nentry: ret\n.section .tag,\"dw\"\n.byte 0x42\n");
+    let empty = t.assemble("aempty", "x86_64-windows-gnu", ".section .tag,\"dw\"\n.globl marker\nmarker:\n");
+    let script = t.path("order.ld");
+    std::fs::write(&script, "SECTIONS { .text : { *(.text) } .data : { QUAD(marker) KEEP(SORT(*)(.tag)) } }").unwrap();
+    let exe = t.path("order.exe");
+    run(bald("entry", &exe).arg(&full).arg(&empty).arg("-T").arg(&script));
+    let (rva, data) = pe_section(&exe, b".data");
+    assert_eq!(u64::from_le_bytes(data[..8].try_into().unwrap()), 0x140000000 + u64::from(rva) + 8);
+    assert_eq!(data[8], 0x42);
+}

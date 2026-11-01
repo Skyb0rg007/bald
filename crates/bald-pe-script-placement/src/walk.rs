@@ -303,7 +303,7 @@ pub fn run<'a>(
                                         }
                                         claimed[oi][si] = true;
                                         ranges.push((
-                                            pl.off,
+                                            pl.script_sequence,
                                             oi,
                                             si,
                                             u64::from(

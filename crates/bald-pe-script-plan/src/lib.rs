@@ -26,6 +26,7 @@ pub fn apply<'a>(
         .map(|o| vec![false; o.sections.len()])
         .collect();
     let old = plan.placements.clone();
+    let mut script_sequence = 0u32;
     for out in &mut plan.outsecs {
         out.size = 0;
         out.chars = 0;
@@ -176,6 +177,8 @@ pub fn apply<'a>(
                                 let p = &mut plan.placements[oi][si];
                                 p.out = id;
                                 p.off = cursor;
+                                p.script_sequence = script_sequence;
+                                script_sequence = script_sequence.checked_add(1).context("too many script inputs")?;
                                 cursor = cursor
                                     .checked_add(u64::from(
                                         header.size_of_raw_data.max(header.virtual_size),

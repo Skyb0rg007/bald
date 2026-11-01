@@ -724,7 +724,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             dropped,
             collected: false,
             folded: flags & 1 != 0,
-            local_only: flags & 2 != 0,
+            local_only: flags & 2 != 0, script_sequence: 0,
         };
         let len = c.num()?;
         let capacity = c.num()?;

@@ -812,6 +812,8 @@ pub struct LinkOutput {
 /// Where an input section landed: (out-section index, offset within it).
 #[derive(Clone, Copy, Default)]
 pub struct Placement {
+    /// Statement sequence, retained when zero-sized inputs share offsets.
+    pub script_sequence: u32,
     pub out: OutputSectionId,
     pub off: u64,
     pub dropped: bool,
