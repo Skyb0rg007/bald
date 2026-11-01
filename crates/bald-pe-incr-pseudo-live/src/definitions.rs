@@ -155,7 +155,25 @@ fn prepare_present(
             alias
         })
         .collect::<Vec<_>>();
+    let scopes = view.scopes().ok_or("generated bindings lack exact source scopes")?;
+    let mut numeric = BTreeMap::new();
+    for &key in targets.keys() {
+        let alias = aliases.get(key).ok_or("generated binding lacks an alias proof")?;
+        let sources: Vec<_> = if alias.source == alias.base {
+            aliases.for_base(alias.base).map(|a| a.source).collect()
+        } else {
+            vec![key]
+        };
+        let mut users = BTreeSet::new();
+        for source in sources {
+            users.extend(scopes.users(source).ok_or("unreadable generated binding source scope")?);
+        }
+        numeric.insert(key, users.into_iter().collect::<Vec<_>>());
+    }
     let next = view.rebind(&rows).ok_or("cannot retire generated auto-import ownership")?;
+    if let Some(roots) = &mut state.roots {
+        roots.numeric_users.get_or_insert_with(Default::default).extend(numeric);
+    }
     for &key in targets.keys() {
         if let Some(roots) = &mut state.roots
             && roots.for_key(key).any(|root| matches!(root.action, bald_pe_incr_roots::Action::Alias(_)))
@@ -208,4 +226,75 @@ fn propagate_present(state: &mut State<'_>, bases: impl Iterator<Item = u128>) -
         state.add(key, value);
     }
     Ok(keys)
+}
+
+/// Real providers of managed aliases own storage independently of sections.
+pub fn live_outputs(state: &State<'_>) -> Vec<u32> {
+    let Some(view) = state.pseudo.as_deref().and_then(View::parse) else {
+        return Vec::new();
+    };
+    view.aliases()
+        .rows()
+        .filter(|a| a.source == a.base && !a.owned)
+        .filter_map(|a| match state.resolve_key(a.source) {
+            Some(Resolved::Defined { out, .. }) => Some(out),
+            _ => None,
+        })
+        .collect()
+}
+
+#[derive(Default)]
+pub struct Publics {
+    pub values: Vec<(Vec<u8>, u64, u32)>,
+    pub retired: Vec<u128>,
+}
+/// Public aliases in replayed inputs follow their current selected provider.
+pub fn publics(state: &State<'_>, objects: &[(usize, CoffObject<'_>)]) -> Publics {
+    let Some(view) = state.pseudo.as_deref().and_then(View::parse) else {
+        return Publics::default();
+    };
+    let mut names = BTreeSet::new();
+    let mut retired = BTreeSet::new();
+    for (_, object) in objects {
+        for symbol in &object.symbols {
+            if !matches!(
+                symbol.storage_class,
+                IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+            ) {
+                continue;
+            }
+            let name = object.symbol_name(symbol);
+            if view.aliases().get(name_key(name)).is_some() {
+                retired.insert(name_key(name));
+            }
+            if view.aliases().get(name_key(name)).is_some_and(|alias| {
+                alias.source == alias.base && alias.owned
+                    || alias.source != alias.base
+                        && matches!(state.resolve_key(alias.base), Some(Resolved::Defined { .. }))
+            }) {
+                names.insert(name.to_vec());
+            }
+        }
+    }
+    for alias in view.aliases().rows().filter(|alias| alias.source == alias.base && alias.owned) {
+        if let Some(name) = view.provider_name(alias.import).and_then(|name| name.strip_prefix(b"__imp_")) {
+            names.insert(name.to_vec());
+            retired.insert(alias.source);
+        }
+    }
+    let publics = names
+        .into_iter()
+        .filter_map(|name| {
+            let (rva, out) = match state.resolve(&name)? {
+                Resolved::Defined { rva, out } => (rva, out),
+                Resolved::Address(rva) => {
+                    let out = state.outputs.iter().position(|o| o.rva <= rva && rva < o.rva + o.size)?;
+                    (rva, out as u32)
+                }
+                Resolved::Absolute(_) | Resolved::Gone => return None,
+            };
+            Some((name, rva, out))
+        })
+        .collect();
+    Publics { values: publics, retired: retired.into_iter().collect() }
 }

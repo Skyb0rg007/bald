@@ -354,6 +354,10 @@ impl<'a> Roots<'a> {
     }
     pub fn covered(&self, key: u128) -> bool {
         let mut rows = self.for_key(key);
-        rows.next().is_some_and(|r| r.action != Action::Unknown) && rows.all(|r| r.action != Action::Unknown)
+        let first = rows.next();
+        first.map_or_else(
+            || self.numeric_users.as_ref().is_some_and(|users| users.contains_key(&key)),
+            |root| root.action != Action::Unknown,
+        ) && rows.all(|r| r.action != Action::Unknown)
     }
 }

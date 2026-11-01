@@ -488,7 +488,11 @@ fn prepare_checked(
         streams.insert(index, headers.headers.to_vec());
     }
     if linker {
-        let sizes: Vec<_> = changes.iter().flat_map(|c| c.sizes.iter().copied()).collect();
+        let sizes: Vec<_> = changes
+            .iter()
+            .flat_map(|c| c.sizes.iter().copied())
+            .chain(edits.removed.iter().map(|c| (c.section, c.offset, c.size, 0)))
+            .collect();
         bald_pdb_incremental_linker::modules::refresh(
             &reader,
             &mut dbi,

@@ -86,6 +86,9 @@ pub fn update_kind(
             if !matches!(root.action, bald_pe_incr_roots::Action::Entry | bald_pe_incr_roots::Action::Export(_)) {
                 continue;
             }
+            if guard.untyped.binary_search(&root.key).is_ok() {
+                continue;
+            }
             let executable =
                 |out: &bald_pe_incr_model::OutputState| out.chars & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0;
             let rva = match state.resolve_key(root.key) {

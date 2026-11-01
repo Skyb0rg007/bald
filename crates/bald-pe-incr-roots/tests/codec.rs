@@ -207,3 +207,12 @@ fn transient_numeric_users_do_not_change_recorded_root_bytes() {
     assert!(reopened.numeric_users.is_none());
     assert!(reopened.covered(1));
 }
+
+#[test]
+fn exact_numeric_scopes_cover_absent_roots_but_preserve_unknown_obligations() {
+    let mut roots = Roots::record([Root { key: 2, action: Action::Unknown }].into_iter());
+    assert!(!roots.covered(1));
+    roots.numeric_users = Some(Box::new(std::collections::BTreeMap::from([(1, vec![3]), (2, vec![3])])));
+    assert!(roots.covered(1));
+    assert!(!roots.covered(2));
+}

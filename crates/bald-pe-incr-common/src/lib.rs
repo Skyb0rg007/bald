@@ -20,8 +20,9 @@ pub struct Allocation {
     pub size: u64,
 }
 impl Arena {
-    /// The output cursor certifies that a cached allocation has already been
-    /// reserved. A future or foreign row cannot appropriate unclaimed space.
+    /// An owned span precedes the allocation cursor or lies beyond the growth
+    /// reserve, as original COMMONs appended by output merging can. Neither
+    /// case can appropriate space the allocator has yet to claim.
     pub fn valid(self, output: &OutputState) -> bool {
         self.capacity != 0
             && output.reserve.0 <= output.cursor
@@ -33,7 +34,10 @@ impl Arena {
                 .rva
                 .checked_add(self.offset)
                 .is_some_and(|rva| rva.is_multiple_of(self.alignment) && rva.checked_add(self.capacity).is_some())
-            && self.offset.checked_add(self.capacity).is_some_and(|end| end <= output.cursor && end <= output.size)
+            && self
+                .offset
+                .checked_add(self.capacity)
+                .is_some_and(|end| end <= output.size && (end <= output.cursor || self.offset >= output.reserve.1))
     }
 }
 /// The caller supplies the independently proved selected size and alignment;

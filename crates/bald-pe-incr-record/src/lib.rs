@@ -271,6 +271,18 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         Vec::new()
     };
     let merges = merges(inputs);
+    if !inputs.options.auto_import
+        && let Some(session) = &inputs.options.replan
+    {
+        let _ = bald_pe_incr_absolute::record_common(
+            session,
+            inputs.options.incremental_generation,
+            inputs.objects,
+            &objects,
+            p,
+            inputs.options.allow_multiple_definition || inputs.options.force_multiple,
+        );
+    }
     let weak = private_weak.then(|| bald_pe_incr_weak_state::record::record(inputs, &objects)).flatten();
     let mut roots = bald_pe_incr_root_record::record(
         &bald_pe_incr_root_record::Inputs {

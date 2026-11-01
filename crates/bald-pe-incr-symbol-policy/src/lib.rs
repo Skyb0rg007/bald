@@ -66,6 +66,8 @@ pub fn record(
             b"__bss_end__",
             b"___tls_start__",
             b"___tls_end__",
+            b"__IAT_start__",
+            b"__IAT_end__",
         ] {
             if definitions.get(name).is_some_and(|d| d.source().is_some()) {
                 linker.push(name_key(name));

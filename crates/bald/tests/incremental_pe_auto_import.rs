@@ -322,7 +322,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                         u32::from(count != 0),
                         "{target} derived={derived} step={step}: guard IAT count"
                     );
-                    if count == 0 {
+                    if warm_imports.is_empty() {
                         assert!(guard.slots.is_empty(), "retired loader cells retained guard ownership");
                     }
                     for prefix in ["warm", "fresh"] {

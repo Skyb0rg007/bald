@@ -23,10 +23,48 @@ pub fn record(
     view: View<'_>,
     allow_multiple: bool,
 ) -> Option<()> {
-    if view.aliases().rows().len() == 0 {
+    let managed = view.aliases().rows().map(|alias| alias.source).collect();
+    record_managed(session, generation, objects, states, &managed, allow_multiple)
+}
+/// Retain native COMMON providers even when auto-imports are disabled.
+pub fn record_common(
+    session: &Session,
+    generation: [u8; 16],
+    objects: &[CoffObject<'_>],
+    states: &[bald_pe_incr_model::ObjectState],
+    prepared: &bald_pe_write_prepare::Prepared<'_>,
+    allow_multiple: bool,
+) -> Option<()> {
+    let managed: BTreeSet<_> = objects
+        .iter()
+        .flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.common_size().is_some())
+                .map(|symbol| name_key(object.symbol_name(symbol)))
+        })
+        .collect();
+    if managed.is_empty() {
         return Some(());
     }
-    let mut definers = view.aliases().rows().map(|a| (a.source, Vec::new())).collect::<BTreeMap<_, _>>();
+    let bytes: Vec<_> = managed.iter().flat_map(|key| key.to_le_bytes()).collect();
+    session.record_owned(key(generation, b"common-managed", 0), bytes);
+    record_managed(session, generation, objects, states, &managed, allow_multiple)?;
+    bald_pe_incr_common::record(session, generation, prepared)
+}
+fn record_managed(
+    session: &Session,
+    generation: [u8; 16],
+    objects: &[CoffObject<'_>],
+    states: &[bald_pe_incr_model::ObjectState],
+    managed: &BTreeSet<u128>,
+    allow_multiple: bool,
+) -> Option<()> {
+    if managed.is_empty() {
+        return Some(());
+    }
+    let mut definers = managed.iter().map(|&key| (key, Vec::new())).collect::<BTreeMap<_, _>>();
     let alignments = bald_pe_write_symbols::symbols::common_alignments(objects)
         .ok()
         .map(|map| map.into_iter().map(|(name, value)| (name_key(name), value)).collect::<BTreeMap<_, _>>());
@@ -34,13 +72,13 @@ pub fn record(
     let mut owners = Vec::new();
     for (owner, object) in objects.iter().enumerate() {
         let owner = u32::try_from(owner).ok()?;
-        let bindings = bindings(object, view)?;
+        let bindings = bindings(object, managed)?;
         let guard = if bindings.is_empty() && object.directives().len() == 0 {
             0
         } else {
             states.get(owner as usize)?.invariants
         };
-        let aligned = facts::alignments(object, view);
+        let aligned = facts::alignments(object, managed);
         for row in &aligned {
             alignment_owners.entry(row.key).or_default().push(Aligner { owner, guard, value: row.value });
         }
@@ -49,14 +87,14 @@ pub fn record(
                 let name = object.symbol_name(symbol);
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                     && (symbol.section_number == IMAGE_SYM_ABSOLUTE || symbol.common_size().is_some())
-                    && eligible(view, name)
+                    && eligible(managed, name)
                 {
                     session.record(key(generation, b"spelling", name_key(name)), name);
                 }
             }
-            owners.push((owner, Owner { guard, fixed: fixed(object, view), bindings, alignments: aligned }));
+            owners.push((owner, Owner { guard, fixed: fixed(object, managed), bindings, alignments: aligned }));
         }
-        for (key, row) in definitions(object, owner, view, guard) {
+        for (key, row) in definitions(object, owner, managed, guard) {
             definers.get_mut(&key)?.push(row);
         }
     }
@@ -95,15 +133,24 @@ pub fn prepare(
     invariants: &[u64],
     cache: CacheRead<'_>,
 ) -> Result<Prepared, Decline> {
-    let Some(view) = state.pseudo.as_deref().and_then(View::parse) else {
-        return Ok(Prepared::default());
-    };
     if !objects.iter().zip(invariants).any(|((owner, _), digest)| state.objects[*owner].invariants != *digest) {
         return Ok(Prepared::default());
     }
     // Only a fixed-binding transition opens this session; ordinary body edits
     // retain their established path and make no derived-store lookups.
     let session = Session::open_proven(cache, "pe").ok_or("absolute provider facts have no derived store")?;
+    let managed: BTreeSet<u128> = if let Some(view) = state.pseudo.as_deref().and_then(View::parse) {
+        view.aliases().rows().map(|alias| alias.source).collect()
+    } else {
+        let Some(bytes) = session.retained(key(state.generation, b"common-managed", 0)) else {
+            return Ok(Prepared::default());
+        };
+        if !bytes.len().is_multiple_of(16) {
+            return Err("unreadable native COMMON namespace".into());
+        }
+        bytes.as_chunks::<16>().0.iter().map(|key| u128::from_le_bytes(*key)).collect()
+    };
+    let managed = &managed;
     let mut changed = BTreeMap::new();
     let mut guards = BTreeMap::new();
     let mut changed_alignments = BTreeMap::new();
@@ -114,9 +161,9 @@ pub fn prepare(
         if state.objects[*owner].invariants == guard {
             continue;
         }
-        let current = bindings(object, view).ok_or("conflicting absolute definitions within an owner")?;
-        let fixed = fixed(object, view);
-        let aligned = facts::alignments(object, view);
+        let current = bindings(object, managed).ok_or("conflicting absolute definitions within an owner")?;
+        let fixed = fixed(object, managed);
+        let aligned = facts::alignments(object, managed);
         let old_guard = state.objects[*owner].invariants;
         let old = if let Some(bytes) = session.retained(key(state.generation, b"owner", *owner as u128)) {
             let old = Owner::decode(&bytes).ok_or("unreadable absolute provider owner")?;
@@ -147,7 +194,7 @@ pub fn prepare(
         rows.push((key(state.generation, b"owner", *owner as u128), next.encode()));
         changed.insert(
             *owner,
-            definitions(object, u32::try_from(*owner).map_err(|_| "absolute owner exceeds u32")?, view, guard),
+            definitions(object, u32::try_from(*owner).map_err(|_| "absolute owner exceeds u32")?, managed, guard),
         );
     }
     if changed.is_empty() {

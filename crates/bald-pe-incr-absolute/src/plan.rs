@@ -30,7 +30,9 @@ pub fn build(
     image: &mut Image<'_>,
     headers: &Headers,
 ) -> Result<Plan, Decline> {
-    if state.pseudo.is_none() {
+    if state.pseudo.is_none()
+        && !objects.iter().any(|(_, object)| object.symbols.iter().any(|s| s.common_size().is_some()))
+    {
         return Ok(Plan { headers: None, invariants: Vec::new(), bindings: Prepared::default() });
     }
     build_present(state, objects, cache, image, headers)
@@ -43,16 +45,8 @@ fn build_present(
     image: &mut Image<'_>,
     headers: &Headers,
 ) -> Result<Plan, Decline> {
-    let invariants = if state
-        .pseudo
-        .as_deref()
-        .and_then(bald_pe_incr_pseudo_state::View::parse)
-        .is_some_and(|view| view.aliases().rows().len() != 0)
-    {
-        objects.iter().map(|(_, object)| bald_pe_incr_refs::policy::invariants_digest(object)).collect()
-    } else {
-        Vec::new()
-    };
+    let invariants =
+        objects.iter().map(|(_, object)| bald_pe_incr_refs::policy::invariants_digest(object)).collect::<Vec<_>>();
     let mut bindings = prepare(state, objects, &invariants, cache)?;
     let headers = bindings.materialize(state, image, headers)?;
     bindings.values.sort_unstable_by_key(|row| row.0);

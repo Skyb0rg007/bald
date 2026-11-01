@@ -98,3 +98,20 @@ fn fixed_arena_rows_reject_torn_and_ambiguous_coordinates() {
     assert_ne!(key([1; 16], 7), key([2; 16], 7));
     assert_ne!(key([1; 16], 7), key([1; 16], 8));
 }
+
+#[test]
+fn original_merged_common_can_follow_the_growth_reserve() {
+    let mut out = output();
+    out.size = 2048;
+    out.reserve = (128, 1024);
+    out.cursor = 128;
+    let original = Arena { output: 4, offset: 1536, capacity: 64, alignment: 512 };
+    assert!(original.valid(&out));
+    let reused = allocate(4, &mut out, Some(original), 32, 16).unwrap();
+    assert_eq!(reused.arena, original);
+    assert_eq!(out.cursor, 128);
+    let unclaimed = Arena { offset: 512, ..original };
+    assert!(!unclaimed.valid(&out));
+    let grown = allocate(4, &mut out, Some(original), 128, 16).unwrap();
+    assert!(grown.arena.offset + grown.arena.capacity <= out.reserve.1);
+}

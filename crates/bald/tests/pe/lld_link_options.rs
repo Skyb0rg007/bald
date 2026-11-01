@@ -516,7 +516,8 @@ fn gnu_style_links_ignore_drectve_image_settings() {
     run(bald("start", &out).args(["-m", "i386pep"]).arg(&object));
     assert!(header_field(&out, "Subsystem").contains("WINDOWS_CUI"));
     assert_eq!(header_field(&out, "SizeOfStackReserve"), "2097152");
-    assert_eq!(header_field(&out, "CheckSum"), "0x0");
+    // GNU emits a checksum independently of the ignored /RELEASE directive.
+    assert_ne!(header_field(&out, "CheckSum"), "0x0");
     assert_runs_42(&out);
 }
 
@@ -1471,8 +1472,10 @@ fn include_discard_and_padding_options() {
     let image = link("glob.exe", &["/entry:main", "/includeglob:wanted_*"], &[&exe, &library]);
     assert!(file_has_u64(&image, A) && !file_has_u64(&image, B));
 
-    let sections =
-        t.cc("sections.c", "__attribute__((section(\".gone$a\"))) int gone = 5;\nint main(void){ return 0; }\n");
+    let sections = t.cc(
+        "sections.c",
+        "__attribute__((used, section(\".gone$a\"))) static int gone = 5;\nint main(void){ return 0; }\n",
+    );
     let image = link("kept.exe", &["/entry:main"], &[&sections]);
     assert!(pe_has_section(&image, b".gone"));
     let image = link("discarded.exe", &["/entry:main", "/discard-section:.gone$a"], &[&sections]);
@@ -1797,8 +1800,11 @@ fn load_config_larger_than_its_section_is_rejected() {
     };
     for (size, valid) in [(0x100, true), (0x140, false)] {
         let object = t.cc(&format!("config_{size:x}.s"), &source(size));
-        let mut command = bald("main", &t.path("config.exe"));
-        command.arg(&object);
+        let mut command = bald_as_lld_link(t.dir.path());
+        command
+            .args(["/entry:main", "/subsystem:console", "/nodefaultlib"])
+            .arg(format!("/out:{}", t.path("config.exe").display()))
+            .arg(&object);
         if valid {
             run(&mut command);
         } else {
@@ -2452,7 +2458,6 @@ fn merged_common_pdb_groups_match_lld_after_incremental_growth() {
                 "/incremental",
                 "/opt:noref",
                 "--stats",
-                "--enable-auto-import",
             ]);
             if let Some(merge) = extra_merge {
                 command.arg(merge);
@@ -2473,8 +2478,10 @@ fn merged_common_pdb_groups_match_lld_after_incremental_growth() {
                 &format!("int common[{count}]; extern char anchor[]; int entry(void){{return common[0]+anchor[0];}}"),
                 &["-fcommon"],
             );
-            let (cached, stats) = link(bald_as_lld_link(t.dir.path()), "bld", true);
-            let (fresh, _) = link(bald_as_lld_link(t.dir.path()), "new", false);
+            // COFF groups use MSVC policy; MinGW PDBs omit these records.
+            let native = || bald_as_lld_link(t.dir.path());
+            let (cached, stats) = link(native(), "bld", true);
+            let (fresh, _) = link(native(), "new", false);
             let mut reference = reference_lld(Flavor::LldLink);
             reference.current_dir(t.dir.path()).args([
                 "/nodefaultlib",

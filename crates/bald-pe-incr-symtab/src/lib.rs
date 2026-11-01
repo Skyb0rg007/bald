@@ -326,11 +326,16 @@ pub fn refresh_bounds(state: &mut State) {
 // Keep absent-feature checks in the caller: entering the full repair routine
 // needlessly faults in its code and stack on ordinary warm links.
 #[inline(always)]
-pub fn retire_bounds(state: &mut State, objects: &[(usize, CoffObject<'_>)], layouts: &[Layout]) -> Result<(), String> {
+pub fn retire_bounds(
+    state: &mut State,
+    objects: &[(usize, CoffObject<'_>)],
+    layouts: &[Layout],
+    synthetic: &[u32],
+) -> Result<(), String> {
     if state.symtab_policy.first().copied().unwrap_or(0) & 8 == 0 {
         return Ok(());
     }
-    retire_bounds_present(state, objects, layouts)
+    retire_bounds_present(state, objects, layouts, synthetic)
 }
 
 #[inline(never)]
@@ -338,6 +343,7 @@ fn retire_bounds_present(
     state: &mut State,
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
+    synthetic: &[u32],
 ) -> Result<(), String> {
     if state.symtab_policy.first().copied().unwrap_or(0) & 8 == 0 {
         return Ok(());
@@ -345,7 +351,7 @@ fn retire_bounds_present(
     let metadata = bald_pe_incr_symbol_policy::decode(&state.symtab_policy)?;
     let flags = metadata.flags;
     let identities = &metadata.linker;
-    let mut live = FxHashSet::default();
+    let mut live: FxHashSet<_> = synthetic.iter().copied().collect();
     for (index, object) in state.objects.iter().enumerate().filter(|(i, _)| !state.in_patch.contains(i)) {
         let _ = index;
         if let Some(detail) = &object.detail {
@@ -712,3 +718,118 @@ fn rewrite(
 
 #[cfg(test)]
 mod geometry_tests;
+
+/// GNU linker public names whose current membership follows generated storage.
+pub fn public_names() -> [&'static [u8]; 24] {
+    [
+        b"__data_start__",
+        b"__data_end__",
+        b"__bss_start__",
+        b"__bss_end__",
+        b"___tls_start__",
+        b"___tls_end__",
+        b"__IAT_start__",
+        b"__IAT_end__",
+        b"__RUNTIME_PSEUDO_RELOC_LIST__",
+        b"___RUNTIME_PSEUDO_RELOC_LIST__",
+        b"__RUNTIME_PSEUDO_RELOC_LIST_END__",
+        b"___RUNTIME_PSEUDO_RELOC_LIST_END__",
+        b"__rt_psrelocs_start",
+        b"__rt_psrelocs_end",
+        b"__guard_fids_table",
+        b"___guard_fids_table",
+        b"__guard_iat_table",
+        b"___guard_iat_table",
+        b"__guard_longjmp_table",
+        b"___guard_longjmp_table",
+        b"__guard_eh_cont_table",
+        b"___guard_eh_cont_table",
+        b"__safe_se_handler_table",
+        b"___safe_se_handler_table",
+    ]
+}
+pub fn public_bounds(state: &State) -> Vec<(Vec<u8>, u64, u32)> {
+    if state.symtab_policy.first().copied().unwrap_or(0) & 8 == 0 {
+        return Vec::new();
+    }
+    public_names()
+        .into_iter()
+        .filter_map(|name| match state.resolve(name) {
+            Some(Resolved::Defined { rva, out }) => Some((name.to_vec(), rva, out)),
+            _ => None,
+        })
+        .collect()
+}
+/// Retired IAT slots also retire their generated GNU bounds; input definitions win.
+pub fn refresh_iat(state: &mut State, headers: &Headers, image: &Image<'_>) -> Result<Vec<u128>, String> {
+    let policy = bald_pe_incr_symbol_policy::decode(&state.symtab_policy)?;
+    if policy.flags & 8 == 0 {
+        return Ok(Vec::new());
+    }
+    let (rva, size) = current_iat(headers, image)?;
+    let mut changes = Vec::new();
+    for (name, address) in [(b"__IAT_start__".as_slice(), rva), (b"__IAT_end__".as_slice(), rva + size)] {
+        let key = name_key(name);
+        let source = if policy.flags & 1 != 0 {
+            !policy.linker.contains(&key) && state.names.search(key).is_ok()
+        } else {
+            policy.linker.contains(&key)
+        };
+        if source {
+            continue;
+        }
+        let value = if size == 0 {
+            Resolved::Gone
+        } else {
+            let out = state
+                .outputs
+                .iter()
+                .position(|o| o.rva <= rva && rva < o.rva + o.size)
+                .ok_or("current IAT has no output section")?;
+            Resolved::Defined { rva: address, out: out as u32 }
+        };
+        if state.resolve_key(key).unwrap_or(Resolved::Gone) != value {
+            changes.push((key, value));
+        }
+    }
+    drop(policy);
+    let keys = changes.iter().map(|&(key, _)| key).collect();
+    for (key, value) in changes {
+        state.add(key, value);
+    }
+    Ok(keys)
+}
+
+// New incremental import tables may live outside the original IAT directory
+// in writable reserves. Derive debugger bounds from the current descriptors.
+fn current_iat(headers: &Headers, image: &Image<'_>) -> Result<(u64, u64), String> {
+    let read = |rva, size| {
+        let at = headers.file_offset(rva).ok_or("import table has no raw storage")?;
+        image.read(at as usize, size).map(|b| b.into_owned()).ok_or("unreadable import table")
+    };
+    let dir = image.read(headers.directory_at(1), 8).ok_or("unreadable import directory")?;
+    let rva = u64::from(u32_at(&dir, 0).ok_or("missing import RVA")?);
+    let size = u32_at(&dir, 4).ok_or("missing import size")? as usize;
+    if rva == 0 || size == 0 {
+        return Ok((0, 0));
+    }
+    let directory = read(rva, size)?;
+    let width = if headers.pe32 { 4 } else { 8 };
+    let mut bounds = None::<(u64, u64)>;
+    for row in bald_pe_incr_tables::imports::descriptors(&directory).as_chunks::<20>().0 {
+        let address = u64::from(u32_at(row, 16).ok_or("missing IAT RVA")?);
+        let lookup = u64::from(u32_at(row, 0).ok_or("missing import lookup RVA")?);
+        let lookup = if lookup == 0 { address } else { lookup };
+        let mut count = 0u64;
+        loop {
+            let entry = read(lookup.checked_add(count * width).ok_or("import lookup overflows")?, width as usize)?;
+            count += 1;
+            if entry.iter().all(|&byte| byte == 0) {
+                break;
+            }
+        }
+        let end = address.checked_add(count * width).ok_or("IAT extent overflows")?;
+        bounds = Some(bounds.map_or((address, end), |(first, last)| (first.min(address), last.max(end))));
+    }
+    Ok(bounds.map_or((0, 0), |(first, end)| (first, end - first)))
+}

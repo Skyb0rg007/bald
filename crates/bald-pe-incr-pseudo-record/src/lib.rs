@@ -51,7 +51,10 @@ pub fn record(
                     .filter(|export| !export.forwarder)
                     .map(|export| symbol_key(export.target.as_slice())),
             )
-            .chain(std::iter::once(symbol_key(opts.entry.as_bytes()))),
+            .chain(std::iter::once(symbol_key(opts.entry.as_bytes())))
+            // Explicit alternate-name declarations are resolver roots even if
+            // no current input has a numeric reference to the spelling.
+            .chain(prepared.alternate_by_source.keys().map(|name| symbol_key(name))),
         active.iter().map(|(key, name)| (*key, name.as_slice())),
     )?;
     let view = bald_pe_incr_pseudo_state::View::parse(&bytes)?;
@@ -74,7 +77,9 @@ pub fn record(
             let names = object
                 .symbols
                 .iter()
-                .filter(|s| s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
+                .filter(|s| {
+                    object.name != "<auto-import>" && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC
+                })
                 .filter_map(|symbol| {
                     let key = symbol_key(object.symbol_name(symbol));
                     if view.aliases().get(key).is_none() && view.provider_name(key).is_none() {

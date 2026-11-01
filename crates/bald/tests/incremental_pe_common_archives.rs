@@ -119,7 +119,7 @@ fn archive_common_providers_coalesce_grow_align_retire_and_restore_imports() {
                         {
                             for (name, size) in [("definition", one), ("peer", two)] {
                                 let common = size.map_or_else(String::new, |size| {
-                                format!(".comm {base},{size},2\n.section .drectve,\"yn\"\n.ascii \" /ALIGNCOMM:{base},{}\"\n", u64::trailing_zeros(alignment))
+                                format!(".comm {base},{size},2\n.section .drectve,\"yn\"\n.ascii \" -aligncomm:{base},{}\"\n", u64::trailing_zeros(alignment))
                             });
                                 compile(
                                     name,

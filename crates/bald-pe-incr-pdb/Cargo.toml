@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-pe-incr-common = { path = "../bald-pe-incr-common" }
 

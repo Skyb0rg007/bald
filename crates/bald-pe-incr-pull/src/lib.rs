@@ -158,11 +158,6 @@ pub fn next<'a>(
             if !needed.contains(&key) || !found.insert(key) {
                 continue;
             }
-            // The member's definition would replace the weak default every
-            // other reference is bound to.
-            if state.weak_default(key) {
-                return Err(format!("{path} would add a member that overrides a weak external's default"));
-            }
             let at = archive
                 .members
                 .binary_search_by_key(&offset, |(offset, _)| *offset)
@@ -174,6 +169,11 @@ pub fn next<'a>(
             let (object, external) = source::location(path, &archive.members[at].1, member);
             if linked.contains(object.as_str()) || pulls.iter().any(|(n, _)| *n == object) {
                 continue;
+            }
+            // Already selected members are handled by their changed-object
+            // proofs. Only a new extraction can replace an unproved default.
+            if state.weak_default(key) {
+                return Err(format!("{path} would add a member that overrides a weak external's default"));
             }
             let body = match archive.members[at].1 {
                 bald_coff_archive::Member::Coff(body) => body,

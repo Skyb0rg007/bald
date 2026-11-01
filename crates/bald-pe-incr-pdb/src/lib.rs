@@ -64,6 +64,7 @@ pub fn update(
     phase: &mut dyn FnMut(&str),
 ) -> Result<PdbWrites, String> {
     let imported = bindings.publics;
+    let pseudo = state.pseudo.as_deref().and_then(bald_pe_incr_pseudo_state::View::parse);
     let pdb = pdb_input.bytes;
     let guid_at =
         bald_pe_incr_directories::guid::offset(image.base(), headers).ok_or("the image has no CodeView record")?;
@@ -186,7 +187,11 @@ pub fn update(
                     .binary_search_by_key(&key, |entry| entry.0)
                     .ok()
                     .is_some_and(|at| state.importable.names[at].1 & 1 != 0);
-            (name, *rva, *out, function)
+            let alias_function = pdb_input.code_publics
+                && code(*out)
+                && matches!(state.resolve_key(key), Some(Resolved::Defined { .. }))
+                && pseudo.and_then(|view| view.aliases().get(key)).is_some_and(|alias| alias.source != alias.base);
+            (name, *rva, *out, function || alias_function)
         });
         let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = (layout.new_names.iter())
             .map(|(name, rva, out, function)| {

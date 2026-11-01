@@ -85,6 +85,24 @@ impl Inputs {
     }
 }
 
+/// Generated owners retain the output-derived names used by PE codegen.
+pub fn has_lto(state: &State<'_>) -> bool {
+    state.objects.iter().any(|object| {
+        let name = object.name.as_str();
+        name.starts_with("<lto:")
+            || name
+                .strip_prefix('<')
+                .and_then(|n| n.strip_suffix('>'))
+                .and_then(|n| n.rsplit_once(".lto."))
+                .is_some_and(|(_, suffix)| {
+                    suffix == "obj"
+                        || suffix
+                            .strip_suffix(".obj")
+                            .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+                })
+    })
+}
+
 /// An unselected native external body is covered by the unchanged archive
 /// index. Bitcode has no retained native owner even when selected: its edits
 /// must rerun code generation, including importing ThinLTO modules.
@@ -93,8 +111,8 @@ pub fn external_paths(state: &State<'_>, paths: &[&str]) -> bool {
         return true;
     }
     // New native bytes do not prove this was a native source last time.
-    // Selected IR contributes through <lto:N> objects, losing its old owner.
-    if state.objects.iter().any(|object| object.name.starts_with("<lto:")) {
+    // Selected IR contributes through generated objects, losing its old owner.
+    if has_lto(state) {
         return false;
     }
     let mut missing: BTreeSet<_> = paths.iter().copied().collect();

@@ -2,10 +2,9 @@
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_incr_provider_facts::codec::{Alignment, Binding, Definer};
-use bald_pe_incr_pseudo_state::View;
 use bald_pe_incr_state::state::name_key;
 use bald_relink_reuse::Key;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 pub(crate) fn key(generation: [u8; 16], kind: &[u8], id: u128) -> [u8; 16] {
     let mut key = Key::default();
     key.bytes(b"pe-auto-import-absolute-v1");
@@ -14,16 +13,16 @@ pub(crate) fn key(generation: [u8; 16], kind: &[u8], id: u128) -> [u8; 16] {
     key.bytes(&id.to_le_bytes());
     key.finish()
 }
-pub(crate) fn eligible(view: View<'_>, name: &[u8]) -> bool {
-    name != b"@feat.00" && view.aliases().get(name_key(name)).is_some()
+pub(crate) fn eligible(managed: &BTreeSet<u128>, name: &[u8]) -> bool {
+    name != b"@feat.00" && managed.contains(&name_key(name))
 }
-pub(crate) fn bindings(object: &CoffObject<'_>, view: View<'_>) -> Option<Vec<Binding>> {
+pub(crate) fn bindings(object: &CoffObject<'_>, managed: &BTreeSet<u128>) -> Option<Vec<Binding>> {
     let mut rows = Vec::new();
     for symbol in &object.symbols {
         let name = object.symbol_name(symbol);
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
             && (symbol.section_number == IMAGE_SYM_ABSOLUTE || symbol.common_size().is_some())
-            && eligible(view, name)
+            && eligible(managed, name)
         {
             rows.push(Binding {
                 key: name_key(name),
@@ -42,42 +41,47 @@ pub(crate) fn bindings(object: &CoffObject<'_>, view: View<'_>) -> Option<Vec<Bi
     rows.dedup_by_key(|r| r.key);
     Some(rows)
 }
-pub(crate) fn alignments(object: &CoffObject<'_>, view: View<'_>) -> Vec<Alignment> {
+pub(crate) fn alignments(object: &CoffObject<'_>, managed: &BTreeSet<u128>) -> Vec<Alignment> {
     let mut values = BTreeMap::<u128, u64>::new();
     for value in object.directive_values(b"aligncomm") {
         if let Some((name, alignment)) =
-            bald_pe_write_symbols::symbols::common_alignment(value).filter(|(name, _)| eligible(view, name))
+            bald_pe_write_symbols::symbols::common_alignment(value).filter(|(name, _)| eligible(managed, name))
         {
             values.entry(name_key(name)).and_modify(|old| *old = (*old).max(alignment)).or_insert(alignment);
         }
     }
     values.into_iter().map(|(key, value)| Alignment { key, value }).collect()
 }
-pub(crate) fn fixed(object: &CoffObject<'_>, view: View<'_>) -> u64 {
+pub(crate) fn fixed(object: &CoffObject<'_>, managed: &BTreeSet<u128>) -> u64 {
     let directives: Vec<_> = object
         .directives()
         .filter(|(name, value)| {
             !(name.eq_ignore_ascii_case(b"aligncomm")
                 && value
                     .and_then(bald_pe_write_symbols::symbols::common_alignment)
-                    .is_some_and(|(target, _)| eligible(view, target)))
+                    .is_some_and(|(target, _)| eligible(managed, target)))
         })
         .collect();
     bald_pe_incr_refs::policy::invariants_scoped(
         object,
         |symbol, name| {
-            (symbol.section_number != IMAGE_SYM_ABSOLUTE && symbol.common_size().is_none()) || !eligible(view, name)
+            (symbol.section_number != IMAGE_SYM_ABSOLUTE && symbol.common_size().is_none()) || !eligible(managed, name)
         },
         &directives,
     )
 }
-pub(crate) fn definitions(object: &CoffObject<'_>, owner: u32, view: View<'_>, guard: u64) -> BTreeMap<u128, Definer> {
+pub(crate) fn definitions(
+    object: &CoffObject<'_>,
+    owner: u32,
+    managed: &BTreeSet<u128>,
+    guard: u64,
+) -> BTreeMap<u128, Definer> {
     let mut rows = BTreeMap::<u128, Definer>::new();
     for s in &object.symbols {
         let name = object.symbol_name(s);
         if s.storage_class != IMAGE_SYM_CLASS_EXTERNAL
             || !(s.section_number > 0 || s.section_number == IMAGE_SYM_ABSOLUTE || s.common_size().is_some())
-            || !eligible(view, name)
+            || !eligible(managed, name)
         {
             continue;
         }
