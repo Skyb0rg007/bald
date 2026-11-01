@@ -61,6 +61,7 @@ pub fn hidden_sections(bin: &Bin<'_>) -> Vec<bool> {
         && bin.metadata.gnu_property.is_none()
         && bin.metadata.riscv_attributes.is_none()
         && !bin.script_plans.first().is_some_and(|plan| plan.property_input_available())
+        && !bin.script_plans.iter().any(|plan| plan.hidden_header())
     {
         return Vec::new();
     }
@@ -149,7 +150,11 @@ pub fn write(
         && !suppressed(bin, metadata.section)
     {
         let at = offset(bin, offsets, own, metadata.section)?
-            + (bin.outsecs.secs[metadata.section].size as usize - 16 - metadata.value.len());
+            + if host(bin, metadata.section).is_some() {
+                0
+            } else {
+                bin.outsecs.secs[metadata.section].size as usize - 16 - metadata.value.len()
+            };
         note(out, at, b"GNU\0", metadata.value.len() as u32, NT_GNU_BUILD_ID, big)?;
         if let Some(bytes) = metadata.value.verbatim() {
             copy(out, at + 16, bytes)?;
@@ -215,7 +220,11 @@ pub fn finish_build_id(
         && !suppressed(bin, metadata.section)
     {
         let at = offset(bin, offsets, own, metadata.section)?
-            + (bin.outsecs.secs[metadata.section].size as usize - metadata.value.len());
+            + if host(bin, metadata.section).is_some() {
+                16
+            } else {
+                bin.outsecs.secs[metadata.section].size as usize - metadata.value.len()
+            };
         let digest = bald_output_patch::build_id_bytes(out, metadata.value.len());
         copy(out, at, &digest)?;
     }
@@ -233,7 +242,11 @@ pub fn record_build_id(
         && !suppressed(bin, metadata.section)
     {
         let at = offset(bin, offsets, own, metadata.section)?
-            + (bin.outsecs.secs[metadata.section].size as usize - metadata.value.len());
+            + if host(bin, metadata.section).is_some() {
+                16
+            } else {
+                bin.outsecs.secs[metadata.section].size as usize - metadata.value.len()
+            };
         let kind = if metadata.value.verbatim().is_none() {
             bald_cache_metadata_types::BuildIdKind::Hash
         } else {

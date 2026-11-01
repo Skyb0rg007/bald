@@ -766,7 +766,7 @@ pub fn apply_backend_inputs(
         let mut flags = None;
         for item in &plan.items {
             if let ScriptItem::Synthetic { name } = item
-                && let Some(input) = linker_made.iter().find(|m| m.name == *name && m.size != 0)
+                && let Some(input) = linker_made.iter().find(|m| m.name == *name)
             {
                 *flags.get_or_insert(0) |= input.flags;
             }
@@ -797,9 +797,7 @@ pub fn apply_backend_inputs(
         // backend input. Assignments and fills do not supply a type.
         if let Some(sh_type) = plan.items.iter().find_map(|item| match item {
             ScriptItem::Data { .. } => Some(bald_elf_types::SHT_PROGBITS),
-            ScriptItem::Synthetic { name } => {
-                linker_made.iter().find(|m| m.name == *name && m.size != 0).map(|m| m.sh_type)
-            }
+            ScriptItem::Synthetic { name } => linker_made.iter().find(|m| m.name == *name).map(|m| m.sh_type),
             _ => None,
         }) {
             outsecs[plan.out_sec].sh_type = sh_type;
@@ -813,7 +811,7 @@ pub fn apply_backend_inputs(
     }
     for item in &plan.items {
         if let ScriptItem::Synthetic { name } = item
-            && let Some(input) = linker_made.iter().find(|m| m.name == *name && m.size != 0)
+            && let Some(input) = linker_made.iter().find(|m| m.name == *name)
         {
             let host = &mut outsecs[plan.out_sec];
             host.align = host.align.max(if input.size == 0 {

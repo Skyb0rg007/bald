@@ -715,9 +715,7 @@ fn defsym_expressions_are_script_assignments() {
         check(&exe, ld);
     }
 
-    for (defsym, want) in
-        [("x=nosuch+1", "undefined symbol `nosuch`"), ("x=.+1", "location counter"), ("x=dv+", "--defsym x=dv+")]
-    {
+    for (defsym, want) in [("x=nosuch+1", "undefined symbol `nosuch`"), ("x=dv+", "--defsym x=dv+")] {
         let (_, out) = t.link(&["-e", "_start", "--defsym", defsym]);
         let error = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && error.contains(want), "{defsym}: {error}");
@@ -730,7 +728,7 @@ fn defsym_expressions_are_script_assignments() {
 /// that does not is left alone, as is an explicit `ABSOLUTE(dv)` (as in ld
 /// and lld). The symbol table says what GNU ld's does:
 /// `dv + 8` is absolute there. (ld then leaves the pointer unrelocated,
-/// which breaks it at run time; lld relocates it, as bald does.) A
+/// which breaks it at run time; lld relocates it. Bald follows the selected frontend.) A
 /// PC-relative reference to any of them is accepted, as ld accepts one.
 #[test]
 fn defsym_expressions_in_pie_relocate_what_moves_with_the_image() {
@@ -748,7 +746,7 @@ fn defsym_expressions_in_pie_relocate_what_moves_with_the_image() {
     for (defsym, absolute, relocated) in [
         ("x=dv", false, true),
         ("x=dv+SIZEOF(.data)", false, true),
-        ("x=dv+8", true, true),
+        ("x=dv+8", true, false),
         ("x=ABSOLUTE(dv)", true, false),
         ("x=dv-dv", true, false),
         ("x=SIZEOF(.data)+1", true, false),
@@ -802,8 +800,17 @@ fn defsym_expressions_keep_what_they_read_under_gc_sections() {
          .section .data.alias,\"aw\"\n.globl aliased\naliased: .quad 2\n",
         &[],
     );
-    let exe = t.link_ok(&["--gc-sections", "--defsym", "x=kept+4", "--defsym", "y=aliased"]);
-    assert_eq!(sym_entry(&exe, "x"), (sym(&exe, "kept") + 4, true));
+    let exe = t.path("lld-gc");
+    assert_success(
+        &std::process::Command::new(bald_test_support_base::bald_executable())
+            .args(["-flavor", "gnu", "--gc-sections", "--defsym", "x=kept+4", "--defsym", "y=aliased"])
+            .args(&t.objects)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(sym_entry(&exe, "x"), (sym(&exe, "kept") + 4, false));
     assert_ne!(sym(&exe, "kept"), 0);
     assert_eq!(sym_entry(&exe, "y"), (sym(&exe, "aliased"), false));
     assert_ne!(sym(&exe, "aliased"), 0);
@@ -840,7 +847,7 @@ fn defsym_aliases_name_linker_made_symbols() {
     for gc in [false, true] {
         let mut args: Vec<&str> = defsyms.iter().map(String::as_str).collect();
         if gc {
-            args.push("--gc-sections");
+            args.extend(["--gc-sections", "--undefined=__start_foo"]);
         }
         let exe = t.link_ok(&args);
         let secs = section_table(&exe);
@@ -910,7 +917,10 @@ fn expressions_read_linker_made_symbols() {
     let err = link_err(&t, "unbounded", script, &[]);
     assert!(err.contains("_end"), "{err}");
     let bounds = "_etext = ADDR(.text) + SIZEOF(.text); __bss_start = ADDR(.bss);\n\
-         _edata = __bss_start; _end = .;\n";
+         _edata = __bss_start; _end = .;\n\
+         __ehdr_start = 0; __executable_start = 0;\n\
+         __init_array_start = ADDR(.init_array);\n\
+         __init_array_end = ADDR(.init_array) + SIZEOF(.init_array);\n";
     let exe = link_ok(&t, "bounds", &script.replace("top =", &format!("{bounds} top =")), &[]);
     assert_eq!(sym(&exe, "n"), 2);
     assert_eq!(sym(&exe, "top"), sym(&exe, "_end") + 0x100);

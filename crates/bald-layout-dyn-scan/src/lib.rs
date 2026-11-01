@@ -92,7 +92,7 @@ pub fn drop_unneeded_exports(
     bald_layout_gnu_got_exports::drop_unneeded_exports(
         (files, dsos),
         resolution,
-        (opts.lld_exports, opts.shared, opts.needed, opts.script),
+        (opts.lld_exports, opts.shared, opts.needed, opts.script, opts.dynamic_undefined_weak == Some(true)),
         used_dsos,
         (exports, library_exports),
         explicit_ver,

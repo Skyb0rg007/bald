@@ -427,10 +427,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             plan.items.push(ScriptItem::Advance(bytes));
         }
     }
-    let hosted = if relocatable {
-        Vec::new()
-    } else if scripted {
+    let hosted = if scripted {
         hosted::clear_own(&mut outsecs, &script_plans);
+        Vec::new()
+    } else if relocatable {
         Vec::new()
     } else {
         hosted::set_aside(&mut outsecs)
@@ -608,8 +608,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         },
     )?;
     let own = hosted::own_contents(&outsecs, &script_plans);
-    let rebase_commons = opts.script.is_none_or(|sc| sc.insert().is_some())
-        && common_sec.is_none_or(|section| outsecs.secs[section].flags & SHF_ALLOC != 0);
+    let rebase_commons =
+        opts.script.is_none() && common_sec.is_none_or(|section| outsecs.secs[section].flags & SHF_ALLOC != 0);
     let replayed = bald_layout_bin_script::replay_all(
         &script_plans,
         &mut outsecs.secs,

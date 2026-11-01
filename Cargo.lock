@@ -6156,6 +6156,7 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-error",
+ "bald-gnu-section-policy",
  "bald-input-file-name",
  "bald-input-types",
  "bald-layout-merge-types",

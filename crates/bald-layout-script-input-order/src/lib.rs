@@ -375,7 +375,7 @@ pub fn merge_types(
                 if left != right && can_merge(left) && can_merge(right) { bald_elf_types::SHT_PROGBITS } else { left }
             })
         };
-        output.sh_type = kind;
+        output.sh_type = if script.lld { kind } else { bald_gnu_section_policy::array_type(&output.name, kind) };
     }
 }
 fn can_merge(kind: u32) -> bool {

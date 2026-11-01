@@ -254,6 +254,24 @@ impl ScriptSecPlan {
             .max()
             .unwrap_or(1)
     }
+    /// Empty backend inputs keep their native alignment under SUBALIGN.
+    #[expect(clippy::wildcard_enum_match_arm)]
+    pub fn header_alignment(&self, made: &[LinkerMade], subalign: u64, lld: bool) -> u64 {
+        self.items
+            .iter()
+            .map(|item| match item {
+                ScriptItem::Synthetic { name } => made.iter().find(|input| input.name == *name).map_or(1, |input| {
+                    if input.size == 0 { input.align } else { header_align(input.align, Some(subalign), lld) }
+                }),
+                ScriptItem::Input { align, .. }
+                | ScriptItem::Commons { align, .. }
+                | ScriptItem::Merged { align, .. }
+                | ScriptItem::DynamicRelocations { align, .. } => header_align(*align, Some(subalign), lld),
+                _ => 1,
+            })
+            .max()
+            .unwrap_or(1)
+    }
     pub fn noload(&self) -> bool {
         self.input_policy & 1 != 0
     }
@@ -756,8 +774,6 @@ pub fn nonallocated_output_type(name: &[u8]) -> u32 {
             bald_elf_types::SHT_RELA
         } else if name == b".rel" || name.starts_with(b".rel.") {
             bald_elf_types::SHT_REL
-        } else if name.starts_with(b".note") {
-            bald_elf_types::SHT_NOTE
         } else {
             bald_elf_types::SHT_PROGBITS
         },

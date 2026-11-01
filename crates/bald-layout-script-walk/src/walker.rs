@@ -436,12 +436,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         {
             if let Some(e) = cmd.and_then(|c| script.commands()[c].output()).and_then(|o| o.subalign.as_ref()) {
-                align = bald_layout_script_types::header_align(
-                    self.plan(section).map_or(1, |p| p.natural_alignment(inputs.linker_made)),
-                    Some(output_alignment(self.subalign(e, self.dot)?, inputs.lld)?),
-                    inputs.lld,
-                );
-                self.outsecs[section].align = align;
+                let subalign = output_alignment(self.subalign(e, self.dot)?, inputs.lld)?;
+                let header = self.plan(section).map_or(1, |p| p.header_alignment(inputs.linker_made, subalign, true));
+                if !inputs.relocatable || inputs.lld {
+                    align = header;
+                }
+                self.outsecs[section].align = header;
             }
         }
         let mut declared_align = 1;
@@ -574,7 +574,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn replay_body(&mut self, section: usize) -> Result<()> {
         let inputs = self.inputs;
         let Some(plan) = self.plan(section).filter(|plan| {
-            inputs.assign_addresses || plan.address_sensitive || inputs.lld && inputs.layout.sections.insert().is_some()
+            inputs.assign_addresses || plan.address_sensitive || inputs.layout.sections.insert().is_some()
         }) else {
             return Ok(());
         };

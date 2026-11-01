@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-gnu-section-policy = { path = "../bald-gnu-section-policy" }
 rustc-hash.workspace = true
 bald-script-sort-kind = { path = "../bald-script-sort-kind" }
 bald-input-file-name = { path = "../bald-input-file-name" }

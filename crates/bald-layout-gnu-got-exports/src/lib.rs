@@ -117,11 +117,12 @@ pub fn enabled(arch: bald_elf_types::Arch, blocked: bool, loader: bool) -> bool 
 pub fn drop_unneeded_exports(
     (files, dsos): (&[FileRef], &[bald_dynamic::SharedObject]),
     resolution: &Resolution,
-    (lld_exports, shared, needed, script): (
+    (lld_exports, shared, needed, script, dynamic_weak): (
         bool,
         bool,
         &bald_layout_dyn_common::needed::NeededLibraries<'_>,
         Option<&bald_script_sections::Sections>,
+        bool,
     ),
     used_dsos: &FxHashSet<DsoId>,
     (exports, library_exports): (&mut Vec<GlobalId>, usize),
@@ -163,7 +164,7 @@ pub fn drop_unneeded_exports(
     if exports.len() != export_count
         && files.iter().any(|file| matches!(file.e_machine, bald_elf_types::EM_X86_64 | bald_elf_types::EM_386))
     {
-        localize_dropped_tls(exports, resolution.globals.len(), bindings);
+        localize_dropped_tls(exports, resolution.globals.len(), dynamic_weak, bindings);
     }
 }
 
@@ -171,6 +172,7 @@ pub fn drop_unneeded_exports(
 fn localize_dropped_tls(
     exports: &[GlobalId],
     globals: usize,
+    dynamic_weak: bool,
     (preemptible, flags, imports): (&mut GlobalSet, &mut [u8], &mut Vec<GlobalId>),
 ) {
     let exported = GlobalSet::from_slice(exports, globals);
@@ -178,7 +180,7 @@ fn localize_dropped_tls(
     let retained = preemptible
         .iter()
         .filter(|id| {
-            if exported.contains(id) {
+            if exported.contains(id) || dynamic_weak && flags[id.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0 {
                 return true;
             }
             localized.insert(*id);

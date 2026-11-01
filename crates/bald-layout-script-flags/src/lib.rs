@@ -45,7 +45,11 @@ pub fn apply(
                     | bald_elf_types::SHT_ANDROID_RELR
             )
         {
-            section.sh_type = bald_layout_script_types::nonallocated_output_type(&section.name);
+            section.sh_type = if !section.inputs.any() && section.name.starts_with(b".note") {
+                bald_elf_types::SHT_NOTE
+            } else {
+                bald_layout_script_types::nonallocated_output_type(&section.name)
+            };
         }
     }
     if description.noload && section.flags & SHF_ALLOC != 0 {

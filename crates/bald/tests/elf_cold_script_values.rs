@@ -147,7 +147,13 @@ fn provide_does_not_replace_an_earlier_script_definition() {
             if linker == bald_executable() && script.contains("PROVIDE_HIDDEN") {
                 command.arg("hidden");
             }
-            output_ok(&mut command, "load script value with ignored PROVIDE");
+            let loaded = command.output().unwrap();
+            assert!(
+                loaded.status.success(),
+                "script={script}, linker={linker:?}, status={:?}: {}",
+                loaded.status,
+                readelf_stdout(&["-sWrW"], &library)
+            );
             assert_eq!(readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"), expected.is_none());
         }
     }

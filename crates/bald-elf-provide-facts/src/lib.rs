@@ -185,9 +185,11 @@ pub fn adjusted(
     {
         let elf = wrap_args.get_or_insert_with(|| args.elf.clone());
         if let Some(script) = &mut elf.script.script_sections {
+            let effective: FxHashSet<_> = script.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
             std::sync::Arc::make_mut(script).edit_commands(|commands| {
                 for command in commands {
                     if let bald_script_sections::Command::Assign(a) = command
+                        && effective.contains(&a.id)
                         && bald_script_early::input_provided(early_defined, a.id)
                     {
                         a.provide = false;

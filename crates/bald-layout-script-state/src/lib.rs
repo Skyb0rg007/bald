@@ -684,12 +684,12 @@ impl PassInputs<'_> {
     }
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
-        assignment.provide
-            && !bald_script_early::provide_used(
-                self.layout.early_defined,
-                assignment.id,
-                self.layout.provided_symbols.contains(&assignment.id),
-            )
+        if !assignment.provide {
+            return false;
+        }
+        let selected = self.layout.provided_symbols.contains(&assignment.id);
+        !bald_script_early::provide_used(self.layout.early_defined, assignment.id, selected)
+            || !selected && !self.layout.sections.effective_assignments().any(|a| a.id == assignment.id)
     }
     pub fn stripped_reference(&self, section: &SymbolSection, outsecs: &[OutputSection]) -> Option<usize> {
         let reference = match section {

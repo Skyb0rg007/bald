@@ -89,13 +89,7 @@ pub fn assign_reusing(
     if bin.metadata.riscv_attributes.is_some() {
         bald_layout_script_pass::initialize_attribute_hosts(&mut bin.script_plans, outsecs, &[], Some(sc))?;
     }
-    let hidden = if bin.metadata.gnu_property.is_none()
-        && bin.script_plans.first().is_some_and(|plan| plan.property_input_available())
-    {
-        hide_absent_property_plans(sc, &mut bin.script_plans, outsecs)
-    } else {
-        FxHashSet::default()
-    };
+    let hidden = hide_absent_backend_plans(sc, &mut bin.script_plans, outsecs, &linker_made);
     let fed = fed_sections(outsecs, &bin.placements);
     let mut order: Vec<OutputSectionId> = (0..outsecs.len()).map(OutputSectionId::from_usize_unchecked).collect();
     if !hidden.is_empty() {
@@ -244,11 +238,12 @@ pub fn assign_reusing(
     ))
 }
 
-/// An AND merge can remove a note that looked available during core binning.
-fn hide_absent_property_plans(
+/// Absent backend payloads do not create partial headers unless their address is read.
+fn hide_absent_backend_plans(
     sc: &Sections,
     plans: &mut [bald_layout_script_types::ScriptSecPlan],
     outsecs: &mut [bald_layout_merge_types::OutputSection],
+    made: &[bald_layout_script_types::LinkerMade],
 ) -> FxHashSet<OutputSectionId> {
     let absent: Vec<_> = plans
         .iter()
@@ -257,7 +252,8 @@ fn hide_absent_property_plans(
             outsecs[plan.out_sec].size == 0
                 && !plan.items.is_empty()
                 && plan.items.iter().all(|item| {
-                    matches!(item, bald_layout_script_types::ScriptItem::Synthetic { name: b".note.gnu.property" })
+                    matches!(item, bald_layout_script_types::ScriptItem::Synthetic { name }
+                        if !made.iter().any(|input| input.name == *name && input.size != 0))
                 })
         })
         .map(|(index, _)| index)

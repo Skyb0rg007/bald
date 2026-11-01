@@ -538,7 +538,7 @@ pub fn symbols(
         .iter()
         .filter(|plan| {
             (plan.address_sensitive || inputs.sections.insert().is_some())
-                && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
+                && (relayout || inputs.sections.insert().is_some() || outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
         })
         .map(|plan| plan.out_sec)
         .collect();
