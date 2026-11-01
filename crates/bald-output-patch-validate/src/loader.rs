@@ -23,7 +23,8 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
                 .filter_map(|t| section.out_off.and_then(|at| at.checked_add(u64::from(t.old_offset))))
         })
         .collect();
-    if moved.is_empty() && plan.repairs.is_empty() {
+    let has_moved = !moved.is_empty();
+    if !has_moved && plan.repairs.is_empty() {
         return Ok(());
     }
     let (header, sections) = super::section_table(map)?;
@@ -56,10 +57,10 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
             }
         }
     }
-    // Ordinary dynamic links never relocate read-only code at load time.
-    // Consult the tiny dynamic tag table before scanning a large relocation
-    // table, while writable code still checks its loader sites directly.
-    if !writable {
+    // A writable input can land in a read-only output section without
+    // DT_TEXTREL. Moved fields must always check the actual loader sites.
+    // For fixed code repairs, the dynamic tags still avoid a large scan.
+    if !writable && !has_moved {
         let mut textrel = false;
         for section in sections.iter().filter(|s| s.sh_type == SHT_DYNAMIC) {
             for entry in section_bytes(map, section)?.chunks_exact(2 * word) {

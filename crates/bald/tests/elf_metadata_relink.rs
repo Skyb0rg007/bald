@@ -80,7 +80,7 @@ fn moved_absolute_fields_keep_loader_relocation_sites_current() {
             }
             assert!(
                 std::fs::read(image).unwrap() == link_image(&t, "fresh", &flags, UNCACHED),
-                "stale {pack} loader relocation after edit {step}: {}",
+                "stale {pack} writable={writable} loader relocation after edit {step}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
             let (_, output) = t.link(&flags);
