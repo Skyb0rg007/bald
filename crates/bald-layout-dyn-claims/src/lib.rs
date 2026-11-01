@@ -77,9 +77,6 @@ pub fn configure<'link>(
         else {
             continue;
         };
-        if selected == Place::Discard && !script.lld {
-            continue;
-        }
         let mut subset = vec![Vec::new(); files.len()];
         subset[source.file().index()]
             .extend(cx.sites[source.file().index()].iter().copied().filter(|s| s.section() == source.section()));
@@ -142,6 +139,7 @@ pub fn configure<'link>(
                 outsecs.secs[id].size = count * stride;
                 outsecs.secs[id].entsize = stride;
                 outsecs.secs[id].set_generated_alignment(cx.arch.word_size());
+                outsecs.secs[id].combine_with(parent, false);
                 if plan.noload() {
                     bail!("GNU dynamic-relocation output section has no contents (NOLOAD)");
                 }

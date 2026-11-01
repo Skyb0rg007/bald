@@ -362,7 +362,7 @@ pub fn apply_script_order(
         .filter_map(|&(name, flags)| {
             match sc.claim_linker_made(name).or_else(|| {
                 sc.place(sc.linker_file(), name, flags).filter(|p| {
-                    sc.insert().is_none()
+                    (sc.insert().is_none() || !sc.lld)
                         && matches!(p, bald_script_sections::Place::Into { name: out, .. } if *out == name)
                 })
             })? {

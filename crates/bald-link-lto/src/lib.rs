@@ -618,7 +618,11 @@ pub fn run<'link: 'options, 'options>(
             std::process::exit(0);
         }
         let shape = BackendShape { claimed_units: values.len(), claimed_bytes, has_regular };
-        let output = finish_plugin(&mut setup.plugin, values, options.plugin.kind, shape, setup.gcc_wrapper.as_mut())?;
+        let output = if let Some(index) = setup.index.as_mut().filter(|index| index.compilation) {
+            index.compile(&values)?
+        } else {
+            finish_plugin(&mut setup.plugin, values, options.plugin.kind, shape, setup.gcc_wrapper.as_mut())?
+        };
         anyhow::ensure!(
             !setup.index.as_ref().is_some_and(|index| index.direct_assembly_pending()),
             "LLVM assembly backend returned without completing its assembly-only run"

@@ -4,6 +4,7 @@
 //! the normal link also emit indexes, using exactly the same resolutions.
 //! Assembly and LLVM tasks use a status-aware completion hook on glibc; other hosts
 //! retain the isolated worker so each module gets its LLD output name.
+mod compile;
 pub mod skipped;
 use anyhow::{Context, Result, bail, ensure};
 use bald_error::implementation::{integer_context as int_context, io_context as io_lit};
@@ -22,6 +23,7 @@ pub struct Plan<'link> {
     kind: c_int,
     wrap: Vec<String>,
     pub only: bool,
+    pub compilation: bool,
     assembly: bool,
     llvm: bool,
     completion: std::cell::RefCell<Option<bald_lto_assembly::Registration>>,
@@ -52,9 +54,7 @@ impl<'link> Plan<'link> {
         options.retain(|s| {
             !s.starts_with("bald-thinlto-") && !matches!(s.as_str(), "bald-lld-emit-asm" | "bald-lld-emit-llvm")
         });
-        if !emit && !only && !assembly {
-            return None;
-        }
+        let compilation = !emit && !only && !assembly;
         // Keep existing index-only links on the plugin's direct exit path.
         // A separate host is needed only to rewrite a native-prefix file list
         // or to continue linking after the index backend exits.
@@ -71,7 +71,7 @@ impl<'link> Plan<'link> {
             if !llvm {
                 options.push("emit-asm".to_owned());
             }
-        } else if !only {
+        } else if !only && !compilation {
             worker_options.push("thinlto-index-only".to_owned());
         }
         options.retain(|s| s != "thinlto-index-only" && !s.starts_with("thinlto-index-only="));
@@ -82,6 +82,7 @@ impl<'link> Plan<'link> {
             kind,
             wrap: wrap.to_vec(),
             only: only || assembly,
+            compilation,
             assembly,
             llvm,
             completion: Default::default(),
@@ -104,6 +105,9 @@ impl<'link> Plan<'link> {
 
     /// False means a direct plugin finish now owns assembly publication.
     pub fn emit(&self, resolutions: &[(usize, Vec<c_int>)]) -> Result<bool> {
+        if self.compilation {
+            return Ok(false);
+        }
         if let Some(directory) = self.staging.as_ref().filter(|_| self.assembly) {
             let publication = bald_lto_assembly::Publication {
                 directory: directory.path().to_owned(),
@@ -119,23 +123,7 @@ impl<'link> Plan<'link> {
         let output =
             if self.assembly { directory.path().join("assembly").display().to_string() } else { self.output.clone() };
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        file.write_all(MAGIC)?;
-        blob(&mut file, self.plugin.as_bytes())?;
-        blob(&mut file, output.as_bytes())?;
-        number(&mut file, self.kind as u64)?;
-        strings(&mut file, &self.options)?;
-        strings(&mut file, &self.wrap)?;
-        number(&mut file, self.inputs.len() as u64)?;
-        for (handle, name, data) in &self.inputs {
-            blob(&mut file, name.as_bytes())?;
-            blob(&mut file, data)?;
-            let values =
-                &resolutions.iter().find(|(index, _)| index == handle).context("missing ThinLTO index resolution")?.1;
-            number(&mut file, values.len() as u64)?;
-            for &value in values {
-                number(&mut file, value as u64)?;
-            }
-        }
+        compile::request(self, resolutions, &output, &mut file)?;
         file.flush()?;
         drop(file);
         let status = std::process::Command::new(std::env::current_exe()?)
@@ -278,8 +266,12 @@ fn worker(path: &Path) -> Result<()> {
         ensure!(symbols.len() == values.len(), "index backend symbol table changed");
         resolutions.push((handle, values));
     }
+    let result_path = if request.0.is_empty() { None } else { Some(PathBuf::from(request.string()?)) };
     ensure!(request.0.is_empty(), "trailing ThinLTO index request data");
-    plugin.finish(resolutions)?;
+    let generated = plugin.finish(resolutions)?;
+    if let Some(path) = result_path {
+        return compile::publish(&path, generated);
+    }
     bail!("ThinLTO index backend returned without completing its index-only run")
 }
 

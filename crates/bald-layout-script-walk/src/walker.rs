@@ -351,7 +351,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = bald_layout_script_empty::absent_dot(
                     inputs.lld,
                     has_assignments,
-                    output.addr.is_some(),
+                    output.addr.is_some() || has_assignments && output.align.is_some(),
                     if default_region { body_dot } else { before },
                     body_dot,
                 );

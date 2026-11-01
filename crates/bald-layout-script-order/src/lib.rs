@@ -123,8 +123,8 @@ pub fn absorbed_into(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], sec
         return outsecs.iter().position(|x| x.name.as_ref() == b".bss" && x.script_index().is_some());
     }
     let claim = sc.claim_linker_made(&o.name).or_else(|| {
-        sc.lld.then(|| sc.place(sc.linker_file(), &o.name, o.flags)).flatten().filter(|p| {
-            sc.insert().is_none()
+        sc.place(sc.linker_file(), &o.name, o.flags).filter(|p| {
+            sc.lld && sc.insert().is_none()
                 || matches!(p, bald_script_sections::Place::Into { name, .. } if *name == o.name.as_ref())
         })
     });

@@ -85,10 +85,14 @@ class FinalY(previous.FinalY):
 
     def test_final_Y27_9_mixed_option_policy(self):
         obj = self.pe_object('mixed', '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n')
-        self.run_tool([self.root / 'lld-link', '-shared', '/noentry', '/out:out', obj])
-        image = (self.root / 'out').read_bytes()
-        pe = struct.unpack_from('<I', image, 60)[0]
-        self.assertTrue(struct.unpack_from('<H', image, pe + 22)[0] & 0x2000)
+        for linker in [reference_lld('lld-link'), self.root / 'lld-link']:
+            rejected = self.run_tool([linker, '-shared', '/noentry', '/out:out', obj], success=False)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn('ignoring unknown argument', rejected.stderr)
+            self.run_tool([linker, '/dll', '/noentry', '/out:out', obj])
+            image = (self.root / 'out').read_bytes()
+            pe = struct.unpack_from('<I', image, 60)[0]
+            self.assertTrue(struct.unpack_from('<H', image, pe + 22)[0] & 0x2000)
 
     def test_final_Y27_10_nodefaultlib_spelling(self):
         obj = self.pe_object('main', '.text\n.globl mainCRTStartup\n'

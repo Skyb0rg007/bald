@@ -6,6 +6,8 @@
 use anyhow::{Result, bail};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 #[cfg(unix)]
+mod plugin_copy;
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 
@@ -560,7 +562,10 @@ impl<'link> LtoPlugin<'link> {
         Self::prepare_runtime()?;
         bald_lto_input_fd::raise_fd_limit(); // Claimed descriptors stay open.
         let session = session.unwrap_or_else(bald_dynamic_library::library::plugin_session);
-        let cpath = CString::new(path)?;
+        let original = CString::new(path)?;
+        let copy = plugin_copy::resident_copy(path, &original)?;
+        let cpath =
+            copy.as_ref().map_or(Ok(original), |copy| CString::new(copy.path().as_os_str().as_encoded_bytes()))?;
         // SAFETY: `cpath` is a live NUL-terminated path; the successful handle
         // is immediately installed in `LtoPlugin` for teardown on every path.
         let dl = unsafe { libc::dlopen(cpath.as_ptr(), libc::RTLD_NOW) };

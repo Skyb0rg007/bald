@@ -600,9 +600,11 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
     // Disabling implicit marker edges does not disable explicit -u roots.
     let start_stop = (!start_stop_gc || !undefined.is_empty() || !resolution.start_stop_defined.is_empty())
         .then(|| StartStop::with_policy(files, resolution, if lld { None } else { script }, !lld && !start_stop_gc));
+    let mut unrooted_merge_targets = Vec::new();
     let start_stop = start_stop
         .map(|mut markers| {
             if lld && start_stop_gc {
+                unrooted_merge_targets.extend(markers.targets.iter().flatten().copied());
                 markers.libc_only();
             }
             markers
@@ -788,21 +790,21 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
 
     roots.extend(explicit_merge_roots);
 
-    if let Some(markers) = &start_stop {
-        for section in markers.targets.iter().flatten().copied() {
-            if files[section.file().index()].sec_class[section.section().index()].merge()
-                && !live.get(section)
-                && !roots.iter().any(|root| {
-                    root.global_symbol().is_none()
-                        && !root.needs_global_scan()
-                        && root.file == section.file()
-                        && root.target_section == section.section()
-                })
-            {
-                let fi = section.file().index();
-                discarded[fi].get_or_insert_with(|| vec![false; files[fi].sections.len()])[section.section().index()] =
-                    true;
-            }
+    for section in
+        start_stop.iter().flat_map(|markers| markers.targets.iter().flatten().copied()).chain(unrooted_merge_targets)
+    {
+        if files[section.file().index()].sec_class[section.section().index()].merge()
+            && !live.get(section)
+            && !roots.iter().any(|root| {
+                root.global_symbol().is_none()
+                    && !root.needs_global_scan()
+                    && root.file == section.file()
+                    && root.target_section == section.section()
+            })
+        {
+            let fi = section.file().index();
+            discarded[fi].get_or_insert_with(|| vec![false; files[fi].sections.len()])[section.section().index()] =
+                true;
         }
     }
     if let Some(markers) = &start_stop {

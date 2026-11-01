@@ -26,6 +26,7 @@ pub fn apply(script: Option<&Sections>, outputs: &mut [OutputSection], layout: &
     for id in tables.into_iter().flatten() {
         let section = &mut outputs[id];
         if (script.lld
+            || layout.input_relocations.is_some()
             || !matches!(
                 section.sh_type,
                 bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA | bald_elf_types::SHT_RELR

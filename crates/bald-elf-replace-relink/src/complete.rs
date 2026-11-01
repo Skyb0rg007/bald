@@ -18,7 +18,7 @@ fn lossy(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }
 fn tls_runtime(object: &Object<'_>, index: usize) -> bool {
-    object.symbol_name(index) == b"__tls_get_addr"
+    matches!(object.symbol_name(index), b"__tls_get_addr" | b"_GLOBAL_OFFSET_TABLE_")
         && !(0..object.elf.sections.len())
             .any(|section| (object.applied_relocations_of(section).iter()).any(|r| r.sym as usize == index))
 }
