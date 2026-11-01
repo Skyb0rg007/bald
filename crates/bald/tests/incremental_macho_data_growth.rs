@@ -64,6 +64,14 @@ fn plain_data_growth_and_shrink_preserve_addresses_and_clear_old_tails() {
             for (length, value) in [(size + 16, 2), (size / 2, 3), (size / 2 + 32, 4)] {
                 let input = stage(length, value);
                 let log = link(&input, false);
+                if !cfg!(target_os = "macos") && length > 16 << 20 {
+                    // The measured large-data patch exception is Darwin-only.
+                    // Other hosts must fall back to the same bytes as a cold link.
+                    assert!(!log.contains("patch-link:"), "{log}");
+                    link(&input, true);
+                    assert!(std::fs::read(t.path("out")).unwrap() == std::fs::read(t.path("fresh/out")).unwrap());
+                    continue;
+                }
                 assert!(log.contains("patch-link:"), "{log}");
                 let patched = std::fs::read(t.path("out")).unwrap();
                 assert_eq!(address(&patched), original_address);

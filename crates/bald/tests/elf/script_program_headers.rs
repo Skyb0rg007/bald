@@ -142,13 +142,19 @@ fn script_without_room_for_headers_writes_no_null_program_header() {
     }
     let loader = "/lib64/ld-linux-x86-64.so.2";
     let args = ["-pie", "--dynamic-linker", loader, "-T", script];
-    for linker in [Linker::Bald, Linker::BaldLld, Linker::GnuLd] {
+    for linker in [Linker::Bald, Linker::BaldLld, Linker::GnuLd, Linker::Lld] {
         if matches!(linker, Linker::GnuLd) && !have_gnu {
             continue;
         }
         link(&t, linker, &args, &[&obj], "interp");
         let image = t.path("interp");
         let headers = phdrs(&image);
+        if matches!(linker, Linker::BaldLld | Linker::Lld) {
+            assert_eq!(headers[0].kind, "INTERP", "{linker:?}: {headers:?}");
+            assert!(!headers.iter().any(|p| p.kind == "PHDR" || p.kind == "NULL"));
+            assert!(headers.iter().filter(|p| p.kind == "LOAD").all(|p| p.offset != 0));
+            continue;
+        }
         assert_eq!(
             headers[..2].iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(),
             ["PHDR", "INTERP"],

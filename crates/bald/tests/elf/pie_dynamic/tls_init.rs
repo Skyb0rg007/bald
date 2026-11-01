@@ -24,10 +24,18 @@ fn retained_numbered_preinit_array_runs_before_main() {
          int main(void) { return flag != 42; }\n",
     )
     .unwrap();
+    // Numbered preinit sections are orphans in both GNU ld and LLD unless
+    // a script explicitly collects them into the startup array.
+    std::fs::write(
+        t.path("preinit.ld"),
+        "SECTIONS { .preinit_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.preinit_array.*))) } } INSERT BEFORE .init_array;",
+    )
+    .unwrap();
     let exe = t.path("preinit");
     output_ok(
         with_bald("gcc", &t)
             .args(["-pie", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"])
+            .arg(format!("-Wl,-T,{}", t.path("preinit.ld").display()))
             .arg(t.path("preinit.c"))
             .arg("-o")
             .arg(&exe),

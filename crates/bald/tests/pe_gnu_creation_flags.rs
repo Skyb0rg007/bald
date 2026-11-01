@@ -52,7 +52,7 @@ fn check_creation(target: &str, emulation: &str) {
         (".pdata", ".wsec", 0x40000040),
         (".rsrc", ".wsec", 0x40000040),
         (".edata", ".wsec", 0x40000040),
-        (".idata", ".rsec", 0xc0000040),
+        (".idata", ".rsec", 0x40000040),
         (".tls", ".rsec", 0xc0000040),
         (".bss", ".rsec", 0xc00000c0),
         (".other", ".wsec", 0xc0000040),

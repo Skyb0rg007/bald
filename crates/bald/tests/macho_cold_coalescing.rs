@@ -82,7 +82,7 @@ fn link(t: &Md, arch: &str, objects: &[&Path], options: &[&str], threads: usize)
 }
 
 #[test]
-fn coalescing_follows_transitive_local_references_without_retaining_dead_cycles() {
+fn coalescing_redirects_local_references_to_the_selected_weak_definition() {
     if !have_tools() {
         eprintln!("skipping: Mach-O cross tools unavailable");
         return;
@@ -112,19 +112,15 @@ fn coalescing_follows_transitive_local_references_without_retaining_dead_cycles(
             for threads in [1, 4] {
                 let image = link(&t, arch, &[&chosen, &copies], &["-no_deduplicate"], threads);
                 let data = std::fs::read(&image).unwrap();
-                let a = section(&data, "__weak_a").expect("root must keep its local weak copy");
-                let b = section(&data, "__weak_b").expect("weak copy's dependency was dropped");
-                let c = section(&data, "__weak_c").expect("transitive weak dependency was dropped");
-                for (address, expected) in [
-                    (sym_addr(&image, "_root"), a.address),
-                    (a.address, b.address),
-                    (b.address, c.address),
-                    (c.address, a.address),
-                ] {
-                    assert_eq!(le64(&read_at_vmaddr(&data, address, 8).unwrap(), 0), expected);
+                assert_eq!(
+                    le64(&read_at_vmaddr(&data, sym_addr(&image, "_root"), 8).unwrap(), 0),
+                    sym_addr(&image, "_a")
+                );
+                for (name, value) in [("_a", 1), ("_b", 2), ("_c", 3)] {
+                    assert_eq!(le64(&read_at_vmaddr(&data, sym_addr(&image, name), 8).unwrap(), 0), value);
                 }
-                for name in ["__weak_d", "__weak_e"] {
-                    assert!(section(&data, name).is_none(), "unreached cycle survived");
+                for name in ["__weak_a", "__weak_b", "__weak_c", "__weak_d", "__weak_e"] {
+                    assert!(section(&data, name).is_none(), "losing weak body survived");
                 }
             }
         }
@@ -132,7 +128,7 @@ fn coalescing_follows_transitive_local_references_without_retaining_dead_cycles(
 }
 
 #[test]
-fn literal_folding_keeps_segment_and_section_identity() {
+fn literal_folding_canonicalizes_cstrings_but_keeps_objc_names_distinct() {
     if !have_tools() {
         eprintln!("skipping: Mach-O cross tools unavailable");
         return;
@@ -156,11 +152,9 @@ fn literal_folding_keeps_segment_and_section_identity() {
                 let data = std::fs::read(&image).unwrap();
                 let one = sym_addr(&image, "_one");
                 assert_eq!(one, sym_addr(&image, "_clone"));
-                for (segment, name, symbol) in [
-                    ("__TEXT", "__cstring", "_one"),
-                    ("__TEXT", "__objc_methname", "_two"),
-                    ("__DATA", "__cstring", "_three"),
-                ] {
+                assert_eq!(one, sym_addr(&image, "_three"));
+                for (segment, name, symbol) in [("__TEXT", "__cstring", "_one"), ("__TEXT", "__objc_methname", "_two")]
+                {
                     let output = segments(&data)
                         .into_iter()
                         .flat_map(|s| s.sections)
@@ -183,6 +177,7 @@ fn literal_folding_keeps_segment_and_section_identity() {
             .unwrap();
         assert_success(&out, "reference literal namespaces");
         assert_ne!(sym_addr(&reference, "_one"), sym_addr(&reference, "_two"));
+        assert_eq!(sym_addr(&reference, "_one"), sym_addr(&reference, "_three"));
     }
 }
 

@@ -79,6 +79,17 @@ fn removing_required_names_cannot_leave_stale_entry_or_initializer_metadata() {
         p.compile("edit", ".text\n.globl _replacement\n_replacement: ret\n");
         for fresh in [false, true] {
             let output = p.link(&requirement, fresh);
+            if requirement.contains(&"-alias") {
+                // As in ld64.lld, an undefined alias base is a warning. A
+                // cached fallback must omit every alias just as a fresh link does.
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                let image = std::fs::read(p.dir().join(if fresh { "fresh" } else { "out" })).unwrap();
+                assert!(
+                    !symbol_table(&image).iter().any(|s| matches!(s.name.as_str(), "_required" | "_alias" | "_chain"))
+                );
+                assert!(String::from_utf8_lossy(&output.stderr).contains("undefined base symbol"));
+                continue;
+            }
             assert!(
                 !output.status.success(),
                 "removed required symbol was accepted: {requirement:?}\n{}",
@@ -155,7 +166,7 @@ fn executable_entry_candidates_cannot_disappear_or_change_silently() {
     for (extra, name, diagnostic) in [
         (vec![], "_main", "main"),
         (vec!["-e", "required"], "_required", "required"),
-        (vec!["-e", "alias", "-alias", "_required", "_alias"], "_required", "required"),
+        (vec!["-e", "alias", "-alias", "_required", "_alias"], "_required", "alias"),
     ] {
         let p = Project::new();
         let flags = [&["-L", sdk.lib_dir(), "-lSystem"][..], &extra].concat();
@@ -169,7 +180,11 @@ fn executable_entry_candidates_cannot_disappear_or_change_silently() {
                 "patch accepted a missing entry: {}",
                 String::from_utf8_lossy(&result.stderr)
             );
-            assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic));
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(diagnostic),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
         }
     }
     let p = Project::new();

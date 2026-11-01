@@ -84,7 +84,7 @@ fn gnu_weak_aliases_keep_the_first_zero_or_defined_fallback() {
     let t = P::new();
     let zero = t.cc_target(
         "x86_64-windows-gnu", "weak_reference.c",
-        "__attribute__((weak)) int chosen(void);\nint entry(void) { return chosen ? chosen() : 0; }\nint (*pointer)(void) = chosen;\n",
+        "__attribute__((weak)) int chosen(void);\nint (*pointer)(void) = chosen;\nint entry(void) { return pointer ? pointer() : 0; }\n",
     );
     let definition =
         t.cc_target("x86_64-windows-gnu", "defined.c", "__attribute__((weak)) int chosen(void) { return 42; }\n");

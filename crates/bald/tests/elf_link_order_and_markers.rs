@@ -122,6 +122,14 @@ fn markers_only_a_shared_library_names_are_defined_and_exported() {
             if gc {
                 command.args(["--gc-sections", "-z", "nostart-stop-gc"]);
             }
+            if flavor == "ld.lld" && gc {
+                // LLD does not let DSO-only marker references retain sections.
+                let result = command.output().unwrap();
+                assert!(!result.status.success());
+                let diagnostic = String::from_utf8_lossy(&result.stderr);
+                assert!(diagnostic.contains("__start_mysec") && diagnostic.contains("__stop_mysec"), "{diagnostic}");
+                continue;
+            }
             output_ok(&mut command, "link against the marker-naming library");
             let symbols = readelf_stdout(&["--dyn-syms", "-W"], &output);
             for marker in ["__start_mysec", "__stop_mysec"] {
