@@ -72,6 +72,9 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
         }
         let quoted = p.peek() == Some(b'"');
         let word = if filename { filename_token(p)?.into() } else { p.pattern_bytes()? };
+        if !filename && !quoted && word == "INPUT_SECTION_FLAGS" {
+            return Err("INPUT_SECTION_FLAGS must precede the file selector".into());
+        }
         if !quoted && word == "EXCLUDE_FILE" {
             if pending_exclusion {
                 return Err("EXCLUDE_FILE requires a section pattern".into());
@@ -127,7 +130,7 @@ pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
         p.pos += 1;
     }
     if start == p.pos {
-        if p.st.lld && p.src.get(start).is_some() {
+        if p.st.lld && p.src.get(start).is_some() && !matches!(first, Some(b')' | b'}')) {
             p.pos += 1;
         } else {
             return Err(format!("expected a filename pattern {}", p.here()).into());
