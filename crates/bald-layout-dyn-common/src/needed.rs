@@ -87,7 +87,9 @@ pub fn closure<'a>(
     needed: &'a NeededLibraries<'_>,
 ) -> Kept<'a> {
     let mut kept = Kept {
-        line: (0..dsos.len()).map(kept_line).collect(),
+        // Indirect weak-provider views can include speculative alternatives
+        // with the same SONAME. Only the actual DT_NEEDED walk roots them.
+        line: (0..dsos.len()).map(|index| !dsos[index].indirect && kept_line(index)).collect(),
         loaded: vec![false; needed.libraries.len()],
         missing: Vec::new(),
     };
@@ -112,7 +114,11 @@ pub fn closure<'a>(
         }
         let answers =
             |dso: &&SharedObject| !dso.indirect && (dso.soname.as_slice() == name || dso.name.as_bytes() == name);
-        if dsos.iter().enumerate().any(|(index, dso)| answers(&dso) && kept.line[index]) {
+        if let Some(index) = dsos.iter().position(|dso| answers(&dso)) {
+            if !kept.line[index] {
+                kept.line[index] = true;
+                queue.extend(entries(By::Line(index)));
+            }
             continue;
         }
         match found {
@@ -135,7 +141,9 @@ pub fn kept_by_selection<'a>(
     used_dsos: &FxHashSet<DsoId>,
     needed: &'a NeededLibraries<'_>,
 ) -> Option<Kept<'a>> {
-    let kept_at = |index: usize| !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index));
+    let kept_at = |index: usize| {
+        !dsos[index].indirect && (!dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index)))
+    };
     if (0..dsos.len()).all(kept_at) && !needed.speculative {
         return None;
     }
