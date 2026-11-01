@@ -6,14 +6,14 @@
 //! past them starts a LOAD (lld's `relroEnd` in `createPhdrs`).
 
 use bald_elf_types::{SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY};
-use bald_layout_builtin_segments::in_relro;
+use bald_layout_builtin_segments::in_relro_for;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::RelroBounds;
 
 /// lld's `isRelroSection` for an output section of the image.
 pub fn lld_relro(o: &OutputSection, now: bool) -> bool {
     o.flags & SHF_WRITE != 0
-        && (in_relro(o, now)
+        && (in_relro_for(o, now, true)
             || matches!(o.sh_type, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY)
             || matches!(o.name.as_ref(), b".ctors" | b".dtors" | b".jcr" | b".eh_frame"))
 }

@@ -74,7 +74,7 @@ fn link(t: &TestDir, linker: Linker, args: &[&str], out: &str) -> PathBuf {
         Linker::Gnu => Command::new(system_ld().unwrap()),
     };
     let image = t.path(out);
-    let output = command.args(args).arg("-o").arg(&image).output().unwrap();
+    let output = command.arg("--hash-style=both").args(args).arg("-o").arg(&image).output().unwrap();
     assert!(output.status.success(), "{linker:?} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     image
 }

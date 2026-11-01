@@ -50,7 +50,13 @@ fn cached_candidates_keep_folding_when_the_prefilter_switches_on_and_off() {
                         let h = u64::from_le_bytes(probes[8..16].try_into().unwrap());
                         assert_eq!(f, h, "step={step}, cached={cached}, flavor={flavor}, {threads}");
                         let d = u64::from_le_bytes(probes[16..24].try_into().unwrap());
-                        assert_ne!(f, d, "different unwind rules must stay distinct");
+                        if flavor == 0 {
+                            assert_ne!(f, d, "GNU mode keeps different unwind rules distinct");
+                        } else {
+                            // LLD folds identical code with differing non-LSDA
+                            // CFI, including after restoring cached candidates.
+                            assert_eq!(f, d, "LLD mode ignores non-LSDA unwind differences");
+                        }
                         match expected {
                             None => expected = Some(probes),
                             Some(ref expected) => assert_eq!(&probes, expected),
