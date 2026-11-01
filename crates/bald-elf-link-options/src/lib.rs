@@ -415,7 +415,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     };
     if args.elf.linking.ld_lld
         && !relocatable
-        && args.elf.layout.execstack != Some(true)
+        && (args.elf.layout.execstack != Some(true) || args.elf.linking.z_flags.nognustack)
         && let Some(file) = files.iter().find(|file| file.section_features.stack_note() == Some(true))
     {
         let message = format!("{}: requires an executable stack, but -z execstack is not specified", file.name);

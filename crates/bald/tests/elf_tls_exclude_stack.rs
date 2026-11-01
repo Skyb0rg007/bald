@@ -130,7 +130,7 @@ fn lld_shared_excluded_definition_becomes_an_import() {
 }
 
 #[test]
-fn ld_lld_ignores_an_executable_stack_note() {
+fn ld_lld_requires_explicit_executable_stack_permission() {
     let t = TestDir::new();
     let xs = object(&t, "xs.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n");
     let stack = |lld: bool, flags: &[&str]| {
@@ -139,14 +139,18 @@ fn ld_lld_ignores_an_executable_stack_note() {
         let line = segments.lines().find(|line| line.trim_start().starts_with("GNU_STACK"))?.to_owned();
         Some(line.split_whitespace().nth(6).unwrap().to_owned())
     };
-    // Nor does ld.lld warn about it, so --fatal-warnings links.
-    assert_eq!(stack(true, &["--fatal-warnings"]).as_deref(), Some("RW"));
+    let denied = link(&t, true, &[&xs], &["--fatal-warnings"]);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("requires an executable stack"));
     assert_eq!(stack(true, &["-z", "execstack"]).as_deref(), Some("RWE"));
     assert_eq!(stack(false, &[]).as_deref(), Some("RWE"));
     // The last of -z execstack and -z nognustack wins in ld.lld.
     let late = ["-z", "nognustack", "-z", "execstack"];
     assert_eq!(stack(true, &late).as_deref(), Some("RWE"));
-    assert_eq!(stack(true, &["-z", "execstack", "-z", "nognustack"]), None);
+    assert!(!link(&t, true, &[&xs], &["-z", "execstack", "-z", "nognustack"]).status.success());
+    let clean = object(&t, "clean.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n");
+    success(&link(&t, true, &[&clean], &["-z", "execstack", "-z", "nognustack"]));
+    assert!(!readelf_stdout(&["-lW"], &t.path("image")).contains("GNU_STACK"));
     // GNU ld ignores -z nognustack, with a warning.
     let out = link(&t, false, &[&xs], &["-z", "nognustack", "-z", "noexecstack"]);
     success(&out);
