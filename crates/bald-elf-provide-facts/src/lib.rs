@@ -139,16 +139,18 @@ pub fn adjusted(
     if args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty() {
         let mut elf = args.elf.clone();
         elf.dynamic.wrap.retain(|name| {
-            files.iter().any(|file| {
-                file.symbols[file.first_global..].iter().any(|sym| {
-                    let raw = file.sym_name(sym);
-                    raw == name.as_bytes()
-                        || !sym.is_undef()
-                            && raw.strip_prefix(name.as_bytes()).is_some_and(|suffix| suffix.starts_with(b"@@"))
+            args.elf.dynamic.undefined.iter().any(|root| root.as_bytes() == name.as_bytes())
+                || files.iter().any(|file| {
+                    file.symbols[file.first_global..].iter().any(|sym| {
+                        let raw = file.sym_name(sym);
+                        raw == name.as_bytes()
+                            || !sym.is_undef()
+                                && raw.strip_prefix(name.as_bytes()).is_some_and(|suffix| suffix.starts_with(b"@@"))
+                    })
                 })
-            }) || dsos
-                .iter()
-                .any(|dso| dso.defs.contains_key(name.as_bytes()) || dso.refs.iter().any(|r| r.name == name.as_bytes()))
+                || dsos.iter().any(|dso| {
+                    dso.defs.contains_key(name.as_bytes()) || dso.refs.iter().any(|r| r.name == name.as_bytes())
+                })
         });
         if elf.dynamic.wrap.len() != args.elf.dynamic.wrap.len() {
             bald_script_wrap::restore_assignments(elf.script.script_sections.as_mut(), &elf.dynamic.wrap);

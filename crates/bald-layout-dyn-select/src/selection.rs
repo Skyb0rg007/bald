@@ -48,7 +48,7 @@ pub fn select_needed<'link>(
     }
     collect_initial_demands(
         (files, resolution),
-        options.order,
+        (options.order, options.lld),
         import_flags,
         import_order,
         naked_dynamic_imports,
@@ -83,7 +83,7 @@ pub fn select_needed<'link>(
 }
 fn collect_initial_demands<'link>(
     (files, resolution): (&[FileRef<'link>], &Resolution<'link>),
-    order: InputOrder<'_>,
+    (order, lld): (InputOrder<'_>, bool),
     import_flags: &crate::ImportFlags,
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
@@ -93,8 +93,9 @@ fn collect_initial_demands<'link>(
     let mut forced_files = None;
     for &global_index in import_order {
         let global = &resolution.globals[global_index.index()];
-        if let Definition::Dynamic { source, weak: false, .. } = global.def
+        if let Definition::Dynamic { source, weak, .. } = global.def
             && source.dso().is_some()
+            && (!weak || lld && global.strong_reference() == Some(StrongReference::Forced))
         {
             if order.positional {
                 let position = match global.strong_reference() {
@@ -125,7 +126,7 @@ fn collect_initial_demands<'link>(
                 let diagnostic =
                     flags.direct() || flags.got() || flags.tls() || flags.plt_call() || flags.abs_ref() || flags.size();
                 schedule.events.push((position, RegularEvent::Demand(global.name, diagnostic)));
-            } else if bald_dso_selection_policy::regular_demand(global, files, resolution) {
+            } else if lld || bald_dso_selection_policy::regular_demand(global, files, resolution) {
                 state.unresolved.entry(global.name).or_default().regular = true;
             }
         }
@@ -158,7 +159,7 @@ fn collect_initial_demands<'link>(
             schedule
                 .events
                 .push((order.file_positions.get(file).copied().unwrap_or(0), RegularEvent::Demand(global.name, false)));
-        } else if bald_dso_selection_policy::regular_demand(global, files, resolution) {
+        } else if lld || bald_dso_selection_policy::regular_demand(global, files, resolution) {
             state.unresolved.entry(global.name).or_default().regular = true;
         }
     }

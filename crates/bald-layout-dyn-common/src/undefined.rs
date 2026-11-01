@@ -16,6 +16,9 @@ pub fn lld_type(
     if let Definition::Dynamic { sym_type, .. } = symbol.def {
         return sym_type;
     }
+    if let Some(definition) = dsos.iter().find_map(|dso| dso.definition(symbol.name)) {
+        return definition.import_type();
+    }
     let original = symbol.unresolved_type();
     let declaration = dsos
         .iter()
