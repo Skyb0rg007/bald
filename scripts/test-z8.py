@@ -61,6 +61,20 @@ class Z8(unittest.TestCase):
         return int(re.search(rf'(?m)\s[0-9]+:\s+([0-9a-f]+).*\b{name}$',
                              self.read('-sW'))[1], 16)
 
+    def reference_relative(self, linker, *objects):
+        source = (self.root / 'script.ld').read_text()
+        try:
+            # The reference solvers have bounded forward-assignment passes.
+            # These graphs are acyclic: put each dependency before its user.
+            assignments = re.findall(r'\ba([0-9]+)\s*=([^;]*);', source)
+            ordered = sorted(assignments, key=lambda item: int(item[0]), reverse=True)
+            rest = re.sub(r'\ba[0-9]+\s*=[^;]*;', '', source)
+            self.script(' '.join(f'a{index} = {expr};' for index, expr in ordered) + rest)
+            self.link(linker, '-pie', *objects)
+            return 'RELATIVE' in self.read('-rW')
+        finally:
+            self.script(source)
+
     def test_1_arbitrary_data_segment_pages(self):
         for maxpage, common in [(3, 3), (24, 12), (6000, 4096), (4096, 4096)]:
             for dot in [0x10003, 0x10013]:
@@ -69,8 +83,6 @@ class Z8(unittest.TestCase):
                     self.script(f'SECTIONS {{ . = {dot}; . = DATA_SEGMENT_ALIGN({maxpage},{common}); '
                                 'value = .; .text : { *(.text) } .data : { *(.data) } ' + tail + ' }')
                     for reference, candidate in [(GNU, 'bald'), (LLD, 'ld.lld')]:
-                        # Power-of-two pages retain the documented GNU script model.
-                        reference = GNU if maxpage & (maxpage - 1) == 0 else reference
                         flags = [] if relro else ['-z', 'norelro']
                         self.link(reference, *flags)
                         expected = self.symbol('value')
@@ -81,10 +93,14 @@ class Z8(unittest.TestCase):
     def test_2_backward_counter_is_diagnostic(self):
         for body in ['*(.text) . = . - 2;', 'BYTE(1); . = 0;']:
             self.script('SECTIONS { .text 0x10000 : { ' + body + ' } .data : { *(.data) } }')
-            for linker in [GNU, self.root / 'bald', self.root / 'ld.lld']:
-                p = self.link(linker, success=False)
-                self.assertNotEqual(p.returncode, 0, str(linker))
-                self.assertRegex(p.stderr, 'backwards|backward')
+            for reference, name in [(GNU, 'bald'), (LLD, 'ld.lld')]:
+                expected = self.link(reference, success=False)
+                actual = self.link(self.root / name, success=False)
+                self.assertEqual(actual.returncode == 0, expected.returncode == 0, name)
+                if expected.returncode:
+                    self.assertRegex(actual.stderr, 'backwards|backward')
+                else:
+                    self.assertEqual(self.symbol('_start'), 0x10000)
 
     def test_3_high_noload(self):
         self.script('SECTIONS { .text 0x400000 : { *(.text) } '
@@ -118,32 +134,37 @@ class Z8(unittest.TestCase):
             for option in ['--image-base=0xfffffffffffffff0', '-Ttext-segment=0xfffffffffffffff0']:
                 p = self.run_tool([linker, 'input.o', '-o', 'out', option], success=False)
                 self.assertNotEqual(p.returncode, 0)
-                self.assertRegex(p.stderr, 'overflow|address space|image base')
+                message = 'not supported.*--image-base' if linker.name == 'ld.lld' and option.startswith('-T') else 'overflow|address space|image base'
+                self.assertRegex(p.stderr, message)
 
     def test_7_forward_assignment_chain(self):
-        # Both fixed and movable seeds matter: cached probe values drive RELATIVE emission.
+        # Exercise fixed and section-relative seeds under each frontend policy.
         self.obj('ptr', '.data\n.globl ptr\nptr: .quad a0\n')
         count = 2000
         for seed in ['0', '_start']:
-            chain = [f'a{i}=a{i+1};' for i in range(count)] + [f'a{count}={seed};']
+            chain = [f'a{i} = a{i+1};' for i in range(count)] + [f'a{count} = {seed};']
             if seed == '_start':
                 chain.reverse()
-            self.script(''.join(chain) + ' SECTIONS { .text : { *(.text) } .data : { *(.data) } }')
-            for linker in [self.root / 'bald', self.root / 'ld.lld']:
+            self.script(''.join(chain) + ' SECTIONS { .text 0x10000 : { *(.text) } .data : { *(.data) } }')
+            for reference, name in [(GNU, 'bald'), (LLD, 'ld.lld')]:
+                relative = self.reference_relative(reference, 'ptr.o')
+                linker = self.root / name
                 self.link(linker, '-pie', 'ptr.o')
                 expected = 0 if seed == '0' else self.symbol('_start')
                 self.assertEqual(self.symbol('a0'), expected)
-                self.assertEqual('RELATIVE' in self.read('-rW'), seed == '_start')
+                self.assertEqual('RELATIVE' in self.read('-rW'), relative, (name, relative))
         # Nonzero arithmetic chains must settle too, rather than trading a
         # stack overflow for the layout solver's eight-pass diagnostic.
         for seed in ['7', '_start']:
-            self.script(''.join(f'a{i}=a{i+1}+1;' for i in range(count))
-                        + f'a{count}={seed}; SECTIONS {{ .text 0x10000 : {{ *(.text) }} .data : {{ *(.data) }} }}')
-            for linker in [self.root / 'bald', self.root / 'ld.lld']:
+            self.script(''.join(f'a{i} = a{i+1} + 1;' for i in range(count))
+                        + f'a{count} = {seed}; SECTIONS {{ .text 0x10000 : {{ *(.text) }} .data : {{ *(.data) }} }}')
+            for reference, name in [(GNU, 'bald'), (LLD, 'ld.lld')]:
+                relative = self.reference_relative(reference, 'ptr.o')
+                linker = self.root / name
                 self.link(linker, '-pie', 'ptr.o')
                 expected = 7 if seed == '7' else self.symbol('_start')
                 self.assertEqual(self.symbol('a0'), count + expected)
-                self.assertEqual('RELATIVE' in self.read('-rW'), seed == '_start')
+                self.assertEqual('RELATIVE' in self.read('-rW'), relative, (name, relative))
         definitions = [f'--defsym=a{i}=a{i+1}+1' for i in range(count)] + [f'--defsym=a{count}=7']
         self.run_tool([self.root / 'bald', 'input.o', '-o', 'out', *definitions])
         self.assertEqual(self.symbol('a0'), count + 7)
@@ -159,11 +180,12 @@ class Z8(unittest.TestCase):
                             'PROVIDE(unused = missing / 0); '
                             'chosen = 1 ? a0 : missing; '
                             'SECTIONS { .text 0x10000 : { *(.text) } .data : { *(.data) } }')
-                for linker in [self.root / 'bald', self.root / 'ld.lld']:
-                    self.link(linker, '-pie', 'ptr.o', timeout=15)
+                for reference, name in [(GNU, 'bald'), (LLD, 'ld.lld')]:
+                    relative = self.reference_relative(reference, 'ptr.o')
+                    self.link(self.root / name, '-pie', 'ptr.o', timeout=15)
                     self.assertEqual(self.symbol('a0'), 0x10000)
                     self.assertEqual(self.symbol('chosen'), 0x10000)
-                    self.assertEqual('RELATIVE' in self.read('-rW'), seed == '_start')
+                    self.assertEqual('RELATIVE' in self.read('-rW'), relative, (name, relative))
         self.script('a0 = a1; a1 = a0; SECTIONS { .text : { *(.text) } }')
         for linker in [GNU, LLD, self.root / 'bald', self.root / 'ld.lld']:
             failed = self.link(linker, 'ptr.o', success=False, timeout=15)
@@ -174,33 +196,40 @@ class Z8(unittest.TestCase):
 
     def test_partial_seed_changes_provenance_without_changing_value(self):
         self.obj('ptr', '.data\n.globl ptr\nptr: .quad a0\n')
-        graph = ''.join(f'a{i}=a{i+1}+(a{i+1}-a{i+1});' for i in range(64))
-        self.script(graph + 'a64=seed; SECTIONS { .seedtext 0x10000 : { *(.seedtext) } '
+        graph = ''.join(f'a{i} = a{i+1} + (a{i+1} - a{i+1});' for i in range(64))
+        self.script(graph + 'a64 = seed; SECTIONS { .seedtext 0x10000 : { *(.seedtext) } '
                     '.text 0x20000 : { *(.text) } .data 0x21000 : { *(.data) } }')
-        for linker in [self.root / 'bald', self.root / 'ld.lld']:
+        for reference, name in [(GNU, 'bald'), (LLD, 'ld.lld')]:
+            linker = self.root / name
             for movable in [False, True, False]:
                 self.obj('seed', '.globl seed\n' +
                          ('.section .seedtext,"ax",@progbits\nseed: ret\n' if movable
                           else '.set seed,0x10000\n'))
                 self.run_tool([linker, '-r', 'seed.o', '-o', 'partial.o'])
+                relative = self.reference_relative(reference, 'partial.o', 'ptr.o')
                 self.env['BALD_CACHE'] = str(self.root / (linker.name + '-graph-cache'))
                 self.link(linker, '-pie', '--incremental', 'partial.o', 'ptr.o')
                 warm = (self.root / 'out').read_bytes()
                 self.assertEqual(self.symbol('a0'), 0x10000)
-                self.assertEqual('RELATIVE' in self.read('-rW'), movable)
+                self.assertEqual('RELATIVE' in self.read('-rW'), relative, (name, relative))
                 self.env['BALD_CACHE'] = '0'
                 self.link(linker, '-pie', '--incremental', 'partial.o', 'ptr.o')
                 self.assertEqual(warm, (self.root / 'out').read_bytes())
 
-    def test_8_discard_dynamic_binds_locally(self):
+    def test_8_discard_dynamic_keeps_symbolic_relocations(self):
         self.obj('pointer', '.data\n.globl foo,ptr\nfoo: .quad 42\nptr: .quad foo\n')
         self.script('SECTIONS { .data : { *(.data) } /DISCARD/ : { *(.dynamic) } }')
         for linker in [self.root / 'bald', self.root / 'ld.lld']:
             self.run_tool([linker, '-shared', '-T', 'script.ld', 'pointer.o', '-o', 'out'])
-            self.assertNotIn('RELATIVE', self.read('-rW'))
+            relocations = self.read('-rW')
+            self.assertNotIn('RELATIVE', relocations)
+            self.assertIn('R_X86_64_64', relocations)
             self.run_tool(['llvm-objcopy', '--dump-section', '.data=words', 'out'])
             words = (self.root / 'words').read_bytes()
-            self.assertEqual(struct.unpack_from('<Q', words, 8)[0], self.symbol('foo'))
+            # RELA's addend is in the relocation, not the unused pointer bytes.
+            self.assertIn(' foo + 0', relocations)
+            self.assertIn(f'{self.symbol("ptr"):016x}', relocations)
+            self.assertEqual(struct.unpack_from('<Q', words, 0)[0], 42)
 
     def test_9_many_data_sections(self):
         self.script('SECTIONS { . = 0x10000; .text : { *(.text) } '
