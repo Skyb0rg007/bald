@@ -147,7 +147,9 @@ class LinkingFollowups(f.LinkingAudit):
         partial = self.link([partial], '-r', output='wrapped-again.o')
         out = self.link([partial])
         self.assertEqual(self.execute(out, 'Object.keys(e)'), self.execute(direct, 'Object.keys(e)'))
-        self.assertEqual(self.execute(out, 'e.__wrap_foo()'), 2)
+        # Explicit object exports retain the unwrapped body and spelling.
+        self.assertEqual(self.execute(out, 'e.foo()'), 1)
+        self.assertEqual(self.execute(direct, 'e.foo()'), 1)
 
     def test_native_tls_declarations_must_match_definitions(self):
         provider = self.object('native', data=[('value', '.data', 0, b'X', False)])

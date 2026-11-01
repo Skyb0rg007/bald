@@ -202,7 +202,7 @@ class LinkingRegressions(unittest.TestCase):
         # DATA count, flags, i64.const 0/end, length => first field at 6.
         self.relocate(obj, 11, [b'\x05\x06\x01\0'])
         self.assertIn('dynamic data relocation width does not match memory width',
-                      self.link([obj], '--shared', '--shared-memory', '-Bsymbolic', '--no-gc-sections',
+                      self.link([obj], '-mwasm64', '--shared', '--shared-memory', '-Bsymbolic', '--no-gc-sections',
                                 '--export=__wasm_init_tls', '--max-memory=262144', ok=False))
 
     def test_custom_type_relocations_keep_their_types(self):

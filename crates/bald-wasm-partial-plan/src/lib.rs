@@ -43,6 +43,13 @@ pub fn plan<'view, 'a>(
     let need_table = live.iter().any(|(_, o)| {
         o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
             || o.global_refs.iter().flatten().any(|r| r.kind == 0)
+            || o.code
+                .iter()
+                .chain(&o.data)
+                .chain(&o.defined_globals)
+                .chain(o.custom.iter().map(|c| &c.chunk))
+                .filter(|c| !c.discarded)
+                .any(|c| o.relocs(c).iter().any(|r| matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24)))
     });
     let table64 =
         live.iter().any(|(_, o)| o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT && t.ty == 4));
@@ -94,12 +101,15 @@ pub fn plan<'view, 'a>(
                     &objects[r.0].type_info,
                     tag_type(&objects[r.0], other),
                 ),
-                5 => object.table_types[s.index as usize].compatible(
-                    &objects[r.0].table_types[other.index as usize],
-                    s.name,
-                    &object.type_info,
-                    &objects[r.0].type_info,
-                ),
+                5 => {
+                    let ty = &object.table_types[s.index as usize];
+                    let selected = &objects[r.0].table_types[other.index as usize];
+                    ty.compatible(selected, s.name, &object.type_info, &objects[r.0].type_info)
+                        && (s.name == bald_wasm_types::table_type::INDIRECT
+                            || !s.undefined()
+                            || !other.undefined()
+                            || (ty.minimum == selected.minimum && ty.maximum == selected.maximum))
+                }
                 _ => true,
             };
             ensure!(compatible, "symbol type mismatch for {}", s.name);

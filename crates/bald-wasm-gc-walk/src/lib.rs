@@ -188,10 +188,6 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             };
             let original = original_export((i, si));
             let r = original.unwrap_or_else(|| resolve((i, si)));
-            if r != (i, si) && original.is_none() {
-                // Explicit export names belong to the prevailing body.
-                continue;
-            }
             add_export(&mut selection.exports, (*name).to_owned(), r)?;
             queue.push(r);
         }

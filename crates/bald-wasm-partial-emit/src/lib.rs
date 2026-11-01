@@ -4,7 +4,7 @@ use bald_wasm_object::object::{Object, Reloc};
 use bald_wasm_partial_patch::Patcher;
 use bald_wasm_partial_types::Plan;
 use bald_wasm_reports::reports::{self, Location, MapSymbol};
-use bald_wasm_wrap::wrap::{export_name, output_name};
+use bald_wasm_wrap::wrap::output_name;
 use hashbrown::HashMap;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -260,12 +260,17 @@ pub fn emit(
                 object.symbols.iter().position(|s| s.kind == 0 && s.index == *index)
             }
             .context("export missing symbol")?;
-            if resolve((oi, si)) != (oi, si) {
-                continue;
-            }
-            let value = values[&(oi, si)];
-            let label =
-                if opts.wrap.is_empty() { Cow::Borrowed(label.as_str()) } else { Cow::Owned(export_name(opts, label)) };
+            // Object exports keep their original body and external spelling
+            // under --wrap, as in a direct final link.
+            let symbol = &object.symbols[si];
+            let original = symbol
+                .name
+                .strip_prefix("__wrap_")
+                .filter(|name| opts.wrap.contains(*name))
+                .and_then(|name| resolution.canonical.get(format!("__real_{name}").as_str()).copied())
+                .filter(|&r| r.0 == oi && objects[r.0].symbols[r.1].index == symbol.index);
+            let value = values[&original.unwrap_or_else(|| resolve((oi, si)))];
+            let label = Cow::Borrowed(label.as_str());
             if let Some(old) = exports.insert(label.clone(), value) {
                 ensure!(old == value, "conflicting export {label}");
             }

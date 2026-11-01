@@ -171,7 +171,7 @@ pub fn rebuild(
             {
                 rel.addend = *addends.get(&(body, rel.addend)).context("unrecorded function offset binding")?;
             }
-            if !opts.relocatable && matches!(rel.kind, 8 | 22) {
+            if matches!(rel.kind, 8 | 22) {
                 function_fields.push((original, rel.clone(), old_addend));
             }
             relocs.push(rel);

@@ -1922,7 +1922,7 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
             self.assertNotEqual(p.returncode,0);self.assertIn('symbol type mismatch',p.stderr)
             self.assertEqual(out.read_bytes(),b'previous')
         obj=self.obj('wide_interface','int result(void){return 42;}','--target=wasm64','-fPIC')
-        p=run(BINARY,'--shared','--export=result',obj,provider,'-o',out,ok=False)
+        p=run(BINARY,'-mwasm64','--shared','--export=result',obj,provider,'-o',out,ok=False)
         self.assertNotEqual(p.returncode,0);self.assertIn('memory width mismatch',p.stderr)
         self.assertEqual(out.read_bytes(),b'previous')
 
@@ -1931,9 +1931,11 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
         obj=self.obj('dependent','extern int callback(int); int result(void){return callback(42);}','-fPIC')
         # Non-PIC links are static unless -Bdynamic says otherwise, as in wasm-ld 20+.
         for flags,error in [([],'attempted static link of dynamic object'),(['-r'],'attempted static link of dynamic object'),
-                            (['-Bdynamic'],'require --shared'),(['-r','-Bdynamic'],'require --shared')]:
-            p=run(BINARY,*flags,obj,provider,'-o',self.dir/'bad.wasm',ok=False)
+                            (['-r','-Bdynamic'],'attempted static link of dynamic object')]:
+            p=run(BINARY,'--no-entry',*flags,obj,provider,'-o',self.dir/'bad.wasm',ok=False)
             self.assertNotEqual(p.returncode,0);self.assertIn(error,p.stderr)
+        for linker in (BINARY, LLD):
+            run(linker,'--no-entry','-Bdynamic',obj,provider,'-o',self.dir/'dynamic.wasm')
         data=provider.read_bytes();bad=self.dir/'malformed.so'
         for length in [10,20,len(data)-1]:
             bad.write_bytes(data[:length]);p=run(BINARY,'--shared',obj,bad,'-o',self.dir/'bad.wasm',ok=False)
@@ -2511,8 +2513,12 @@ helper:
         # Adding a definition of the unused member's symbol must not conflict.
         duplicate = self.obj('duplicate', 'int should_stay_lazy(void){return 4;}')
         self.compare([combined, duplicate], ['--export=result'], 'e.result()', 42)
-        forced = self.partial([caller, archive], '-u', 'force_me', '--export=force_me')
-        self.compare([forced], ['--export=result'], '[e.result(),e.force_me()]', [42,9])
+        for linker in (BINARY, LLD):
+            rejected = run(linker, '-r', '-u', 'force_me', caller, archive, '-o', self.dir/'invalid.o', ok=False)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn('--undefined may not be used together', rejected.stderr)
+        forced = self.partial([caller, '--whole-archive', archive, '--no-whole-archive'], '--export=force_me')
+        self.compare([forced], ['--export=result', '--export=force_me'], '[e.result(),e.force_me()]', [42,9])
 
     def test_partial_full_thin_lto(self):
         for mode in ['-flto', '-flto=thin']:
@@ -2737,7 +2743,7 @@ helper:
         output = self.dir/'trace-cache.wasm'
         flags = ['--no-entry', '--export=result', '--trace',
                  '--trace-symbol=middle', '--trace-symbol=unused']
-        environment = {**os.environ, 'BALD_CACHE': str(self.dir/'trace-cache')}
+        environment = {**os.environ, 'BALD_CACHE': str(self.dir/'trace-state')}
         for inputs in [[archive, root], [root, archive]]:
             reference = run(LLD, *flags, *inputs, '-o', output).stdout
             for _ in range(2):
@@ -3468,7 +3474,7 @@ helper:
                     with self.subTest(wide=wide,flags=flags,imported=imported):
                         out=self.dir/'invalid-memory.wasm'
                         out.write_bytes(b'preserved output')
-                        p=run(BINARY,'--no-entry','--export=result',obj,*flags,
+                        p=run(BINARY,'--no-entry',*(['-mwasm64'] if wide else []),'--export=result',obj,*flags,
                             *(['--import-memory'] if imported else []),'-o',out,ok=False)
                         self.assertNotEqual(p.returncode,0,p.stderr)
                         self.assertRegex(p.stderr,'memory|heap')
@@ -3477,7 +3483,7 @@ helper:
 
         # The implicit wasm64 shared maximum itself remains valid. Validate
         # without instantiating, so this test allocates no 16 GiB memory.
-        out=self.link([obj],'--experimental-pic','-pie','--export=result','--shared-memory','--initial-memory=17179869184')
+        out=self.link([obj],'-mwasm64','--experimental-pic','-pie','--export=result','--shared-memory','--initial-memory=17179869184')
         self.assertEqual(run(NODE,*MEMORY64_NODE_FLAGS,'-e',
             'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',out).stdout.strip(),'true')
 
@@ -5032,7 +5038,8 @@ counter:
                         *(['--time-trace='+str(trace),'--why-extract='+str(why)] if linker == BINARY else []), linker=linker)
                     self.assertEqual(self.execute(out,'e.result(1)'),42)
                     if linker == BINARY:
-                        self.assertNotIn('hint_tan.o', why.read_text())
+                        # wasm-ld preselects every lazy bitcode runtime provider.
+                        self.assertIn('hint_tan.o', why.read_text())
                         self.assertEqual(sum(e['name']=='wasm-lto-adapter' for e in json.loads(trace.read_text())['traceEvents']),1)
 
     def test_lto_intrinsic_runtime_hints(self):
@@ -5056,7 +5063,8 @@ counter:
                         trace = self.dir/'trig-phases.json'
                         rows = self.check_lto_archive_provider(caller, archive, providers, linker, width, why, trace)
                         if linker == BINARY:
-                            self.assertNotIn(unused.name, rows)
+                            # LLVM may introduce any runtime libcall during optimization.
+                            self.assertIn(unused.name, rows)
                             events = json.loads(trace.read_text())['traceEvents']
                             self.assertEqual(sum(e['name'] == 'wasm-lto-adapter' for e in events), 1)
 
@@ -5173,7 +5181,7 @@ counter:
         wrong.write_bytes(b'invalid shared library')
         matching=self.dir/'matching';matching.mkdir()
         installed=matching/'libbald-lto.so'
-        os.link(worker,installed)
+        shutil.copy2(worker,installed)
         obj=self.obj('worker_discovery','int result(void){return 42;}','-flto=thin')
         out=self.dir/'discovery.wasm'
         env=dict(os.environ,PATH=str(matching)+os.pathsep+os.environ['PATH'])
@@ -5283,7 +5291,7 @@ counter:
             try:
                 result=run(BINARY,'--rsp-quoting='+quoting,'@response.txt',cwd=root,ok=False)
                 self.assertEqual(result.returncode,0,result.stderr)
-                self.assertEqual(self.execute(root/'reproduced.wasm','e.result()'),42)
+                self.assertEqual(self.execute(root/out.name,'e.result()'),42)
             finally:obj.with_suffix('.saved').rename(obj)
         missing=self.obj('missing','extern int absent(void); int result(void){return absent();}')
         archive=self.dir/'failure.tar'
@@ -5944,7 +5952,7 @@ r.push(e.unrelated_get());console.log(JSON.stringify(r));"""
         tls = self.cooperative_object('coop_tls64', COOPERATIVE_TLS, wide=True)
         imports = ('(()=>{let base=-1n; globalThis.tlsBase=()=>base; return {env:{'
                    '__wasm_set_tls_base:v=>{base=v}, __wasm_get_tls_base:()=>base}}})()')
-        out = self.link([tls], '--cooperative-threading', '--export=get', '--export=bump', '--export=__wasm_init_tls',
+        out = self.link([tls], '-mwasm64', '--cooperative-threading', '--export=get', '--export=bump', '--export=__wasm_init_tls',
                         '--export=__init_tls_base', '--export=__tls_size', '--export=__tls_align')
         values = self.execute(out, '[tlsBase(), e.get(), (e.bump(), e.get()), (e.__wasm_init_tls(0x18000n), tlsBase()), '
                               'e.get(), e.__init_tls_base.value, e.__tls_size.value, e.__tls_align.value].map(String)', imports)
@@ -5952,7 +5960,7 @@ r.push(e.unrelated_get());console.log(JSON.stringify(r));"""
         self.assertEqual(values[0], values[5])
         self.assertEqual(values[6:], ['16', '8'])
         library = self.cooperative_object('coop_library64', COOPERATIVE_LIBRARY, wide=True)
-        out = self.link([tls, library], '--cooperative-threading', '--export=get')
+        out = self.link([tls, library], '-mwasm64', '--cooperative-threading', '--export=get')
         self.assertEqual(self.execute(out, 'e.get()'), 16)
         result = run(LLD, '--no-entry', '-mwasm64', '--cooperative-threading', '--export=get', tls,
                      '-o', self.dir/'lld.wasm', ok=False)
@@ -5963,7 +5971,7 @@ r.push(e.unrelated_get());console.log(JSON.stringify(r));"""
                           '\tcall\t__wasm_get_tls_base\n\tend_function\n')
         run(CLANG, '--target=wasm64-unknown-unknown', '-c', narrow, '-o', narrow.with_suffix('.o'))
         narrow = narrow.with_suffix('.o')
-        result = run(BINARY, '--no-entry', '--cooperative-threading', '--export=get', narrow, '-o', self.dir/'coop.wasm', ok=False)
+        result = run(BINARY, '--no-entry', '-mwasm64', '--cooperative-threading', '--export=get', narrow, '-o', self.dir/'coop.wasm', ok=False)
         self.assertIn('function signature mismatch: __wasm_get_tls_base\n>>> defined as () -> i64 in <internal>\n'
                       '>>> defined as () -> i32 in', result.stderr)
 
@@ -6515,9 +6523,10 @@ value:
     def test_warning_lto_partial_and_memory64(self):
         for flags in [[],['-flto'],['-flto=thin'],['--target=wasm64-unknown-unknown']]:
             obj=self.obj('warning_modes','extern int missing(void); int call(void){return missing();}',*flags)
-            for inputs in [[obj],[self.partial([obj])]]:
+            width = ['-mwasm64'] if flags==['--target=wasm64-unknown-unknown'] else []
+            for inputs in [[obj],[self.partial([obj], *width)]]:
                 out=self.dir/'mode.wasm'
-                result=run(BINARY,'--no-entry','--export=call','--warn-unresolved-symbols',*inputs,'-o',out)
+                result=run(BINARY,'--no-entry',*width,'--export=call','--warn-unresolved-symbols',*inputs,'-o',out)
                 self.assertEqual(result.stderr.count('undefined symbol: missing'),1)
                 self.node_flags=MEMORY64_NODE_FLAGS if flags==['--target=wasm64-unknown-unknown'] else []
                 self.assertEqual(self.execute(out,'(()=>{try{e.call();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()'),True)
@@ -7110,8 +7119,11 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         for extra in [[], ['--strip-all', '--compress-relocations'], ['--stack-first']]:
             self.compare([a, b], ['-mwasm64', '--export=result', *extra], 'Number(e.result())', 42,
                 linkers=differential_linkers(True))
-        # Width is inferred when using the standalone backend without -m.
-        out = self.link([a, b], '--export=result')
+        # The standalone frontend requires the same explicit width as wasm-ld.
+        rejected = run(BINARY, '--no-entry', '--export=result', a, b, '-o', self.dir/'invalid.wasm', ok=False)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn('must specify -mwasm64', rejected.stderr)
+        out = self.link([a, b], '-mwasm64', '--export=result')
         self.assertEqual(self.execute(out, 'Number(e.result())'), 42)
 
     def test_memory64_pic_got_and_weak_symbols(self):
@@ -7249,7 +7261,7 @@ end_function
         output.write_bytes(b'previous output')
         narrow_bc = self.obj('narrow_bc', 'int a(void) { return 1; }', '-flto')
         wide_bc = self.obj('wide_bc', 'int b(void) { return 2; }', '-flto', '--target=wasm64')
-        for args in [[narrow, wide], ['-mwasm32', wide], ['-m', 'wasm64', narrow], [narrow_bc, wide_bc]]:
+        for args in [['-mwasm64', narrow, wide], ['-mwasm32', wide], ['-m', 'wasm64', narrow], ['-mwasm64', narrow_bc, wide_bc]]:
             p = run(BINARY, '--no-entry', *args, '-o', output, ok=False)
             self.assertNotEqual(p.returncode, 0)
             self.assertIn('memory width mismatch', p.stderr)

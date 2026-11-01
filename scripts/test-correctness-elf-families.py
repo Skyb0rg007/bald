@@ -513,7 +513,7 @@ class Families(unittest.TestCase):
                                 # Compare current occurrences; generated backend paths
                                 # are implementation-specific temporary names.
                                 line = line.removeprefix('bald: ').removeprefix('ld: ')
-                                if 'lto-llvm-' in line or '.lto.' in line:
+                                if 'lto-llvm-' in line or '.lto.' in line or '/bald-lto-codegen-' in line:
                                     line = '<backend>: '+line.split(': ', 1)[1]
                                 line = re.sub(r'^.*?((?:trace-[^/ ]+\.o(?: \(symbol from plugin\))?|image-\d+)): ', r'\1: ', line)
                                 lines.append(line)
