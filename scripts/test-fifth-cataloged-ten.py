@@ -114,16 +114,16 @@ class FifthTen(previous.FourthTen):
         obj = self.obj('common', '.comm _common,24,4\n', 'x86_64-apple-macos')
         # LLD's Mach-O driver does not implement -r. Verify the resulting
         # section and nlist contract directly, including the ordinary -r control.
-        self.run_tool([self.root / 'ld64.lld', '-r', '-arch', 'x86_64', '-o', 'out', obj])
+        self.run_tool([self.root / 'ld64.lld', '-platform_version', 'macos', '11', '11', '-r', '-arch', 'x86_64', '-o', 'out', obj])
         plain = self.run_tool(['llvm-nm', '-m', 'out']).stdout
         self.assertIn('(common)', plain)
-        self.run_tool([self.root / 'ld64.lld', '-r', '-d', '-arch', 'x86_64', '-o', 'out', obj])
+        self.run_tool([self.root / 'ld64.lld', '-platform_version', 'macos', '11', '11', '-r', '-d', '-arch', 'x86_64', '-o', 'out', obj])
         symbols = self.run_tool(['llvm-nm', '-m', 'out']).stdout
         self.assertIn('(__DATA,__common)', symbols)
         self.assertNotIn('(common)', symbols)
         other = self.obj('common2', '.comm _common,40,5\n.comm _second,8,3\n',
                          'x86_64-apple-macos')
-        self.run_tool([self.root / 'ld64.lld', '-r', '-d', '-arch', 'x86_64',
+        self.run_tool([self.root / 'ld64.lld', '-platform_version', 'macos', '11', '11', '-r', '-d', '-arch', 'x86_64',
                        '-o', 'out', obj, other])
         symbols = self.run_tool(['llvm-nm', '-m', 'out']).stdout
         self.assertEqual(symbols.count('external _common'), 1)
@@ -134,7 +134,7 @@ class FifthTen(previous.FourthTen):
         self.assertRegex(details, r'(?s)Name: __common.*?Size: 0x30.*?Alignment: 5')
         strong = self.obj('strong', '.data\n.globl _common\n_common: .quad 7\n',
                           'x86_64-apple-macos')
-        self.run_tool([self.root / 'ld64.lld', '-r', '-d', '-arch', 'x86_64',
+        self.run_tool([self.root / 'ld64.lld', '-platform_version', 'macos', '11', '11', '-r', '-d', '-arch', 'x86_64',
                        '-o', 'out', obj, other, strong])
         self.assertRegex(self.run_tool(['llvm-nm', '-m', 'out']).stdout,
                          r'\(__DATA,__data\).*external _common')

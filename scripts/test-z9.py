@@ -23,7 +23,7 @@ class Z9(unittest.TestCase):
     read = base.CatalogedOptions.read
 
     def dump(self, section):
-        self.run_tool(['llvm-objcopy', '--dump-section', f'{section}=section.bin', 'out'])
+        self.run_tool(['llvm-objcopy', '--dump-section', f'{section}=section.bin', 'out', 'inspection.elf'])
         return (self.root / 'section.bin').read_bytes()
 
     def test_z9_1_icf_fold_changes_invalidate_debug_chunks(self):
@@ -49,7 +49,7 @@ class Z9(unittest.TestCase):
             current = args
             route = self.run_tool([*current, '-o', 'out']).stderr
             if step:
-                self.assertIn('incremental replan:', route)
+                self.assertRegex(route, r'incremental icf-candidates: reused [1-9][0-9]* groups, rebuilt [1-9][0-9]* groups')
             if path := os.environ.get('BALD_AUDIT_TRACE'):
                 with open(path, 'a') as trace:
                     trace.write(f'ICF edit {step}, instruction={instruction}:\n{route}\n')

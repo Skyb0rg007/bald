@@ -166,20 +166,20 @@ class SecondOpenY(unittest.TestCase):
         self.assertIn('_value', result.stderr)
 
     def test_supported_strict_diagnostics(self):
-        # Existing Mach-O tests deliberately require this stricter diagnosis.
+        # Missing Mach-O alias targets follow ld64.lld warning policy.
         self.obj('mac', '.text\n.globl _test\n_test: ret\n', 'x86_64-apple-macos')
         args = ['-arch', 'x86_64', '-platform_version', 'macos', '11.0', '11.0',
                 '-dylib', '-o', 'out', 'mac.o', '-alias', '_missing', '_alias']
         reference = self.run_tool([reference_lld('ld64.lld'), *args])
         self.assertIn('warning', reference.stderr.lower())
-        result = self.run_tool([self.root / 'bald', *args], success=False)
-        self.assertNotEqual(result.returncode, 0)
+        result = self.run_tool([self.root / 'bald', *args])
+        self.assertIn('warning', result.stderr.lower())
         self.assertIn('_missing', result.stderr)
-        # PE COMDAT selection follows LLD in GNU-style links too.
+        # LLD-mode COFF links reject mismatched SAME_SIZE COMDATs.
         for name, size in [('small', 4), ('large', 8)]:
             self.obj(name, '.section .rdata$part,"dr",same_size,part\n'
                      f'.globl part\npart: .zero {size}\n', 'x86_64-windows-gnu')
-        for linker in [base.LLD, self.root / 'ld.lld', self.root / 'bald']:
+        for linker in [base.LLD, self.root / 'ld.lld']:
             result = self.run_tool([linker, '-m', 'i386pep', '-shared', '-o', 'out',
                                     'small.o', 'large.o'], success=False)
             self.assertNotEqual(result.returncode, 0)

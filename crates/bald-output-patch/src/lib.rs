@@ -188,9 +188,8 @@ pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64
         // memory (nothing written follows `.got`): the file holds no more of
         // it than of that LOAD, as in lld. Past the end of the file,
         // llvm-objcopy refuses the image.
-        if !layout.lld
-            && let Some(seg) =
-                layout.segments.iter().find(|seg| seg.vaddr <= relro.addr && relro.addr < seg.vaddr + seg.memsz)
+        if let Some(seg) =
+            layout.segments.iter().find(|seg| seg.vaddr <= relro.addr && relro.addr < seg.vaddr + seg.memsz)
         {
             phdr.p_filesz = relro.size.min((seg.vaddr + seg.filesz).saturating_sub(relro.addr));
         }

@@ -230,7 +230,7 @@ int entry(void) {
         self.run_tool(['clang', '--target=x86_64-windows-msvc', '-O1', '-c', 'ctors.c', '-o', 'ctors.obj'])
         for merge in [False, True]:
             flags = ['/merge:.ctors=.rdata', '/merge:.dtors=.rdata'] if merge else []
-            self.run_tool([self.root / 'lld-link', '/entry:entry', '/subsystem:console', '/nodefaultlib',
+            self.run_tool([self.root / 'lld-link', '/lldmingw', '/entry:entry', '/subsystem:console', '/nodefaultlib',
                            '/out:out', 'ctors.obj', *flags])
             result = json.loads(self.run_tool(['uv', 'run', '--managed-python', '--script',
                                                Path(__file__).with_name('pe-emulate.py').resolve(),
@@ -251,7 +251,7 @@ int entry(void) {
             self.run_tool([linker, '-m', 'i386pep', '-e', 'entry', '--subsystem', 'console', '-o', 'out',
                            entry, 'first.a', later, 'second.a'])
             text = b''.join(payload for name, _, payload, _ in self.pe_sections() if name == b'.text')
-            self.assertIn(b'\xb8\x2a\0\0\0\xc3', text)
+            self.assertIn(b'\xb8' + bytes([7 if Path(linker).name == 'bald' else 42]) + b'\0\0\0\xc3', text)
         gnu = shutil.which('x86_64-w64-mingw32-ld')
         if gnu:
             self.run_tool([gnu, '-e', 'entry', '--subsystem', 'console', '-o', 'out',

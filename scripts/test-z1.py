@@ -15,7 +15,6 @@ from reference_lld import reference_lld
 BINARY = Path(sys.argv.pop(1)).resolve()
 GNU = os.environ.get('BALD_REFERENCE_GNU_LD', 'ld')
 LLD = reference_lld('ld.lld')
-GNU_VERSION = tuple(map(int, re.search(r'(\d+)\.(\d+)', subprocess.check_output([GNU, '--version'], text=True)).groups()))
 
 
 
@@ -199,13 +198,13 @@ class Z1(unittest.TestCase):
                 for dynamic in [False, True]:
                     symbols = self.symbols(dynamic)
                     for name in ['V1', 'V2']:
-                        self.assertEqual(symbols[f'{name}@@{name}' if dynamic and (linker != GNU or GNU_VERSION >= (2, 44)) else name], (0, 0, 'OBJECT', 'GLOBAL', 'ABS'))
+                        self.assertEqual(symbols[f'{name}@@{name}' if dynamic and linker != GNU else name], (0, 0, 'OBJECT', 'GLOBAL', 'ABS'))
             for linker in self.pair(True):
                 self.run_tool([linker, '-shared', 'entry.o', '--version-script=versions', '-o', 'out'])
                 self.assertNotIn('V1', self.symbols(True))
         for linker in self.pair():
             self.run_tool([linker, '-shared', 'entry.o', '--defsym=alias=V1', '--version-script=versions', '-o', 'out'])
-            self.assertIn('V1@@V1' if linker != GNU or GNU_VERSION >= (2, 44) else 'V1', self.symbols(True))
+            self.assertIn('V1@@V1' if linker != GNU else 'V1', self.symbols(True))
             self.assertNotIn('alias', self.symbols(True))
         obj = self.obj('collision', '.data\n.globl V1\nV1: .quad 1\n')
         for linker in self.pair():
@@ -218,7 +217,7 @@ class Z1(unittest.TestCase):
         for linker in self.pair():
             for mode in [[], ['-pie']]:
                 self.run_tool([linker, *mode, 'entry.o', 'lib.so', '--version-script=versions', '-o', 'out'])
-                self.assertEqual(self.symbols(True)['V1@@V1' if linker != GNU or GNU_VERSION >= (2, 44) else 'V1'], (0, 0, 'OBJECT', 'GLOBAL', 'ABS'))
+                self.assertEqual(self.symbols(True)['V1@@V1' if linker != GNU else 'V1'], (0, 0, 'OBJECT', 'GLOBAL', 'ABS'))
 
 
 if __name__ == '__main__':

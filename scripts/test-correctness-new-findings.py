@@ -118,20 +118,21 @@ class Findings(unittest.TestCase):
                 token = token.replace(separator, '\\' + separator)
             response = self.root / 'gnu.rsp'
             response.write_text(token)
-            reference = 'ld'
-            if separator == '\n' and form == 'escaped':
-                # GNU removes a backslash-newline pair; LLVM's POSIX tokenizer
-                # retains the escaped byte, as Bald's existing -flavor gnu route does.
-                gnu = self.run_tool(['ld', '-o', self.root / 'gnu-image', '@' + str(response)], success=False)
-                self.assertNotEqual(gnu.returncode, 0)
-                self.assertIn('inputλ.o', gnu.stderr)
-                reference = str(reference_lld('ld.lld'))
-            for binary in [reference, BINARY]:
-                command = [binary, *(['-flavor', 'gnu'] if binary == BINARY else []),
-                           '-o', self.root / 'elf-image', '@' + str(response)]
-                result = self.run_tool(command, success=False)
-                self.assertEqual(result.returncode == 0, form != 'plain',
-                                 f'{separator!r}/{form}/{binary}: {result.stderr}')
+            # The default GNU frontend uses GNU's response grammar; an
+            # explicit -flavor gnu selects LLVM's POSIX response grammar.
+            for reference, flavor in [('ld', []), (str(reference_lld('ld.lld')), ['-flavor', 'gnu'])]:
+                expected = form != 'plain' or (bool(flavor) and separator in '\v\f')
+                if not flavor and separator == '\n' and form == 'escaped':
+                    gnu = self.run_tool(['ld', '-o', self.root/'gnu-image', '@'+str(response)], success=False)
+                    self.assertNotEqual(gnu.returncode, 0)
+                    # Bald retains LLVM's escaped-newline policy in both frontends.
+                    reference = str(reference_lld('ld.lld'))
+                for binary in [reference, BINARY]:
+                    command = [binary, *(flavor if binary == BINARY else []),
+                               '-o', self.root / 'elf-image', '@' + str(response)]
+                    result = self.run_tool(command, success=False)
+                    self.assertEqual(result.returncode == 0, expected,
+                                     f'{separator!r}/{form}/{binary}/{flavor}: {result.stderr}')
 
     def test_real16_constants_survive_actual_pdb_links_and_retained_value_edits(self):
         for arch in ['x86_64', 'i686', 'aarch64']:

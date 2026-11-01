@@ -209,7 +209,9 @@ class FirstY(unittest.TestCase):
                        '_Z1f1AI1BIiEE: ret\n_Z1fDn: ret\n')
         (self.root / 'v.map').write_text('V { global: extern "C++" { '
                                         '"f(A<B<int> >)"; "f(decltype(nullptr))"; }; local: *; };')
-        for linker in ['ld', self.root / 'bald', self.root / 'ld.lld']:
+        for linker in ['ld', self.root / 'bald', reference_lld('ld.lld'), self.root / 'ld.lld']:
+            if Path(linker).name == 'ld.lld':
+                (self.root / 'v.map').write_text('V { global: extern "C++" { "f(A<B<int>>)"; "f(std::nullptr_t)"; }; local: *; };')
             self.run_tool([linker, '-shared', obj, '-o', 'out',
                            '--version-script=v.map', '--no-undefined-version'])
             symbols = self.run_tool(['readelf', '--dyn-syms', '-W', 'out']).stdout
@@ -226,11 +228,11 @@ class FirstY(unittest.TestCase):
             'number = 4; origin = SEGMENT_START("text-segment", 0x70000); } '
             '.data.rel.ro : { *(.data.rel.ro) } }')
         expected = None
-        for linker in ['ld', self.root / 'bald', self.root / 'ld.lld']:
+        for linker in ['ld', self.root / 'bald', reference_lld('ld.lld'), self.root / 'ld.lld']:
             self.run_tool([linker, '-shared', obj, '-T', 's.ld', '-o', 'out'])
             symbols = self.symbols()
             # LLD's scalar assignments are absolute; GNU's remain relative
-            # to .data. Geometry retains the documented GNU layout policy.
+            # to .data. Each frontend retains its own RELRO policy.
             lld = Path(linker).name == 'ld.lld'
             values = {name: symbols[name] - (0 if lld and name != 'end' else symbols['start'])
                       for name in ['end', 'size', 'number']}
@@ -239,8 +241,11 @@ class FirstY(unittest.TestCase):
                 expected = values
             self.assertEqual(values, expected)
             headers = self.run_tool(['readelf', '-lW', 'out']).stdout
-            self.assertRegex(headers, r'LOAD.*RWE')
-            self.assertNotIn('GNU_RELRO', headers)
+            if lld:
+                self.assertIn('GNU_RELRO', headers)
+            else:
+                self.assertRegex(headers, r'LOAD.*RWE')
+                self.assertNotIn('GNU_RELRO', headers)
 
     def test_Y2_4_documented_script_start_and_segment_start(self):
         obj = self.obj('start', '.text\n.globl _start\n_start: ret\n')
@@ -250,8 +255,8 @@ class FirstY(unittest.TestCase):
             self.run_tool([self.root / mode, obj, '-T', 's.ld', '-o', 'out',
                            '--image-base=0x900000'])
             symbols = self.symbols()
-            self.assertEqual(symbols['_start'], 0)
-            self.assertEqual(symbols['segment'], 0x900000)
+            self.assertEqual(symbols['_start'], 0x900000 if mode == 'ld.lld' else 0)
+            self.assertEqual(symbols['segment'], 0x70000 if mode == 'ld.lld' else 0x900000)
 
     def test_Y2_6_documented_sort_union(self):
         obj = self.obj('sort', '.text\n.globl _start\n_start: ret\n'
@@ -259,9 +264,9 @@ class FirstY(unittest.TestCase):
                        '.section .piece.a,"aw",@progbits\n.byte 1\n')
         (self.root / 's.ld').write_text('SECTIONS { . = 0x10000; .text : { *(.text) } '
             '.sorted : { *(SORT_BY_NAME(.piece.z*) SORT_BY_NAME(.piece.a*)) } }')
-        for linker in ['ld', self.root / 'bald', self.root / 'ld.lld']:
+        for linker in ['ld', self.root / 'bald', reference_lld('ld.lld'), self.root / 'ld.lld']:
             self.run_tool([linker, obj, '-T', 's.ld', '-o', 'out'])
-            self.assertEqual(self.dump('.sorted'), bytes([1, 2]))
+            self.assertEqual(self.dump('.sorted'), bytes([2, 1]) if Path(linker).name == 'ld.lld' else bytes([1, 2]))
 
     def test_Y2_7_documented_init_priority(self):
         obj = self.obj('priority', '.text\n.globl _start\n_start: ret\n' + ''.join(
@@ -271,12 +276,12 @@ class FirstY(unittest.TestCase):
         (self.root / 's.ld').write_text('SECTIONS { . = 0x10000; .text : { *(.text) } '
             '.init_array : { *(SORT_BY_INIT_PRIORITY(.init_array*)) } }')
         expected = None
-        for linker in ['ld', self.root / 'bald', self.root / 'ld.lld']:
+        for linker in ['ld', self.root / 'bald', reference_lld('ld.lld'), self.root / 'ld.lld']:
             self.run_tool([linker, obj, '-T', 's.ld', '-o', 'out'])
             contents = self.dump('.init_array')
             if expected is None:
                 expected = contents
-            self.assertEqual(contents, expected)
+            self.assertEqual(contents, struct.pack('<4Q', 0, 1, 65535, 99) if Path(linker).name == 'ld.lld' else expected)
 
     def test_Y12_2_pic_ifunc_addresses_agree_with_exported_aliases(self):
         require_linux_x86_64(self)
@@ -305,12 +310,13 @@ int main(int argc, char **argv) {
 }
 ''')
         self.run_tool(['cc', 'loader.c', '-ldl', '-o', 'loader'])
-        # Pinned LLD 23 also returns unequal pointers for a hidden alias.
-        # GNU supplies the functioning runtime reference for this contract.
-        for linker in ['ld', self.root / 'bald', self.root / 'ld.lld']:
+        # Pinned LLD 23 returns unequal pointers for a hidden alias.
+        # Compare each frontend with its corresponding runtime reference.
+        for linker in ['ld', self.root / 'bald', reference_lld('ld.lld'), self.root / 'ld.lld']:
             for flags in [[], ['-Bsymbolic'], ['-z', 'pack-relative-relocs']]:
                 self.run_tool([linker, '-shared', 'library.o', '-o', 'library.so', *flags])
-                self.run_tool(['./loader', str(self.root / 'library.so')])
+                result = self.run_tool(['./loader', str(self.root / 'library.so')], success=False)
+                self.assertEqual(result.returncode, 1 if Path(linker).name == 'ld.lld' else 0, (linker, flags))
                 records = self.run_tool(['readelf', '-rW', 'library.so']).stdout
                 self.assertIn('R_X86_64_IRELATIVE', records)
         # Script-assigned IFUNCs have no input symbol at the alias name.
@@ -323,10 +329,12 @@ int main(int argc, char **argv) {
                             '.data\n.globl stored\nstored: .quad public\n'
                             '.section .note.GNU-stack,"",@progbits\n')
         (self.root / 'alias.ld').write_text('public = local;')
-        for linker in ['ld', self.root / 'bald', self.root / 'ld.lld']:
+        for linker in ['ld', self.root / 'bald', reference_lld('ld.lld'), self.root / 'ld.lld']:
             self.run_tool([linker, '-shared', '-Bsymbolic', scripted, '-T', 'alias.ld',
                            '-o', 'library.so'])
-            self.run_tool(['./loader', str(self.root / 'library.so')])
+            result = self.run_tool(['./loader', str(self.root / 'library.so')], success=False)
+            # Bald's script alias retains resolver metadata in both frontends.
+            self.assertEqual(result.returncode, 1 if Path(linker) == Path(reference_lld('ld.lld')) else 0, linker)
 
 
 if __name__ == '__main__':

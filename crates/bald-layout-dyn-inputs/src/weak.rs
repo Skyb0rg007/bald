@@ -72,7 +72,9 @@ pub fn settle_dropped<'link>(
     mut options: bald_layout_dyn_select::SelectionOptions<'_>,
     dynamic_weak: Option<bool>,
 ) -> anyhow::Result<()> {
-    if !dsos.iter().any(|dso| dso.as_needed) {
+    // LLD keeps the original provider metadata for static SIZE relocations;
+    // the later effective binding still removes discarded loader references.
+    if options.lld || !dsos.iter().any(|dso| dso.as_needed) {
         return Ok(());
     }
     let waive_regular = options.unresolved.undef_action != bald_args_elf::UndefAction::Fail
