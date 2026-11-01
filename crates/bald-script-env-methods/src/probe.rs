@@ -67,6 +67,9 @@ impl Distinct {
 }
 
 impl Env for Distinct {
+    fn assignment_name(&self) -> Option<&[u8]> {
+        Some(NAME)
+    }
     fn lld(&self) -> bool {
         true
     }

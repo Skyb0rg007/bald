@@ -9,6 +9,9 @@ pub(super) fn eval(expr: &Expr, env: &LayoutEnv<'_>) -> bald_error::Result<u64> 
 }
 struct Partial<'a>(&'a dyn Env);
 impl Env for Partial<'_> {
+    fn assignment_name(&self) -> Option<&[u8]> {
+        self.0.assignment_name()
+    }
     fn lld(&self) -> bool {
         true
     }
@@ -140,7 +143,8 @@ mod tests {
                 // Partial-link byte expressions: LLD dialect, section VAs zero,
                 // section-relative symbols become offsets: deliberate overrides.
                 Query::Lld | Query::Symbol | Query::Section | Query::SectionRef | Query::SectionLma => false,
-                Query::Dot
+                Query::AssignmentName
+                | Query::Dot
                 | Query::SymbolSection
                 | Query::SaneExpr
                 | Query::Defined

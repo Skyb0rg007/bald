@@ -588,7 +588,8 @@ mod member_decisions {
                 // VMAs, so placement provenance and dialect bases cannot
                 // change a value; sizes, headers and existence follow the
                 // frontend phase rather than the final layout.
-                Query::Dot
+                Query::AssignmentName
+                | Query::Dot
                 | Query::DotSection
                 | Query::DotProvenance
                 | Query::SymbolSection

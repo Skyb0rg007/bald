@@ -42,6 +42,9 @@ fn retained_metadata_matches_fresh_after_each_dependency_changes() {
     let opts = Options { replan: Some(cold.clone()), ..Options::default() };
     let expected = output(&Options::default(), &initial, &[true, true], &features);
     assert_eq!(output(&opts, &initial, &[true, true], &features), expected);
+    let mut marker = Key::default();
+    marker.bytes(b"metadata-test-session");
+    cold.record(marker.finish(), b"session marker");
     cold.save();
     let warm = session(&path);
     assert!(warm.warm);
@@ -95,6 +98,9 @@ fn old_debug_text_key_cannot_replay_a_stale_payload() {
         key.bytes(format!("{:?}", object.producers).as_bytes());
     }
     cold.record(key.finish(), b"stale v1 payload");
+    let mut marker = Key::default();
+    marker.bytes(b"metadata-test-session");
+    cold.record(marker.finish(), b"session marker");
     cold.save();
     let warm = session(&path);
     assert!(warm.warm);

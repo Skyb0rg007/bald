@@ -62,9 +62,10 @@ fn check(dwarf: u8, mixed: bool) {
     fs::write(&partial, &bytes).unwrap();
     let object = parse_bytes("partial.o".into(), &bytes).unwrap();
     assert!(object.sections.iter().filter(|s| s.segname == "__DWARF").count() >= 3);
-    assert!(!object.symbols.iter().any(|s| s.n_type == bald_macho_types::N_OSO));
+    assert_eq!(object.symbols.iter().filter(|s| s.n_type == bald_macho_types::N_OSO).count(), 3);
     for name in [b"_shared".as_slice(), b"_variable"] {
-        let symbols: Vec<_> = object.symbols.iter().filter(|symbol| object.sym_name(symbol) == name).collect();
+        let symbols: Vec<_> =
+            object.symbols.iter().filter(|symbol| !symbol.is_stab() && object.sym_name(symbol) == name).collect();
         assert_eq!(symbols.len(), 1, "weak atom was resurrected by its DWARF: {name:?}");
         assert!(symbols[0].is_ext() && symbols[0].is_weak_def());
     }
@@ -75,9 +76,9 @@ fn check(dwarf: u8, mixed: bool) {
         .map(|section| section.size)
         .sum();
     assert_eq!(data_size, 12, "one weak variable plus the assembly's two data words");
-    let weak = object.symbols.iter().find(|s| object.sym_name(s) == b"_weak").unwrap();
+    let weak = object.symbols.iter().find(|s| !s.is_stab() && object.sym_name(s) == b"_weak").unwrap();
     assert!(weak.is_ext() && weak.is_weak_def());
-    let strong = object.symbols.iter().find(|s| object.sym_name(s) == b"_strong").unwrap();
+    let strong = object.symbols.iter().find(|s| !s.is_stab() && object.sym_name(s) == b"_strong").unwrap();
     assert!(!strong.is_ext());
     let entries: Vec<_> = object.data_in_code().collect();
     assert_eq!(entries.len(), 1);
@@ -171,7 +172,7 @@ fn hidden_inline_static_has_one_storage_and_debug_location_after_repeated_partia
         .symbols
         .iter()
         .enumerate()
-        .filter(|(_, symbol)| object.sym_name(symbol) == b"__ZZ7countervE1c")
+        .filter(|(_, symbol)| !symbol.is_stab() && object.sym_name(symbol) == b"__ZZ7countervE1c")
         .collect();
     assert_eq!(variable.len(), 1);
     assert!(variable[0].1.is_ext() && variable[0].1.is_weak_def());

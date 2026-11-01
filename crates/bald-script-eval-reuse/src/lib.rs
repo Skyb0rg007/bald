@@ -51,8 +51,7 @@ impl Trace<'_> {
 }
 impl Env for Trace<'_> {
     fn assignment_name(&self) -> Option<&[u8]> {
-        self.reusable.set(false);
-        self.env.assignment_name()
+        self.read(Query::AssignmentName, None, None, self.env.assignment_name())
     }
     fn lld(&self) -> bool {
         self.read(Query::Lld, None, None, self.env.lld())

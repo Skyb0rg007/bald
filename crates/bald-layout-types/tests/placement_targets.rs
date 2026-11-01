@@ -72,7 +72,9 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + std::mem::size_of::<Option<usize>>() // deduplicated EH header count
         + 2 * std::mem::size_of::<Option<Box<()>>>() // synthetic PLT CFI and rewritten CIE plans
         + 7 * std::mem::size_of::<bool>() // EH check/omit, PLT Thumb/PAC, no-combreloc, Power10, paged
-        + std::mem::size_of::<Option<bald_arm_attributes::Summary>>();
+        + std::mem::size_of::<Option<bald_arm_attributes::Summary>>()
+        // Input relocation ownership plus the later PT_PHDR and PGSTE switches.
+        + std::mem::size_of::<(Option<Box<bald_layout_dynamic_inputs::Groups>>, bool, bool)>();
     assert!(
         std::mem::size_of::<Layout<'static>>() <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>(),
         "Layout is {} bytes against a flat budget of {}",

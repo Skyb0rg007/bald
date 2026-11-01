@@ -76,7 +76,7 @@ impl DsoShadows {
     pub fn selected_conditional_provider(&self, selected: &[bool]) -> bool {
         self.needed.values().any(|provider| match provider.unique_member {
             None => true,
-            Some(member) => selected[member.index()] && !provider.libraries.is_empty(),
+            Some(member) => selected[member.index()] && provider.libraries.iter().any(|&input| input < member.index()),
         })
     }
     pub fn shared_before_member(&self, key: usize, member: usize) -> bool {

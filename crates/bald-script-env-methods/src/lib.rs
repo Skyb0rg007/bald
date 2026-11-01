@@ -53,10 +53,11 @@ pub enum Query {
     DotProvenance = 26,
     SectionHasAt = 27,
     SectionVmaProcessed = 28,
+    AssignmentName = 29,
 }
 
 impl Query {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Dot,
         Self::Symbol,
         Self::SymbolSection,
@@ -86,6 +87,7 @@ impl Query {
         Self::DotProvenance,
         Self::SectionHasAt,
         Self::SectionVmaProcessed,
+        Self::AssignmentName,
     ];
 
     pub const fn id(self) -> u8 {
@@ -111,6 +113,7 @@ impl Query {
             Self::SectionLma => "section_lma",
             Self::SectionHasAt => "section_has_at",
             Self::SectionVmaProcessed => "section_vma_processed",
+            Self::AssignmentName => "assignment_name",
             Self::Region => "region",
             Self::DataSegmentPageSize => "data_segment_page_size",
             Self::RelroAdjustment => "relro_adjustment",
@@ -134,6 +137,7 @@ impl Query {
     pub const fn arg(self) -> Arg {
         match self {
             Self::Dot
+            | Self::AssignmentName
             | Self::SaneExpr
             | Self::DataSegmentPageSize
             | Self::RelroAdjustment
@@ -224,6 +228,7 @@ pub fn observe(env: &dyn Env, query: Query, name: Option<&[u8]>, section: Option
         Query::SymbolFromDot => serde_json::to_value(env.symbol_from_dot(name?)),
         Query::SymbolProvenance => serde_json::to_value(env.symbol_provenance(name?)),
         Query::DotProvenance => serde_json::to_value(env.dot_provenance()),
+        Query::AssignmentName => serde_json::to_value(env.assignment_name()),
     };
     value.ok()
 }

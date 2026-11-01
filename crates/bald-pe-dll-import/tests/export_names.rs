@@ -34,7 +34,7 @@ fn names_match_scalar_reader_across_lengths_and_alignments() {
 }
 
 #[test]
-fn unterminated_and_invalid_utf8_names_preserve_errors() {
+fn unterminated_names_are_errors_and_non_utf8_names_remain_exact() {
     for length in [1, 2, 15, 16, 31, 32, 63, 64, 255, 1024] {
         let mut image = fixture::dll(&[&"n".repeat(length)], &[0x1000]);
         // Keep the DLL name readable while bounding the export name's section.
@@ -54,7 +54,9 @@ fn unterminated_and_invalid_utf8_names_preserve_errors() {
         assert!(error.contains("malformed PE image"));
         image[start] = 0xff;
         compare(&image);
-        assert!(format!("{:#}", import_library(&image).err().unwrap()).contains("not UTF-8"));
+        let imports = import_library(&image).unwrap().unwrap();
+        assert_eq!(imports.exports[0][0], 0xff);
+        assert_eq!(imports.exports[0].len(), length);
     }
 }
 

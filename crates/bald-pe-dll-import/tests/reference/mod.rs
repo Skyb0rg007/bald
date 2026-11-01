@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_pe_write_types::ExportSymbol;
+use bstr::{BStr, BString, ByteSlice};
 
 mod rva;
 
@@ -14,10 +15,10 @@ const IMAGE_FILE_DLL: u16 = 0x2000;
 pub struct DllImports {
     /// The DLL's own name, from its export directory: what the image will
     /// import from, whatever the file is called.
-    pub name: String,
+    pub name: BString,
     pub archive: Vec<u8>,
     /// The names it exports, in name-table order.
-    pub exports: Vec<String>,
+    pub exports: Vec<BString>,
 }
 
 fn u16_at(data: &[u8], at: usize) -> Option<u16> {
@@ -119,10 +120,10 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     // Directory members are RVAs, independently mapped through the image.
     // Its advertised range identifies forwarder strings, not a bound on tables.
     let word = |rva: u32| reader.bytes(rva).and_then(|bytes| u32_at(bytes, 0));
-    let string = |rva: u32| -> Result<&str> {
+    let string = |rva: u32| -> Result<&BStr> {
         let bytes = reader.bytes(rva).context(MALFORMED)?;
         let end = bytes.iter().position(|&b| b == 0).context(MALFORMED)?;
-        std::str::from_utf8(&bytes[..end]).map_err(|_| bald_error::unsupported("a PE export name is not UTF-8"))
+        Ok(bytes[..end].as_bstr())
     };
     let name =
         string(u32_at(table, 12).context(MALFORMED)?).context("cannot read the DLL name in its export directory")?;
@@ -155,7 +156,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             .checked_sub(1)
             .is_some_and(|index| function < data_ranges[index].1);
         exports.push(ExportSymbol {
-            name: export.to_owned().into(),
+            name: export.to_owned(),
             symbol: None,
             // The hint, which ld keeps to 16 bits.
             ordinal: i as u16,
@@ -168,10 +169,10 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             renames: None,
         });
     }
-    let archive = bald_pe_implib::dll_import_library(machine, name.as_bytes(), &exports)?;
+    let archive = bald_pe_implib::dll_import_library(machine, name, &exports)?;
     Ok(Some(DllImports {
         name: name.to_owned(),
         archive,
-        exports: exports.into_iter().map(|export| export.name.to_string()).collect(),
+        exports: exports.into_iter().map(|export| export.name).collect(),
     }))
 }
