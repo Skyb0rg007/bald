@@ -7,6 +7,7 @@ use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_elf::elf_cache::GC_FODDER;
 use bald_test_support_elf::elf_fixtures::EXIT_HELPERS;
+use bald_test_support_elf::elf_harness::link_lld_ok;
 use bald_test_support_elf::elf_harness::{driver, plain_with, write_file, x86_64_host};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -148,13 +149,13 @@ _start:
     let mut kept = TestDir::new();
     kept.compile("merge.s", SOURCE, &[]);
     kept.compile("nonalloc.s", NONALLOC, &[]);
-    let kept_exe = kept.link_ok(&[]);
+    let kept_exe = link_lld_ok(&kept, &[]);
     assert!(contains(&std::fs::read(kept_exe).unwrap(), b"MERGE_UNIQUE_MUST_DIE"));
 
     let mut gcd = TestDir::new();
     gcd.compile("merge.s", SOURCE, &[]);
     gcd.compile("nonalloc.s", NONALLOC, &[]);
-    let gcd_exe = gcd.link_ok(&["--gc-sections"]);
+    let gcd_exe = link_lld_ok(&gcd, &["--gc-sections"]);
     assert_eq!(run(&gcd_exe).status.code(), Some(b'M' as i32));
     let gcd_bytes = std::fs::read(gcd_exe).unwrap();
     assert!(contains(&gcd_bytes, b"MERGE_DUPLICATE_LIVES"));
@@ -1002,6 +1003,7 @@ fn merge_gc_preserves_named_roots_and_deduplicates_dense_and_sparse_strings() {
 .section .text.start,"ax",@progbits
 .globl _start
 _start:
+    call merge_roots
     lea .Llive(%rip), %rax
     movzbl 1(%rax), %edi
     mov $60, %eax
@@ -1023,13 +1025,20 @@ named_merge_root: .asciz "{named}"
 another_merge_root: .asciz "{second}"
 .local local_merge_root
 local_merge_root: .asciz "{local}"
+.section .text.merge_roots,"ax",@progbits
+.globl merge_roots
+merge_roots:
+    lea named_merge_root(%rip), %rax
+    lea another_merge_root(%rip), %rax
+    lea local_merge_root(%rip), %rax
+    ret
 .section .debug_str,"MS",@progbits,1
     .asciz "UNREFERENCED_DEBUG_MUST_SURVIVE"
 "#
             ),
             &[],
         );
-        let exe = t.link_ok(&["--gc-sections", "--build-id=none"]);
+        let exe = link_lld_ok(&t, &["--gc-sections", "--build-id=none"]);
         assert_eq!(run(&exe).status.code(), Some(b'A' as i32));
         let bytes = std::fs::read(&exe).unwrap();
         let occurrences = |needle: &[u8]| bytes.windows(needle.len()).filter(|w| *w == needle).count();
@@ -1045,7 +1054,7 @@ local_merge_root: .asciz "{local}"
         // is used for GC. Remove each output to require materialization.
         output_ok(
             Command::new(env!("CARGO_BIN_EXE_bald"))
-                .args(["--no-fork", "--incremental", "--stats", "--build-id=none", "--gc-sections"])
+                .args(["-flavor", "gnu", "--no-fork", "--incremental", "--stats", "--build-id=none", "--gc-sections"])
                 .args(&t.objects)
                 .arg("-o")
                 .arg(&exe)
@@ -1057,7 +1066,7 @@ local_merge_root: .asciz "{local}"
             std::fs::remove_file(&exe).unwrap();
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
             command
-                .args(["--no-fork", "--incremental", "--stats", "--build-id=none"])
+                .args(["-flavor", "gnu", "--no-fork", "--incremental", "--stats", "--build-id=none"])
                 .args(&t.objects)
                 .arg("-o")
                 .arg(&exe)

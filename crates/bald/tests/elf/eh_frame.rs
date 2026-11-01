@@ -387,8 +387,9 @@ fn inputs_beside_the_records_neither_overlap_nor_race() {
 }
 
 /// Input sections named like a section the linker makes (`.plt`, `.got`,
-/// `.dynsym`, `.interp`, a build-ID note, ...) join it, after the linker's
-/// contents, as GNU ld takes them. They were laid over those contents (and
+/// `.dynsym`, `.interp`, ...) join it, after the linker's contents. A
+/// generated build-ID replaces inputs of its reserved name, as GNU ld does.
+/// Ordinary inputs were laid over the linker's contents (and
 /// raced their writer), or ran past the section with an internal error.
 #[test]
 fn inputs_named_like_linker_sections_follow_its_contents() {
@@ -436,7 +437,13 @@ fn inputs_named_like_linker_sections_follow_its_contents() {
         assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "hi 4\n", "{name}");
         let (offset, size) = section(&exe, name);
         let bytes = std::fs::read(&exe).unwrap();
-        assert_eq!(&bytes[offset + size - 64..offset + size], &[0x5a; 64], "{name}");
+        if name == ".note.gnu.build-id" {
+            assert_eq!(size, 36);
+            assert_eq!(&bytes[offset..offset + 16], &[4, 0, 0, 0, 20, 0, 0, 0, 3, 0, 0, 0, b'G', b'N', b'U', 0]);
+        } else {
+            assert!(size >= 64, "{name}: missing input payload");
+            assert_eq!(&bytes[offset + size - 64..offset + size], &[0x5a; 64], "{name}");
+        }
     }
 }
 

@@ -66,3 +66,21 @@ pub fn readelf_ok(args: &[&str], image: &Path) -> String {
 pub fn touch_future(path: &Path) {
     std::fs::File::open(path).unwrap().set_modified(SystemTime::now() + Duration::from_secs(2)).unwrap();
 }
+
+/// Select the LLD ELF frontend before any output or input arguments.
+pub fn link_lld(t: &TestDir, arguments: &[&str]) -> (PathBuf, Output) {
+    let image = t.path("out");
+    let result = Command::new(bald_executable())
+        .args(["-flavor", "gnu", "--no-fork", "-o"])
+        .arg(&image)
+        .args(arguments)
+        .args(&t.objects)
+        .output()
+        .unwrap();
+    (image, result)
+}
+pub fn link_lld_ok(t: &TestDir, arguments: &[&str]) -> PathBuf {
+    let (image, result) = link_lld(t, arguments);
+    assert!(result.status.success(), "LLD ELF link failed: {}", String::from_utf8_lossy(&result.stderr));
+    image
+}

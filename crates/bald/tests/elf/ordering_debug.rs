@@ -6,7 +6,7 @@ use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run}
 use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
 use bald_test_support_dynamic::driver::{assert_success, with_bald};
 use bald_test_support_elf::elf_fixtures::PLAIN;
-use bald_test_support_elf::elf_harness::write_file;
+use bald_test_support_elf::elf_harness::{link_lld, link_lld_ok, write_file};
 use bald_test_support_elf::elf_metadata::crc32;
 use bald_test_support_elf::elf_script::symbol_value;
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -178,11 +178,11 @@ _start:
         return;
     }
     t.objects.push(obj);
-    let sorted = t.link_ok(&[]);
+    let sorted = link_lld_ok(&t, &[]);
     assert_eq!(text_symbol_order(&sorted)[..2], ["hot_a", "hot_b"]);
     let list = t.path("order.txt");
     std::fs::write(&list, "hot_b\n").expect("write");
-    let ordered = t.link_ok(&[&format!("--symbol-ordering-file={}", list.display())]);
+    let ordered = link_lld_ok(&t, &[&format!("--symbol-ordering-file={}", list.display())]);
     assert_eq!(
         text_symbol_order(&ordered),
         ["hot_b", "cold1", "hot_a", "_start"],
@@ -190,10 +190,13 @@ _start:
     );
     let graph = t.path("cg.txt");
     std::fs::write(&graph, "hot_a hot_b 10\n").expect("write");
-    let (_, out) = t.link(&[
-        &format!("--symbol-ordering-file={}", list.display()),
-        &format!("--call-graph-ordering-file={}", graph.display()),
-    ]);
+    let (_, out) = link_lld(
+        &t,
+        &[
+            &format!("--symbol-ordering-file={}", list.display()),
+            &format!("--call-graph-ordering-file={}", graph.display()),
+        ],
+    );
     assert!(
         !out.status.success()
             && String::from_utf8_lossy(&out.stderr)
@@ -232,7 +235,7 @@ fn call_graph_profile_sort_algorithms_match_lld() {
     for (algorithm, expected) in
         [("hfsort", "f7 f4 f5 f0 f1 f2 f3 f6 _start"), ("cdsort", "f4 f5 f0 f3 f6 f2 f1 f7 _start")]
     {
-        let exe = t.link_ok(&[&graph, &format!("--call-graph-profile-sort={algorithm}")]);
+        let exe = link_lld_ok(&t, &[&graph, &format!("--call-graph-profile-sort={algorithm}")]);
         assert_eq!(text_symbol_order(&exe).join(" "), expected, "{algorithm}");
         let lld = t.path("lld");
         output_ok(
@@ -273,7 +276,7 @@ fn call_graph_profile_sort_agrees_with_lld_on_random_graphs() {
         let graph_arg = format!("--call-graph-ordering-file={}", path.display());
         for algorithm in ["hfsort", "cdsort"] {
             let algorithm = format!("--call-graph-profile-sort={algorithm}");
-            let ours = text_symbol_order(&t.link_ok(&[&graph_arg, &algorithm]));
+            let ours = text_symbol_order(&link_lld_ok(&t, &[&graph_arg, &algorithm]));
             let lld = t.path("lld");
             output_ok(
                 reference_lld(Flavor::LdLld)
@@ -1181,7 +1184,7 @@ hot_b: ret
         // cdsort, which (unlike C3, as in lld) leaves a zero-weight call
         // unordered, so zeroing the weight below changes the order.
         let cdsort = ["--call-graph-profile-sort=cdsort"];
-        let image = t.link_ok(&cdsort);
+        let image = link_lld_ok(&t, &cdsort);
         assert_eq!(text_symbol_order(&image), ["hot_a", "hot_b", "_start"], "{target}");
         if target.starts_with("x86_64") {
             // Zero the profile weights (a changed profile must relink), then
@@ -1200,7 +1203,7 @@ hot_b: ret
                     bytes[payload..payload + 8].copy_from_slice(&0u64.to_le_bytes());
                     std::fs::write(&obj, &bytes).unwrap();
                     touch();
-                    let reordered = t.link_ok(&cdsort);
+                    let reordered = link_lld_ok(&t, &cdsort);
                     let symbols = Command::new("nm").arg("-n").arg(reordered).output().unwrap();
                     let symbols = String::from_utf8(symbols.stdout).unwrap();
                     let first = symbols.lines().find(|line| line.contains(" T ")).unwrap();
@@ -1210,7 +1213,7 @@ hot_b: ret
             }
             std::fs::write(&obj, bytes).unwrap();
             touch();
-            let (_, output) = t.link(&cdsort);
+            let (_, output) = link_lld(&t, &cdsort);
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("call-graph profile weight"));
         }

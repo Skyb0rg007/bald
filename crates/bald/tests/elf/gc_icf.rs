@@ -8,6 +8,7 @@ use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
 use bald_test_support_elf::elf_cache::{GC_FODDER, sym_addrs, sym_addrs_opt};
 use bald_test_support_elf::elf_fixtures::EXIT_HELPERS;
+use bald_test_support_elf::elf_harness::link_lld_ok;
 use bald_test_support_elf::elf_harness::{driver, link_image, plain_with, write_file, x86_64_host};
 use std::path::PathBuf;
 use std::process::Command;
@@ -239,7 +240,7 @@ _start: call live
     );
     let mut t = TestDir::new();
     t.compile("counted.s", &counted, &[]);
-    let exe = t.link_ok(&["--gc-sections"]);
+    let exe = link_lld_ok(&t, &["--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(2));
     assert!(!readelf_stdout(&["-sW"], &exe).contains(" dead"));
 
@@ -251,7 +252,7 @@ _start: call live
     let sections = readelf_stdout(&["-SW"], &partial);
     assert_eq!(sections.matches(" meta ").count(), 3, "{sections}");
     t.objects = vec![partial];
-    let exe = t.link_ok(&["--gc-sections"]);
+    let exe = link_lld_ok(&t, &["--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(2));
     assert!(!readelf_stdout(&["-sW"], &exe).contains(" dead"));
 
@@ -267,7 +268,7 @@ _start: call live
     );
     let mut t = TestDir::new();
     t.compile("unreferenced.s", &unreferenced, &[]);
-    let exe = t.link_ok(&["--gc-sections"]);
+    let exe = link_lld_ok(&t, &["--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(0));
     let sections = readelf_stdout(&["-SW"], &exe);
     let meta = sections

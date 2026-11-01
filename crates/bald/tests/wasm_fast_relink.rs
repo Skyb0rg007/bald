@@ -578,7 +578,7 @@ fn outputs_take_executable_mode_less_umask() {
         for (output, cache, extra) in [
             ("plain.wasm", "0", "--no-entry"),
             ("old.wasm", "0", "--no-entry"),
-            ("cached.wasm", "cached", "--no-entry"),
+            ("cached.wasm", "mode-cache", "--no-entry"),
             ("partial.o", "0", "-r"),
         ] {
             let out = t.path(output);
@@ -1088,7 +1088,6 @@ fn large_archive_hashes_keep_member_order_through_edits() {
 #[cfg(unix)]
 #[test]
 fn a_crash_before_the_commit_marker_forces_a_full_link() {
-    use std::os::unix::process::ExitStatusExt as _;
     if skip() {
         return;
     }
@@ -1099,8 +1098,8 @@ fn a_crash_before_the_commit_marker_forces_a_full_link() {
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=1000"]);
     let crashed = t.link_with_env("out.wasm", &[], &[("BALD_INTERNAL_TEST_COMMIT_CRASH", "1")]);
     assert_eq!(
-        crashed.status.signal(),
-        Some(libc::SIGABRT),
+        crashed.status.code(),
+        Some(128 + libc::SIGABRT),
         "the patch did not reach its commit: {}",
         String::from_utf8_lossy(&crashed.stderr)
     );
