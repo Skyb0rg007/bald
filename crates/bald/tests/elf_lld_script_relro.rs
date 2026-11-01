@@ -564,3 +564,21 @@ fn gnu_script_relro_needs_data_segment_relro_end() {
         assert_eq!(run(&theirs, &library_dir), Some(7), "GNU ld {args:?}");
     }
 }
+
+#[test]
+fn synthetic_only_relro_hosts_anchor_array_orphans() {
+    if !elf_x86_64_host() { return; }
+    let mut t = TestDir::new();
+    let object = t.obj("dynamic.s", DYNAMIC, &[]);
+    let library = t.obj("library.s", LIBRARY, &[]);
+    link(&t, Linker::Lld, &["-shared", library.to_str().unwrap()], "libseven.so");
+    for now in [false, true] {
+        let script = script(&t, "tables.ld", "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } . = 0x420000; .dynamic : { *(.dynamic) } .got : { *(.got) } .data : { *(.data) } }");
+        let args = ["-T", &script, object.to_str().unwrap(), t.path("libseven.so").to_str().unwrap(), "-dynamic-linker", INTERP, "-z", if now { "now" } else { "lazy" }].map(str::to_owned);
+        let refs: Vec<_> = args.iter().map(String::as_str).collect();
+        let ours = link(&t, Linker::BaldLld, &refs, "ours");
+        let theirs = link(&t, Linker::Lld, &refs, "theirs");
+        assert_eq!(allocated(&ours), allocated(&theirs));
+        assert_eq!(run(&ours, &t.path("")), Some(7));
+    }
+}

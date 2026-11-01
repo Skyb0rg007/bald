@@ -419,6 +419,7 @@ impl OutSecs {
         sh_type: u32,
         lld: bool,
     ) -> OutputSectionId {
+        if self.append_descriptions { return self.get_default_sec(name, flags, sh_type); }
         self.get_sec_impl(name, flags, sh_type, lld, false)
     }
     #[inline(always)]
@@ -526,8 +527,8 @@ impl OutSecs {
         self.add_unique(name, flags, sh_type)
     }
     /// A separately aligned payload inside a scripted section of its name.
-    /// Ordinary links retain the existing single output record.
     pub fn get_payload_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+        if self.append_descriptions { return self.get_default_sec(name, flags, sh_type); }
         if self
             .by_name
             .get(name)

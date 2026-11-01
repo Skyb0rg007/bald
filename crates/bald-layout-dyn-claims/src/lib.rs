@@ -375,7 +375,7 @@ pub fn combine_orphan_relocations(
     };
     if let Some(plan) = plans
         .iter_mut()
-        .find(|p| outsecs.secs[p.out_sec].name.as_ref() == name)
+        .find(|p| !script.default_precedes && outsecs.secs[p.out_sec].name.as_ref() == name)
     {
         // Per-input relocation claims can create this host before the pool
         // exists. Append the remaining backend tables after those claims.

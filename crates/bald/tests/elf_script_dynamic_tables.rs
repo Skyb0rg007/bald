@@ -61,6 +61,8 @@ fn scripted_dynamic_table_spans() {
         (false, ".rela.dyn : { *(.rela.data.*) }"),
         (false, ".rela.dyn : { *(.rela.got) }"),
         (true, ".rela.dyn : { *(.rela*) }"),
+        (true, ".rela.dyn : { *(.rela.plt) } .rela.dyn2 : { *(.rela.dyn) }"),
+        (true, ".rela.dyn : { *(.rela.plt) } .rela.plt : { *(.rela.dyn) }"),
         (true, ".rela.dyn : { *(.rela.plt) *(.rela.dyn) }"),
     ] {
         let bytes = link(

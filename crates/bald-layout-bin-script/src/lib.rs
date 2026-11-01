@@ -415,7 +415,7 @@ pub fn apply_script_order(
             bald_script_sections::Place::Discard => None,
         })
         .collect();
-    let mut own_orphans: Vec<&(&'static [u8], u64)> = if relocatable || sc.insert().is_some() {
+    let mut own_orphans: Vec<&(&'static [u8], u64)> = if relocatable || sc.insert().is_some() || sc.default_precedes {
         Vec::new()
     } else {
         (LINKER_MADE.iter())

@@ -35,11 +35,9 @@ pub fn script_hosts(
 
 /// LLD appends COPY storage after ordinary BSS inputs, without matching dynbss.
 pub fn append_copy_storage(present: bool, outputs: &[bald_layout_merge_types::OutputSection], plans: &mut [bald_layout_script_types::ScriptSecPlan]) {
-    if !present { return; }
-    for plan in plans {
-        plan.items.retain(|item| !matches!(item, ScriptItem::Synthetic { name: b".dynbss" }));
-        if outputs[plan.out_sec].name.as_ref() == b".bss" {
-            plan.items.push(ScriptItem::Synthetic { name: b".dynbss" });
-        }
+    if !present || plans.iter().any(|p| p.items.iter().any(|i| matches!(i, ScriptItem::Synthetic { name: b".dynbss" }))) { return; }
+    if let Some(plan) = plans.iter_mut().find(|p| outputs[p.out_sec].name.as_ref() == b".bss") {
+        plan.items.push(ScriptItem::Synthetic { name: b".dynbss" });
+        plan.address_sensitive = true;
     }
 }

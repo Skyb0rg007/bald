@@ -137,10 +137,10 @@ pub fn absorbed_into(
     if let Some(host) = outsecs[section].combined_host() {
         return Some(host.index());
     }
-    if fed.get(section).copied().unwrap_or(false) {
+    if (sc.lld && !o.backend_metadata.produced()) || fed.get(section).copied().unwrap_or(false) {
         return None;
     }
-    if o.backend_metadata.produced()
+    if !sc.lld && !sc.default_precedes && o.backend_metadata.produced()
         && o.script_index().is_none()
         && let Some(host) = outsecs
             .iter()
@@ -148,9 +148,13 @@ pub fn absorbed_into(
     {
         return Some(host);
     }
-    match sc.claim_linker_made(&o.name)? {
-        bald_script_sections::Place::Into { name, .. } => {
-            outsecs.iter().position(|x| x.name.as_ref() == name)
+    if sc.lld && o.name.as_ref() == b".dynbss" && sc.place(sc.linker_file(), &o.name, o.flags).is_none() {
+        return outsecs.iter().position(|x| x.name.as_ref() == b".bss" && x.script_index().is_some());
+    }
+    match sc.claim_linker_made(&o.name).or_else(|| (sc.lld && sc.insert().is_none()).then(|| sc.place(sc.linker_file(), &o.name, o.flags)).flatten())? {
+        bald_script_sections::Place::Into { rank, .. } => {
+            let command = sc.commands().iter().position(|c| matches!(c, Command::Output(o) if o.body.iter().any(|c| matches!(c, bald_script_sections::SecCommand::Input(i) if i.rank == rank))))?;
+            outsecs.iter().position(|x| x.script_index() == Some(command))
         }
         bald_script_sections::Place::Discard => None,
     }
@@ -164,7 +168,7 @@ pub fn drop_absorbed(
     order: &mut Vec<OutputSectionId>,
 ) {
     order.retain(|s| {
-        (!sc.lld
+        ((sc.lld && !outsecs[*s].backend_metadata.produced()) || !sc.lld
             && matches!(
                 outsecs[*s].sh_type,
                 bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA | bald_elf_types::SHT_RELR

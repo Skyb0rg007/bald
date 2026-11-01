@@ -85,6 +85,7 @@ fn plan(
             Some(_) => None,
             None if sc.claim_linker_made(&output.name).is_none()
                 && (!output.backend_metadata.produced()
+                    || sc.default_precedes
                     || !outsecs
                         .iter()
                         .any(|host| host.name == output.name && host.script_index().is_some())) =>
@@ -130,6 +131,19 @@ fn plan(
                     inherited
                 };
                 orphans.push(Entry::Empty(ci, value));
+            }
+        }
+    }
+    // Generated inputs are not ordinary contributions in `fed`. Cache their
+    // ranks by placing command so renamed hosts participate as anchors too.
+    let mut generated = vec![None; sc.commands().len()];
+    for input in outsecs.iter().filter(|s| s.backend_metadata.produced() && s.size != 0) {
+        if let Some(bald_script_sections::Place::Into { rank: spec, .. }) = sc.claim_linker_made(&input.name).or_else(|| sc.place(sc.linker_file(), &input.name, input.flags)) {
+            for (ci, command) in sc.commands().iter().enumerate() {
+                if matches!(command, Command::Output(o) if o.body.iter().any(|c| matches!(c, SecCommand::Input(i) if i.rank == spec))) {
+                    generated[ci] = Some(rank(input, arch, sc, false));
+                    break;
+                }
             }
         }
     }
@@ -207,6 +221,7 @@ fn plan(
     let anchor_rank = |entry: Entry| {
         let oi = output_of(entry)?;
         let output = &outsecs[oi];
+        if let Some(value) = output.script_index().and_then(|ci| generated[ci]) { return Some(value); }
         (fed.get(oi).copied().unwrap_or(false)
             || output.backend_metadata.produced()
             || output.inputs.merged()
