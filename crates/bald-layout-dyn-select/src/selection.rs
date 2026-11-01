@@ -133,10 +133,12 @@ fn collect_initial_demands<'link>(
     }
     for &global_index in naked_dynamic_imports {
         let global = &resolution.globals[global_index.index()];
-        let Definition::Dynamic { source, .. } = global.def else {
-            continue;
-        };
-        if source.dso().is_none() {
+        // Ignoring regular undefined references may have downgraded a
+        // dropped DSO import to WeakUndef. Its original strong declaration
+        // still diagnoses a provider available only through DT_NEEDED.
+        let provider_import = matches!(global.def, Definition::Dynamic { source, .. } if source.dso().is_some())
+            || (!lld && matches!(global.def, Definition::WeakUndef) && global.strong_reference().is_some());
+        if !provider_import {
             continue;
         }
         if order.positional {
@@ -596,7 +598,7 @@ fn check_unresolved(dsos: &[SharedObject], policy: UnresolvedPolicy, state: &Dem
         .iter()
         .filter_map(|(name, demand)| {
             ((demand.regular && demand.regular_diagnostic && report_regular)
-                || (demand.regular && !demand.regular_diagnostic && bound_indirectly(name) && report_dso)
+                || (demand.regular && bound_indirectly(name) && report_dso)
                 || (demand.common
                     && state.available_dsos.iter().any(|id| {
                         let dso = &dsos[id.index()];

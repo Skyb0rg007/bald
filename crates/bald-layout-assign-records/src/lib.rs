@@ -56,6 +56,14 @@ pub fn script_symbol_records(
     context: &GlobalResolveContext<'_, '_>,
 ) {
     for symbol in &resolution.script_symbols {
+        // A zero-sized target can share its address with another section's
+        // end. Borrow its actual record's owner before numeric fallback.
+        let relative_section = match symbol.section {
+            ScriptSection::RelativeTo(global) => record_mut(records, global.index())
+                .filter(|record| record.st_shndx != SHN_UNDEF)
+                .map(|record| (record.st_shndx, record.st_name)),
+            ScriptSection::Evaluated | ScriptSection::Absolute => None,
+        };
         let record = record_mut(records, symbol.global.index());
         let Some(record) = record.filter(|record| record.st_shndx != SHN_UNDEF) else {
             continue;
@@ -100,9 +108,13 @@ pub fn script_symbol_records(
                 if resolution.globals[global.index()].tls != 0 {
                     continue;
                 }
-                let value = resolution.globals[global.index()].value.resolved_value();
-                if let Some(shndx) = context.section_of_value(value) {
-                    (record.st_shndx, record.st_name) = symbol_section(shndx);
+                if let Some(section) = relative_section {
+                    (record.st_shndx, record.st_name) = section;
+                } else {
+                    let value = resolution.globals[global.index()].value.resolved_value();
+                    if let Some(shndx) = context.section_of_value(value) {
+                        (record.st_shndx, record.st_name) = symbol_section(shndx);
+                    }
                 }
             }
         }
