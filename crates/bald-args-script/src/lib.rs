@@ -698,6 +698,7 @@ pub fn apply_implicit_scripts(
         if elf.linking.ld_lld {
             let reads = &mut elf.dynamic.wrap_script_reads;
             bald_script_wrap::roots::original_implicit(&script, &wrap, reads);
+            bald_script_wrap::AssignmentNames::capture_implicit(&mut elf.dynamic.wrap_assignment_names, &script, &wrap);
         }
         bald_script_wrap::rename_implicit_for(&mut script, &wrap, elf.linking.ld_lld);
         if !elf.linking.ld_lld {

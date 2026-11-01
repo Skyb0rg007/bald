@@ -229,6 +229,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             &dynamic.wrap,
             &mut dynamic.wrap_script_reads,
         );
+        dynamic.wrap_assignment_names = bald_script_wrap::AssignmentNames::capture(
+            sections.as_deref(),
+            &dynamic.defsyms,
+            &dynamic.defsym_aliases,
+            &dynamic.wrap,
+        );
         bald_script_wrap::rename_value_names(&mut dynamic.defsyms, &dynamic.wrap);
         bald_script_wrap::rename_assignments(
             sections.as_deref_mut(),

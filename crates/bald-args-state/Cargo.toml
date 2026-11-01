@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-wrap = { path = "../bald-script-wrap" }
 bald-script-text = { path = "../bald-script-text" }
 bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }
 bald-script-clause-policy = { path = "../bald-script-clause-policy" }

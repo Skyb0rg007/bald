@@ -169,3 +169,91 @@ fn lld_searches_every_library_path_for_scripts() {
         "{symtab}"
     );
 }
+
+#[test]
+fn unused_lld_wrap_preserves_assignment_and_provide_names() {
+    let t = TestDir::new();
+    let input = x86_64(&t, "entry.s", ".globl _start\n_start: ret\n");
+    for source in [
+        "s0 = 42;",
+        "PROVIDE(s0 = missing);",
+        "SECTIONS { .text : { *(.text) s0 = .; } }",
+    ] {
+        std::fs::write(t.path("script.ld"), source).unwrap();
+        let script = t.path("script.ld");
+        success(&link(
+            &t,
+            true,
+            &[&input],
+            &["--wrap=s0", "-T", script.to_str().unwrap()],
+        ));
+        let table = readelf_stdout(&["-sW"], &t.path("image"));
+        assert!(!table.contains("__wrap_s0"), "{table}");
+        if !source.starts_with("PROVIDE") {
+            assert!(
+                table
+                    .lines()
+                    .any(|l| l.split_whitespace().last() == Some("s0")),
+                "{table}"
+            );
+        }
+    }
+    success(&link(&t, true, &[&input], &["--wrap=s0", "--defsym=s0=42"]));
+    let table = readelf_stdout(&["-sW"], &t.path("image"));
+    assert!(
+        table
+            .lines()
+            .any(|l| l.split_whitespace().last() == Some("s0")),
+        "{table}"
+    );
+    assert!(!table.contains("__wrap_s0"), "{table}");
+}
+
+#[test]
+fn unused_wrap_keeps_literal_wrapper_assignments() {
+    let t = TestDir::new();
+    let input = x86_64(&t, "entry.s", ".globl _start\n_start: ret\n");
+    let script = t.path("script.ld");
+    std::fs::write(&script, "__wrap_s0 = 7; s0 = 42;").unwrap();
+    success(&link(
+        &t,
+        true,
+        &[&input],
+        &["--wrap=s0", "-T", script.to_str().unwrap()],
+    ));
+    let table = readelf_stdout(&["-sW"], &t.path("image"));
+    for name in ["s0", "__wrap_s0"] {
+        assert!(
+            table
+                .lines()
+                .any(|l| l.split_whitespace().last() == Some(name)),
+            "{table}"
+        );
+    }
+}
+
+#[test]
+fn unused_wrap_provide_does_not_extract_wrapper_archive_member() {
+    let t = TestDir::new();
+    let input = x86_64(&t, "entry.s", ".globl _start\n_start: ret\n");
+    let wrapper = x86_64(&t, "wrapper.s", ".globl __wrap_s0\n__wrap_s0: ret\n");
+    let archive = t.path("wrapper.a");
+    success(
+        &Command::new("ar")
+            .arg("crs")
+            .arg(&archive)
+            .arg(wrapper)
+            .output()
+            .unwrap(),
+    );
+    let script = t.path("script.ld");
+    std::fs::write(&script, "PROVIDE(s0 = missing);").unwrap();
+    success(&link(
+        &t,
+        true,
+        &[&input, &archive],
+        &["--wrap=s0", "-T", script.to_str().unwrap()],
+    ));
+    let table = readelf_stdout(&["-sW"], &t.path("image"));
+    assert!(!table.contains("__wrap_s0"), "{table}");
+}
