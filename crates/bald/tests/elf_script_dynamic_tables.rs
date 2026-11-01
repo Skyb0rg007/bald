@@ -61,8 +61,14 @@ fn scripted_dynamic_table_spans() {
         (false, ".rela.dyn : { *(.rela.data.*) }"),
         (false, ".rela.dyn : { *(.rela.got) }"),
         (true, ".rela.dyn : { *(.rela*) }"),
-        (true, ".rela.dyn : { *(.rela.plt) } .rela.dyn2 : { *(.rela.dyn) }"),
-        (true, ".rela.dyn : { *(.rela.plt) } .rela.plt : { *(.rela.dyn) }"),
+        (
+            true,
+            ".rela.dyn : { *(.rela.plt) } .rela.dyn2 : { *(.rela.dyn) }",
+        ),
+        (
+            true,
+            ".rela.dyn : { *(.rela.plt) } .rela.plt : { *(.rela.dyn) }",
+        ),
         (true, ".rela.dyn : { *(.rela.plt) *(.rela.dyn) }"),
     ] {
         let bytes = link(
@@ -88,7 +94,14 @@ fn scripted_dynamic_table_spans() {
             .unwrap();
         let offset = (word(host, 24) + addr - word(host, 16)) as usize;
         assert_eq!(word(&bytes, offset + 8) as u32, 7); // JUMP_SLOT
-        assert_ne!(tag(7), 0);
+        let addr = tag(7);
+        assert_ne!(addr, 0);
+        let host = secs
+            .iter()
+            .find(|s| word(s, 16) <= addr && addr < word(s, 16) + word(s, 32))
+            .unwrap();
+        let offset = (word(host, 24) + addr - word(host, 16)) as usize;
+        assert_ne!(word(&bytes, offset + 8) as u32, 7); // Dynamic records never alias JMPREL.
     }
 }
 #[test]

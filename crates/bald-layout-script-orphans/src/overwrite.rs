@@ -5,14 +5,12 @@ use crate::OrphanAnchor;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_script_sections::{Command, SecCommand, Sections};
-
 #[derive(Clone, Copy)]
 enum Entry {
     Command(usize),
     Orphan(usize),
     Empty(usize, u32),
 }
-
 pub(super) fn positions(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -39,7 +37,6 @@ pub(super) fn positions(
     }
     positions
 }
-
 pub(crate) fn empty_positions(
     arch: bald_elf_types::Arch,
     sc: &Sections,
@@ -134,14 +131,16 @@ fn plan(
             }
         }
     }
-    // Generated inputs are not ordinary contributions in `fed`. Cache their
-    // ranks by placing command so renamed hosts participate as anchors too.
+    // Cache generated-input ranks by command, including mixed and renamed hosts.
     let mut generated = vec![None; sc.commands().len()];
     for input in outsecs.iter().filter(|s| s.backend_metadata.produced() && s.size != 0) {
         if let Some(bald_script_sections::Place::Into { rank: spec, .. }) = sc.claim_linker_made(&input.name).or_else(|| sc.place(sc.linker_file(), &input.name, input.flags)) {
             for (ci, command) in sc.commands().iter().enumerate() {
                 if matches!(command, Command::Output(o) if o.body.iter().any(|c| matches!(c, SecCommand::Input(i) if i.rank == spec))) {
-                    generated[ci] = Some(rank(input, arch, sc, false));
+                    let mut flags = input.flags | by_command[ci].map_or(0, |oi| outsecs[oi].flags);
+                    if let Command::Output(o) = command { if o.nonalloc { flags &= !SHF_ALLOC; } if o.readonly { flags &= !SHF_WRITE; } }
+                    let value = rank(input, arch, sc, false, flags);
+                    generated[ci] = Some(generated[ci].map_or(value, |old: u32| old.min(value)));
                     break;
                 }
             }
@@ -153,6 +152,7 @@ fn plan(
             arch,
             sc,
             lld && sc.overrides().section(&section.name).is_some(),
+            section.flags,
         )
     };
     let rank_of = |entry: Entry| match entry {
@@ -318,15 +318,16 @@ fn rank(
     arch: bald_elf_types::Arch,
     script: &Sections,
     addressed: bool,
+    flags: u64,
 ) -> u32 {
     let z = script.z;
     let mut rank = if addressed { 0 } else { 1 << 27 };
-    if section.flags & SHF_ALLOC == 0 {
+    if flags & SHF_ALLOC == 0 {
         return rank | (1 << 26);
     }
-    let write = section.flags & SHF_WRITE != 0;
-    let executable = section.flags & SHF_EXECINSTR != 0;
-    let large = section.flags & 0x1000_0000 != 0;
+    let write = flags & SHF_WRITE != 0;
+    let executable = flags & SHF_EXECINSTR != 0;
+    let large = flags & 0x1000_0000 != 0;
     if !write && !executable {
         if !large {
             rank |= 1 << 9;
@@ -349,12 +350,12 @@ fn rank(
         };
     } else {
         rank |= 1 << 14;
-        if section.flags & SHF_TLS == 0 {
+        if flags & SHF_TLS == 0 {
             rank |= 1 << 7;
         }
         let name = section.name.as_ref();
         let relro = !z.norelro
-            && (section.flags & SHF_TLS != 0
+            && (flags & SHF_TLS != 0
                 || matches!(
                     section.sh_type,
                     bald_elf_types::SHT_INIT_ARRAY
