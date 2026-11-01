@@ -15,6 +15,7 @@ pub struct GotLayout<'view, 'link> {
     ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
+    got_addr: u64,
     got: &'view GotTable,
     values: &'view [&'link [SymbolValue]],
     tls_base: u64,
@@ -40,6 +41,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
             ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
+            got_addr: relocation.got_addr,
             got: relocation.got,
             values: relocation.values,
             tls_base: relocation.tls_vaddr,
@@ -113,10 +115,13 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             .wrapping_sub(dtv_bias(layout.arch)))
     };
     let word = usize::try_from(layout.arch.word_size()).map_err(|e| int_context(e, "ELF word size exceeds usize"))?;
+    let prefix = layout.got_addr.checked_sub(output_section.addr).context("GOT begins before its output section")?;
     let section_start =
-        usize::try_from(output_section.offset).map_err(|e| int_context(e, "GOT output offset exceeds usize"))?;
+        usize::try_from(output_section.offset.checked_add(prefix).context("GOT file offset overflows")?)
+            .map_err(|e| int_context(e, "GOT output offset exceeds usize"))?;
     let section_size =
-        usize::try_from(output_section.size).map_err(|e| int_context(e, "GOT output size exceeds usize"))?;
+        usize::try_from(output_section.size.checked_sub(prefix).context("GOT begins past its output section")?)
+            .map_err(|e| int_context(e, "GOT output size exceeds usize"))?;
     let section_end = section_start.checked_add(section_size).context("GOT output range overflows usize")?;
     if section_end > output.len() {
         bail!("GOT output range exceeds the image");

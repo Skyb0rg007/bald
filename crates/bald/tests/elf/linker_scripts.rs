@@ -3331,7 +3331,10 @@ fn long_comments_preserve_implicit_and_explicit_script_symbols() {
     for pattern in ["x", "*", "*x/x"] {
         let text = format!("/*{}*/\ncomment_value = 42;\n", pattern.repeat(65536 / pattern.len()));
         let script = write_file(&t, "long-comments.lds", &text);
-        for args in [vec![script.to_str().unwrap()], vec!["-T", script.to_str().unwrap()]] {
+        // A full script with no SECTIONS places orphan code at address zero,
+        // as GNU ld does. Give both forms a kernel-loadable text address.
+        for mut args in [vec![script.to_str().unwrap()], vec!["-T", script.to_str().unwrap()]] {
+            args.push("-Ttext=0x401000");
             let image = t.link_ok(&args);
             assert_eq!(symbol_value(&image, "comment_value"), Some(42));
             assert_eq!(run(&image).status.code(), Some(42));

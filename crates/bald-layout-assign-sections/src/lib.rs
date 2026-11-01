@@ -719,7 +719,13 @@ pub fn prepare<'link>(
     {
         bald_elf_error_policy::report(opts.noinhibit_exec.then_some(diagnostics), true, error)?;
     }
-    let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
+    let got_addr = got_sec
+        .map(|section| {
+            let prefix =
+                block_bases.linker_contents.iter().find(|(id, _, _)| *id == section).map_or(0, |(_, start, _)| *start);
+            outsecs[section].addr + prefix
+        })
+        .unwrap_or(0);
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) || arch.is_sh4() {
         dyn_info
             .as_ref()

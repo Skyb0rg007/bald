@@ -581,7 +581,7 @@ impl Replayed {
                 continue;
             }
             let name = &outsecs[within].name;
-            if **name != *b".eh_frame" && !bald_layout_script_types::metadata_name(name) {
+            if **name != *b".eh_frame" && **name != *b".got" && !bald_layout_script_types::metadata_name(name) {
                 return Err(bald_error::unsupported(format!(
                     "linker script: {}: the linker's own {0} contents must come first in it, \
                      before any input section or data",
