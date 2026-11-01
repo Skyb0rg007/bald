@@ -102,7 +102,7 @@ _start:
             # generated exact rule takes precedence over the old destination.
             (root/'mapped-source').write_bytes(b'remapped payload')
             run([BALD, '--no-fork', '-m', 'elf_x86_64', '-r', '-b', 'binary',
-                 'missing-original', '--remap-inputs=missing-original=mapped-source',
+                 '--remap-inputs=missing-original=mapped-source', 'missing-original',
                  '--reproduce=mapped.tar', '-o', 'mapped.o'])
             with tarfile.open(root/'mapped.tar') as archive:
                 archive.extractall(root/'mapped-replay', filter='data')
@@ -133,12 +133,13 @@ _start:
                 p = run([*driver, '-m', 'elf_x86_64', '-r', '-b', 'binary', 'a-b', 'a_b', '-o', 'collision'], ok=False)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn(b'_binary_a_b_start', p.stderr)
-            # The CLI deliberately requires UTF-8; it must reject, never rename lossily.
+            # Native path bytes are preserved, including non-UTF-8 filenames.
             fd = os.open(os.fsencode(root)+b'/\xff', os.O_CREAT | os.O_WRONLY, 0o600)
+            os.write(fd, b'raw filename payload')
             os.close(fd)
-            p = run([BALD.encode(), b'--no-fork', b'-b', b'binary', b'\xff'], ok=False)
-            self.assertNotEqual(p.returncode, 0)
-            self.assertIn(b'utf', p.stderr.lower())
+            p = run([BALD.encode(), b'--no-fork', b'-m', b'elf_x86_64', b'-r',
+                     b'-b', b'binary', b'\xff', b'-o', b'raw.o'])
+            self.assertEqual((root/'raw.o').read_bytes()[:4], b'\x7fELF')
 
 if __name__ == '__main__':
     unittest.main()

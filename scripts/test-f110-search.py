@@ -68,9 +68,9 @@ class Searches(unittest.TestCase):
                 compare(flags)
                 # Re-export lookup probes an absent SDK stub before an override.
                 stub(d/'parent.tbd', '/parent', '/private/child.dylib')
-                stub(d/'child.tbd', '/other')
-                (d/'child.tbd').write_text((d/'child.tbd').read_text().replace('    symbols:', '    weak-symbols:'))
-                flags = ['-syslibroot', str(d/'sdk'), 'parent.tbd', 'child.tbd']
+                (d/'fallback/private').mkdir(parents=True)
+                stub(d/'fallback/private/child.tbd', '/private/child.dylib')
+                flags = ['-syslibroot', str(d/'sdk'), '-syslibroot', str(d/'fallback'), 'parent.tbd']
                 compare(flags)
                 self.assertIn('null-link:', compare(flags))
                 stub(d/'sdk/private/child.tbd', '/private/child.dylib')

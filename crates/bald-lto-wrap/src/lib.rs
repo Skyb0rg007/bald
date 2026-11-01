@@ -187,6 +187,25 @@ pub fn discard_groups(data: &[u8], discarded: &[bool]) -> Option<Vec<u8>> {
             }
         }
     }
+    // Excluded definitions must not keep a GNU-unique or strong binding alive
+    // after their winning IR group has been optimized away.
+    for (table_index, table) in sections.iter().enumerate().filter(|(_, s)| s.kind == SHT_SYMTAB) {
+        let (size, shndx_at, value_at) = if layout.wide { (24, 6, 8) } else { (16, 14, 4) };
+        let extended = sections.iter().find(|section| section.kind == SHT_SYMTAB_SHNDX && section.link == table_index);
+        for index in table.info..table.size / size {
+            let symbol = table.offset.checked_add(index.checked_mul(size)?)?;
+            let mut section = layout.get(data, symbol + shndx_at, 2)?;
+            if section == 0xffff {
+                section = layout.get(data, extended?.offset.checked_add(index.checked_mul(4)?)?, 4)?;
+            }
+            if discarded.get(section as usize).copied().unwrap_or(false) {
+                layout.put(&mut out, symbol + shndx_at, 2, 0);
+                layout.put(&mut out, symbol + value_at, layout.word(), 0);
+                layout.put(&mut out, symbol + value_at + layout.word(), layout.word(), 0);
+            }
+        }
+    }
+
     Some(out)
 }
 

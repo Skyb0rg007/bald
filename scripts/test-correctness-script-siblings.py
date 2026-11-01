@@ -68,7 +68,10 @@ _start: mov $7,%edi; mov $60,%eax; syscall
                     self.assertEqual(self.run_tool([out]).returncode, 7)
                     self.assertEqual(self.run_tool([ref]).returncode, 7)
             else:
-                self.assertEqual(out.read_bytes() if out.exists() else None, old)
+                # GNU may remove stale outputs after opening the link; early
+                # parser failures preserve them. Any survivor must be unchanged.
+                if mode != 'ld' or out.exists():
+                    self.assertEqual(out.read_bytes() if out.exists() else None, old)
 
     def test_frontend_grammar(self):
         for mode in ('ld', 'ld.lld'):

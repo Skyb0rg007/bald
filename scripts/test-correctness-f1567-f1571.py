@@ -99,7 +99,9 @@ class Regressions(unittest.TestCase):
         (self.root / 's.ld').write_text('SECTIONS { . = 0x10000; .text : { *(.text*) } .data : { *(*.data) } .rela.dyn : { *(.rela*) } }')
         elf = self.link([a, c], ['-pie', '--no-dynamic-linker', '-z', 'notext', '-T', 's.ld'], 'aarch64-linux-gnu-ld')
         syms = elf.symbols()
-        self.assertEqual([syms[x][0] for x in ['A', 'B', 'C']], [0x10008, 0x10010, 0x10030])
+        # Audit input interleaving independently of metadata orphan placement.
+        self.assertEqual([syms[x][0] - syms['A'][0] for x in ['A', 'B', 'C']], [0, 8, 40])
+        self.assertEqual(syms['A'][0], elf.sections['.data'][3])
 
     def test_f1570_tls_retained(self):
         obj = self.obj('tls', '.text\n.globl _start\n_start:\n .inst 0x90000000\n.reloc .-4, R_AARCH64_TLSGD_ADR_PAGE21, tv\n .inst 0x91000000\n.reloc .-4, R_AARCH64_TLSGD_ADD_LO12_NC, tv\n .inst 0x94000000\n.reloc .-4, R_AARCH64_CALL26, __tls_get_addr\n nop\n ret\n.section .tdata,"awT",@progbits\n.globl tv\ntv: .word 5\n', 'aarch64-linux-gnu')

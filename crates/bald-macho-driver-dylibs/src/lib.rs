@@ -248,6 +248,9 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                     )
                 })
             else {
+                if !froms[from].2 {
+                    continue;
+                }
                 bail!("{}: unable to locate re-export with install name {install_name}", froms[from].0.display());
             };
             let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());

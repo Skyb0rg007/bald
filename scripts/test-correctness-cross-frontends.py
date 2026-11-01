@@ -51,7 +51,7 @@ class Frontends(unittest.TestCase):
                 # GNU may remove an output after failure, depending on how
                 # early the error is found. Any surviving output is unchanged;
                 # LLD always preserves its predecessor for these failures.
-                if flavor != 'ld' or out.exists():
+                if flavor not in ('ld', 'x86_64-w64-mingw32-ld') or out.exists():
                     self.assertEqual(out.read_bytes() if out.exists() else None, previous)
         return ref.returncode == 0
 

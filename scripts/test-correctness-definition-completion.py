@@ -63,7 +63,7 @@ class Definitions(Audit):
         if unsupported_group:
             # LLD explicitly refuses mixed-binding COMDAT groups. Bald supports
             # this GNU extension; check its selected payload against GNU as well.
-            self.assertTrue(results[1][0])
+            self.assertTrue(results[1][0], result.stderr.decode(errors="replace"))
             fallback = plugins or ['-plugin', self.plugin]
             result, image = self.link('bald', objects, [*flags, *fallback], reference=True)
             self.assertEqual(result.returncode, 0, result.stderr)

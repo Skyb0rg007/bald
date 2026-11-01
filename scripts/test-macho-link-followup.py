@@ -152,7 +152,7 @@ class Followup(unittest.TestCase):
             order = self.directory / 'order'
             order.write_text('_tail\n_vector\n_odd\n_probe\n')
             partial = self.directory / 'partial.o'
-            result = self.tool(BALD, '--no-fork', '-arch', arch, '-r', obj, '-o', partial)
+            result = self.tool(BALD, '--no-fork', '-arch', arch, '-platform_version', 'macos', '11', '11', '-r', obj, '-o', partial)
             self.assertEqual(result.returncode, 0, result.stderr)
             for inputs in [[obj], [partial]]:
                 for flags in [[], ['-order_file', order], ['-order_file', order, '-dead_strip'], ['-order_file', order, '--icf=all']]:

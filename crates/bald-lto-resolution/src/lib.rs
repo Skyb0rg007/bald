@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 use std::ffi::c_int;
 
-use bald_elf_types::{STB_GLOBAL, STB_GNU_UNIQUE, STB_WEAK};
+use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK};
 use bald_input_types::{LazySym, ObjectFile};
 use bald_lto_abi::{
     LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREEMPTED_IR, LDPR_PREEMPTED_REG,
@@ -107,11 +107,8 @@ impl<'a> NativeSymbols<'a> {
             let name = object.sym_name(symbol);
             if discarded.is_some_and(|mask| object.sym_real_section(index).is_some_and(|section| mask[section.index()]))
             {
-                // A losing strong declaration still preempts weak IR in LLD;
-                // its absent value diagnoses only if a live reference needs it.
-                if self.lld && symbol.binding() == STB_GLOBAL {
-                    self.record_binding(LazySym::StrongDef(name), object.name, position, true, false);
-                }
+                // A discarded native group cannot preempt a surviving IR
+                // definition. Preserve references without reviving its definition.
                 if preserve(name) {
                     self.references.insert(name);
                 }

@@ -277,14 +277,15 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 Some("i386" | "i486" | "i586" | "i686") => bald_coff_types::IMAGE_FILE_MACHINE_I386,
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
-            let mut summary = summary(machine, metadata)?;
+            let linker_options = bitcode.linker_options(session)?;
+            let mut summary = summary_with_options(machine, metadata, linker_options)?;
             if let Some(renamed) = bald_pe_command_symbols::rewrite(&summary, &self.wrap.renames) {
                 summary = renamed;
             }
             let summary = self.context.storage().retain(summary).as_slice();
             // Retain directives even after compilation so default-library and
             // weak-alias discovery see the same input contracts on every pass.
-            let empty = summary_object(machine, &metadata.linker_options, &[])?;
+            let empty = summary_object(machine, linker_options, &[])?;
             let empty = self.context.storage().retain(empty).as_slice();
             self.summaries.insert(summary.as_ptr() as usize, key);
             self.summaries.insert(empty.as_ptr() as usize, key);
@@ -541,6 +542,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
 }
 pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
+    summary_with_options(machine, metadata, &metadata.linker_options)
+}
+fn summary_with_options(machine: u16, metadata: &ModuleMetadata, linker_options: &[u8]) -> Result<Vec<u8>> {
     let mut symbols = Vec::new();
     for (name, attributes) in &metadata.symbols {
         // Internal symbols are invisible, and weak undefineds do not pull
@@ -554,5 +558,5 @@ pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
         let value = u32::from(definition == 0x200);
         symbols.push((name.as_slice(), section, value));
     }
-    summary_object(machine, &metadata.linker_options, &symbols)
+    summary_object(machine, linker_options, &symbols)
 }

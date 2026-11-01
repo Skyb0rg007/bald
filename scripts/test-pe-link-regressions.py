@@ -237,8 +237,9 @@ class Linking(unittest.TestCase):
                 if raw:
                     self.assertEqual(at, rva, name)
             reloc = image.sections[b'.reloc']
-            bss = image.sections[b'.bss']
-            self.assertEqual(image.data[bss[1]:reloc[1]], bytes(reloc[1] - bss[1]))
+            # LLD-style layouts may merge zero fill into .data's virtual tail.
+            start = image.sections[b'.bss'][1] if b'.bss' in image.sections else image.sections[b'.data'][1] + (4 if arch == 'i686' else 8)
+            self.assertEqual(image.data[start:reloc[1]], bytes(reloc[1] - start))
 
     def test_exact_absolute_export_precedes_cpp_mangling(self):
         obj = self.cc('exports', '.text\n.globl entry\nentry:ret\n.globl "?foo@@YAHXZ"\n'

@@ -30,13 +30,15 @@ class Contracts(f.Followup):
                 self.assertEqual(string('_q', b'suffix\0'), p+7)
                 string('_empty', b'\0')
                 other = string('_other', b'prefix-suffix\0')
-                if not reference: self.assertNotEqual(other, p)
+                return other == p
             for flags in ([], ['-dead_strip'], ['--icf=all']):
                 for reference in (True, False):
-                    check(self.link(arch, objects, flags, reference=reference), reference)
-            for _ in range(2): check(self.link(arch, objects, cache=True))
+                    merged = check(self.link(arch, objects, flags, reference=reference), reference)
+                    if reference: expected = merged
+                    else: self.assertEqual(merged, expected)
+            for _ in range(2): self.assertEqual(check(self.link(arch, objects, cache=True)), expected)
             extra = self.cc(arch, '.data\n.globl _new\n_new:.space 8192\n')
-            check(self.link(arch, [extra, *objects], cache=True))
+            self.assertEqual(check(self.link(arch, [extra, *objects], cache=True)), expected)
 
     def test_f205_alias_rename_merge_and_fold_transitions(self):
         for arch in f.ARCHES:
@@ -53,13 +55,10 @@ class Contracts(f.Followup):
                         objects = inputs
                         if partial:
                             output = self.directory/'strings-partial.o'
-                            result = self.tool(BINARY,'--no-fork','-arch',arch,'-r',*inputs,'-o',output)
+                            result = self.tool(BINARY,'--no-fork','-arch',arch,'-platform_version','macos','11','11','-r',*inputs,'-o',output)
                             self.assertEqual(result.returncode,0,result.stderr)
                             objects = [output]
                         for reference,cached in ((True,False),(False,False),(False,True)):
-                            if rename and rename[-1] == '__cstring' and not reference:
-                                self.link(arch,objects,['-dead_strip',*rename],success=False,cache=cached)
-                                continue
                             path = self.link(arch,objects,['-dead_strip',*rename],reference=reference,cache=cached)
                             image = f.Image(path)
                             for i,text in [(0,word),(1,'prefix-suffix')]:
@@ -130,7 +129,7 @@ class Contracts(f.Followup):
             self.assertEqual(len(lsdas),1)
             self.assertEqual(image.read(lsdas[0]),0x42)
         partial = self.directory/'unwind-partial.o'
-        result = self.tool(BINARY,'--no-fork','-arch',arch,'-r',obj,'-o',partial)
+        result = self.tool(BINARY,'--no-fork','-arch',arch,'-platform_version','macos','11','11','-r',obj,'-o',partial)
         self.assertEqual(result.returncode,0,result.stderr)
         for input_object in (obj,partial):
             for reference in (True,False):

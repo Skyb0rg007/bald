@@ -255,6 +255,20 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         ))
     };
 
+    bald_macho_rel_support::append_debug_map(objects, &mut strtab, &mut syms, |oi, si, symbol| {
+        if symbol.is_common() {
+            return Some((0, 0));
+        }
+        if symbol.is_ext()
+            && global_of
+                .get(objects[oi].sym_name(symbol))
+                .is_some_and(|id| globals[id.index()].def != Some(InputSymbolId::from_indices_unchecked(oi, si)))
+        {
+            return None;
+        }
+        located(oi, si, symbol)
+    })?;
+
     let mut labels = 0u32;
     let mut local_name = |name: &[u8], strtab: &mut Strtab| -> Result<u32> {
         if !discard_locals || name.starts_with(b"l") || name.starts_with(b"L") {

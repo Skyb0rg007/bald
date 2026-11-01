@@ -237,6 +237,14 @@ class Inputs(Audit):
             with self.subTest(option=option):
                 flags = [*self.flags(), *args]
                 self.expect_reference('ld64.lld', [obj], flags)
+                if option.startswith('-upward') and not REFERENCE_ONLY:
+                    # Bald implements upward loads; the pinned reference ignores
+                    # these options. A missing provider must reach input lookup.
+                    result, _ = self.link('ld64.lld', [obj], flags)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b'ignored', result.stderr)
+                    self.assertRegex(result.stderr, b'not found|No such file')
+                    continue
                 _, log = self.compare('ld64.lld', [obj], flags)
                 if not REFERENCE_ONLY:
                     self.assertIn('ignored by bald', log)

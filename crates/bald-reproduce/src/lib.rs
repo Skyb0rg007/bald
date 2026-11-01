@@ -176,6 +176,7 @@ pub fn write(
     // for relative paths containing `..`, glob metacharacters or equals signs.
     let binary_names: rustc_hash::FxHashSet<_> = binary_inputs.iter().map(|(name, _)| *name).collect();
     let mut binary_copies: rustc_hash::FxHashMap<&Path, Vec<String>> = rustc_hash::FxHashMap::default();
+    let mut binary_rules = rustc_hash::FxHashMap::default();
     let stored_names: rustc_hash::FxHashSet<_> = rewritten.values().map(String::as_str).collect();
     for (index, (name, source)) in binary_inputs.iter().enumerate() {
         let mut copy = format!(".bald-binary-inputs/{index}");
@@ -189,7 +190,9 @@ pub fn write(
             }
             pattern.push(c);
         }
-        response.push(format!("--remap-inputs={pattern}={copy}"));
+        let rule = format!("--remap-inputs={pattern}={copy}");
+        binary_rules.insert(*name, rule.clone());
+        response.push(rule);
         binary_copies.entry(source.as_path()).or_default().push(copy);
     }
     let mut name_only = false;
@@ -318,6 +321,11 @@ pub fn write(
         if matches!(*arg, "--chroot" | "-chroot") {
             skip_reproduce_value = true;
             continue;
+        }
+        // Remaps are positional and the last exact rule wins. Reassert the
+        // archived binary lookup after any original remaps, before its input.
+        if let Some(rule) = binary_rules.get(arg) {
+            response.push(rule.clone());
         }
         let out = if binary_names.contains(arg) {
             (*arg).to_string()

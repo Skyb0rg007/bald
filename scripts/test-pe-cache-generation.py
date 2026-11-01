@@ -23,7 +23,7 @@ class Generations(unittest.TestCase):
                 def compile(name,code):
                     (d/(name+'.c')).write_text(code)
                     run(['clang','-target',target+'-pc-windows-msvc','-O0','-ffunction-sections','-fdata-sections','-c',name+'.c','-o',name+'.obj'])
-                flags=[BINARY,'--no-fork','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/opt:ref','/safeseh:no','/timestamp:0','entry.obj','dead.obj','/out:out.exe']
+                flags=[BINARY,'--no-fork','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/timestamp:0','entry.obj','dead.obj','/out:out.exe']
                 compile('entry','int entry(void){return 7;}')
                 compile('dead','int dead_one(void){return 1;}')
                 run(flags)

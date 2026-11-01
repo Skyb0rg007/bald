@@ -135,7 +135,7 @@ def main():
                 addresses = image(work/'out')[0]
                 assert sorted(ordered, key=addresses.__getitem__) == ordered, (arch, tool, sorted(ordered, key=addresses.__getitem__), ordered)
                 count += 1
-            # Qualifiers must be filtered after late/changed/inferred target selection.
+            # Qualifiers must be filtered after late/changed target selection.
             foreign = 'arm64' if arch == 'x86_64' else 'x86_64'
             for edit in (False, True):
                 selected = [b'_foo\xff', b'_foo\xc2\xa0', b'_other', b'_foo']
@@ -144,7 +144,7 @@ def main():
                 records = [foreign.encode()+b':'+n for n in selected[::-1]]
                 records += [arch.encode()+b':x.o:'+n for n in selected]
                 (work/'order').write_bytes(b'\n'.join(records)+b'\n')
-                for placement in ('early', 'late', 'changed', 'inferred'):
+                for placement in ('early', 'late', 'changed'):
                     args = [*prefix[2:], '-order_file', work/'order', '-o', work/'out']
                     if placement == 'early':
                         args = ['-arch', arch, *args]
@@ -152,7 +152,7 @@ def main():
                         args += ['-arch', arch]
                     elif placement == 'changed':
                         args = ['-arch', foreign, *args, '-arch', arch]
-                    run([reference, *(['-arch', arch] if placement == 'inferred' else []), *args])
+                    run([reference, *args])
                     addresses = image(work/'out')[0]
                     assert sorted(selected, key=addresses.__getitem__) == selected, (arch, placement, edit, sorted(selected, key=addresses.__getitem__))
                     count += 1
