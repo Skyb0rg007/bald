@@ -111,8 +111,7 @@ impl RelocScan for Aarch64<'_> {
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         let inert = match rtype {
-            R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14
-            | R_AARCH64_PLT32 => {
+            R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 => {
                 if !self.pic && (!cx.common.has_interposable || rela.r_info < self.first_global_info) {
                     true
                 } else {

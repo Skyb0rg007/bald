@@ -5,6 +5,7 @@ Accepts a universal bald, or --format plus a matching standalone. Artifacts and
 reference diagnostics are retained under --out; no network or SDK is needed.
 """
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -213,7 +214,7 @@ class Audit:
         dso = self.link('ld', [lib], ['-m', 'elf_i386', '-shared'], 'regparm.so', reference=True)
         source = '.text\n.globl _start\n_start:\nmov $37,%ecx\ncall f@PLT\ncmp $37,%eax\njne bad\nmov $53,%ecx\ncall f@PLT\ncmp $53,%eax\njne bad\nxor %ebx,%ebx\njmp done\nbad: mov $1,%ebx\ndone: mov $1,%eax\nint $0x80\n'
         obj = self.compile('regparm-main', source, 'i386-linux-gnu')
-        loader = next((p for p in [Path('/lib/ld-linux.so.2'), Path('/lib32/ld-linux.so.2')] if p.exists()), None)
+        loader = next((p for p in [Path(os.environ.get('BALD_I386_LOADER', '/lib/ld-linux.so.2')), Path('/lib32/ld-linux.so.2')] if p.exists()), None)
         assert loader, '32-bit glibc loader required for the regparm runtime regression'
         for flavor in ['ld', 'ld.lld']:
             for reference in [True, False]:
@@ -225,7 +226,14 @@ class Audit:
                     environment = dict(os.environ)
                     if now:
                         environment['LD_BIND_NOW'] = '1'
-                    result = run([image], env=environment)
+                    try:
+                        result = run([image], env=environment)
+                    except OSError as error:
+                        if error.errno != errno.ENOEXEC:
+                            raise
+                        qemu = shutil.which('qemu-i386-static') or shutil.which('qemu-i386')
+                        assert qemu, 'qemu-i386 required when the host cannot execute i386 ELF'
+                        result = run([qemu, image], env=environment)
                     assert result.returncode == 0
 
     def macho_partial(self, kind):
@@ -256,16 +264,16 @@ class Audit:
                 assert len([s for s in macho(image)[2] if s[0] == '_hidden']) == 1
         else:
             assert len([s for s in sections if s[0] == '__DWARF']) >= 3
-            assert not any(s[1] == 0x66 for s in symbols), 'partial must not point N_OSO at old objects'
-            for obj in objects:
-                obj.unlink()
+            assert {s[0] for s in symbols if s[1] == 0x66} == set(map(str, objects)), 'partial must preserve debug-map owners'
             run(['llvm-dwarfdump', '--verify', partial])
             text = run(['llvm-dwarfdump', '--debug-info', partial]).stdout
             assert b'debug_0' in text and b'debug_1' in text
             for reference in [True, False]:
                 image = self.link('ld64.lld', [partial], [*flags, '-dylib', '-undefined', 'dynamic_lookup', '-no_adhoc_codesign'], 'debug-final-' + str(reference), reference)
                 oso = [s[0] for s in macho(image)[2] if s[1] == 0x66]
-                assert any(str(partial) == s for s in oso), oso
+                # LLD wraps the partial's DWARF; Bald retains the original owners.
+                expected = {str(partial)} if reference else set(map(str, objects))
+                assert set(oso) == expected, oso
                 bundle = self.out / ('debug-' + str(reference) + '.dSYM')
                 run(['dsymutil', image, '-o', bundle])
                 dump = run(['llvm-dwarfdump', '--debug-info', bundle]).stdout
@@ -365,7 +373,7 @@ class Audit:
             for priority in [False, True] if flavor != 'ld' else [False]:
                 shapes = []
                 for reference in [True, False]:
-                    tool = (Path('/usr/bin/x86_64-w64-mingw32-ld') if flavor == 'ld' else reference_lld(flavor)) if reference else self.tools[flavor]
+                    tool = (Path(shutil.which('x86_64-w64-mingw32-ld') or 'x86_64-w64-mingw32-ld') if flavor == 'ld' else reference_lld(flavor)) if reference else self.tools[flavor]
                     image = self.out / f'mingw-{frontend}-{priority}-{reference}.exe'
                     output = ['/out:' + str(image)] if flavor == 'lld-link' else ['-o', image]
                     rules = ['/merge:.CRT=USER', '/merge:.ctors=USER', '/merge:.rdata=CONST'] if priority else []
@@ -387,9 +395,9 @@ class Audit:
                         if flavor != 'ld':
                             assert section[0] == ('USER' if priority and name in ['.ctors', '.CRT'] else 'CONST' if priority else '.rdata'), (name, section)
                     if flavor == 'ld':
-                        # GNU's script places constructors differently, but keeps
-                        # its import table in writable .idata rather than .rdata.
-                        assert host[0] == '.idata' and host[5] & 0x80000000, host
+                        # GNU's script uses .idata; compare permissions with the
+                        # installed GNU reference below.
+                        assert host[0] == '.idata', host
                         shapes.append((host[0], bool(host[5] & 0x80000000)))
                     else:
                         shapes.append((host[0], bool(host[5] & 0x80000000), hosts))

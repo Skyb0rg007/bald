@@ -200,8 +200,8 @@ fn link_output<'a>(
                 b".text" => (0x60000020, if opts.writable_text || pseudo_relocs.loader() { 0 } else { 0x80000000 }),
                 b".data" => (0xc0000040, 0),
                 b".bss" => (0xc0000080, 0),
-                b".idata" | b".tls" => (0xc0000040, 0),
-                b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
+                b".tls" => (0xc0000040, 0),
+                b".idata" | b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
                 b".reloc" => (0x42000040, 0x80000000),
                 b".arch" => (0x42400040, 0x80000000),
                 _ => (0, 0),
@@ -225,6 +225,7 @@ fn link_output<'a>(
         opts,
         objects,
     )?;
+    refresh_native_imports(objects, &mut prepared);
     let forced_roots = bald_pe_unresolved::roots(
         &prepared,
         (!opts.dll || opts.require_entry).then_some(opts.entry.as_str()),
@@ -597,4 +598,39 @@ fn link_output<'a>(
         base_relocations: base_file,
         warnings: [warnings, pdb.warnings].concat(),
     })
+}
+
+// Script layout can move native tables after their provisional discovery.
+fn refresh_native_imports(objects: &[CoffObject<'_>], prepared: &mut bald_pe_write_prepare::Prepared<'_>) {
+    if prepared.idata_section.is_some() {
+        return; // Mixed tables retain the synthetic planner's shared spans.
+    }
+    let Some(import) = prepared.traditional_import.as_mut() else { return };
+    let mut descriptors = None;
+    let mut iat = None;
+    for (oi, object) in objects.iter().enumerate() {
+        for (si, section) in object.sections.iter().enumerate() {
+            let placement = prepared.placements[oi][si];
+            if placement.dropped || placement.out != import.out || section.size_of_raw_data == 0 {
+                continue;
+            }
+            let bounds = match object.section_name_at(si) {
+                b".idata$2" => &mut descriptors,
+                b".idata$5" => &mut iat,
+                _ => continue,
+            };
+            let end = placement.off + u64::from(section.size_of_raw_data);
+            let span = bounds.get_or_insert((placement.off, end));
+            span.0 = span.0.min(placement.off);
+            span.1 = span.1.max(end);
+        }
+    }
+    if let Some((start, end)) = descriptors {
+        import.dir_off = start;
+        import.dir_size = end + 20 - start;
+    }
+    if let Some((start, end)) = iat {
+        import.iat_off = start;
+        import.iat_size = end - start;
+    }
 }

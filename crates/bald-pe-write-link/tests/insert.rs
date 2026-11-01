@@ -214,7 +214,7 @@ fn default_script_preserves_native_import_directory_and_iat() {
     let opts = options(script);
     let candidate = link(&bytes, &opts).unwrap();
     let reference = reference_image(&bytes, script, opts.image_base);
-    for image in [&reference, &candidate] {
+    for (label, image) in [("reference", &reference), ("candidate", &candidate)] {
         let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
         let directories = pe + 24 + 112;
         let import = u32::from_le_bytes(image[directories + 8..directories + 12].try_into().unwrap()) as u64;
@@ -225,6 +225,7 @@ fn default_script_preserves_native_import_directory_and_iat() {
         assert_eq!(&image[file + 20..file + 40], &[0; 20]);
         let slot = file + (iat - rva) as usize;
         let hint_rva = u64::from_le_bytes(image[slot..slot + 8].try_into().unwrap());
+        assert!(hint_rva >= rva, "{label}: IAT entry {hint_rva:#x} precedes import section {rva:#x}, slot {slot:#x}");
         let hint = file + (hint_rva - rva) as usize;
         assert_eq!(&image[hint + 2..hint + 10], b"example\0");
     }

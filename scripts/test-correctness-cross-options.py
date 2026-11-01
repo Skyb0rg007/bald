@@ -132,8 +132,9 @@ foo: ret
                                  (['--no-threads'], 'ld.gold'),
                                  (['--demangle=gnu-v3'], 'ld.gold'),
                                  (['--plugin-opt=unknown-option'], 'mold')]:
-            pair(mode, flags, reference=reference, expected=True)
-        pair(mode, ['--demangle=gnu'], reference='ld.gold', expected=False)
+            accepted = mode == 'ld' or flags[0] not in ['-nopie', '--nopie']
+            pair(mode, flags, reference=reference if accepted else None, expected=accepted)
+        pair(mode, ['--demangle=gnu'], reference='ld.gold' if mode == 'ld' else None, expected=False)
 
     for value in (['010', '0x10', '8junk', ' 4', '+3'] if 'ld' in MODES else []):
         for joined in [True, False]:
