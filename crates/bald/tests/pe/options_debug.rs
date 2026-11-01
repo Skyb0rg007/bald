@@ -1261,7 +1261,7 @@ fn build_id_guid_after_pulling_members_matches_a_fresh_link() {
         let mut command = Command::new(bald_test_support_base::bald_executable());
         command
             .args(["--no-fork", "--stats", "/build-id", "/entry:start"])
-            .args(["/subsystem:console", "/nodefaultlib"])
+            .args(["/subsystem:console", "/nodefaultlib", "/opt:noref"])
             .arg(format!("/out:{}", t.path(out).display()))
             .args([&main, a, &caller, &lib]);
         if incremental {

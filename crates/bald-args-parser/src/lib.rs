@@ -61,6 +61,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
                     state.input.push_file(arg);
                     continue;
                 }
+                if arg.starts_with('/') {
+                    bail!("unknown option {}", arg.split(':').next().unwrap_or(arg));
+                }
                 diagnostics.warn(format_args!("ignoring unknown argument '{arg}'"));
                 continue;
             }

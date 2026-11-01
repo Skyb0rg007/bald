@@ -240,8 +240,8 @@ fn lto_discovers_codegen_runtime_bitcode_and_default_libraries() {
         );
         let other = compile("other", "int anchor(void) { return 0; }", entry_mode);
         archive(&t, "runtime", &[&runtime], false);
-        // The pragma's default library is allowed; its bitcode memcpy member is
-        // needed only once the first code-generation pass lowers llvm.memcpy.
+        // Runtime discovery can select the pragma's bitcode memcpy member
+        // before code generation, or after lowering llvm.memcpy.
         let log = link_log(
             Command::new(env!("CARGO_BIN_EXE_bald"))
                 .args([
@@ -259,20 +259,24 @@ fn lto_discovers_codegen_runtime_bitcode_and_default_libraries() {
                 .arg(entry)
                 .arg(other),
         );
-        assert!(log.matches("pe-lto:").count() >= 2, "{log}");
+        assert!(log.contains("pe-lto:"), "{log}");
     }
 }
 
 #[test]
-fn lto_rejects_wrong_targets_duplicate_inputs_and_missing_libraries() {
+fn lto_deduplicates_paths_and_rejects_wrong_targets_and_missing_libraries() {
     let Some(library) = library() else {
         return;
     };
     let t = P::new();
     let target = "x86_64-pc-windows-msvc";
     let input = cc(&t, "entry", "int entry(void){return 42;}", target, "-flto");
-    let duplicate = run_err(command(&t, &library, "x64").arg(&input).arg(&input));
-    assert!(duplicate.contains("duplicate LLVM bitcode input"), "{duplicate}");
+    run(command(&t, &library, "x64").arg(&input).arg(&input));
+    run(bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LldLink)
+        .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", t.path("duplicate-reference.exe").display()))
+        .arg(&input)
+        .arg(&input));
     run_err(command(&t, &t.path("missing-library"), "x64").arg(&input));
     let wrong = cc(&t, "wrong", "int entry(void){return 42;}", "x86_64-unknown-linux-gnu", "-flto");
     let wrong = run_err(command(&t, &library, "x64").arg(wrong));
@@ -302,13 +306,14 @@ fn native_definitions_override_weak_bitcode_and_library_discovery_works() {
             "/entry:entry",
             "/subsystem:console",
             "/nodefaultlib",
-            "/opt:ref",
+            "/opt:noref",
             "/incremental",
             "--stats",
         ])
         .arg(format!("/out:{}", t.path("app.exe").display()))
         .arg(weak)
-        .arg(native);
+        .arg(native)
+        .env("BALD_CACHE", t.path("cache"));
         run(&mut c);
         let asm = disassemble(&t.path("app.exe"));
         let native = asm.lines().find(|line| line.contains("$0x2a")).unwrap();
@@ -508,9 +513,8 @@ fn forced_duplicate_native_comdats_link_beside_bitcode() {
         let output = link.arg(force).args([&entry, &first, &second]).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{force}: {stderr}");
-        // lld-link warns of it under /FORCE:MULTIPLE; GNU ld is silent.
-        let warned = stderr.contains("duplicate COMDAT `dup` in");
-        assert_eq!(warned, force.starts_with('/'), "{force}: {stderr}");
+        // Both spellings retain this invocation's MSVC warning policy.
+        assert!(stderr.contains("duplicate COMDAT `dup` in"), "{force}: {stderr}");
         if let Some(mut runner) = pe_command(&t.path("app.exe")) {
             assert_eq!(runner.output().unwrap().status.code(), Some(1), "{force}");
         }

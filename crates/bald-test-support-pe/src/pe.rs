@@ -365,7 +365,8 @@ pub fn read_at_rva(exe: &Path, rva: u64, n: usize) -> Vec<u8> {
     for block in text.split("Section {").skip(1) {
         let field = |key: &str| -> Option<u64> {
             block.lines().map(str::trim).find_map(|l| {
-                l.strip_prefix(key).and_then(|v| u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
+                let value = l.strip_prefix(key)?.trim();
+                value.strip_prefix("0x").map_or_else(|| value.parse().ok(), |hex| u64::from_str_radix(hex, 16).ok())
             })
         };
         let (Some(va), Some(off), Some(size)) =
@@ -374,9 +375,16 @@ pub fn read_at_rva(exe: &Path, rva: u64, n: usize) -> Vec<u8> {
             continue;
         };
         if rva >= va && rva + n as u64 <= va + size {
-            let file = std::fs::read(exe).unwrap();
-            let fo = (off + (rva - va)) as usize;
-            return file[fo..fo + n].to_vec();
+            let mut bytes = vec![0; n];
+            let raw = field("RawDataSize:").expect("section raw size");
+            let delta = rva - va;
+            if off != 0 && delta < raw {
+                let file = std::fs::read(exe).unwrap();
+                let backed = n.min((raw - delta) as usize);
+                let fo = (off + delta) as usize;
+                bytes[..backed].copy_from_slice(&file[fo..fo + backed]);
+            }
+            return bytes;
         }
     }
     panic!("rva {rva:#x} not found in any section of {}", exe.display());

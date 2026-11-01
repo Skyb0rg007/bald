@@ -214,7 +214,7 @@ bar: ret
 }
 
 #[test]
-fn link_environment_variables_surround_the_command_line() {
+fn link_environment_variables_precede_the_command_line() {
     if !tools() {
         return;
     }
@@ -231,10 +231,9 @@ fn link_environment_variables_surround_the_command_line() {
             .arg(&object);
         command
     };
-    // `LINK` comes first, so the command line's /ENTRY wins.
+    // Both environment variables precede explicit arguments, as in LLD.
     run(command().env("LINK", "/entry:nothere \"/subsystem:console\""));
-    let error = run_err(command().env("_LINK_", "/entry:nothere /subsystem:console"));
-    assert!(error.contains("nothere"), "{error}");
+    run(command().env("_LINK_", "/entry:nothere /subsystem:console"));
 }
 
 #[test]

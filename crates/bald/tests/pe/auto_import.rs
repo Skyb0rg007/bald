@@ -188,8 +188,10 @@ fn lazy_iat_provider_and_alias_chain_receive_runtime_fixups() {
         .globl entry, _pei386_runtime_relocator
     entry:
     _pei386_runtime_relocator:
+        lea table(%rip), %rax
         ret
         .data
+    table:
         .quad __RUNTIME_PSEUDO_RELOC_LIST__
         .quad __RUNTIME_PSEUDO_RELOC_LIST_END__
         .quad alias+8
