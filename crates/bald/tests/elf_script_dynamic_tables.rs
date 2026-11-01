@@ -90,15 +90,25 @@ fn scripted_dynamic_table_spans() {
         let addr = tag(23);
         let host = secs
             .iter()
-            .find(|s| word(s, 16) <= addr && addr < word(s, 16) + word(s, 32) && kind(s) == 4)
-            .unwrap();
+            .find(|s| {
+                word(s, 16) <= addr
+                    && addr < word(s, 16) + word(s, 32)
+                    && word(s, 8) & 2 != 0
+                    && kind(s) != 8
+            })
+            .unwrap_or_else(|| panic!("missing PLT span: lld={lld}, {host}, address={addr:x}"));
         let offset = (word(host, 24) + addr - word(host, 16)) as usize;
         assert_eq!(word(&bytes, offset + 8) as u32, 7); // JUMP_SLOT
         let addr = tag(7);
         assert_ne!(addr, 0);
         let host = secs
             .iter()
-            .find(|s| word(s, 16) <= addr && addr < word(s, 16) + word(s, 32))
+            .find(|s| {
+                word(s, 16) <= addr
+                    && addr < word(s, 16) + word(s, 32)
+                    && word(s, 8) & 2 != 0
+                    && kind(s) != 8
+            })
             .unwrap();
         let offset = (word(host, 24) + addr - word(host, 16)) as usize;
         assert_ne!(word(&bytes, offset + 8) as u32, 7); // Dynamic records never alias JMPREL.
