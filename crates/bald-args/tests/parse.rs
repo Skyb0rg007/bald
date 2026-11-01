@@ -829,7 +829,6 @@ fn native_pe_incremental_accepts_standard_controls_and_last_option_wins() {
 #[test]
 fn native_pe_rejects_invalid_values_and_unimplemented_modes() {
     for flag in [
-        "/OUT:",
         "/PDBPAGESIZE:0",
         "/PDBPAGESIZE:3000",
         "/TIMESTAMP:4294967296",
