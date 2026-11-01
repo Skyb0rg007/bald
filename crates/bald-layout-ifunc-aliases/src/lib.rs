@@ -72,8 +72,9 @@ pub fn resolver_got(arch: bald_elf_types::Arch, lld: bool, pic: bool, direct: bo
     if lld {
         return arch == Arch::X86_64 && pic;
     }
+    // Fixed i386 images keep canonical stub addresses in ordinary GOT words.
     (arch.is_aarch64() || arch.is_riscv() || matches!(arch, Arch::X86_64 | Arch::X86))
-        && (pic || !direct && (arch.is_aarch64() || matches!(arch, Arch::X86_64 | Arch::X86)))
+        && (pic || !direct && arch != Arch::X86)
 }
 
 #[inline]

@@ -206,7 +206,7 @@ pub fn write_symbols<'link>(
             && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
                 || !layout.lld && (layout.arch.is_aarch64() || layout.arch.is_riscv()))
             && matches!(g.def, Definition::LinkerDefined)
-            && !(layout.lld && dynamic.iplt.canonical.contains(&GotTarget::global(gidx))))
+            && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
         .then(|| {
             dynamic
                 .iplt
@@ -313,14 +313,17 @@ pub fn write_symbols<'link>(
                 };
                 let resolver =
                     (sym.sym_type() == STT_GNU_IFUNC).then(|| ifunc_resolver(&layout, obj, r, sym));
-                // PIC references load the resolver's result from an IRELATIVE
+                // Resolver-routed GOT references load their result from an IRELATIVE
                 // slot. Export its resolver too, so aliases and other modules
                 // obtain the same function address.
                 let pic_ifunc = resolver.is_some()
                     && (layout.arch == Arch::Ppc64V1
                         || (!layout.lld
                             || !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
-                            && layout.pic
+                            && (layout.pic
+                                || !layout.lld
+                                    && (layout.arch.is_aarch64() || layout.arch.is_riscv())
+                                    && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
                                 || !layout.lld
                                     && (layout.arch.is_aarch64() || layout.arch.is_riscv())));

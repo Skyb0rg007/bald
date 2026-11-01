@@ -258,17 +258,21 @@ pub fn base_relative_site(
     (rtype, addend): (u32, i64),
 ) -> bool {
     let i = target.sym.index();
-    if i >= obj.symbols.len()
-        || bald_reloc_scan::tp_word(arch, rtype)
-        || (arch.is_aarch64() || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1))
-            && irelative_site(obj, resolution, (global_flags, canonical), target).is_some()
-            && addend == 0
-    {
+    if i >= obj.symbols.len() || bald_reloc_scan::tp_word(arch, rtype) {
         return false;
     }
+    let resolver_word = addend == 0
+        && (arch.is_aarch64()
+            || arch.is_riscv()
+            || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1));
     let relative = if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
+        if resolver_word
+            && flags & (GF_IFUNC | GF_BASE_REL | GF_INTERPOSABLE) == (GF_IFUNC | GF_BASE_REL)
+        {
+            return false;
+        }
         flags & GF_BASE_REL != 0
             && (flags & GF_INTERPOSABLE == 0 || flags & GF_DYNAMIC != 0)
             // GNU SHN_ABS expression results keep absolute *data words*,
@@ -277,6 +281,13 @@ pub fn base_relative_site(
             && (flags & GF_DYNAMIC == 0 || !loader_type_site(arch, rtype))
     } else {
         let sym = &obj.symbols[i];
+        if resolver_word
+            && sym.sym_type() == STT_GNU_IFUNC
+            && !canonical
+                .is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym)))
+        {
+            return false;
+        }
         !sym.is_undef() && !sym.is_abs()
     };
     relative || got_address_site(arch, rtype)
@@ -681,7 +692,6 @@ pub fn relr_packable(align: u64, r_offset: u64, word: u64) -> bool {
     // Both are powers of two (an alignment of 0 means 1).
     align >= word && r_offset & (word - 1) == 0
 }
-
 /// SUBALIGN can override the input's alignment even when the output header
 /// retains a larger natural alignment. Use that guarantee consistently before
 /// and after address assignment so ordinary and packed table sizes agree.
@@ -689,13 +699,11 @@ pub fn relr_packable(align: u64, r_offset: u64, word: u64) -> bool {
 pub fn relr_input_packable(output: &OutputSection, align: u64, offset: u64, word: u64) -> bool {
     relr_packable(relr_input_alignment(output, align), offset, word)
 }
-
 /// The input alignment guaranteed after script placement.
 #[inline]
 pub fn relr_input_alignment(output: &OutputSection, natural: u64) -> u64 {
     (output.script_input_policy.subalign()).map_or(natural, |cap| natural.min(cap))
 }
-
 /// Whether relaxation changes the split between ordinary and packed
 /// relative relocations. Only such a change invalidates a reused dynamic
 /// shape; the usual code rebinning can keep its relocation scan and tables.
@@ -726,7 +734,6 @@ pub fn relr_packability_changed(
     }
     Ok(false)
 }
-
 /// Encoded `.relr.dyn` bytes for `layout`'s relative relocation sites, in
 /// `word`-byte entries.
 pub fn relr_size(
@@ -737,7 +744,6 @@ pub fn relr_size(
 ) -> Result<u64> {
     Ok(relr_words(files, resolution, layout, word)?.len() as u64 * word)
 }
-
 /// `.relr.dyn`'s entries for `layout`'s relative relocation sites, each a
 /// `word`-byte value.
 pub fn relr_words(
@@ -767,7 +773,6 @@ pub fn relr_words(
     )?;
     Ok(bald_elf_relr::encode_relr_words(&mut addrs, word))
 }
-
 // Select the deletion-aware loop once per link. Ordinary RELR tables can
 // contain millions of sites and must not probe the empty map at each one.
 fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
@@ -845,7 +850,6 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
         .collect::<Result<Vec<_>>>()?;
     Ok(per_file.concat())
 }
-
 // A direct scan for objects with few relocation sites per input section.
 fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
     fi: usize,
@@ -901,7 +905,6 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
     }
     Ok(addrs)
 }
-
 /// The addresses of every R_*_RELATIVE dynamic relocation site that
 /// [`relr_packable`] admits, sorted, for RELR packing. Both `.relr.dyn` sizing and its content come from this
 /// one function so they cannot disagree. It mirrors the RELATIVE walks in
@@ -954,7 +957,6 @@ pub fn relr_addresses(
     addrs.par_sort_unstable();
     Ok(addrs)
 }
-
 /// The dynamic symbol a GOT slot's record names: the target's, when the
 /// loader binds it (an import, a preemptible export or a loader-bound weak
 /// reference). Use the scan's flags so sizing, relaxation and emission agree.
@@ -969,7 +971,6 @@ pub fn got_target_dynsym(
     let loader_bound = global_flags[global_index.index()] & GF_INTERPOSABLE != 0;
     loader_bound.then(|| dynsym_map.index(global_index))
 }
-
 pub fn got_target_value(
     target: GotTarget,
     resolution: &Resolution,
@@ -982,7 +983,6 @@ pub fn got_target_value(
         GotTarget::Local(file, symbol) => values[file.index()][symbol.index()].resolved_value(),
     }
 }
-
 /// GNU imports ignored strong undefineds on RISC-V when a loader runs.
 pub fn imports_ignored_strong(
     files: &[FileRef<'_>],

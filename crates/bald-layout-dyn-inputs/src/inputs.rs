@@ -84,6 +84,12 @@ pub fn collect(
             for &target in targets.iter() {
                 direct_ifuncs.insert(target);
                 if !scan_options.prepare.lld_exports {
+                    if scan_options.arch.is_aarch64()
+                        && !scan_options.pie
+                        && !scan_options.prepare.shared
+                    {
+                        iplt.canonical.insert(target);
+                    }
                     continue;
                 }
                 iplt.canonical.insert(target);
@@ -122,7 +128,6 @@ pub fn collect(
     if largest_got.len() >= 64 {
         got.reserve(largest_got, resolution.globals.len());
     }
-    // Gather flags and first-reference order in parallel for repeated large import sets.
     let (import_flags, mut import_order) = dense_imports(&per_file_got, resolution.globals.len())
         .unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
@@ -167,7 +172,7 @@ pub fn collect(
     if let Some(ranks) = &symbol_order {
         bald_layout_import_flags::order::iplt(&mut iplt, ranks);
     }
-    if scan_options.prepare.lld_exports {
+    if !iplt.canonical.is_empty() {
         bald_layout_ifunc_aliases::canonicalize(resolution, &mut iplt, &mut global_flags);
     }
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
@@ -216,6 +221,7 @@ pub fn collect(
         for key in scan.got {
             if let bald_got_types::GotEntry::Addr(target) = key
                 && bald_layout_ifunc_aliases::is_ifunc(files, &global_flags, &iplt, target)
+                && !matches!(target, bald_got_types::GotTarget::Global(id) if import_flags.contains_key(&id))
                 && bald_layout_ifunc_aliases::resolver_got(
                     scan_options.arch,
                     scan_options.prepare.lld_exports,
@@ -253,11 +259,6 @@ pub fn collect(
             }
         }
     }
-    // Symbol-table-only strong references retain as-needed providers separately
-    // from relocation imports. Under GC only live relocations import a symbol:
-    // LLD drops both symbol and provider used solely by collected code, whereas
-    // GNU drops the symbol but keeps the provider. Live calls removed by TLS
-    // relaxation still count in both.
     let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {
             let mut seen = rustc_hash::FxHashSet::default();
@@ -309,9 +310,7 @@ pub fn collect(
             });
         }
     }
-    // Undefined classification precedes direct --defsym binding. A reference
-    // that became a regular definition is no longer a naked import: exports
-    // already select it, or intentionally keep it private.
+    // A --defsym reference that became regular is no longer a naked import.
     if !resolution.defsym_aliases.is_empty() {
         naked_dynamic_imports.retain(|id| {
             matches!(
