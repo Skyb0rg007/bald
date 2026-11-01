@@ -591,9 +591,9 @@ fn a_relaxed_exports_dynamic_symbol_size_shrinks() {
     }
 }
 
-/// The relaxation is conditional on the link defining `__global_pointer$` —
-/// nothing else puts a value in that register — so the same source linked
-/// without a reference to it must keep the full pair.
+/// GP relaxation uses the register initialized by startup code. GNU mode
+/// defines the anchor unconditionally, so a program without GP initialization
+/// opts out explicitly and keeps the full PC-relative pair.
 #[test]
 fn gp_relative_relaxation_uses_the_global_pointer() {
     if !tools() {
@@ -625,7 +625,10 @@ void _start(void){ set2(get1()); for(;;); }
         let t = R::new();
         let d = t.cc(&format!("{name}d.c"), data, "medany");
         let m = t.cc(&format!("{name}m.c"), main_src, "medany");
-        let exe = t.link_ok(&format!("{name}.elf"), "_start", &[&d, &m], &[]);
+        // GNU defines the default GP anchor even without a reference.
+        // Programs that leave GP uninitialized must disable its relaxation.
+        let flags = if want_gp { &[][..] } else { &["--no-relax-gp"][..] };
+        let exe = t.link_ok(&format!("{name}.elf"), "_start", &[&d, &m], flags);
         for func in ["get1", "set2"] {
             let dis = objdump(&exe, func);
             let access = dis
@@ -644,8 +647,8 @@ void _start(void){ set2(get1()); for(;;); }
                 let target = (sym_addr(&exe, "__global_pointer$") as i64 + lo) as u64;
                 assert_eq!(target, sym_addr(&exe, sym), "gp offset misses {sym}");
             } else {
-                assert!(dis.contains("\tauipc\t"), "{func} relaxed to gp with no __global_pointer$:\n{dis}");
-                assert_ne!(base, 3, "{func} names gp with no definition:\n{dis}");
+                assert!(dis.contains("\tauipc\t"), "{func} relaxed to gp with GP relaxation disabled:\n{dis}");
+                assert_ne!(base, 3, "{func} names gp with GP relaxation disabled:\n{dis}");
             }
         }
     }

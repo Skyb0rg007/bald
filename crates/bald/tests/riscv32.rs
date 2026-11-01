@@ -379,15 +379,18 @@ fn relaxation_shortens_rv32_code() {
         let at = fields.iter().position(|f| *f == "PROGBITS").unwrap();
         u64::from_str_radix(fields[at + 3], 16).unwrap()
     };
-    let relaxed = size(&t.bald_ok(&["-static"], &objs, "relaxed"));
-    let plain = size(&t.bald_ok(&["-static", "--no-relax"], &objs, "plain"));
+    // This program's small-data section starts after the globals it reads.
+    // Put GP at a named live variable so those reads are inside its window.
+    let gp = "--defsym=__global_pointer$=global+0x800";
+    let relaxed = size(&t.bald_ok(&["-static", gp], &objs, "relaxed"));
+    let plain = size(&t.bald_ok(&["-static", gp, "--no-relax"], &objs, "plain"));
     assert!(relaxed < plain, "relaxed {relaxed:#x} vs {plain:#x}");
     // Relaxed data accesses go through gp: `lw a0, -N(gp)`.
     let disasm = Command::new("llvm-objdump").args(["-d", "--mattr=+c"]).arg(t.path("relaxed")).output();
     if let Ok(out) = disasm
         && out.status.success()
     {
-        assert!(String::from_utf8_lossy(&out.stdout).contains("(gp)"));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("(gp)"), "{}", String::from_utf8_lossy(&out.stdout));
     }
 }
 
